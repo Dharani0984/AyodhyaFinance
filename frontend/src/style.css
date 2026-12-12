@@ -533,12 +533,6 @@ button,input,select{border-radius:6px}
 .application-detail-menu .application-stage-tabs button{border:1px solid #e7ebf2;background:#fff;color:#526176}
 .application-detail-menu .application-stage-tabs button.selected{border-color:#315fe8;background:#eef3ff;color:#244dc2;font-weight:750}
 .application-detail-content{display:grid;gap:12px;min-width:0}
-.case-entry-tabs{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:10px;min-width:0;padding:8px 10px;border:1px solid var(--line);border-radius:10px;background:var(--panel,#fff);box-shadow:var(--elevation)}
-.case-entry-tabs-title{white-space:nowrap;color:#7b8798;font-size:10px;font-weight:800;letter-spacing:.07em;text-transform:uppercase}
-.case-entry-tabs-scroll{display:flex;gap:6px;min-width:0;overflow-x:auto;scrollbar-width:thin}
-.case-entry-tabs button{flex:0 0 auto;min-height:32px;padding:6px 11px;border:1px solid #dce3ed;border-radius:7px;background:#fff;color:#46566d;font:inherit;font-size:12px;font-weight:650;white-space:nowrap;cursor:pointer}
-.case-entry-tabs button:hover{border-color:#8aa8f5;background:#f5f8ff}
-.case-entry-tabs button.selected{border-color:#315fe8;background:#315fe8;color:#fff}
 .section-fields label.field-has-error input,.section-fields label.field-has-error select{border-color:#c33b32;box-shadow:0 0 0 2px #c33b3218}
 .field-error{display:block;margin-top:1px;color:#a42620;font-size:11px;font-weight:650;line-height:1.35}
 .application-detail-content>.panel{margin:0;min-width:0}
@@ -551,8 +545,6 @@ button,input,select{border-radius:6px}
 .application-sourcing-change input,.application-sourcing-change select{width:100%;min-width:0;min-height:34px;padding:6px 8px}
 .application-sourcing-change .accent{width:100%;min-height:36px}
 @media(max-width:850px){
-  .case-entry-tabs{grid-template-columns:1fr;gap:5px}
-  .case-entry-tabs-title{font-size:9px}
   .application-detail-layout{grid-template-columns:minmax(0,1fr)}
   .application-detail-menu{position:static;max-height:none}
   .application-detail-menu .workflow-ribbon,.application-detail-menu .workflow-step-row,.application-detail-menu .application-stage-tabs{flex-direction:row;overflow-x:auto;padding:3px 0}

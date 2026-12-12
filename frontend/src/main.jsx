@@ -1167,9 +1167,6 @@ function App() {
             <CaseStageNavigation items={caseWorkflowItems} activeId={detailTab==='History'?'application-history':detailTab==='Evidence'?`query-${viewedStage}`:`step-${viewedStage}-${stepDefinitions.find(step=>step.label===activeSubstage)?.code||''}`} permissions={session?.permissions||[]} employeeKey={session?.employee_code||'guest'}/>
           </aside>
           <div className="application-detail-content">
-          {caseSectionChildren.some(item=>!/^case-menu-(stage|query|tat)$/.test(item.id))&&<nav className="case-entry-tabs" aria-label="Application sections">
-            <div className="case-entry-tabs-scroll">{caseSectionChildren.filter(item=>!/^case-menu-(stage|query|tat)$/.test(item.id)).map(item=><button type="button" key={item.id} className={caseSectionActiveId===item.id?'selected':''} aria-current={caseSectionActiveId===item.id?'page':undefined} onClick={item.onSelect}>{item.label}</button>)}</div>
-          </nav>}
           <div className="application-content">
         {detail.fee_breakup && (detail.fee_breakup_locked || detailTab==='Financial' || detailTab==='Agreement' || detailTab==='Disbursal' || (detailTab==='Stage' && ['Sanction','Disbursal'].includes(viewedStage))) && <details className="panel fee-breakup-panel" open={detailTab==='Financial' || (detailTab==='Stage' && ['Sanction','Disbursal'].includes(viewedStage))}>
           <summary><strong>Fee breakup {detail.fee_breakup_locked?'· Accepted at sanction':'· Current estimate'}</strong><span>Gross {formatIndianAmount(detail.fee_breakup.gross_sanctioned_amount||detail.requested_amount)} · Net disbursal {formatIndianAmount(detail.fee_breakup.net_disbursal)}</span></summary>
