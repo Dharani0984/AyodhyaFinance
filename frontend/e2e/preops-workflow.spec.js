@@ -40,6 +40,7 @@ test('submitted Personal/Employee case completes Pre-Ops through real screens an
     else if(path.includes('/reason-codes/')) body=[{code:'DOC_UNCLEAR',text:'Unreadable copy'},{code:'KYC_MANUAL',text:'Verified using alternate record'},{code:'DUPLICATE_REVIEW',text:'Duplicate reviewed'}];
     else if(path.endsWith('/screening/dedupe')) body={checked:true,matches:[]};
     else if(path.endsWith('/kyc/consent')&&method==='POST'){state.kyc_consent={consented_at:new Date().toISOString(),purpose:'Identity verification',source:'CUSTOMER',mode:'IN_PERSON'};body=state.kyc_consent;}
+    else if(path.endsWith('/kyc/manual')&&method==='POST'){const values=route.request().postDataJSON();state.kyc_results[values.check]={status:values.status,verification_mode:'MANUAL',remarks:values.remarks,verified_by:7,verified_at:new Date().toISOString()};body=state.kyc_results[values.check];}
     else if(path.includes('/kyc/')&&method==='POST'){const key=path.endsWith('/pan')?'pan':path.endsWith('/aadhaar')?'aadhaar':path.endsWith('/address')?'address':'bank_account';state.kyc_results[key]={status:'VERIFIED',name_match_score:100,aadhaar_last_four:'XXXX1234'};body=state.kyc_results[key];}
     else if(path.endsWith('/screening/run')&&method==='POST'){state.screening={dedupe_checked:true,negative_list_checked:true,negative_list_match:false,bureau:{policy_decision:'PASS',score:742,policy_version:1,active_loans:[],enquiries:[],written_off:false,settled:false},cersai_enabled:false,cersai_status:'DISABLED'};body=state.screening;}
     else if(path.endsWith('/queries')&&method==='POST'){const values=route.request().postDataJSON();const row={id:nextQuery++,...values,status:'OPEN',response_text:null};queryRows=[row,...queryRows];body=row;}
@@ -56,21 +57,25 @@ test('submitted Personal/Employee case completes Pre-Ops through real screens an
   await page.getByRole('button',{name:'Pre-Ops',exact:true}).click();
   await page.getByRole('button',{name:'Document Scrutiny'}).click();
   await expect(page.getByRole('heading',{name:'Document Scrutiny'})).toBeVisible();
-  await expect(page.getByRole('button',{name:'Complete Document Scrutiny'})).toBeDisabled();
-  await page.getByRole('button',{name:'Accept'}).click();
-  await expect(page.getByRole('button',{name:'Complete Document Scrutiny'})).toBeEnabled();
-  await page.getByRole('button',{name:'Complete Document Scrutiny'}).click();
+  await expect(page.getByRole('button',{name:'Save and go to next check'})).toBeDisabled();
+  await page.getByRole('button',{name:'Accept',exact:true}).click();
+  await page.getByRole('button',{name:'Save and go to next check'}).click();
+  await expect(page.getByRole('button',{name:'Complete step'})).toBeEnabled();
+  await page.getByRole('button',{name:'Complete step'}).click();
   await page.getByRole('button',{name:'KYC Verification'}).click();
   await page.getByLabel('Customer consent captured').check();
   await page.getByRole('button',{name:'Record consent'}).click();
-  await page.getByLabel('PAN').fill('ABCDE1234F'); await page.getByLabel('Name').fill('Test Borrower'); await page.getByLabel('Date of birth').fill('01-01-1990'); await page.getByRole('button',{name:'Verify PAN'}).click();
-  await page.getByLabel('Aadhaar last 4 digits').fill('1234'); await page.getByRole('button',{name:'Verify Aadhaar'}).click();
-  await page.getByLabel('Address on proof').fill('10 Test Road, Hyderabad'); await page.getByRole('button',{name:'Compare address'}).click();
-  await page.getByLabel('Beneficiary name').fill('Test Borrower'); await page.getByLabel('Bank name').fill('Mock Bank'); await page.getByLabel('Account last 4 digits').fill('5678'); await page.getByRole('button',{name:'Verify bank account'}).click();
-  await page.getByRole('button',{name:'Complete KYC Verification'}).click();
+  for (let index=0; index<4; index+=1) {
+    await page.getByRole('button',{name:'Verified',exact:true}).click();
+    await page.getByRole('button',{name:'Save and go to next check'}).click();
+  }
+  await expect(page.getByRole('button',{name:'Complete step'})).toBeEnabled();
+  await page.getByRole('button',{name:'Complete step'}).click();
   await page.getByRole('button',{name:'Screening (dedupe, bureau, CERSAI)'}).click();
-  await page.getByRole('button',{name:'Run screening'}).click();
-  await page.getByRole('button',{name:'Complete Screening (dedupe, bureau, CERSAI)'}).click();
+  await page.getByRole('button',{name:'Verified',exact:true}).click();
+  await page.getByRole('button',{name:'Save and go to next check'}).click();
+  await expect(page.getByRole('button',{name:'Complete step'})).toBeEnabled();
+  await page.getByRole('button',{name:'Complete step'}).click();
   await page.getByRole('button',{name:'Query Clearance'}).click();
   await page.getByLabel('Subject').fill('Update employer name'); await page.getByLabel('Assigned role').selectOption('SM');
   await page.getByLabel('Linked field').fill('field-employer_name'); await page.getByLabel('Due date').fill('2026-12-15T16:00'); await page.getByLabel('Query details').fill('Please confirm employer name'); await page.getByRole('button',{name:'Raise query'}).click();
@@ -80,7 +85,8 @@ test('submitted Personal/Employee case completes Pre-Ops through real screens an
   await page.getByRole('button',{name:'Clear'}).click();
   await page.getByRole('button',{name:'Stage',exact:true}).click();
   await page.getByRole('button',{name:'Query Clearance'}).click();
-  await page.getByRole('button',{name:'Clear queries and send to Credit'}).click();
+  await expect(page.getByRole('button',{name:'Complete step'})).toBeEnabled();
+  await page.getByRole('button',{name:'Complete step'}).click();
   await expect(page.getByRole('heading',{name:'Credit review'})).toBeVisible();
   expect(pageErrors).toEqual([]);
 });

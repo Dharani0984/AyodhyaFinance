@@ -21,6 +21,23 @@ from app.shared.db import database, table
 from app.shared.rule_registry import evaluate_preops_readiness
 
 
+def merge_manual_kyc_result(previous, status, remarks, user, timestamp):
+    """Keep provider evidence while recording the officer's final audited decision."""
+    previous = dict(previous or {})
+    result = dict(previous)
+    result.update({"status": status, "remarks": remarks.strip(), "verified_by": user,
+                   "verified_at": timestamp,
+                   "officer_confirmation": {"status": status, "remarks": remarks.strip(),
+                                             "verified_by": user, "verified_at": timestamp}})
+    result.setdefault("verification_mode", "MANUAL")
+    return result
+
+
+def configured_kyc_provider(product_configuration, check):
+    settings = (product_configuration or {}).get("kyc_providers") or {}
+    return settings.get(check, "mock")
+
+
 def create_preops_router(actor_dependency, identify, branch_access, case_loader, move_case, workflow_substage):
     router = APIRouter(prefix="/api/branches/{branch}/cases/{number}/preops", tags=["Pre-Ops"])
 
@@ -60,14 +77,27 @@ def create_preops_router(actor_dependency, identify, branch_access, case_loader,
         return values
 
     def negative_list_is_enabled(record):
+        product = workflow_product_config(record)
+        return product.get("negative_list_enabled", True) is not False
+
+    def workflow_product_config(record):
         workflow = table("los", "workflow_master")
         with database("los").connect() as connection:
             configuration = connection.execute(select(workflow.c.configuration).where(
                 workflow.c.id == 1)).scalar_one_or_none() or {}
-        product = (configuration.get("products") or {}).get(record.get("product_code"), {})
-        # Existing products remain protected until a Super Admin explicitly turns
-        # this check off in Workflow master.
-        return product.get("negative_list_enabled", True) is not False
+        configured = (configuration.get("products") or {}).get(record.get("product_code"), {})
+        snapshot = record.get("configuration") or {}
+        if snapshot.get("kyc_providers") or snapshot.get("verification_checks"):
+            configured = {**snapshot, **configured}
+        return configured
+
+    def require_kyc_provider(record, check):
+        provider = configured_kyc_provider(workflow_product_config(record), check)
+        if provider in (None, "none", "NONE", ""):
+            raise HTTPException(409, f"KYC Verification · {check.replace('_', ' ').title()} is set to manual verification in Workflow master")
+        if provider not in {"mock", "adapter"}:
+            raise HTTPException(422, f"KYC Verification · Unsupported provider setting for {check}")
+        return provider
 
     def load_context(record, state):
         docs = table("los", "application_documents")
@@ -167,8 +197,19 @@ def create_preops_router(actor_dependency, identify, branch_access, case_loader,
         value = get_state(record["id"])
         screening = dict(value.get("screening") or {})
         screening["negative_list_enabled"] = negative_list_is_enabled(record)
+        providers = workflow_product_config(record).get("kyc_providers") or {}
+        screening["kyc_providers"] = {key: providers.get(key, "mock") for key in ("pan", "aadhaar", "address", "bank_account")}
+        configured_checks = workflow_product_config(record).get("verification_checks") or {}
+        screening["verification_checks"] = {
+            "KYC Verification": configured_checks.get("KYC Verification", ["pan", "aadhaar", "address", "bank_account"]),
+            "Screening": configured_checks.get("Screening", ["dedupe", "bureau", "negative_list"]),
+            "Query Clearance": configured_checks.get("Query Clearance", ["queries"]),
+            "Bank Verification": configured_checks.get("Bank Verification", ["bank_account"]),
+        }
         return {"kyc_consent": value.get("kyc_consent") or {}, "kyc_results": value.get("kyc_results") or {},
-                "screening": screening, "completed_steps": value.get("completed_steps") or []}
+                "screening": screening, "kyc_providers": screening["kyc_providers"],
+                "verification_checks": screening["verification_checks"],
+                "completed_steps": value.get("completed_steps") or []}
 
     @router.get("/readiness")
     def readiness(branch: int, number: str, step: str, user: int = Depends(actor_dependency)):
@@ -199,7 +240,7 @@ def create_preops_router(actor_dependency, identify, branch_access, case_loader,
 
     @router.post("/kyc/pan")
     def pan_check(branch: int, number: str, data: PanInput, user: int = Depends(actor_dependency)):
-        ops_user(user, branch); record = case_loader(branch, number, user); require_consent(record)
+        ops_user(user, branch); record = case_loader(branch, number, user); require_consent(record); require_kyc_provider(record, "pan")
         outcome = data.outcome or selected_mock_outcome("pan", "success")
         result = verify_pan({"pan": data.pan.upper(), "name": data.name, "date_of_birth": data.date_of_birth,
                              "idempotency_key": f"{record['id']}:pan"}, outcome=outcome)
@@ -221,7 +262,7 @@ def create_preops_router(actor_dependency, identify, branch_access, case_loader,
 
     @router.post("/kyc/aadhaar")
     def aadhaar_check(branch: int, number: str, data: AadhaarInput, user: int = Depends(actor_dependency)):
-        ops_user(user, branch); record = case_loader(branch, number, user); require_consent(record)
+        ops_user(user, branch); record = case_loader(branch, number, user); require_consent(record); require_kyc_provider(record, "aadhaar")
         if data.method == "OFFLINE":
             if data.offline_document_id is None:
                 raise HTTPException(422, "KYC Verification tab · Select a verified Aadhaar document for offline KYC")
@@ -242,7 +283,7 @@ def create_preops_router(actor_dependency, identify, branch_access, case_loader,
 
     @router.post("/kyc/address")
     def address_check(branch: int, number: str, data: AddressInput, user: int = Depends(actor_dependency)):
-        ops_user(user, branch); record = case_loader(branch, number, user); require_consent(record)
+        ops_user(user, branch); record = case_loader(branch, number, user); require_consent(record); require_kyc_provider(record, "address")
         sections = table("los", "application_sections")
         with database("los").connect() as connection:
             borrower = connection.execute(select(sections.c.payload).where(
@@ -256,7 +297,7 @@ def create_preops_router(actor_dependency, identify, branch_access, case_loader,
 
     @router.post("/kyc/bank-account")
     def bank_check(branch: int, number: str, data: BankInput, user: int = Depends(actor_dependency)):
-        ops_user(user, branch); record = case_loader(branch, number, user); require_consent(record)
+        ops_user(user, branch); record = case_loader(branch, number, user); require_consent(record); require_kyc_provider(record, "bank_account")
         outcome = data.outcome or selected_mock_outcome("bank_account", "success")
         result = verify_bank_account({"beneficiary_name": data.beneficiary_name,
             "mock_account_name": "Mock Mismatch" if outcome == "mismatch" else data.beneficiary_name,
@@ -283,8 +324,7 @@ def create_preops_router(actor_dependency, identify, branch_access, case_loader,
         record = case_loader(branch, number, user)
         require_consent(record)
         previous = get_state(record["id"]).get("kyc_results") or {}
-        result = {"status": data.status, "verification_mode": "MANUAL", "remarks": data.remarks.strip(),
-                  "verified_by": user, "verified_at": now().isoformat()}
+        result = merge_manual_kyc_result(previous.get(data.check), data.status, data.remarks, user, now().isoformat())
         save_kyc_result(record, user, data.check, result)
         audit(user, record, "PREOPS_KYC_MANUALLY_VERIFIED",
               old_value={"check": data.check, "status": (previous.get(data.check) or {}).get("status")},

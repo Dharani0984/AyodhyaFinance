@@ -472,7 +472,7 @@ The case workflow sidebar contains only configured workflow steps. **Query** is 
 |---|---|---|---|
 | Document Scrutiny · `PREOPS_REQUIRED_DOCUMENTS` | Pre-Ops → Document Scrutiny; document list and preview | Approved product document checklist; `application_documents`; `PATCH /branches/{branch}/cases/{number}/documents/{document_id}` | Every mandatory checklist category is accepted. Reject requires an active `DOCUMENT_REJECTION` reason from Masters and creates a linked re-upload query. |
 | KYC Verification · `PREOPS_KYC_CONSENT` | Pre-Ops → KYC Verification → customer consent | `preops_case_state.kyc_consent`; `POST .../preops/kyc/consent` | Customer consent purpose, mode, actor and time must be recorded before any provider call. |
-| KYC Verification · `PREOPS_KYC_RESULTS` | Pre-Ops → KYC Verification → provider verification or Ops manual verification | `preops_case_state.kyc_results`; `POST .../preops/kyc/{pan,aadhaar,address,bank-account,manual}` | All four checks must be `VERIFIED` or have an audited override with an active `KYC_OVERRIDE` reason. Ops manual verification records result, remarks, actor and time in the audit log; provider verification remains optional. Consent is required before either path. Aadhaar requests contain last four digits only; offline mode additionally requires a verified Aadhaar document already attached to this case. |
+| KYC Verification · `PREOPS_KYC_PAN`, `PREOPS_KYC_AADHAAR`, `PREOPS_KYC_ADDRESS`, `PREOPS_KYC_BANK_ACCOUNT`, `PREOPS_KYC_RESULTS` | Pre-Ops → KYC Verification → one checklist tab per check, with customer consent at the top | `preops_case_state.kyc_results`; `POST .../preops/kyc/{pan,aadhaar,address,bank-account,manual}` | Each tab must be verified; the combined rule remains in force. Ops manual verification records result, remarks, actor and time in the audit log; provider action is optional per product. Consent is required before either path. Aadhaar requests contain last four digits only; offline mode additionally requires a verified Aadhaar document already attached to this case. Mismatch/cannot verify requires remarks and a Sales query or active reason-coded override. |
 | Screening · `PREOPS_SCREENING_DECISION` | Pre-Ops → Screening (dedupe, bureau, CERSAI) | `POST .../preops/screening/dedupe`, `POST .../preops/screening/run`; encrypted raw bureau response and parsed summary in `preops_case_state.screening` | Dedupe and configured negative-list checks run; `workflow_master.configuration.products[product_code].negative_list_enabled` controls the negative-list check (default `true`). An empty list passes. Bureau records Pass, Refer, or Fail; CERSAI is skipped when product config disables it. Bureau threshold/version comes from the policy master. |
 | Query Clearance · `PREOPS_QUERY_CLEARANCE` | Pre-Ops → Query Clearance; case tab → Query | `application_queries`; create/respond/clear/reopen endpoints | No Open, Responded or Reopened query remains. Open queries pause TAT until Ops clears them. Refer and Fail decisions enter the configured Credit Deviation Review step for controlled review. |
 
@@ -489,9 +489,9 @@ Pre-Ops API examples (all paths below are appended to `/api`):
 - `POST /branches/{branch}/cases/{number}/queries`, `POST .../queries/{id}/respond|clear|reopen`
 - `GET|PUT /integration/mock-control` (SUPER_ADMIN, non-production MOCK providers only), `GET /integration/api-calls`, and `/integration/negative-list` CRUD/bulk routes
 - `POST /branches/{branch}/cases/{number}/preops/kyc/manual` for Ops result + remarks, with consent and audit
-- Los workflow migration `0034_screening_product_flag` supplies the default-on negative-list switch per product
+- Los workflow migrations `0034_screening_product_flag` and `0035_verification_checklist_settings` supply the default-on negative-list switch, per-product verification checks and optional KYC provider settings
 
-The API enforces Pre-Ops writes for Ops/Admin; Sales can respond to queries, and Credit can read bureau results. Existing module migrations run with `scripts\\setup.ps1` (fresh local MySQL 8 plus seed/login) or `scripts\\migrate.ps1` (existing database). The adapter is included as the tenth migration root. `scripts\\e2e.ps1` and its Playwright backend use an already running local MySQL server and do not invoke Docker; pass `-DatabaseHost`, `-DatabasePort`, `-DatabaseUser`, and `-DatabasePassword` or set `MYSQL_HOST`, `MYSQL_PORT`, `MYSQL_USER`, and `MYSQL_ROOT_PASSWORD`. They create isolated E2E databases, so the MySQL user must have `CREATE DATABASE` privileges. The current Linux workspace passed backend and frontend unit checks and the production build, but the real browser flow remains unverified because this environment has no Docker service, MySQL instance, or Playwright Chromium.
+The API enforces Pre-Ops writes for Ops/Admin; Sales can respond to queries, and Credit can read bureau results. Existing module migrations run with `scripts\\setup.ps1` (fresh local MySQL 8 plus seed/login) or `scripts\\migrate.ps1` (existing database). The adapter is included as the tenth migration root. `scripts\\e2e.ps1` and its Playwright backend use an already running local MySQL server and do not invoke Docker; pass `-DatabaseHost`, `-DatabasePort`, `-DatabaseUser`, and `-DatabasePassword` or set `MYSQL_HOST`, `MYSQL_PORT`, `MYSQL_USER`, and `MYSQL_ROOT_PASSWORD`. They create isolated E2E databases, so the MySQL user must have `CREATE DATABASE` privileges. Recent project reports note that the browser flow requires local MySQL and Playwright Chromium; execution status is recorded per run rather than inferred from this setup guide.
 
 Relevant endpoints are rooted at `/api/los/application`:
 - `GET /options`, `GET /branches/{branch_id}/sourcing-employees`, `GET /pincodes/{pincode}`
@@ -724,3 +724,55 @@ The current execution report, per-stage manual and automated cases,
 traceability matrix, open coverage gaps and UAT sign-off checklist are in
 `reports/uat/personal-employee-loan/`. A `NOT RUN` or `UNVERIFIED` result is
 not a pass. The pack distinguishes unit/API coverage from human UAT execution.
+
+### Verification checklist screens
+
+KYC Verification, Document Scrutiny, Screening, Query Clearance and Disbursal Bank
+Verification use one `VerificationChecklist` component. It shows one selected check
+at a time, keeps the registry-backed readiness links visible, requires remarks for
+mismatch or cannot-verify results, advances after a saved result, collapses a fully
+ready checklist, and becomes read-only after the step is completed. KYC consent
+appears above the checks and blocks all KYC actions until recorded. Aadhaar input
+uses only its last four digits.
+
+The backend keeps the existing Ops permissions, active reason-code checks, query
+lifecycle, audit events, provider calls and bank-verification policy threshold.
+Provider outcomes are shown as evidence; the Ops decision is saved separately and
+the provider reference and match score remain in the result. Per-product settings
+are stored in `workflow_master.configuration.products[product_code]`:
+
+```json
+{
+  "verification_checks": {
+    "KYC Verification": ["pan", "aadhaar", "address", "bank_account"],
+    "Screening": ["dedupe", "bureau", "negative_list"],
+    "Query Clearance": ["queries"],
+    "Bank Verification": ["bank_account"]
+  },
+  "kyc_providers": {
+    "pan": "mock", "aadhaar": "mock", "address": "none", "bank_account": "mock"
+  }
+}
+```
+
+Allowed KYC provider values are `none`, `mock` and `adapter`. `none` leaves the Ops
+manual review available and disables the provider action. The workflow update API
+rejects configurations that omit required checks. Migration
+`0035_verification_checklist_settings` adds these defaults to existing product
+workflow snapshots and records an approved workflow version. Document tab groups
+continue to come from the product document checklist; required-document acceptance
+rules are unchanged.
+
+| Step | Tab/check | Required result | Screen and saved record |
+| --- | --- | --- | --- |
+| Document Scrutiny | Each mandatory document group | Accepted/Verified; rejected documents remain outstanding and require an active rejection reason | Pre-Ops → Document Scrutiny; `application_documents` review status and audit event |
+| KYC Verification | Consent | Customer consent, purpose, mode, actor and timestamp | KYC checklist header; `preops_case_state.kyc_consent` |
+| KYC Verification | PAN, Aadhaar, Address, Bank account | Each Verified or audited Override; mismatch/cannot verify needs remarks and query or reason-coded override | KYC checklist tabs; `preops_case_state.kyc_results`, query table and audit event |
+| Screening | Dedupe, Bureau, Negative list | Dedupe checked, bureau policy decision recorded, configured negative-list check completed; CERSAI follows product setting | Screening checklist tabs; `preops_case_state.screening` and adapter call log |
+| Query Clearance | Queries | No Open, Responded or Reopened query remains | Query Clearance checklist; `application_queries` and TAT events |
+| Disbursal | Bank account penny-drop | Provider threshold met or reason-coded override recorded | Disbursal → Bank Verification checklist; post-sanction workflow state and audit event |
+
+Run checks in Windows PowerShell from the repository root with
+`.\scripts\test.ps1` and `.\scripts\e2e.ps1` after applying the migration.
+The Playwright suite contains the end-to-end Pre-Ops flow through Document
+Scrutiny, KYC, Screening, query response and Credit handoff.

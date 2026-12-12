@@ -1,165 +1,90 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, {useCallback, useEffect, useMemo, useState} from 'react';
+import VerificationChecklist from './VerificationChecklist';
 
 const PREOPS_STEPS = ['Document Scrutiny', 'KYC Verification', 'Screening (dedupe, bureau, CERSAI)', 'Query Clearance'];
+const KYC_CHECKS = [{id:'pan',label:'PAN',field:'preops-pan'},{id:'aadhaar',label:'Aadhaar',field:'preops-aadhaar'},{id:'address',label:'Address',field:'preops-address'},{id:'bank_account',label:'Bank account',field:'preops-bank-account'}];
+const SCREEN_CHECKS = [{id:'dedupe',label:'Dedupe'},{id:'bureau',label:'Bureau'},{id:'negative',label:'Negative list'}];
+const DONE = new Set(['VERIFIED','OVERRIDDEN','ACCEPTED','PASS','CLEARED']);
 
 export default function PreOpsWorkspace({ request, base, number, branch, detail, step, session, onUpdated }) {
-  const [readiness, setReadiness] = useState(null);
-  const [state, setState] = useState(null);
-  const [documents, setDocuments] = useState([]);
-  const [queries, setQueries] = useState([]);
-  const [reasons, setReasons] = useState([]);
-  const [overrideReasons, setOverrideReasons] = useState([]);
-  const [duplicateReasons, setDuplicateReasons] = useState([]);
-  const [overrideDraft, setOverrideDraft] = useState({ check: 'pan', reason_code: '', reason: '' });
-  const [rejectionCodes, setRejectionCodes] = useState({});
-  const [message, setMessage] = useState('');
-  const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [previewId, setPreviewId] = useState(null);
-  const [previewZoom, setPreviewZoom] = useState(1);
-  const [previewRotation, setPreviewRotation] = useState(0);
-  const [aadhaarMethod, setAadhaarMethod] = useState('OTP');
-  const ops = (session?.roles || session?.role_codes || []).some(role => ['PREOPS', 'ADMIN', 'SUPER_ADMIN'].includes(typeof role === 'string' ? role : role.code));
-  const endpoint = `${base}/cases/${encodeURIComponent(number)}/preops`;
-  const isCurrent = detail?.stage === 'Pre-Ops' && detail?.sub_stage === step;
-
-  const refresh = useCallback(async () => {
+  const [readiness,setReadiness]=useState(null); const [state,setState]=useState(null); const [documents,setDocuments]=useState([]); const [queries,setQueries]=useState([]);
+  const [reasons,setReasons]=useState([]); const [overrideReasons,setOverrideReasons]=useState([]); const [duplicateReasons,setDuplicateReasons]=useState([]);
+  const [rejectionCodes,setRejectionCodes]=useState({}); const [screeningDedupe,setScreeningDedupe]=useState(null); const [screenOutcome,setScreenOutcome]=useState('');
+  const [kycMethod,setKycMethod]=useState('OTP'); const [kycDisposition,setKycDisposition]=useState({}); const [overrideCode,setOverrideCode]=useState({});
+  const [error,setError]=useState(''); const [message,setMessage]=useState(''); const [busy,setBusy]=useState(false); const [previewId,setPreviewId]=useState(null); const [zoom,setZoom]=useState(1); const [rotation,setRotation]=useState(0);
+  const ops=(session?.roles||session?.role_codes||[]).some(role=>['PREOPS','ADMIN','SUPER_ADMIN'].includes(typeof role==='string'?role:role.code));
+  const endpoint=`${base}/cases/${encodeURIComponent(number)}/preops`; const isCurrent=detail?.stage==='Pre-Ops'&&detail?.sub_stage===step;
+  const refresh=useCallback(async()=>{
     setReadiness(null);
-    const load = (label, path, migrationHint = '') => request(path).catch(failure => {
-      const hint = String(failure.message).includes('HTTP 500') ? migrationHint : '';
-      throw new Error(`${label}: ${failure.message}${hint ? ` · ${hint}` : ''}`);
-    });
     try {
-      const [ready, current, docs, qs, reasonResponse, kycReasonResponse, duplicateReasonResponse] = await Promise.all([
-        load('Pre-Ops readiness', `${endpoint}/readiness?step=${encodeURIComponent(step)}`, 'Check that LOS migration 0033_preops_workspaces is applied.'),
-        load('Pre-Ops case state', `${endpoint}/state`, 'Check that LOS migration 0033_preops_workspaces is applied.'),
-        request(`${base}/cases/${encodeURIComponent(number)}/documents`),
-        request(`${base}/cases/${encodeURIComponent(number)}/queries`),
-        request(`${endpoint}/reason-codes/DOCUMENT_REJECTION`).catch(() => []),
-        request(`${endpoint}/reason-codes/KYC_OVERRIDE`).catch(() => []),
-        request(`${endpoint}/reason-codes/DUPLICATE_OVERRIDE`).catch(() => []),
-      ]);
-      setReadiness(ready); setState(current); setDocuments(docs || []); setQueries(qs || []);
-      setReasons(Array.isArray(reasonResponse) ? reasonResponse : reasonResponse?.items || []);
-      setOverrideReasons(Array.isArray(kycReasonResponse) ? kycReasonResponse : []);
-      setDuplicateReasons(Array.isArray(duplicateReasonResponse) ? duplicateReasonResponse : []);
-      setError(ready?.error || '');
-    } catch (failure) { setReadiness({ items: [], ready: false, error: failure.message }); setError(failure.message); }
-  }, [request, endpoint, base, number, step]);
+      const [ready,current,docs,qs,rejectCodes,kycCodes,dupCodes]=await Promise.all([
+        request(`${endpoint}/readiness?step=${encodeURIComponent(step)}`),request(`${endpoint}/state`),request(`${base}/cases/${encodeURIComponent(number)}/documents`),request(`${base}/cases/${encodeURIComponent(number)}/queries`),
+        request(`${endpoint}/reason-codes/DOCUMENT_REJECTION`).catch(()=>[]),request(`${endpoint}/reason-codes/KYC_OVERRIDE`).catch(()=>[]),request(`${endpoint}/reason-codes/DUPLICATE_OVERRIDE`).catch(()=>[])]);
+      setReadiness(ready);setState(current);setDocuments(docs||[]);setQueries(qs||[]);setReasons(Array.isArray(rejectCodes)?rejectCodes:rejectCodes?.items||[]);setOverrideReasons(Array.isArray(kycCodes)?kycCodes:kycCodes?.items||[]);setDuplicateReasons(Array.isArray(dupCodes)?dupCodes:dupCodes?.items||[]);setError(ready?.error||'');
+    } catch(failure){setReadiness({items:[],ready:false,error:failure.message});setError(failure.message);}
+  },[request,endpoint,base,number,step]);
+  useEffect(()=>{refresh();},[refresh]);
+  useEffect(()=>{if(step==='Screening (dedupe, bureau, CERSAI)')request(`${endpoint}/screening/dedupe`).then(setScreeningDedupe).catch(failure=>setError(failure.message));},[request,endpoint,step]);
+  const action=async(url,payload={},method='POST')=>{setBusy(true);setError('');setMessage('');try{const result=await request(url,payload,method);setMessage('Saved');await refresh();await onUpdated?.();return result;}catch(failure){setError(failure.message);return null;}finally{setBusy(false);}};
+  const missing=readiness?.items?.filter(item=>!item.done)||[];
+  const goTo=item=>{const target=document.getElementById(item?.field||'');target?.focus();target?.scrollIntoView({behavior:'smooth',block:'center'});};
+  const slug=step==='Document Scrutiny'?'document-scrutiny':step==='KYC Verification'?'kyc-verification':step==='Query Clearance'?'query-clearance':'screening-dedupe-bureau-cersai';
+  const complete=()=>action(`${endpoint}/${slug}/complete`,{remarks:`${step} completed`});
+  const consent=state?.kyc_consent||{};
+  const consentForm=<form className="verification-consent-form" onSubmit={async event=>{event.preventDefault();const form=new FormData(event.currentTarget);await action(`${endpoint}/kyc/consent`,{consented:true,purpose:String(form.get('purpose')),consent_mode:String(form.get('mode')),source:'CUSTOMER'});}}>
+    <label>Purpose<input name="purpose" minLength="3" required defaultValue="Identity and bank account verification for loan application"/></label><label>How consent was taken<select name="mode"><option>IN_PERSON</option><option>OTP</option><option>DIGITAL</option></select></label><label className="consent-check"><input id="preops-kyc-consent" type="checkbox" required/> Customer consent captured</label><button className="accent" disabled={busy||!ops}>Record consent</button>
+  </form>;
+  const mandatory=detail?.document_checklist||detail?.configuration?.document_checklist||[];
+  const docGroups=useMemo(()=>mandatory.map(item=>({code:item.document_code||item.code||item.category,label:item.label||item.document_code||item.code||item.category})).filter(item=>item.code),[mandatory]);
+  const acceptedDocs=new Set(documents.filter(doc=>doc.review_status==='VERIFIED').map(doc=>doc.category));
+  const docChecks=docGroups.map(item=>{const matches=documents.filter(doc=>doc.category===item.code&&doc.stage==='Application');const latest=matches.at(-1);return {id:item.code,label:item.label,status:acceptedDocs.has(item.code)?'VERIFIED':latest?.review_status==='REJECTED'?'MISMATCH':'PENDING',summary:latest?.file_name||'Document not uploaded',doc:latest,matches};});
+  const preview=documents.find(doc=>String(doc.id)===String(previewId));
+  const order=(items,configured)=>{const ordered=(configured||[]).map(id=>items.find(item=>item.id===id)).filter(Boolean);return [...ordered,...items.filter(item=>!ordered.includes(item))];};
+  const kycChecks=order(KYC_CHECKS,state?.verification_checks?.['KYC Verification']).map(check=>({ ...check,status:state?.kyc_results?.[check.id]?.status||'PENDING',result:state?.kyc_results?.[check.id]}));
+  const screenState=state?.screening||{};const screenChecks=order(SCREEN_CHECKS,state?.verification_checks?.Screening).map(item=>({ ...item,status:item.id==='dedupe'?(screenState.dedupe_checked?'VERIFIED':'PENDING'):item.id==='bureau'?(screenState.bureau?.policy_decision?'VERIFIED':'PENDING'):screenState.negative_list_enabled===false||screenState.negative_list_checked?'VERIFIED':'PENDING'}));
+  const openQueries=queries.filter(row=>['OPEN','RESPONDED','REOPENED'].includes(row.status));
 
-  useEffect(() => { refresh(); }, [refresh]);
-  const action = async (url, payload, method) => {
-    setBusy(true); setError(''); setMessage('');
-    try { const result = await request(url, payload, method); setMessage(result?.status || 'Saved'); await refresh(); await onUpdated?.(); return result; }
-    catch (failure) { setError(failure.message); return null; }
-    finally { setBusy(false); }
-  };
-  const missing = readiness?.items?.filter(item => !item.done) || [];
-  const accepted = useMemo(() => new Set(documents.filter(item => item.review_status === 'VERIFIED').map(item => item.category)), [documents]);
-  const mandatory = detail?.document_checklist || detail?.configuration?.document_checklist || [];
-  const preview = documents.find(item => String(item.id) === String(previewId));
-  const goTo = item => {
-    const target = document.getElementById(item.field);
-    target?.focus(); target?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-  };
-  const complete = async () => {
-    const slug = step === 'Document Scrutiny' ? 'document-scrutiny' : step === 'KYC Verification' ? 'kyc-verification' : step === 'Query Clearance' ? 'query-clearance' : 'screening-dedupe-bureau-cersai';
-    await action(`${endpoint}/${slug}/complete`, { remarks: `${step} completed` });
-  };
-  const setConsent = async event => {
-    event.preventDefault(); const form = new FormData(event.currentTarget);
-    await action(`${endpoint}/kyc/consent`, { consented: true, purpose: String(form.get('purpose')), consent_mode: String(form.get('mode')), source: 'CUSTOMER' });
-  };
-  const kyc = async (kind, form) => {
-    const values = Object.fromEntries(new FormData(form));
-    if (kind === 'pan') values.pan = values.pan.toUpperCase();
-    await action(`${endpoint}/kyc/${kind === 'bank_account' ? 'bank-account' : kind}`, values);
-  };
-  const reviewDoc = async (doc, status) => {
-    let reason_code, remarks;
-    if (status === 'REJECTED') {
-      reason_code = rejectionCodes[doc.id];
-      if (!reason_code) { setError('Choose an active rejection reason code from Masters.'); return; }
-      remarks = window.prompt('Explain why this document is rejected or needs re-upload');
-      if (!remarks) return;
+  const saveDocument=async(check,choice,remarks)=>{const doc=check.doc;if(!doc){setError(`Documents tab · Upload ${check.label} before review.`);return false;}if(choice==='Reject'&&!rejectionCodes[doc.id]){setError('Choose an active document rejection reason from Masters.');return false;}const result=await action(`${base}/cases/${encodeURIComponent(number)}/documents/${doc.id}`,{review_status:choice==='Accept'?'VERIFIED':'REJECTED',reason_code:choice==='Reject'?rejectionCodes[doc.id]:null,remarks},'PATCH');return Boolean(result);};
+  const saveKyc=async(check,choice,remarks)=>{
+    const key=check.id;const disposition=kycDisposition[key]||'query';
+    if(choice==='Mismatch'&&disposition==='override'){
+      if(!overrideCode[key]){setError('Choose an active override reason code from Masters.');return false;}
+      return Boolean(await action(`${endpoint}/kyc/override`,{check:key,reason_code:overrideCode[key],reason:remarks}));
     }
-    await action(`${base}/cases/${encodeURIComponent(number)}/documents/${doc.id}`, { review_status: status, reason_code, remarks }, 'PATCH');
+    if(choice==='Mismatch'&&disposition==='query'){
+      const created=await action(`${base}/cases/${encodeURIComponent(number)}/queries`,{subject:`${check.label} mismatch`,assigned_role:'SM',linked_field:`kyc-${key}`,query_text:remarks,due_at:new Date(Date.now()+86400000).toISOString()});if(!created)return false;
+    }
+    const result=await action(`${endpoint}/kyc/manual`,{check:key,status:choice==='Verified'?'VERIFIED':choice==='Mismatch'?'MISMATCH':'FAILED',remarks:remarks||`${check.label} verified by Ops`});return Boolean(result);
   };
-  const raiseQuery = async event => {
-    event.preventDefault(); const form = event.currentTarget; const values = Object.fromEntries(new FormData(form));
-    const due_at = values.due_at ? new Date(values.due_at).toISOString() : null;
-    const result = await action(`${base}/cases/${encodeURIComponent(number)}/queries`, { ...values, due_at, linked_field: values.linked_field || null, linked_document_id: values.linked_document_id ? Number(values.linked_document_id) : null });
-    if (result) form.reset();
+  const runScreening=async(check,choice,remarks)=>{
+    const matches=screeningDedupe?.matches||[];
+    if(choice!=='Verified'){setError('Screening · Use the bureau policy result and its configured review path; do not mark screening complete as a mismatch.');return false;}
+    if(!screeningDedupe?.checked){setError('Dedupe check is unavailable. Refresh and try again.');return false;}
+    if(matches.length&&(!screeningDedupe.reasonCode||!screeningDedupe.reason||!duplicateReasons.some(item=>item.code===screeningDedupe.reasonCode))){setError('Screening · Choose an active reason code and explain the duplicate review before continuing.');return false;}
+    const result=await action(`${endpoint}/screening/run`,{duplicate_override_reason_code:screeningDedupe.reasonCode||null,duplicate_override_reason:screeningDedupe.reason||null,outcome:screenOutcome||null});return Boolean(result);
   };
+  const raiseQuery=async event=>{event.preventDefault();const form=event.currentTarget;const values=Object.fromEntries(new FormData(form));values.due_at=new Date(values.due_at).toISOString();const result=await action(`${base}/cases/${encodeURIComponent(number)}/queries`,values);if(result)form.reset();};
 
   return <div className="preops-workspace">
-    <section className="panel preops-readiness" aria-label={`${step} readiness`}>
-      <div className="section-title"><div><span className="eyebrow">PRE-OPS · READINESS</span><h2>{step}</h2></div><span className="status-pill">{!readiness ? 'Checking…' : readiness.error ? 'Unavailable' : `${readiness.complete} / ${readiness.required} complete`}</span></div>
-      {readiness?.error && <p className="field-error" role="alert">Readiness unavailable. Actions are disabled. {readiness.error}</p>}
-      <ul>{(readiness?.items || []).map(item => <li key={item.rule_code} className={item.done ? 'readiness-done' : 'readiness-missing'}><span>{item.done ? 'Done' : 'Missing'} · {item.label}</span>{!item.done && <button type="button" className="text-button" onClick={() => goTo(item)}>Go to</button>}</li>)}</ul>
-      {error && <p className="field-error" role="alert">{error}</p>}{message && <p role="status">{message}</p>}
-      {isCurrent && <button className="accent" type="button" disabled={busy || !readiness?.ready || Boolean(readiness?.error)} onClick={complete}>{step === 'Query Clearance' ? 'Clear queries and send to Credit' : `Complete ${step}`}</button>}
-    </section>
-
-    {step === 'Document Scrutiny' && <section className="panel entry">
-      <div className="section-title"><div><span className="eyebrow">DOCUMENT REVIEW · OPS</span><h3>Required document checklist</h3></div><span>{accepted.size} accepted</span></div>
-      {!mandatory.length && <p className="field-error">Document master has no required document checklist for this product. Configure it before completing scrutiny.</p>}
-      <div id="preops-documents-ready" tabIndex={-1} className="preops-documents-layout"><div className="preops-doc-list">
-        {(mandatory.length ? mandatory : documents.map(item => ({ code: item.category, label: item.category, mandatory: true }))).map(item => {
-          const code = item.document_code || item.code || item.category; const matching = documents.filter(doc => doc.category === code && doc.stage === 'Application');
-          return <article className="preops-document" key={code}><strong>{item.label || code}{item.mandatory && ' · Required'}</strong><span>{matching.at(-1)?.review_status || 'Not uploaded'}</span>{matching.map(doc => <div key={doc.id} className="preops-document-row"><button type="button" onClick={() => setPreviewId(doc.id)}>{doc.file_name}</button><span>{doc.review_status}</span>{doc.review_status !== 'VERIFIED' && <><button type="button" disabled={busy || !ops} onClick={() => reviewDoc(doc, 'VERIFIED')}>Accept</button>{reasons.length>0&&<select aria-label={`Rejection reason for ${doc.category}`} value={rejectionCodes[doc.id]||''} onChange={event=>setRejectionCodes({...rejectionCodes,[doc.id]:event.target.value})}><option value="">Choose reason</option>{reasons.map(reason=><option key={reason.code} value={reason.code}>{reason.text} · {reason.code}</option>)}</select>}<button type="button" disabled={busy || !ops || !reasons.length} onClick={() => reviewDoc(doc, 'REJECTED')}>Reject / Request re-upload</button></>}</div>)}</article>;
-        })}
-      </div><div className="preops-preview">{preview ? <><div className="preops-preview-tools"><strong>{preview.file_name}</strong><div><button type="button" onClick={()=>setPreviewZoom(value=>Math.max(.5,value-.25))} aria-label="Zoom out">−</button><span>{Math.round(previewZoom*100)}%</span><button type="button" onClick={()=>setPreviewZoom(value=>Math.min(2.5,value+.25))} aria-label="Zoom in">+</button><button type="button" onClick={()=>setPreviewRotation(value=>(value+90)%360)} aria-label="Rotate preview">Rotate</button><a href={`/api${base}/cases/${encodeURIComponent(number)}/documents/${preview.id}/download`} target="_blank" rel="noreferrer">Open full screen</a></div></div><div className="preops-preview-stage">{preview.mime_type?.startsWith('image/') ? <img style={{transform:`scale(${previewZoom}) rotate(${previewRotation}deg)`}} src={`/api${base}/cases/${encodeURIComponent(number)}/documents/${preview.id}/download`} alt={preview.file_name} /> : <iframe style={{transform:`scale(${previewZoom}) rotate(${previewRotation}deg)`}} title={preview.file_name} src={`/api${base}/cases/${encodeURIComponent(number)}/documents/${preview.id}/download`} />}</div></> : <p>Select a document to preview.</p>}</div></div>
-    </section>}
-
-    {step === 'KYC Verification' && <section className="panel entry">
-      <div className="section-title"><div><span className="eyebrow">CUSTOMER CONSENT REQUIRED</span><h3>KYC verification</h3></div><span>{state?.kyc_consent?.consented_at ? 'Consent recorded' : 'Consent missing'}</span></div>
-      {!state?.kyc_consent?.consented_at && <form id="preops-kyc-run" className="form-grid preops-consent-form" onSubmit={setConsent}><label className="field-wide">Purpose<input name="purpose" minLength="3" required defaultValue="Identity and bank account verification for loan application" /></label><label>Consent mode<select name="mode"><option>IN_PERSON</option><option>OTP</option><option>DIGITAL</option></select></label><label className="preops-consent-check"><input id="preops-kyc-consent" type="checkbox" required /> Customer consent captured</label><button className="accent">Record consent</button></form>}
-      {state?.kyc_consent?.consented_at && <div id="preops-kyc-run" tabIndex={-1} className="preops-check-grid">
-        <form id="preops-pan" onSubmit={event => {event.preventDefault();kyc('pan', event.currentTarget);}}><h4>PAN verification</h4><label>PAN<input name="pan" required pattern="[A-Za-z]{5}[0-9]{4}[A-Za-z]" defaultValue={detail.product_fields?.pan_number || ''}/></label><label>Name<input name="name" required defaultValue={detail.customer_name || ''}/></label><label>Date of birth<input name="date_of_birth" required placeholder="DD-MM-YYYY" /></label><button disabled={busy || !ops}>Verify PAN</button><Status result={state?.kyc_results?.pan}/></form>
-        <form id="preops-aadhaar" onSubmit={event => {event.preventDefault();kyc('aadhaar', event.currentTarget);}}><h4>Aadhaar eKYC / offline</h4><label>Aadhaar last 4 digits<input name="aadhaar_last_four" inputMode="numeric" minLength="4" maxLength="4" pattern="[0-9]{4}" required/></label><label>Method<select name="method" value={aadhaarMethod} onChange={event=>setAadhaarMethod(event.target.value)}><option>OTP</option><option>OFFLINE</option></select></label>{aadhaarMethod==='OFFLINE'&&<label>Verified Aadhaar document<select name="offline_document_id" required defaultValue=""><option value="">Choose verified Aadhaar upload</option>{documents.filter(doc=>['aadhaar','aadhar','aadhaar_card','aadhar_card'].includes(String(doc.category).toLowerCase())&&doc.review_status==='VERIFIED').map(doc=><option key={doc.id} value={doc.id}>{doc.file_name}</option>)}</select></label>}{aadhaarMethod==='OFFLINE'&&!documents.some(doc=>['aadhaar','aadhar','aadhaar_card','aadhar_card'].includes(String(doc.category).toLowerCase())&&doc.review_status==='VERIFIED')&&<p className="field-error">Upload and verify an Aadhaar document in Documents Upload before offline KYC.</p>}<button disabled={busy || !ops}>Verify Aadhaar</button><Status result={state?.kyc_results?.aadhaar}/></form>
-        <form id="preops-address" onSubmit={event => {event.preventDefault();kyc('address', event.currentTarget);}}><h4>Address match</h4><label>Address on proof<textarea name="document_address" minLength="5" required /></label><button disabled={busy || !ops}>Compare address</button><Status result={state?.kyc_results?.address}/></form>
-        <form id="preops-bank" onSubmit={event => {event.preventDefault();kyc('bank_account', event.currentTarget);}}><h4>Bank account penny drop</h4><label>Beneficiary name<input name="beneficiary_name" required defaultValue={detail.customer_name || ''}/></label><label>Bank name<input name="bank_name" required/></label><label>Account last 4 digits<input name="account_last_four" pattern="[0-9]{4}" maxLength="4" required/></label><button disabled={busy || !ops}>Verify bank account</button><Status result={state?.kyc_results?.bank_account}/></form>
-        <div className="preops-manual-kyc-grid"><h4 className="field-wide">Ops manual verification · remarks and audit required</h4>{['pan','aadhaar','address','bank_account'].map(check=><ManualKycCheck key={check} check={check} endpoint={endpoint} existing={state?.kyc_results?.[check]} action={action} busy={busy} ops={ops}/>)}</div>
-      </div>}
-      {state?.kyc_consent?.consented_at && <form className="form-grid preops-override" onSubmit={async event=>{event.preventDefault();await action(`${endpoint}/kyc/override`, overrideDraft);}}><strong>Manual override · reason required and audited</strong><label>Check<select value={overrideDraft.check} onChange={event=>setOverrideDraft({...overrideDraft,check:event.target.value})}>{['pan','aadhaar','address','bank_account'].map(value=><option key={value}>{value}</option>)}</select></label><label>Reason code<select required value={overrideDraft.reason_code} onChange={event=>setOverrideDraft({...overrideDraft,reason_code:event.target.value})}><option value="">Choose active reason</option>{overrideReasons.map(reason=><option key={reason.code} value={reason.code}>{reason.code} · {reason.text}</option>)}</select>{!overrideReasons.length&&<small className="field-hint">No active KYC override reasons configured. Add one in Masters → Support → Reason Codes with type KYC_OVERRIDE, stage Pre-Ops and status Active.</small>}</label><label>Reason<textarea required minLength="5" value={overrideDraft.reason} onChange={event=>setOverrideDraft({...overrideDraft,reason:event.target.value})}/></label><button disabled={busy||!ops||!overrideReasons.length}>Record audited override</button></form>}
-    </section>}
-
-    {step === 'Screening (dedupe, bureau, CERSAI)' && <Screening request={request} endpoint={endpoint} base={base} number={number} detail={detail} state={state} action={action} busy={busy} ops={ops} />}
-
-    {step === 'Query Clearance' && <section className="panel entry"><div className="section-title"><div><span className="eyebrow">QUERY LIFECYCLE</span><h3>Raise and clear queries</h3></div></div>
-      {ops && <form className="form-grid" onSubmit={raiseQuery}><label>Subject<input id="query-subject" name="subject" required minLength="2" /></label><label>Assigned role<select name="assigned_role"><option>SM</option><option>BM</option></select></label><label>Linked field<input name="linked_field" placeholder="e.g. field-employer_name" /></label><label>Linked document<select name="linked_document_id"><option value="">No linked document</option>{documents.map(doc => <option key={doc.id} value={doc.id}>{doc.category} · {doc.file_name}</option>)}</select></label><label>Due date<input name="due_at" type="datetime-local" required /></label><label className="field-wide">Query details<textarea name="query_text" required minLength="2" /></label><button className="accent" disabled={busy}>Raise query</button></form>}
-      <div className="table-scroll"><table><thead><tr><th>Subject</th><th>Linked item</th><th>Assignee</th><th>Due</th><th>Status</th><th>Response</th><th>Ops action</th></tr></thead><tbody>{queries.map(query => <tr key={query.id}><td>{query.subject}</td><td>{query.linked_field || query.linked_document_id || '—'}</td><td>{query.assigned_role}</td><td>{query.due_at || '—'}</td><td>{query.status}</td><td>{query.response_text || '—'}</td><td>{query.status === 'RESPONDED' && ops && <button type="button" onClick={() => action(`${base}/cases/${encodeURIComponent(number)}/queries/${query.id}/clear`, {}, 'POST')}>Clear</button>}{['RESPONDED', 'CLEARED'].includes(query.status) && ops && <button type="button" onClick={() => action(`${base}/cases/${encodeURIComponent(number)}/queries/${query.id}/reopen`, {}, 'POST')}>Reopen</button>}</td></tr>)}</tbody></table></div>
-    </section>}
-
+    {readiness?.error&&<p className="field-error" role="alert">Readiness unavailable. Actions are disabled. {readiness.error}</p>}{error&&<p className="field-error" role="alert">{error}</p>}{message&&<p role="status">{message}</p>}
+    {step==='Document Scrutiny'&&<>
+      {!docChecks.length&&<section className="panel"><p className="field-error">No required document groups are configured for this product. Configure the document master first.</p></section>}
+      {!!docChecks.length&&<VerificationChecklist anchorId="preops-documents-ready" title="Document Scrutiny" checks={docChecks} readiness={readiness} readOnly={!isCurrent||state?.completed_steps?.includes(step)} choices={['Accept','Reject']} onSave={saveDocument} onComplete={complete} completionReady={Boolean(readiness?.ready)&&!readiness?.error} completionReason={missing.length?`${missing.length} requirement${missing.length===1?'':'s'} pending. Open the first item to review it.`:''} renderContent={check=><div className="verification-preview-content"><h4>{check.label} document</h4>{check.matches?.length?check.matches.map(doc=><div className="verification-document-row" key={doc.id}><button type="button" onClick={()=>setPreviewId(doc.id)}>{doc.file_name}</button><span>{doc.review_status}</span>{reasons.length>0&&<label>Reason for rejection<select aria-label={`Reason for rejection ${check.label}`} value={rejectionCodes[doc.id]||''} onChange={event=>setRejectionCodes({...rejectionCodes,[doc.id]:event.target.value})}><option value="">Choose reason</option>{reasons.map(reason=><option key={reason.code} value={reason.code}>{reason.text} · {reason.code}</option>)}</select></label>}</div>):<p>{check.label} has not been uploaded. Upload it from the Documents tab before accepting.</p>}{preview&&<DocumentPreview doc={preview} number={number} base={base} zoom={zoom} setZoom={setZoom} rotation={rotation} setRotation={setRotation}/>}</div>}/>}
+    </>}
+    {step==='KYC Verification'&&<VerificationChecklist anchorId="preops-kyc-run" title="KYC Verification" checks={kycChecks} readiness={readiness} consent={{required:true,recorded:Boolean(consent.consented_at),date:consent.consented_at?new Date(consent.consented_at).toLocaleString():null,message:'Verification is blocked until customer consent is recorded.',action:!consent.consented_at?consentForm:null}} readOnly={!isCurrent||state?.completed_steps?.includes(step)} onSave={saveKyc} onComplete={complete} completionReady={Boolean(readiness?.ready)&&!readiness?.error} completionReason={missing.length?`${missing.length} check${missing.length===1?'':'s'} pending. Open the first pending check.`:''} renderContent={(check,{readOnly,choice})=> <KycDetails readOnly={readOnly} choice={choice} check={check} detail={detail} documents={documents} endpoint={endpoint} state={state} action={action} busy={busy} ops={ops} methods={{kycMethod,setKycMethod,kycDisposition,setKycDisposition,overrideCode,setOverrideCode,overrideReasons}}/>}/>}
+    {step==='Screening (dedupe, bureau, CERSAI)'&&<VerificationChecklist anchorId="preops-screening-run" title="Screening" checks={screenChecks} readiness={readiness} readOnly={!isCurrent||state?.completed_steps?.includes(step)} choices={['Verified','Mismatch','Cannot verify']} onSave={runScreening} onComplete={complete} completionReady={Boolean(readiness?.ready)&&!readiness?.error} completionReason={missing.length?`${missing.length} check${missing.length===1?'':'s'} pending. Open the first pending check.`:''} renderContent={(check,{readOnly})=><ScreenDetails readOnly={readOnly} check={check} state={state} dedupe={screeningDedupe} setDedupe={setScreeningDedupe} reasons={duplicateReasons} outcome={screenOutcome} setOutcome={setScreenOutcome} action={action} endpoint={endpoint} ops={ops} busy={busy}/>}/>}
+    {step==='Query Clearance'&&<VerificationChecklist title="Query Clearance" checks={[{id:'queries',label:'Queries',status:openQueries.length?'MISMATCH':'VERIFIED'}]} readiness={readiness} readOnly={!isCurrent||state?.completed_steps?.includes(step)} choices={['Verified','Mismatch','Cannot verify']} onSave={async(_check,choice,remarks)=>{if(choice!=='Verified'||openQueries.length){setError('Clear all open queries before saving this check.');return false;}await refresh();return true;}} onComplete={complete} completionReady={Boolean(readiness?.ready)&&!readiness?.error} completionReason={openQueries.length?`${openQueries.length} query${openQueries.length===1?'':'ies'} pending. Respond to or clear each query below.`:missing.length?`${missing.length} requirement pending.`:''} renderContent={(_check,{readOnly})=> <QueryDetails readOnly={readOnly} ops={ops} queries={queries} documents={documents} base={base} number={number} request={request} action={action} raiseQuery={raiseQuery} busy={busy}/>}/>}
   </div>;
 }
 
-function ManualKycCheck({check,endpoint,existing,action,busy,ops}) {
-  const [status,setStatus]=useState('VERIFIED'); const [remarks,setRemarks]=useState('');
-  const labels={pan:'PAN',aadhaar:'Aadhaar',address:'Address',bank_account:'Bank account'};
-  return <form className="preops-manual-kyc-card" onSubmit={event=>{event.preventDefault();action(`${endpoint}/kyc/manual`, {check,status,remarks});setRemarks('');}}>
-    <strong>{labels[check]}</strong><Status result={existing}/>
-    <label>Manual result<select value={status} onChange={event=>setStatus(event.target.value)}><option value="VERIFIED">Verified</option><option value="MISMATCH">Mismatch</option><option value="FAILED">Failed</option></select></label>
-    <label>Remarks<input value={remarks} minLength={5} maxLength={500} required onChange={event=>setRemarks(event.target.value)}/></label>
-    <button disabled={busy||!ops}>Save Ops verification</button>
-  </form>;
+function DocumentPreview({doc,number,base,zoom,setZoom,rotation,setRotation}){const href=`/api${base}/cases/${encodeURIComponent(number)}/documents/${doc.id}/download`;return <div className="verification-document-preview"><div><strong>{doc.file_name}</strong><div><button type="button" onClick={()=>setZoom(value=>Math.max(.5,value-.25))} aria-label="Zoom out">−</button> {Math.round(zoom*100)}% <button type="button" onClick={()=>setZoom(value=>Math.min(2.5,value+.25))} aria-label="Zoom in">+</button><button type="button" onClick={()=>setRotation(value=>(value+90)%360)}>Rotate</button><a href={href} target="_blank" rel="noreferrer">Open</a></div></div><div className="verification-preview-frame">{doc.mime_type?.startsWith('image/')?<img src={href} alt={doc.file_name} style={{transform:`scale(${zoom}) rotate(${rotation}deg)`}}/>:<iframe title={doc.file_name} src={href} style={{transform:`scale(${zoom}) rotate(${rotation}deg)`}}/>}</div></div>;}
+
+function KycDetails({check,detail,documents,endpoint,state,action,busy,ops,methods,readOnly,choice}){const key=check.id;const existing=state?.kyc_results?.[key]||{};const config=state?.kyc_providers||{};const provider=config[key]??'mock';const [form,setForm]=useState({});const [providerResult,setProviderResult]=useState(null);const callProvider=async()=>{const path=key==='bank_account'?'bank-account':key;const payload=key==='pan'?{pan:form.pan||detail.product_fields?.pan_number||'',name:detail.customer_name||'',date_of_birth:form.date_of_birth||detail.product_fields?.date_of_birth||''}:key==='aadhaar'?{aadhaar_last_four:form.aadhaar_last_four||'',method:methods.kycMethod,offline_document_id:form.offline_document_id?Number(form.offline_document_id):null}:key==='address'?{document_address:form.document_address||''}:{beneficiary_name:detail.customer_name||'',bank_name:form.bank_name||'',account_last_four:form.account_last_four||''};const result=await action(`${endpoint}/kyc/${path}`,payload);if(result)setProviderResult(result);};
+  const fields=key==='pan'?<div className="verification-data-grid"><p><strong>Borrower:</strong> {detail?.customer_name||'Not recorded'}</p><label>PAN<input disabled={readOnly} value={form.pan??detail?.product_fields?.pan_number??''} onChange={event=>setForm({...form,pan:event.target.value.toUpperCase()})}/></label><label>Date of birth<input disabled={readOnly} placeholder="DD-MM-YYYY" value={form.date_of_birth||''} onChange={event=>setForm({...form,date_of_birth:event.target.value})}/></label></div>:key==='aadhaar'?<div className="verification-data-grid"><p>Aadhaar ending in <strong>{existing.aadhaar_last_four||'••••'}</strong></p><label>Last 4 digits<input disabled={readOnly} inputMode="numeric" maxLength="4" pattern="[0-9]{4}" value={form.aadhaar_last_four||''} onChange={event=>setForm({...form,aadhaar_last_four:event.target.value.replace(/\D/g,'')})}/></label><label>Verification method<select disabled={readOnly} value={methods.kycMethod} onChange={event=>methods.setKycMethod(event.target.value)}><option>OTP</option><option>OFFLINE</option></select></label>{methods.kycMethod==='OFFLINE'&&<label>Verified Aadhaar document<select disabled={readOnly} value={form.offline_document_id||''} onChange={event=>setForm({...form,offline_document_id:event.target.value})}><option value="">Choose verified Aadhaar upload</option>{documents.filter(doc=>['aadhaar','aadhar','aadhaar_card','aadhar_card'].includes(String(doc.category).toLowerCase())&&doc.review_status==='VERIFIED').map(doc=><option key={doc.id} value={doc.id}>{doc.file_name}</option>)}</select></label>}</div>:key==='address'?<div className="verification-data-grid"><p><strong>Borrower address:</strong> {detail?.current_address||detail?.product_fields?.current_address||'See borrower record'}</p><label>Address shown on proof<textarea disabled={readOnly} value={form.document_address||''} onChange={event=>setForm({...form,document_address:event.target.value})}/></label></div>:<div className="verification-data-grid"><p><strong>Account holder:</strong> {detail?.customer_name||'Not recorded'}</p><label>Bank name<input disabled={readOnly} value={form.bank_name||''} onChange={event=>setForm({...form,bank_name:event.target.value})}/></label><label>Account last 4 digits<input disabled={readOnly} maxLength="4" value={form.account_last_four||''} onChange={event=>setForm({...form,account_last_four:event.target.value.replace(/\D/g,'')})}/></label></div>;
+  return <div className="verification-domain-content"><h4>{check.label} details</h4>{fields}{provider&&provider!=='none'&&<button type="button" disabled={readOnly||busy||!ops} onClick={callProvider}>Verify with provider</button>}{providerResult&&<div className="verification-provider-result"><strong>Automatic check result · {providerResult.status}</strong><p>Match score: {providerResult.name_match_score??providerResult.match_score??'—'} · Reference: {providerResult.reference||'—'}</p><p>Review the result, then choose and save the officer decision.</p></div>}{check.status!=='PENDING'&&<p>Saved result: <strong>{check.status}</strong>{existing.name_match_score!=null?` · Match ${existing.name_match_score}%`:''}{existing.reference?` · Reference ${existing.reference}`:''}{existing.remarks?` · ${existing.remarks}`:''}</p>}
+    {['Mismatch','Cannot verify'].includes(choice)&&<label>Next action<select disabled={readOnly} value={methods.kycDisposition[key]||'query'} onChange={event=>methods.setKycDisposition({...methods.kycDisposition,[key]:event.target.value})}><option value="query">Raise a query to Sales</option><option value="override">Record an override</option></select></label>}{['Mismatch','Cannot verify'].includes(choice)&&methods.kycDisposition[key]==='override'&&<label>Override reason<select disabled={readOnly} value={methods.overrideCode[key]||''} onChange={event=>methods.setOverrideCode({...methods.overrideCode,[key]:event.target.value})}><option value="">Choose active reason</option>{methods.overrideReasons.map(reason=><option key={reason.code} value={reason.code}>{reason.code} · {reason.text}</option>)}</select></label>}</div>;
 }
 
-function Status({ result }) { return <p className={`preops-result result-${String(result?.status || 'pending').toLowerCase()}`}>{result?.status || 'Not run'}{result?.name_match_score != null ? ` · Name match ${result.name_match_score}%` : ''}{result?.aadhaar_last_four ? ` · ${result.aadhaar_last_four}` : ''}{result?.reason_code ? ` · ${result.reason_code}` : ''}</p>; }
+function ScreenDetails({check,state,dedupe,setDedupe,reasons,outcome,setOutcome,readOnly}){const data=state?.screening||{};return <div className="verification-domain-content"><h4>{check.label}</h4>{check.id==='dedupe'&&<><p>{dedupe?.checked?(dedupe.matches?.length?`${dedupe.matches.length} possible matching case(s) found.`:'No matching case found.'):'Checking for matching cases…'}</p>{(dedupe?.matches||[]).map(row=><p key={row.id}>{row.application_number} · {row.stage} · {row.status} · {row.mobile_masked}</p>)}{!!dedupe?.matches?.length&&<><label>Reason code<select disabled={readOnly} value={dedupe.reasonCode||''} onChange={event=>setDedupe({...dedupe,reasonCode:event.target.value})}><option value="">Choose active reason</option>{reasons.map(row=><option key={row.code} value={row.code}>{row.code} · {row.text}</option>)}</select></label><label>Reason<textarea disabled={readOnly} value={dedupe.reason||''} onChange={event=>setDedupe({...dedupe,reason:event.target.value})}/></label></>}</>}{check.id==='bureau'&&<><p>{data.bureau?`${data.bureau.policy_decision} · score ${data.bureau.score??'—'} · policy ${data.bureau.policy_version??'—'}`:'Credit report has not been checked.'}</p>{data.bureau&&<p>Active loans: {data.bureau.active_loans?.length||0} · DPD: {data.bureau.dpd??'—'} · Enquiries: {data.bureau.enquiries?.length||0} · Written off: {data.bureau.written_off?'Yes':'No'} · Settled: {data.bureau.settled?'Yes':'No'}</p>}</>}{check.id==='negative'&&<p>{data.negative_list_enabled===false?'This check is off for this product.':data.negative_list_checked?(data.negative_list_match?'A match was found. Review the match details.':'No match found.'):'The list has not been checked.'}</p>}</div>;}
 
-function Screening({ request, endpoint, base, number, detail, state, action, busy, ops }) {
-  const [dedupe, setDedupe] = useState(null);
-  const [override, setOverride] = useState({ code: '', reason: '' });
-  const [duplicateReasons, setDuplicateReasons] = useState([]);
-  const [outcome, setOutcome] = useState('');
-  useEffect(() => { request(`${endpoint}/screening/dedupe`).then(setDedupe).catch(() => setDedupe(null)); }, [request, endpoint]);
-  useEffect(() => { request(`${endpoint}/reason-codes/DUPLICATE_OVERRIDE`).then(setDuplicateReasons).catch(() => setDuplicateReasons([])); }, [request, endpoint]);
-  const result = state?.screening?.bureau;
-  return <section className="panel entry"><div className="section-title"><div><span className="eyebrow">SCREENING · DEDUPE · BUREAU</span><h3>Screening outcome</h3></div><span>{result?.policy_decision || 'Not run'}</span></div>
-    {!dedupe && <p>Checking dedupe…</p>}{dedupe?.checked && <div><h4>Dedupe re-check · {dedupe.matches.length ? 'Potential matches found' : 'No matching case'}</h4>{dedupe.matches.map(item => <p key={item.id}>{item.application_number} · {item.stage} · {item.status} · {item.mobile_masked}</p>)}{dedupe.matches.length > 0 && <div className="form-grid"><label>Override reason code<select value={override.code} onChange={event => setOverride({ ...override, code: event.target.value })}><option value="">Choose active reason</option>{duplicateReasons.map(reason=><option key={reason.code}>{reason.code} · {reason.text}</option>)}</select></label><label>Override reason<input value={override.reason} onChange={event => setOverride({ ...override, reason: event.target.value })} /></label></div>}</div>}
-    <div className="preops-result-cards"><article><h4>Negative list</h4><p>{state?.screening?.negative_list_enabled===false?'Disabled by product configuration':state?.screening?.negative_list_checked ? (state.screening.negative_list_match ? 'MATCH FOUND' : 'Clear') : 'Not run'}</p></article><article><h4>Credit bureau</h4><p>{result ? `${result.policy_decision} · Score ${result.score ?? '—'} · Policy ${result.policy_version}` : 'Not run'}</p>{result && <p>Active loans: {result.active_loans?.length || 0} · Enquiries: {result.enquiries?.length || 0} · Written off: {result.written_off ? 'Yes' : 'No'} · Settled: {result.settled ? 'Yes' : 'No'}</p>}</article><article><h4>CERSAI</h4><p>{state?.screening?.cersai_enabled ? state.screening.cersai_status : 'Disabled by product configuration'}</p></article></div>
-    {ops && <div className="form-actions"><label>Bureau MOCK outcome<select value={outcome} onChange={event => setOutcome(event.target.value)}><option value="">Use Admin mock control</option>{['pass', 'refer', 'fail', 'mismatch', 'failure', 'timeout', 'retry'].map(value => <option key={value}>{value}</option>)}</select></label><button id="preops-screening-run" className="accent" disabled={busy || !dedupe?.checked || (dedupe?.matches?.length && (!override.code || !override.reason))} onClick={() => action(`${endpoint}/screening/run`, { duplicate_override_reason_code: override.code || null, duplicate_override_reason: override.reason || null, outcome: outcome || null })}>Run screening</button></div>}
-    {result?.raw_response_encrypted && <p>Encrypted raw bureau response is stored. <button type="button" onClick={async () => {const value = await request(`${endpoint}/screening/bureau-raw`); window.alert(JSON.stringify(value, null, 2));}}>View raw response (authorized)</button></p>}
-  </section>;
-}
+function QueryDetails({ops,queries,documents,base,number,request,action,raiseQuery,busy,readOnly}){return <div className="verification-domain-content"><h4>Open queries</h4>{ops&&!readOnly&&<form className="verification-query-form" onSubmit={raiseQuery}><label>Subject<input id="query-subject" name="subject" required minLength="2"/></label><label>Assigned role<select name="assigned_role"><option>SM</option><option>BM</option></select></label><label>Linked field<input name="linked_field" placeholder="Field name"/></label><label>Linked document<select name="linked_document_id"><option value="">No linked document</option>{documents.map(doc=><option key={doc.id} value={doc.id}>{doc.category} · {doc.file_name}</option>)}</select></label><label>Due date<input name="due_at" type="datetime-local" required/></label><label>Details<textarea name="query_text" required minLength="2"/></label><button type="submit" disabled={busy}>Raise query</button></form>}<div className="table-scroll"><table><thead><tr><th>Subject</th><th>Linked item</th><th>Assigned role</th><th>Due</th><th>Status</th><th>Response</th><th>Action</th></tr></thead><tbody>{queries.map(row=><tr key={row.id}><td>{row.subject}</td><td>{row.linked_field||row.linked_document_id||'—'}</td><td>{row.assigned_role}</td><td>{row.due_at||'—'}</td><td>{row.status}</td><td>{row.response_text||'—'}</td><td>{row.status==='RESPONDED'&&ops&&!readOnly&&<button type="button" onClick={()=>action(`${base}/cases/${encodeURIComponent(number)}/queries/${row.id}/clear`,{},'POST')}>Clear</button>}{['RESPONDED','CLEARED'].includes(row.status)&&ops&&!readOnly&&<button type="button" onClick={()=>action(`${base}/cases/${encodeURIComponent(number)}/queries/${row.id}/reopen`,{},'POST')}>Reopen</button>}</td></tr>)}</tbody></table></div></div>;}

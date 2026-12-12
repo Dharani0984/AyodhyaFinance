@@ -240,6 +240,50 @@
       "test_id": "test_registry_static_rules_are_exercised"
     },
     {
+      "rule_code": "PREOPS_KYC_PAN",
+      "label": "PAN is verified or overridden",
+      "check_function": "kyc_check_verified",
+      "tab": "KYC Verification",
+      "field": "preops-pan",
+      "severity": "BLOCKER",
+      "step": "KYC Verification",
+      "test_id": "test_kyc_check_registry_rules_require_each_saved_result",
+      "check": "pan"
+    },
+    {
+      "rule_code": "PREOPS_KYC_AADHAAR",
+      "label": "Aadhaar is verified or overridden",
+      "check_function": "kyc_check_verified",
+      "tab": "KYC Verification",
+      "field": "preops-aadhaar",
+      "severity": "BLOCKER",
+      "step": "KYC Verification",
+      "test_id": "test_kyc_check_registry_rules_require_each_saved_result",
+      "check": "aadhaar"
+    },
+    {
+      "rule_code": "PREOPS_KYC_ADDRESS",
+      "label": "Address is verified or overridden",
+      "check_function": "kyc_check_verified",
+      "tab": "KYC Verification",
+      "field": "preops-address",
+      "severity": "BLOCKER",
+      "step": "KYC Verification",
+      "test_id": "test_kyc_check_registry_rules_require_each_saved_result",
+      "check": "address"
+    },
+    {
+      "rule_code": "PREOPS_KYC_BANK_ACCOUNT",
+      "label": "Bank account is verified or overridden",
+      "check_function": "kyc_check_verified",
+      "tab": "KYC Verification",
+      "field": "preops-bank-account",
+      "severity": "BLOCKER",
+      "step": "KYC Verification",
+      "test_id": "test_kyc_check_registry_rules_require_each_saved_result",
+      "check": "bank_account"
+    },
+    {
       "rule_code": "PREOPS_SCREENING_DECISION",
       "label": "Dedupe, configured negative-list and bureau screening are complete",
       "check_function": "screening_complete",

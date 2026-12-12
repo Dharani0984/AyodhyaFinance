@@ -166,6 +166,27 @@ def validate_workflow_master(configuration):
             raise HTTPException(422, f"Workflow configuration for {product_code} must be an object")
         if "negative_list_enabled" in product_config and not isinstance(product_config["negative_list_enabled"], bool):
             raise HTTPException(422, f"Workflow product {product_code} negative_list_enabled must be true or false")
+        provider_settings = product_config.get("kyc_providers", {})
+        if not isinstance(provider_settings, dict):
+            raise HTTPException(422, f"Workflow product {product_code} kyc_providers must be an object")
+        allowed_checks = {"pan", "aadhaar", "address", "bank_account"}
+        if set(provider_settings) - allowed_checks:
+            raise HTTPException(422, f"Workflow product {product_code} has an unknown KYC provider check")
+        if any(value not in {"none", "mock", "adapter"} for value in provider_settings.values()):
+            raise HTTPException(422, f"Workflow product {product_code} KYC providers must be none, mock or adapter")
+        verification_checks = product_config.get("verification_checks", {})
+        if not isinstance(verification_checks, dict):
+            raise HTTPException(422, f"Workflow product {product_code} verification_checks must be an object")
+        mandatory_checks = {
+            "KYC Verification": {"pan", "aadhaar", "address", "bank_account"},
+            "Screening": {"dedupe", "bureau", "negative_list"},
+            "Query Clearance": {"queries"},
+            "Bank Verification": {"bank_account"},
+        }
+        for step_name, required_checks in mandatory_checks.items():
+            configured_checks = verification_checks.get(step_name)
+            if configured_checks is not None and (not isinstance(configured_checks, list) or any(not isinstance(item, str) for item in configured_checks) or not required_checks.issubset(set(configured_checks))):
+                raise HTTPException(422, f"Workflow product {product_code} {step_name} must keep all required checks: {', '.join(sorted(required_checks))}")
     stages = configuration.get("stages") if isinstance(configuration, dict) else None
     if not isinstance(stages, list) or len(stages) != len(WORKFLOW_STAGE_SUBSTAGES):
         raise HTTPException(422, "Workflow master must include all eight supported stages")

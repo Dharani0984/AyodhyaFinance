@@ -249,6 +249,9 @@ def check_registered_rule(rule_code, value=None, **context):
         results = context.get("kyc_results") or {}
         return all(results.get(key, {}).get("status") in {"VERIFIED", "OVERRIDDEN"}
                    for key in ("pan", "aadhaar", "address", "bank_account"))
+    if kind == "kyc_check_verified":
+        results = context.get("kyc_results") or {}
+        return results.get(rule.get("check"), {}).get("status") in {"VERIFIED", "OVERRIDDEN"}
     if kind == "screening_complete":
         screening = context.get("screening") or {}
         bureau = screening.get("bureau") or {}
@@ -264,7 +267,7 @@ def check_registered_rule(rule_code, value=None, **context):
 
 PREOPS_STEP_RULES = {
     "Document Scrutiny": ("PREOPS_REQUIRED_DOCUMENTS",),
-    "KYC Verification": ("PREOPS_KYC_CONSENT", "PREOPS_KYC_RESULTS"),
+    "KYC Verification": ("PREOPS_KYC_CONSENT", "PREOPS_KYC_PAN", "PREOPS_KYC_AADHAAR", "PREOPS_KYC_ADDRESS", "PREOPS_KYC_BANK_ACCOUNT", "PREOPS_KYC_RESULTS"),
     "Screening (dedupe, bureau, CERSAI)": ("PREOPS_SCREENING_DECISION",),
     "Query Clearance": ("PREOPS_QUERY_CLEARANCE",),
 }
@@ -280,6 +283,10 @@ def evaluate_preops_readiness(step, context=None):
     values = {
         "PREOPS_REQUIRED_DOCUMENTS": ("documents_accepted", None),
         "PREOPS_KYC_CONSENT": ("consent_recorded", "CONSENTED" if context.get("consent_recorded") else None),
+        "PREOPS_KYC_PAN": ("kyc_check_verified", "VERIFIED" if check_registered_rule("PREOPS_KYC_PAN", None, kyc_results=context.get("kyc_results")) else None),
+        "PREOPS_KYC_AADHAAR": ("kyc_check_verified", "VERIFIED" if check_registered_rule("PREOPS_KYC_AADHAAR", None, kyc_results=context.get("kyc_results")) else None),
+        "PREOPS_KYC_ADDRESS": ("kyc_check_verified", "VERIFIED" if check_registered_rule("PREOPS_KYC_ADDRESS", None, kyc_results=context.get("kyc_results")) else None),
+        "PREOPS_KYC_BANK_ACCOUNT": ("kyc_check_verified", "VERIFIED" if check_registered_rule("PREOPS_KYC_BANK_ACCOUNT", None, kyc_results=context.get("kyc_results")) else None),
         "PREOPS_KYC_RESULTS": ("kyc_verified", "VERIFIED" if check_registered_rule(
             "PREOPS_KYC_RESULTS", None, kyc_results=context.get("kyc_results")) else None),
         "PREOPS_SCREENING_DECISION": ("screening_complete", "COMPLETE" if check_registered_rule(

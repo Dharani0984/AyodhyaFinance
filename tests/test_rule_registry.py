@@ -16,7 +16,7 @@ def test_registry_static_rules_are_exercised(rule):
         "allowed_value", "minimum_value", "maximum_value", "numeric_range",
         "apr_not_below_nominal", "fee_lock_or_kfs_reissue", "configured_target",
         "decimal_equal", "reason_code", "different_employee", "idempotent_once",
-        "documents_accepted", "consent_recorded", "kyc_verified", "screening_complete", "no_open_query",
+        "documents_accepted", "consent_recorded", "kyc_verified", "kyc_check_verified", "screening_complete", "no_open_query",
     }
     check = rule["check_function"]
     context = {
@@ -31,6 +31,7 @@ def test_registry_static_rules_are_exercised(rule):
         "screening": {"dedupe_checked": True, "negative_list_checked": True,
                        "bureau": {"policy_decision": "PASS"}, "cersai_enabled": False},
         "open_query_count": 0,
+        "check": rule.get("check", "pan"),
     }
     invalid = {
         "mobile_format": "123", "pan_format": "", "amount_range": None,
@@ -39,7 +40,7 @@ def test_registry_static_rules_are_exercised(rule):
         "apr_not_below_nominal": None, "fee_lock_or_kfs_reissue": None,
         "configured_target": "UNKNOWN", "decimal_equal": None, "reason_code": "",
         "different_employee": None, "idempotent_once": None, "documents_accepted": None,
-        "consent_recorded": None, "kyc_verified": None, "screening_complete": None, "no_open_query": None,
+        "consent_recorded": None, "kyc_verified": None, "kyc_check_verified": None, "screening_complete": None, "no_open_query": None,
     }[check]
     invalid_context = dict(context)
     if check == "apr_not_below_nominal": invalid_context.update(apr=23, nominal=24)
@@ -50,6 +51,7 @@ def test_registry_static_rules_are_exercised(rule):
     if check == "documents_accepted": invalid_context.update(accepted_documents=[])
     if check == "consent_recorded": invalid_context.update(consent_recorded=False)
     if check == "kyc_verified": invalid_context.update(kyc_results={})
+    if check == "kyc_check_verified": invalid_context.update(kyc_results={})
     if check == "screening_complete": invalid_context.update(screening={})
     if check == "no_open_query": invalid_context.update(open_query_count=1)
     assert not check_registered_rule(rule["rule_code"], invalid, **invalid_context), rule["rule_code"]
@@ -61,7 +63,7 @@ def test_registry_static_rules_are_exercised(rule):
         "configured_target": "eSign", "decimal_equal": None,
         "reason_code": "CUSTOMER_REQUEST", "different_employee": None,
         "idempotent_once": None, "documents_accepted": None, "consent_recorded": None,
-        "kyc_verified": None, "screening_complete": None, "no_open_query": None,
+        "kyc_verified": None, "kyc_check_verified": None, "screening_complete": None, "no_open_query": None,
     }[check]
     assert check_registered_rule(rule["rule_code"], valid, **context), rule["rule_code"]
     if check in {"amount_range", "tenure_range", "age_range", "numeric_range"}:
@@ -140,7 +142,7 @@ def test_preops_readiness_registry_drives_step_checklists_and_fails_closed():
     accepted = evaluate_preops_readiness("Document Scrutiny", {"required_documents": ["pan"], "accepted_documents": ["pan"]})
     assert accepted["ready"] is True
     kyc = evaluate_preops_readiness("KYC Verification", {"consent_recorded": False, "kyc_results": {}})
-    assert [item["rule_code"] for item in kyc["items"]] == ["PREOPS_KYC_CONSENT", "PREOPS_KYC_RESULTS"]
+    assert [item["rule_code"] for item in kyc["items"]] == ["PREOPS_KYC_CONSENT", "PREOPS_KYC_PAN", "PREOPS_KYC_AADHAAR", "PREOPS_KYC_ADDRESS", "PREOPS_KYC_BANK_ACCOUNT", "PREOPS_KYC_RESULTS"]
     screening = evaluate_preops_readiness("Screening (dedupe, bureau, CERSAI)", {"screening": {}})
     assert screening["ready"] is False
     failed_decision = evaluate_preops_readiness("Screening (dedupe, bureau, CERSAI)", {
@@ -180,3 +182,13 @@ def test_kyc_manual_verified_results_satisfy_same_required_checks_and_failures_d
     assert check_registered_rule("PREOPS_KYC_RESULTS", None, kyc_results=results)
     results["aadhaar"] = {"status": "MISMATCH", "verification_mode": "MANUAL", "remarks": "Details differ"}
     assert not check_registered_rule("PREOPS_KYC_RESULTS", None, kyc_results=results)
+
+
+def test_kyc_check_registry_rules_require_each_saved_result():
+    results = {"pan": {"status": "VERIFIED"}, "aadhaar": {"status": "VERIFIED"},
+               "address": {"status": "VERIFIED"}, "bank_account": {"status": "VERIFIED"}}
+    for code in ("PREOPS_KYC_PAN", "PREOPS_KYC_AADHAAR", "PREOPS_KYC_ADDRESS", "PREOPS_KYC_BANK_ACCOUNT"):
+        assert check_registered_rule(code, None, kyc_results=results)
+        key = {"PREOPS_KYC_PAN":"pan", "PREOPS_KYC_AADHAAR":"aadhaar", "PREOPS_KYC_ADDRESS":"address", "PREOPS_KYC_BANK_ACCOUNT":"bank_account"}[code]
+        changed = {**results, key: {"status": "MISMATCH"}}
+        assert not check_registered_rule(code, None, kyc_results=changed)

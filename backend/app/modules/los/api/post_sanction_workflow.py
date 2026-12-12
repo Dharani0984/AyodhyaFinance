@@ -88,6 +88,7 @@ def create_post_sanction_router(actor_dependency):
         mock_account_name: str | None = None
         override_reason_code: str | None = None
         override_reason: str | None = None
+        officer_decision: str = Field(default="VERIFIED", pattern="^(VERIFIED|MISMATCH|FAILED)$")
 
     class RequestPayoutInput(BaseModel):
         amount: Decimal = Field(gt=0, max_digits=18, decimal_places=2)
@@ -462,6 +463,7 @@ def create_post_sanction_router(actor_dependency):
         return {"qc_reasons": list_reason_codes(record["settings"].get("qc_rework_reason_type", "QC_REWORK"), "QC"),
             "sanction_reasons": list_reason_codes("SANCTION", "Sanction"),
             "disbursement_reasons": list_reason_codes("DISBURSEMENT_REJECTION", "Disbursal"),
+            "bank_verification_reasons": list_reason_codes("BANK_VERIFICATION_OVERRIDE", "Disbursal"),
             "sanction_validity_days": policy_setting(record, "sanction_validity_policy_key"),
             "payment_mode_rules": policy_setting(record, "disbursement_payment_mode_policy_key")}
 
@@ -818,10 +820,11 @@ def create_post_sanction_router(actor_dependency):
             "mock_account_name":data.mock_account_name},outcome=(record["product_configuration"].get("integration_mock") or {}).get("penny_drop","success"))
         threshold=Decimal(str(setting(record,"penny_drop_min_name_match_score")))
         override=None
-        if result["status"]!="SUCCESS" or Decimal(result["name_match_score"])<threshold:
+        if data.officer_decision != "VERIFIED" or result["status"]!="SUCCESS" or Decimal(result["name_match_score"])<threshold:
             reason=get_reason_code(data.override_reason_code,"BANK_VERIFICATION_OVERRIDE","Disbursal")
             if not reason or not data.override_reason:raise HTTPException(422,"A valid reason code and override reason are required")
-            override={"reason_code":reason["code"],"reason":data.override_reason,"approved_by":user}
+            override={"reason_code":reason["code"],"reason":data.override_reason,
+                "officer_decision":data.officer_decision,"approved_by":user}
         verify={"result":result,"override":override,"beneficiary_name":data.beneficiary_name,
             "account_reference":data.account_reference,"ifsc":data.ifsc,"verified_by":user,"verified_at":now().isoformat()}
         state=read_state(application_id) or {};steps=dict(state.get("step_state") or {})
