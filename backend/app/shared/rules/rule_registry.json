@@ -241,7 +241,7 @@
     },
     {
       "rule_code": "PREOPS_SCREENING_DECISION",
-      "label": "Dedupe, negative list and bureau screening are complete",
+      "label": "Dedupe, configured negative-list and bureau screening are complete",
       "check_function": "screening_complete",
       "tab": "Screening",
       "field": "preops-screening-run",

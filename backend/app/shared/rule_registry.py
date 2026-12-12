@@ -252,7 +252,9 @@ def check_registered_rule(rule_code, value=None, **context):
     if kind == "screening_complete":
         screening = context.get("screening") or {}
         bureau = screening.get("bureau") or {}
-        return bool(screening.get("dedupe_checked")) and bool(screening.get("negative_list_checked")) \
+        negative_list_ok = screening.get("negative_list_enabled", True) is False \
+            or (bool(screening.get("negative_list_checked")) and not bool(screening.get("negative_list_skipped")))
+        return bool(screening.get("dedupe_checked")) and negative_list_ok \
             and bureau.get("policy_decision") in {"PASS", "REFER", "FAIL"} \
             and (not screening.get("cersai_enabled") or screening.get("cersai_status") == "CLEAR")
     if kind == "no_open_query":

@@ -153,3 +153,30 @@ def test_preops_readiness_registry_drives_step_checklists_and_fails_closed():
     assert query["items"][0]["field"] == "query-subject"
     assert query["ready"] is False
     assert evaluate_preops_readiness("Unknown step")["ready"] is False
+
+
+def test_negative_list_flag_defaults_on_can_be_configured_off_and_keeps_empty_list_passable():
+    screening = {"dedupe_checked": True, "negative_list_checked": True,
+                 "negative_list_match": False, "bureau": {"policy_decision": "PASS"}}
+    assert evaluate_preops_readiness("Screening (dedupe, bureau, CERSAI)",
+        {"screening": screening})["ready"] is True
+    assert evaluate_preops_readiness("Screening (dedupe, bureau, CERSAI)",
+        {"screening": {**screening, "negative_list_checked": False,
+                        "negative_list_enabled": False}})["ready"] is True
+    assert evaluate_preops_readiness("Screening (dedupe, bureau, CERSAI)",
+        {"screening": {**screening, "negative_list_checked": False}})["ready"] is False
+    assert evaluate_preops_readiness("Screening (dedupe, bureau, CERSAI)",
+        {"screening": {**screening, "negative_list_skipped": True}})["ready"] is False
+    # A recorded hit resolves screening to FAIL and still permits the configured
+    # workflow to route the case to its existing deviation/reject decision.
+    assert evaluate_preops_readiness("Screening (dedupe, bureau, CERSAI)",
+        {"screening": {**screening, "negative_list_match": True,
+                        "bureau": {"policy_decision": "FAIL"}}})["ready"] is True
+
+
+def test_kyc_manual_verified_results_satisfy_same_required_checks_and_failures_do_not():
+    results = {key: {"status": "VERIFIED", "verification_mode": "MANUAL", "remarks": "Reviewed by Ops"}
+               for key in ("pan", "aadhaar", "address", "bank_account")}
+    assert check_registered_rule("PREOPS_KYC_RESULTS", None, kyc_results=results)
+    results["aadhaar"] = {"status": "MISMATCH", "verification_mode": "MANUAL", "remarks": "Details differ"}
+    assert not check_registered_rule("PREOPS_KYC_RESULTS", None, kyc_results=results)

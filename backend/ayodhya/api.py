@@ -158,6 +158,14 @@ class WorkflowMasterDecision(BaseModel):
 
 
 def validate_workflow_master(configuration):
+    products = configuration.get("products", {}) if isinstance(configuration, dict) else {}
+    if not isinstance(products, dict):
+        raise HTTPException(422, "Workflow master products must be an object")
+    for product_code, product_config in products.items():
+        if not isinstance(product_config, dict):
+            raise HTTPException(422, f"Workflow configuration for {product_code} must be an object")
+        if "negative_list_enabled" in product_config and not isinstance(product_config["negative_list_enabled"], bool):
+            raise HTTPException(422, f"Workflow product {product_code} negative_list_enabled must be true or false")
     stages = configuration.get("stages") if isinstance(configuration, dict) else None
     if not isinstance(stages, list) or len(stages) != len(WORKFLOW_STAGE_SUBSTAGES):
         raise HTTPException(422, "Workflow master must include all eight supported stages")

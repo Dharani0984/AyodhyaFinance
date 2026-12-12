@@ -19,9 +19,7 @@ export default function PreOpsWorkspace({ request, base, number, branch, detail,
   const [previewZoom, setPreviewZoom] = useState(1);
   const [previewRotation, setPreviewRotation] = useState(0);
   const [aadhaarMethod, setAadhaarMethod] = useState('OTP');
-  const [mockControls, setMockControls] = useState(null);
   const ops = (session?.roles || session?.role_codes || []).some(role => ['PREOPS', 'ADMIN', 'SUPER_ADMIN'].includes(typeof role === 'string' ? role : role.code));
-  const admin = (session?.roles || session?.role_codes || []).some(role => ['ADMIN', 'SUPER_ADMIN'].includes(typeof role === 'string' ? role : role.code));
   const endpoint = `${base}/cases/${encodeURIComponent(number)}/preops`;
   const isCurrent = detail?.stage === 'Pre-Ops' && detail?.sub_stage === step;
 
@@ -50,10 +48,6 @@ export default function PreOpsWorkspace({ request, base, number, branch, detail,
   }, [request, endpoint, base, number, step]);
 
   useEffect(() => { refresh(); }, [refresh]);
-  useEffect(() => {
-    if (!admin) return;
-    request('/integration/mock-control').then(setMockControls).catch(() => setMockControls(null));
-  }, [request, admin]);
   const action = async (url, payload, method) => {
     setBusy(true); setError(''); setMessage('');
     try { const result = await request(url, payload, method); setMessage(result?.status || 'Saved'); await refresh(); await onUpdated?.(); return result; }
@@ -126,6 +120,7 @@ export default function PreOpsWorkspace({ request, base, number, branch, detail,
         <form id="preops-aadhaar" onSubmit={event => {event.preventDefault();kyc('aadhaar', event.currentTarget);}}><h4>Aadhaar eKYC / offline</h4><label>Aadhaar last 4 digits<input name="aadhaar_last_four" inputMode="numeric" minLength="4" maxLength="4" pattern="[0-9]{4}" required/></label><label>Method<select name="method" value={aadhaarMethod} onChange={event=>setAadhaarMethod(event.target.value)}><option>OTP</option><option>OFFLINE</option></select></label>{aadhaarMethod==='OFFLINE'&&<label>Verified Aadhaar document<select name="offline_document_id" required defaultValue=""><option value="">Choose verified Aadhaar upload</option>{documents.filter(doc=>['aadhaar','aadhar','aadhaar_card','aadhar_card'].includes(String(doc.category).toLowerCase())&&doc.review_status==='VERIFIED').map(doc=><option key={doc.id} value={doc.id}>{doc.file_name}</option>)}</select></label>}{aadhaarMethod==='OFFLINE'&&!documents.some(doc=>['aadhaar','aadhar','aadhaar_card','aadhar_card'].includes(String(doc.category).toLowerCase())&&doc.review_status==='VERIFIED')&&<p className="field-error">Upload and verify an Aadhaar document in Documents Upload before offline KYC.</p>}<button disabled={busy || !ops}>Verify Aadhaar</button><Status result={state?.kyc_results?.aadhaar}/></form>
         <form id="preops-address" onSubmit={event => {event.preventDefault();kyc('address', event.currentTarget);}}><h4>Address match</h4><label>Address on proof<textarea name="document_address" minLength="5" required /></label><button disabled={busy || !ops}>Compare address</button><Status result={state?.kyc_results?.address}/></form>
         <form id="preops-bank" onSubmit={event => {event.preventDefault();kyc('bank_account', event.currentTarget);}}><h4>Bank account penny drop</h4><label>Beneficiary name<input name="beneficiary_name" required defaultValue={detail.customer_name || ''}/></label><label>Bank name<input name="bank_name" required/></label><label>Account last 4 digits<input name="account_last_four" pattern="[0-9]{4}" maxLength="4" required/></label><button disabled={busy || !ops}>Verify bank account</button><Status result={state?.kyc_results?.bank_account}/></form>
+        <div className="preops-manual-kyc-grid"><h4 className="field-wide">Ops manual verification · remarks and audit required</h4>{['pan','aadhaar','address','bank_account'].map(check=><ManualKycCheck key={check} check={check} endpoint={endpoint} existing={state?.kyc_results?.[check]} action={action} busy={busy} ops={ops}/>)}</div>
       </div>}
       {state?.kyc_consent?.consented_at && <form className="form-grid preops-override" onSubmit={async event=>{event.preventDefault();await action(`${endpoint}/kyc/override`, overrideDraft);}}><strong>Manual override · reason required and audited</strong><label>Check<select value={overrideDraft.check} onChange={event=>setOverrideDraft({...overrideDraft,check:event.target.value})}>{['pan','aadhaar','address','bank_account'].map(value=><option key={value}>{value}</option>)}</select></label><label>Reason code<select required value={overrideDraft.reason_code} onChange={event=>setOverrideDraft({...overrideDraft,reason_code:event.target.value})}><option value="">Choose active reason</option>{overrideReasons.map(reason=><option key={reason.code}>{reason.code}</option>)}</select></label><label>Reason<textarea required minLength="5" value={overrideDraft.reason} onChange={event=>setOverrideDraft({...overrideDraft,reason:event.target.value})}/></label><button disabled={busy||!ops||!overrideReasons.length}>Record audited override</button></form>}
     </section>}
@@ -137,9 +132,18 @@ export default function PreOpsWorkspace({ request, base, number, branch, detail,
       <div className="table-scroll"><table><thead><tr><th>Subject</th><th>Linked item</th><th>Assignee</th><th>Due</th><th>Status</th><th>Response</th><th>Ops action</th></tr></thead><tbody>{queries.map(query => <tr key={query.id}><td>{query.subject}</td><td>{query.linked_field || query.linked_document_id || '—'}</td><td>{query.assigned_role}</td><td>{query.due_at || '—'}</td><td>{query.status}</td><td>{query.response_text || '—'}</td><td>{query.status === 'RESPONDED' && ops && <button type="button" onClick={() => action(`${base}/cases/${encodeURIComponent(number)}/queries/${query.id}/clear`, {}, 'POST')}>Clear</button>}{['RESPONDED', 'CLEARED'].includes(query.status) && ops && <button type="button" onClick={() => action(`${base}/cases/${encodeURIComponent(number)}/queries/${query.id}/reopen`, {}, 'POST')}>Reopen</button>}</td></tr>)}</tbody></table></div>
     </section>}
 
-    {admin && <MockControl request={request} controls={mockControls} onUpdated={() => request('/integration/mock-control').then(setMockControls)}/>}
-    {admin && <NegativeListControl request={request}/>}
   </div>;
+}
+
+function ManualKycCheck({check,endpoint,existing,action,busy,ops}) {
+  const [status,setStatus]=useState('VERIFIED'); const [remarks,setRemarks]=useState('');
+  const labels={pan:'PAN',aadhaar:'Aadhaar',address:'Address',bank_account:'Bank account'};
+  return <form className="preops-manual-kyc-card" onSubmit={event=>{event.preventDefault();action(`${endpoint}/kyc/manual`, {check,status,remarks});setRemarks('');}}>
+    <strong>{labels[check]}</strong><Status result={existing}/>
+    <label>Manual result<select value={status} onChange={event=>setStatus(event.target.value)}><option value="VERIFIED">Verified</option><option value="MISMATCH">Mismatch</option><option value="FAILED">Failed</option></select></label>
+    <label>Remarks<input value={remarks} minLength={5} maxLength={500} required onChange={event=>setRemarks(event.target.value)}/></label>
+    <button disabled={busy||!ops}>Save Ops verification</button>
+  </form>;
 }
 
 function Status({ result }) { return <p className={`preops-result result-${String(result?.status || 'pending').toLowerCase()}`}>{result?.status || 'Not run'}{result?.name_match_score != null ? ` · Name match ${result.name_match_score}%` : ''}{result?.aadhaar_last_four ? ` · ${result.aadhaar_last_four}` : ''}{result?.reason_code ? ` · ${result.reason_code}` : ''}</p>; }
@@ -154,27 +158,8 @@ function Screening({ request, endpoint, base, number, detail, state, action, bus
   const result = state?.screening?.bureau;
   return <section className="panel entry"><div className="section-title"><div><span className="eyebrow">SCREENING · DEDUPE · BUREAU</span><h3>Screening outcome</h3></div><span>{result?.policy_decision || 'Not run'}</span></div>
     {!dedupe && <p>Checking dedupe…</p>}{dedupe?.checked && <div><h4>Dedupe re-check · {dedupe.matches.length ? 'Potential matches found' : 'No matching case'}</h4>{dedupe.matches.map(item => <p key={item.id}>{item.application_number} · {item.stage} · {item.status} · {item.mobile_masked}</p>)}{dedupe.matches.length > 0 && <div className="form-grid"><label>Override reason code<select value={override.code} onChange={event => setOverride({ ...override, code: event.target.value })}><option value="">Choose active reason</option>{duplicateReasons.map(reason=><option key={reason.code}>{reason.code} · {reason.text}</option>)}</select></label><label>Override reason<input value={override.reason} onChange={event => setOverride({ ...override, reason: event.target.value })} /></label></div>}</div>}
-    <div className="preops-result-cards"><article><h4>Negative list</h4><p>{state?.screening?.negative_list_checked ? (state.screening.negative_list_match ? 'MATCH FOUND' : 'Clear') : 'Not run'}</p></article><article><h4>Credit bureau</h4><p>{result ? `${result.policy_decision} · Score ${result.score ?? '—'} · Policy ${result.policy_version}` : 'Not run'}</p>{result && <p>Active loans: {result.active_loans?.length || 0} · Enquiries: {result.enquiries?.length || 0} · Written off: {result.written_off ? 'Yes' : 'No'} · Settled: {result.settled ? 'Yes' : 'No'}</p>}</article><article><h4>CERSAI</h4><p>{state?.screening?.cersai_enabled ? state.screening.cersai_status : 'Disabled by product configuration'}</p></article></div>
+    <div className="preops-result-cards"><article><h4>Negative list</h4><p>{state?.screening?.negative_list_enabled===false?'Disabled by product configuration':state?.screening?.negative_list_checked ? (state.screening.negative_list_match ? 'MATCH FOUND' : 'Clear') : 'Not run'}</p></article><article><h4>Credit bureau</h4><p>{result ? `${result.policy_decision} · Score ${result.score ?? '—'} · Policy ${result.policy_version}` : 'Not run'}</p>{result && <p>Active loans: {result.active_loans?.length || 0} · Enquiries: {result.enquiries?.length || 0} · Written off: {result.written_off ? 'Yes' : 'No'} · Settled: {result.settled ? 'Yes' : 'No'}</p>}</article><article><h4>CERSAI</h4><p>{state?.screening?.cersai_enabled ? state.screening.cersai_status : 'Disabled by product configuration'}</p></article></div>
     {ops && <div className="form-actions"><label>Bureau MOCK outcome<select value={outcome} onChange={event => setOutcome(event.target.value)}><option value="">Use Admin mock control</option>{['pass', 'refer', 'fail', 'mismatch', 'failure', 'timeout', 'retry'].map(value => <option key={value}>{value}</option>)}</select></label><button id="preops-screening-run" className="accent" disabled={busy || !dedupe?.checked || (dedupe?.matches?.length && (!override.code || !override.reason))} onClick={() => action(`${endpoint}/screening/run`, { duplicate_override_reason_code: override.code || null, duplicate_override_reason: override.reason || null, outcome: outcome || null })}>Run screening</button></div>}
     {result?.raw_response_encrypted && <p>Encrypted raw bureau response is stored. <button type="button" onClick={async () => {const value = await request(`${endpoint}/screening/bureau-raw`); window.alert(JSON.stringify(value, null, 2));}}>View raw response (authorized)</button></p>}
   </section>;
-}
-
-function MockControl({ request, controls, onUpdated }) { return <details className="panel entry preops-mock-control"><summary><strong>Admin · Mock control</strong></summary><p>Provider calls remain in MOCK mode until provider documentation and secrets are configured.</p>{controls && Object.entries(controls).map(([provider, info]) => <label key={provider}>{provider} · {info.configuration.mode}<select value={info.outcome} onChange={async event => {await request(`/integration/mock-control/${provider}`, { outcome: event.target.value }, 'PUT'); await onUpdated();}}>{info.outcomes.map(value => <option key={value}>{value}</option>)}</select></label>)}</details>; }
-
-function NegativeListControl({ request }) {
-  const [items, setItems] = useState([]); const [error, setError] = useState(''); const [notice, setNotice] = useState('');
-  const load = useCallback(() => request('/integration/negative-list').then(value => setItems(value.items || [])).catch(failure => {
-    const hint = String(failure.message).includes('HTTP 500') ? ' · Check INTEGRATION_ADAPTER_DATABASE_URL and apply integration_adapter migration 0001.' : '';
-    setError(`Negative list: ${failure.message}${hint}`);
-  }), [request]);
-  useEffect(() => { load(); }, [load]);
-  const add = async event => { event.preventDefault(); const form=event.currentTarget; const values=Object.fromEntries(new FormData(form)); setError(''); try { await request('/integration/negative-list', values); setNotice('Added to the negative list.'); form.reset(); await load(); } catch (failure) { setError(failure.message); } };
-  const upload = async event => { const file=event.target.files?.[0]; if(!file)return; const form=new FormData(); form.append('file',file); setError(''); try {const response=await fetch('/api/integration/negative-list/bulk',{method:'POST',credentials:'include',body:form});const data=await response.json();if(!response.ok)throw new Error(data.detail||'CSV upload failed');setNotice(`${data.created} entries uploaded.`);await load();}catch(failure){setError(failure.message);}finally{event.target.value='';} };
-  return <details className="panel entry preops-negative-list"><summary><span><span className="eyebrow">ADMIN · SCREENING MASTER</span><strong>Negative list</strong></span><small>{items.length} active</small></summary>
-    <form className="form-grid preops-negative-list-form" onSubmit={add}><label>Match type<select name="match_type"><option>PAN</option><option>MOBILE</option></select></label><label>Value<input name="value" required minLength="10" maxLength="24" autoComplete="off"/></label><label>Reason<input name="reason" required minLength="3" maxLength="500"/></label><button className="accent">Add entry</button></form>
-    <label className="preops-negative-upload">Bulk upload CSV (match_type,value,reason)<input type="file" accept=".csv,text/csv" onChange={upload}/></label>
-    {error&&<p className="field-error" role="alert">{error}</p>}{notice&&<p role="status">{notice}</p>}
-    <div className="table-scroll"><table><thead><tr><th>Type</th><th>Masked value</th><th>Reason</th><th>Created</th><th>Action</th></tr></thead><tbody>{items.map(item=><tr key={item.id}><td>{item.match_type}</td><td>{item.value_masked}</td><td>{item.reason}</td><td>{item.created_at}</td><td><button type="button" onClick={async()=>{try{await request(`/integration/negative-list/${item.id}`,undefined,'DELETE');await load();}catch(failure){setError(failure.message);}}}>Remove</button></td></tr>)}</tbody></table></div>
-  </details>;
 }

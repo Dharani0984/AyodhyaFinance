@@ -59,6 +59,16 @@ def create_preops_router(actor_dependency, identify, branch_access, case_loader,
                 connection.execute(states.insert().values(application_id=record["id"], **values))
         return values
 
+    def negative_list_is_enabled(record):
+        workflow = table("los", "workflow_master")
+        with database("los").connect() as connection:
+            configuration = connection.execute(select(workflow.c.configuration).where(
+                workflow.c.id == 1)).scalar_one_or_none() or {}
+        product = (configuration.get("products") or {}).get(record.get("product_code"), {})
+        # Existing products remain protected until a Super Admin explicitly turns
+        # this check off in Workflow master.
+        return product.get("negative_list_enabled", True) is not False
+
     def load_context(record, state):
         docs = table("los", "application_documents")
         queries = table("los", "application_queries")
@@ -74,7 +84,8 @@ def create_preops_router(actor_dependency, identify, branch_access, case_loader,
         required.discard(None)
         accepted = {row["category"] for row in document_rows if row["review_status"] == "VERIFIED"}
         screening = state.get("screening") or {}
-        screening = dict(screening) | {"cersai_enabled": bool(config.get("cersai_enabled", False))}
+        screening = dict(screening) | {"cersai_enabled": bool(config.get("cersai_enabled", False)),
+                                       "negative_list_enabled": negative_list_is_enabled(record)}
         return {"required_documents": sorted(required), "accepted_documents": sorted(accepted),
                 "consent_recorded": bool((state.get("kyc_consent") or {}).get("consented_at")),
                 "kyc_results": state.get("kyc_results") or {}, "screening": screening,
@@ -136,6 +147,11 @@ def create_preops_router(actor_dependency, identify, branch_access, case_loader,
         reason_code: str = Field(min_length=2, max_length=64)
         reason: str = Field(min_length=5, max_length=500)
 
+    class ManualKycInput(BaseModel):
+        check: str = Field(pattern="^(pan|aadhaar|address|bank_account)$")
+        status: str = Field(pattern="^(VERIFIED|MISMATCH|FAILED)$")
+        remarks: str = Field(min_length=5, max_length=500)
+
     class ScreeningInput(BaseModel):
         duplicate_override_reason_code: str | None = None
         duplicate_override_reason: str | None = None
@@ -149,8 +165,10 @@ def create_preops_router(actor_dependency, identify, branch_access, case_loader,
         read_user(user, branch)
         record = case_loader(branch, number, user)
         value = get_state(record["id"])
+        screening = dict(value.get("screening") or {})
+        screening["negative_list_enabled"] = negative_list_is_enabled(record)
         return {"kyc_consent": value.get("kyc_consent") or {}, "kyc_results": value.get("kyc_results") or {},
-                "screening": value.get("screening") or {}, "completed_steps": value.get("completed_steps") or []}
+                "screening": screening, "completed_steps": value.get("completed_steps") or []}
 
     @router.get("/readiness")
     def readiness(branch: int, number: str, step: str, user: int = Depends(actor_dependency)):
@@ -259,6 +277,21 @@ def create_preops_router(actor_dependency, identify, branch_access, case_loader,
         audit(user, record, "PREOPS_KYC_MANUAL_OVERRIDE", new_value={"check": data.check, "reason_code": data.reason_code.strip().upper()}, reason=data.reason.strip())
         return values[data.check]
 
+    @router.post("/kyc/manual")
+    def manual_kyc(branch: int, number: str, data: ManualKycInput, user: int = Depends(actor_dependency)):
+        ops_user(user, branch)
+        record = case_loader(branch, number, user)
+        require_consent(record)
+        previous = get_state(record["id"]).get("kyc_results") or {}
+        result = {"status": data.status, "verification_mode": "MANUAL", "remarks": data.remarks.strip(),
+                  "verified_by": user, "verified_at": now().isoformat()}
+        save_kyc_result(record, user, data.check, result)
+        audit(user, record, "PREOPS_KYC_MANUALLY_VERIFIED",
+              old_value={"check": data.check, "status": (previous.get(data.check) or {}).get("status")},
+              new_value={"check": data.check, "status": data.status, "verification_mode": "MANUAL"},
+              reason=data.remarks.strip())
+        return result
+
     @router.get("/screening/dedupe")
     def dedupe(branch: int, number: str, user: int = Depends(actor_dependency)):
         read_user(user, branch); record = case_loader(branch, number, user)
@@ -301,8 +334,9 @@ def create_preops_router(actor_dependency, identify, branch_access, case_loader,
         with database("los").connect() as connection:
             borrower = connection.execute(select(sections.c.payload).where(
                 sections.c.application_id == record["id"], sections.c.section_code == "borrower")).scalar_one_or_none() or {}
+        negative_list_enabled = negative_list_is_enabled(record)
         negative = check_negative_list({"pan": product_fields.get("pan_number") or borrower.get("pan_number") or borrower.get("pan"),
-            "mobile": record.get("customer_mobile")})
+            "mobile": record.get("customer_mobile")}) if negative_list_enabled else {"matched": False, "matches": [], "skipped": True}
         outcome = data.outcome or selected_mock_outcome("credit_bureau", "pass")
         bureau = pull_credit_bureau({"application_id": record["id"], "idempotency_key": f"{record['id']}:bureau"}, outcome=outcome)
         policy_product = get_application_product(record["product_code"], record.get("sub_product_code") or "STANDARD")
@@ -317,6 +351,8 @@ def create_preops_router(actor_dependency, identify, branch_access, case_loader,
         screening = {"dedupe_checked": True, "dedupe_matches": duplicate_data["matches"],
             "dedupe_override_reason_code": data.duplicate_override_reason_code,
             "dedupe_override_reason": data.duplicate_override_reason, "negative_list_checked": True,
+            "negative_list_enabled": negative_list_enabled,
+            "negative_list_skipped": not negative_list_enabled,
             "negative_list_match": negative["matched"], "negative_list_matches": negative["matches"],
             "bureau": {key: value for key, value in bureau.items() if key != "raw_response"} | {
                 "policy_decision": "FAIL" if negative["matched"] else bureau_policy,

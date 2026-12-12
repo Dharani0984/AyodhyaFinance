@@ -3,7 +3,7 @@ from decimal import Decimal
 import pytest
 
 from app.modules.integration_adapter import public as adapter
-from app.modules.integration_adapter.public import analyze_bank_statement, analyze_bureau
+from app.modules.integration_adapter.public import analyze_bank_statement, analyze_bureau, check_negative_list
 
 
 def test_mock_bank_statement_summary_aggregates_salary_bounces_and_emi():
@@ -27,6 +27,13 @@ def test_mock_bureau_adapter_preserves_preops_summary():
     assert result["score"] == 710
     assert result["active_loans"] == [{"emi": 1000}]
     assert result["settled"] is False
+
+
+def test_empty_negative_list_passes_without_match(monkeypatch):
+    monkeypatch.delenv("INTEGRATION_ADAPTER_DATABASE_URL", raising=False)
+    assert check_negative_list({"pan": "ABCDE1234F", "mobile": "9876543210"}) == {
+        "mode": "MOCK", "matched": False, "matches": []
+    }
 
 
 @pytest.mark.parametrize("outcome,expected", [("pass", "PASS"), ("refer", "REFER"), ("fail", "FAIL"),

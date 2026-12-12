@@ -2,6 +2,7 @@
 import csv
 import hashlib
 import io
+import os
 import uuid
 from datetime import datetime, timezone
 
@@ -25,15 +26,22 @@ PROVIDERS = {
 }
 
 
+def mock_outcome_change_allowed(environment, provider_mode):
+    return str(environment or "").strip().lower() != "production" and str(provider_mode or "").upper() == "MOCK"
+
+
 def create_router(actor_dependency, identify):
     router = APIRouter(prefix="/api/integration", tags=["Integration Adapter"])
 
     def roles(user):
         return {item["code"] for item in identify(user)}
 
-    def require_admin(user):
-        if not roles(user).intersection({"ADMIN", "SUPER_ADMIN"}):
-            raise HTTPException(403, "Integration Mock control is available to Admin only")
+    def require_super_admin(user):
+        if "SUPER_ADMIN" not in roles(user):
+            raise HTTPException(403, "Testing tools are available to Super Admin only")
+
+    def testing_environment_available():
+        return os.getenv("ENVIRONMENT", "").strip().lower() != "production"
 
     def require_preops_or_admin(user):
         if not roles(user).intersection({"PREOPS", "ADMIN", "SUPER_ADMIN"}):
@@ -57,20 +65,31 @@ def create_router(actor_dependency, identify):
 
     @router.get("/mock-control")
     def mock_control(user: int = Depends(actor_dependency)):
-        require_admin(user)
+        require_super_admin(user)
+        if not testing_environment_available():
+            return {"available": False, "reason": "Testing tools are disabled in production", "providers": {}}
         configured = get_mock_outcomes()
-        return {provider: {"configuration": provider_configuration(provider),
+        provider_configurations = {provider: provider_configuration(provider) for provider in PROVIDERS}
+        providers = {provider: {"configuration": provider_configurations[provider],
                            "outcome": configured.get(provider, sorted(outcomes)[0]),
                            "outcomes": sorted(outcomes)}
-                for provider, outcomes in PROVIDERS.items()}
+                for provider, outcomes in PROVIDERS.items() if provider_configurations[provider]["mode"] == "MOCK"}
+        available = bool(providers)
+        return {"available": available, "reason": None if available else "No providers are configured in MOCK mode",
+                "providers": providers}
 
     @router.put("/mock-control/{provider}")
     def update_mock_control(provider: str, data: OutcomeInput, user: int = Depends(actor_dependency)):
-        require_admin(user)
+        require_super_admin(user)
+        if not testing_environment_available():
+            raise HTTPException(409, "Testing-only mock outcomes cannot be changed in production")
         key, outcome = provider.lower(), data.outcome.lower()
         if key not in PROVIDERS or outcome not in PROVIDERS[key]:
             raise HTTPException(422, "Outcome is not supported for this MOCK provider")
-        if provider_configuration(key)["mode"] != "MOCK":
+        mode = provider_configuration(key)["mode"]
+        if mode == "PROD":
+            raise HTTPException(409, "Mock outcomes cannot be changed when provider mode is PROD")
+        if not mock_outcome_change_allowed(os.getenv("ENVIRONMENT"), mode):
             raise HTTPException(409, "Mock outcomes can only be changed when this provider is in MOCK mode")
         set_mock_outcome(key, outcome)
         controls = table("integration_adapter", "mock_controls")

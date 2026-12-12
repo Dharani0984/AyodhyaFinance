@@ -11,6 +11,8 @@ import ApplicationStage from './ApplicationStage';
 import CreditWorkspace from './CreditWorkspace';
 import PostSanctionWorkspace from './PostSanctionWorkspace';
 import PreOpsWorkspace from './PreOpsWorkspace.jsx';
+import DeveloperTools from './DeveloperTools.jsx';
+import ScreeningMaster from './ScreeningMaster.jsx';
 import AccordionSidebar, {SidebarIcon} from './AccordionSidebar';
 import CaseStageNavigation from './CaseStageNavigation.jsx';
 import {displayName, formatDate, formatIndianAmount} from './formatters';
@@ -126,6 +128,7 @@ const iconPaths = {
   organization: 'M16 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2 M10 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M20 8v6 M23 11h-6',
   calendar: 'M3 6h18v15H3z M7 3v6 M17 3v6 M3 11h18 M7 15h4',
   audit: 'M4 4h16v16H4z M8 8h8 M8 12h8 M8 16h5',
+  developer_tools: 'M12 8v4l3 2 M4 4l3 1 2-2 3 1 1 3 3 1-1 3 2 2-2 3-3-1-2 2-3-1-1-3-3-1 1-3-2-2z',
 };
 function WorkspaceIcon({name}) {
   return <svg className="workspace-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={iconPaths[name]} /></svg>;
@@ -138,6 +141,7 @@ const ADMIN_ITEM_ICONS={
   notification_templates:'checklist',holidays:'calendar',weekly_offs:'calendar',
   working_hours:'calendar',approvals:'checklist',audit:'audit',settings:'workflow',
   access:'access',workflow:'workflow','Excel import':'register',
+  developer_tools:'developer_tools',negative_list:'audit',
 };
 function SettingsHub({groups,onSelect}) {
   return <section className="settings-hub-page">
@@ -314,10 +318,13 @@ function ProductSetup({request, setError}) {
 function WorkflowMaster({request,data,onSaved,setError}) {
   const [draft,setDraft]=useState(data?.configuration||null);
   const [selectedStage,setSelectedStage]=useState('Pre-Ops');
+  const [selectedWorkflowProduct,setSelectedWorkflowProduct]=useState('');
   const [newMenuLabel,setNewMenuLabel]=useState('');
   const [submenuDrafts,setSubmenuDrafts]=useState({});
   const [saving,setSaving]=useState(false);
   useEffect(()=>{if(data?.configuration)setDraft(data.configuration);},[data]);
+  const productCodes=Object.keys(draft?.products||{}).sort();
+  useEffect(()=>{if(productCodes.length&&!productCodes.includes(selectedWorkflowProduct))setSelectedWorkflowProduct(productCodes[0]);},[productCodes.join('|'),selectedWorkflowProduct]);
   const stages=(Array.isArray(draft?.stages)?draft.stages:[])
     .filter(item=>item&&typeof item==='object')
     .map((item,index)=>({
@@ -332,6 +339,7 @@ function WorkflowMaster({request,data,onSaved,setError}) {
   const catalog=[...(data?.menu_catalog||[]),...(draft?.custom_menus||[]).filter(item=>!(data?.menu_catalog||[]).some(entry=>entry.code===item.code)).map(item=>({...item,screen_key:'Custom',custom:true}))];
   const assigned=current?.menus||[];
   function replaceStage(next) {setDraft(old=>({...old,stages:old.stages.map(item=>item.code===current?.code?next:item)}));}
+  function setNegativeListEnabled(enabled) {setDraft(old=>({...old,products:{...(old.products||{}),[selectedWorkflowProduct]:{...(old.products?.[selectedWorkflowProduct]||{}),negative_list_enabled:enabled}}}));}
   function toggleMenu(entry,checked) {
     if(!current)return;
     let menus=assigned;
@@ -387,6 +395,10 @@ function WorkflowMaster({request,data,onSaved,setError}) {
   return <section className="workflow-master-page">
     <div className="page-heading"><div><span className="eyebrow">SUPER ADMIN · LOS WORKFLOW</span><h1>Workflow master</h1><p>Assign menus and sub-menus to every stage. These saved assignments control the application navigation.</p></div><span className="checklist-permission">Revision {data?.revision||1}</span></div>
     <form onSubmit={save}>
+      <section className="panel workflow-product-screening"><div><span className="eyebrow">PRODUCT SCREENING CONFIGURATION</span><h2>Negative-list check</h2><p>Controls this screening check for new screening runs on the selected product. Existing cases keep their recorded results.</p></div>
+        <label>Product<select aria-label="Workflow product" value={selectedWorkflowProduct} onChange={event=>setSelectedWorkflowProduct(event.target.value)}>{productCodes.map(code=><option key={code} value={code}>{code}</option>)}</select></label>
+        {selectedWorkflowProduct&&<label className="check-row"><input type="checkbox" checked={(draft?.products?.[selectedWorkflowProduct]?.negative_list_enabled??true)===true} onChange={event=>setNegativeListEnabled(event.target.checked)} /> Negative-list check enabled</label>}
+      </section>
       <div className="panel workflow-master-stage-list" role="tablist" aria-label="Workflow stages">
         {stages.map(item=><button type="button" role="tab" aria-selected={(current?.code||selectedStage)===item.code} className={(current?.code||selectedStage)===item.code?'selected':''} key={item.code} onClick={()=>setSelectedStage(item.code)}><span>{item.label||item.code}</span><small>{(item.menus||[]).filter(menu=>menu?.active).length} menus</small></button>)}
       </div>
@@ -471,6 +483,7 @@ function App() {
   const [registerMetric,setRegisterMetric]=useState('');
   const [adminScreen,setAdminScreen]=useState('Branches');
   const [workflowData,setWorkflowData]=useState({configuration:null,menu_catalog:[],revision:0,can_edit:false});
+  const [testingToolsAvailable,setTestingToolsAvailable]=useState(false);
   const [detailTab, setDetailTab] = useState('');
   const [documentFilter, setDocumentFilter] = useState('ALL');
   const [selectedDocumentId, setSelectedDocumentId] = useState(null);
@@ -577,6 +590,13 @@ function App() {
     if(!session)return;
     let active=true;
     request('/workflow-master').then(data=>{if(active)setWorkflowData(data);}).catch(failure=>{if(active)setError(failure.message);});
+    return()=>{active=false;};
+  },[session]);
+  useEffect(()=>{
+    if(!(session?.role_codes||[]).includes('SUPER_ADMIN')){setTestingToolsAvailable(false);return;}
+    let active=true;
+    request('/integration/mock-control').then(value=>{if(active)setTestingToolsAvailable(value?.available===true);})
+      .catch(()=>{if(active)setTestingToolsAvailable(false);});
     return()=>{active=false;};
   },[session]);
   useEffect(() => {
@@ -880,10 +900,12 @@ function App() {
     ...(session?.access_admin?[{title:'Vendors & Partners',items:[['Vendors','support_master','masters.vendor.read',true,'vendors'],['Banks','support_master','masters.bank.read',true,'banks'],['Lenders','support_master','masters.lender.read',true,'lenders']]},
       {title:'Geography',items:[['States','support_master','masters.geography.read',true,'states'],['Cities','support_master','masters.geography.read',true,'cities'],['Pincodes','support_master','masters.geography.read',true,'pincodes'],['Branch serviceability','support_master','masters.geography.read',true,'branch_serviceability']]},
       {title:'Support',items:[['Reason Codes','support_master','masters.reason.read',true,'reason_codes'],['Notification Templates','support_master','notification.template.read',true,'notification_templates'],['Holiday Calendar','support_master','masters.calendar.read',true,'holidays'],['Weekly Offs','support_master','masters.calendar.read',true,'weekly_offs'],['Working Hours','support_master','masters.calendar.read',true,'working_hours']]},
+      {title:'Screening',items:[['Negative list','support_master','masters.screening.read',true,'negative_list']]},
       {title:'Governance',items:[['Pending Approvals','audit','approval.read',session?.can_check_approvals,'approvals'],['Audit Log','audit','audit.read',session?.policy_admin||session?.can_check_approvals,'audit']]},
-      {title:'Settings',items:[['Settings','settings','settings.read',true,'settings'],['Employee access','access','org.employee.manage',true,'access'],['Workflow master','workflow','los.workflow.manage',true,'workflow'],['Bulk upload','organization','org.bulk.manage',true,'Excel import']]}]:[])
+      {title:'Settings',items:[['Settings','settings','settings.read',true,'settings'],['Employee access','access','org.employee.manage',true,'access'],['Workflow master','workflow','los.workflow.manage',true,'workflow'],['Bulk upload','organization','org.bulk.manage',true,'Excel import']]}]:[]),
+    ...(testingToolsAvailable&&session?.role_codes?.includes('SUPER_ADMIN')?[{title:'Developer tools',items:[['Developer tools','developer_tools',null,true,'developer_tools']]}]:[])
   ].map(group=>({...group,items:group.items.filter(item=>Array.isArray(item)?(!item[2]||allowed(item[2],item[3])):item.children.some(([, ,permission,fallback])=>!permission||allowed(permission,fallback)))})).filter(group=>group.items.length);
-  const settingsGroups=adminNavGroups.filter(group=>group.title!=='Workspace');
+  const settingsGroups=adminNavGroups.filter(group=>group.title!=='Workspace'&&group.title!=='Screening');
   const selectAdminPage=(target,screen)=>{if(screen)setAdminScreen(screen);setPage(target);setOptions(null);setStage('');setRegisterMetric('');setPeriod('All dates');setSearch('');};
 
   const navRecord = row => Array.isArray(row)
@@ -907,10 +929,10 @@ function App() {
       : number&&detail
         ? [...caseSectionChildren,{id:'application-register',label:'Application register',icon:'register',onSelect:()=>{setPage('register');setDetailTab('');}}]
       : workspaceApplicationChildren.filter(item=>item.id!=='application_stage')},
-    {id:'masters',label:'Masters',icon:'masters',children:groupItems('Organisation','Products','Vendors & Partners','Geography','Support')},
+    {id:'masters',label:'Masters',icon:'masters',children:groupItems('Organisation','Products','Vendors & Partners','Geography','Support','Screening')},
     {id:'reports',label:'Reports',icon:'reports',onSelect:()=>selectAdminPage('register')},
     {id:'governance',label:'Governance',icon:'governance',children:groupItems('Governance')},
-    {id:'settings',label:'Settings',icon:'settings',children:[{id:'settings_hub-settings_hub',label:'Settings home',icon:'settings',onSelect:()=>selectAdminPage('settings_hub')},...groupItems('Settings')]},
+    {id:'settings',label:'Settings',icon:'settings',children:[{id:'settings_hub-settings_hub',label:'Settings home',icon:'settings',onSelect:()=>selectAdminPage('settings_hub')},...groupItems('Settings','Developer tools')]},
   ];
   const isCaseDetailPage=Boolean((number&&detail)||(page==='application_stage'&&ribbonContext?.stageChip));
   useEffect(()=>{
@@ -941,10 +963,10 @@ function App() {
   caseWorkflowItems.push({id:'application-history',label:'Application history',icon:'history',active:detailTab==='History',onSelect:()=>setDetailTab('History')});
   const activeGlobalNavId=page==='dashboard'?'dashboard':page==='application_stage'?(ribbonContext?.activeSectionId||'leads'):number&&detail?caseSectionActiveId:page==='register'?'register-register':page==='checklist'?'checklist-checklist':
     ['products','policies','organization','support_master'].includes(page)?'masters':page==='audit'?'governance':
-    page==='settings_hub'?'settings_hub-settings_hub':['settings','access','workflow'].includes(page)?'settings':null;
+    page==='settings_hub'?'settings_hub-settings_hub':['settings','access','workflow','developer_tools'].includes(page)?'settings':null;
   const globalTitle=page==='application_stage'&&ribbonContext?.title?ribbonContext.title:number&&detail
     ?`Applications  ›  ${detail.application_number||number}  ›  ${activeSubstage||detail.sub_stage||'Application details'}`
-    :({dashboard:'Dashboard',register:'Applications',application_stage:'Leads',checklist:'Project checklist',settings_hub:'Settings',settings:'Settings',workflow:'Settings › Workflow master',products:'Masters › Products',policies:'Masters › Policies',organization:`Masters › ${adminScreen}`,support_master:`Masters › ${adminScreen}`,access:'Settings › Employee access',audit:`Governance › ${adminScreen}`})[page]||'Ayodhya Finance';
+    :({dashboard:'Dashboard',register:'Applications',application_stage:'Leads',checklist:'Project checklist',settings_hub:'Settings',settings:'Settings',workflow:'Settings › Workflow master',developer_tools:'Settings › Developer tools',products:'Masters › Products',policies:'Masters › Policies',organization:`Masters › ${adminScreen}`,support_master:`Masters › ${adminScreen==='negative_list'?'Screening':adminScreen}`,access:'Settings › Employee access',audit:`Governance › ${adminScreen}`})[page]||'Ayodhya Finance';
 
   const goGlobalSearch=event=>{
     event?.preventDefault?.();
@@ -1115,7 +1137,7 @@ function App() {
     <aside className={`branch-sidebar admin-sidebar app-sidebar${mobileDrawerOpen?' drawer-open':''}`}><AccordionSidebar items={visibleGlobalNavItems} collapsed={sidebarCollapsed&&!mobileDrawerOpen} activeId={activeGlobalNavId} permissions={session?.permissions||[]} ariaLabel="Main navigation" onToggleCollapsed={toggleSidebar} mobileOpen={mobileDrawerOpen} onCloseMobile={()=>setMobileDrawerOpen(false)}/></aside>
     <main className="workspace">
       {alert}
-      {page === 'settings_hub' ? <SettingsHub groups={settingsGroups} onSelect={(target,screen)=>{selectAdminPage(target,screen);setProductFilter('');setSubProductFilter('');}} /> : page === 'audit' && (session?.policy_admin||session?.can_check_approvals) ? <AuditApprovals request={request} mode={adminScreen==='approvals'?'approvals':'audit'} session={session} /> : page === 'support_master' && session?.access_admin ? <MasterAdmin key={adminScreen} request={request} session={session} branch={branch} screen={adminScreen} /> : page === 'settings' && session?.access_admin ? <section className="admin-settings-page"><div className="page-heading"><div><span className="eyebrow">ADMINISTRATION</span><h1>Settings</h1><p>Session and workspace access information.</p></div></div><section className="panel admin-settings-card"><dl><div><dt>Employee</dt><dd>{session?.full_name} · {session?.employee_code}</dd></div><div><dt>Roles</dt><dd>{(session?.role_codes||[]).join(', ')||'—'}</dd></div><div><dt>Granted permissions</dt><dd>{(session?.permissions||[]).length} permission entries</dd></div><div><dt>Accessible branches</dt><dd>{session?.branches.map(id=>`Branch ${id}`).join(', ')||'—'}</dd></div></dl><button className="secondary" onClick={signOut}>Sign out</button></section></section> : page === 'checklist' ? <ProjectChecklist items={checklistItems} canEdit={checklistCanEdit} loading={checklistLoading} savingKey={checklistSaving} onSave={saveChecklistItem} /> : page === 'workflow' && session?.access_admin ? <WorkflowMaster request={request} data={workflowData} onSaved={setWorkflowData} setError={setError} /> : page === 'products' && (session?.access_admin||session?.policy_admin) ? <ProductMasters request={request} session={session} initialTab={adminScreen} /> : page === 'organization' && session?.access_admin ? <OrgMasters request={request} initialTab={adminScreen} /> : page === 'access' && session?.access_admin ? <EmployeeAccess key={branch} branch={branch} request={request} /> : page === 'policies' && session?.policy_admin ? <PolicyMaster request={request} session={session} /> : page === 'application_stage' ? <ApplicationStage request={request} branch={branch} session={session} onBranchChange={setBranch} onRibbonContext={setRibbonContext} initialLeadId={Number(new URLSearchParams(location.search).get('application_lead'))||null} /> : !branch ? <p>No branch assigned.</p> : number ? detail && <>
+      {page === 'settings_hub' ? <SettingsHub groups={settingsGroups} onSelect={(target,screen)=>{selectAdminPage(target,screen);setProductFilter('');setSubProductFilter('');}} /> : page === 'developer_tools' && session?.role_codes?.includes('SUPER_ADMIN') && testingToolsAvailable ? <DeveloperTools request={request} session={session} /> : page === 'audit' && (session?.policy_admin||session?.can_check_approvals) ? <AuditApprovals request={request} mode={adminScreen==='approvals'?'approvals':'audit'} session={session} /> : page === 'support_master' && session?.access_admin && adminScreen==='negative_list' ? <ScreeningMaster request={request} session={session} /> : page === 'support_master' && session?.access_admin ? <MasterAdmin key={adminScreen} request={request} session={session} branch={branch} screen={adminScreen} /> : page === 'settings' && session?.access_admin ? <section className="admin-settings-page"><div className="page-heading"><div><span className="eyebrow">ADMINISTRATION</span><h1>Settings</h1><p>Session and workspace access information.</p></div></div><section className="panel admin-settings-card"><dl><div><dt>Employee</dt><dd>{session?.full_name} · {session?.employee_code}</dd></div><div><dt>Roles</dt><dd>{(session?.role_codes||[]).join(', ')||'—'}</dd></div><div><dt>Granted permissions</dt><dd>{(session?.permissions||[]).length} permission entries</dd></div><div><dt>Accessible branches</dt><dd>{session?.branches.map(id=>`Branch ${id}`).join(', ')||'—'}</dd></div></dl><button className="secondary" onClick={signOut}>Sign out</button></section></section> : page === 'checklist' ? <ProjectChecklist items={checklistItems} canEdit={checklistCanEdit} loading={checklistLoading} savingKey={checklistSaving} onSave={saveChecklistItem} /> : page === 'workflow' && session?.access_admin ? <WorkflowMaster request={request} data={workflowData} onSaved={setWorkflowData} setError={setError} /> : page === 'products' && (session?.access_admin||session?.policy_admin) ? <ProductMasters request={request} session={session} initialTab={adminScreen} /> : page === 'organization' && session?.access_admin ? <OrgMasters request={request} initialTab={adminScreen} /> : page === 'access' && session?.access_admin ? <EmployeeAccess key={branch} branch={branch} request={request} /> : page === 'policies' && session?.policy_admin ? <PolicyMaster request={request} session={session} /> : page === 'application_stage' ? <ApplicationStage request={request} branch={branch} session={session} onBranchChange={setBranch} onRibbonContext={setRibbonContext} initialLeadId={Number(new URLSearchParams(location.search).get('application_lead'))||null} /> : !branch ? <p>No branch assigned.</p> : number ? detail && <>
         <section className="case-summary-strip" aria-label="Application summary">
           <button type="button" className="case-id-chip" title="Copy application number" onClick={async()=>{try{await navigator.clipboard.writeText(detail.application_number||number);setCopiedApplicationId(true);setTimeout(()=>setCopiedApplicationId(false),1400);}catch{setCopiedApplicationId(false);}}}>
             <span>Application ID</span><strong title={detail.application_number||number}>{detail.application_number||number}</strong><small>{copiedApplicationId?'Copied':'Copy'}</small>
