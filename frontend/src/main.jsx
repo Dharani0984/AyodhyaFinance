@@ -1167,8 +1167,7 @@ function App() {
             <CaseStageNavigation items={caseWorkflowItems} activeId={detailTab==='History'?'application-history':detailTab==='Evidence'?`query-${viewedStage}`:`step-${viewedStage}-${stepDefinitions.find(step=>step.label===activeSubstage)?.code||''}`} permissions={session?.permissions||[]} employeeKey={session?.employee_code||'guest'}/>
           </aside>
           <div className="application-detail-content">
-          {caseSectionChildren.some(item=>!/^case-menu-(stage|query|tat)$/.test(item.id))&&<nav className="case-entry-tabs" aria-label="Case tabs">
-            <span className="case-entry-tabs-title">Case tabs</span>
+          {caseSectionChildren.some(item=>!/^case-menu-(stage|query|tat)$/.test(item.id))&&<nav className="case-entry-tabs" aria-label="Application sections">
             <div className="case-entry-tabs-scroll">{caseSectionChildren.filter(item=>!/^case-menu-(stage|query|tat)$/.test(item.id)).map(item=><button type="button" key={item.id} className={caseSectionActiveId===item.id?'selected':''} aria-current={caseSectionActiveId===item.id?'page':undefined} onClick={item.onSelect}>{item.label}</button>)}</div>
           </nav>}
           <div className="application-content">

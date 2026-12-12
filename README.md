@@ -268,6 +268,7 @@ $env:CUSTOMER_DATABASE_URL = "mysql+pymysql://root:YOUR_PASSWORD@127.0.0.1:3306/
 $env:LOS_DATABASE_URL = "mysql+pymysql://root:YOUR_PASSWORD@127.0.0.1:3306/ayodhya_los"
 $env:AUDIT_DATABASE_URL = "mysql+pymysql://root:YOUR_PASSWORD@127.0.0.1:3306/ayodhya_audit"
 $env:PRODUCT_POLICY_DATABASE_URL = "mysql+pymysql://root:YOUR_PASSWORD@127.0.0.1:3306/ayodhya_product_policy"
+$env:INTEGRATION_ADAPTER_DATABASE_URL = "mysql+pymysql://root:YOUR_PASSWORD@127.0.0.1:3306/ayodhya_integration_adapter"
 $env:SESSION_SECRET = "replace-with-at-least-32-random-bytes-before-use"
 $env:DEMO_EMPLOYEE_PASSWORD = "ChooseADevPassword123!"
 .\.venv\Scripts\python.exe -m alembic -c backend\services\identity\alembic.ini upgrade head
@@ -275,10 +276,18 @@ $env:DEMO_EMPLOYEE_PASSWORD = "ChooseADevPassword123!"
 .\.venv\Scripts\python.exe -m alembic -c backend\services\los\alembic.ini upgrade head
 .\.venv\Scripts\python.exe -m alembic -c backend\app\modules\audit\alembic.ini upgrade head
 .\.venv\Scripts\python.exe -m alembic -c backend\app\modules\product_policy\alembic.ini upgrade head
+.\.venv\Scripts\python.exe -m alembic -c backend\app\modules\integration_adapter\alembic.ini upgrade head
 Set-Location backend
 ..\.venv\Scripts\python.exe -m ayodhya.seed
 ..\.venv\Scripts\python.exe -m uvicorn ayodhya.api:app --reload --port 8000
 ```
+
+The Integration Adapter uses its own `ayodhya_integration_adapter` database.
+Keep `INTEGRATION_ADAPTER_DATABASE_URL` in `backend/.env` for the API runtime;
+the migration script's process environment alone does not configure a separately
+started FastAPI process. Restart FastAPI after changing `.env` or applying its
+migration. If the negative-list API returns HTTP 503, check that URL and confirm
+the Integration Adapter migration is at head.
 
 In a second terminal:
 

@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
 
 from app.modules.integration_adapter.public import (
     get_mock_outcomes, provider_configuration, set_mock_outcome,
@@ -46,6 +47,24 @@ def create_router(actor_dependency, identify):
     def require_preops_or_admin(user):
         if not roles(user).intersection({"PREOPS", "ADMIN", "SUPER_ADMIN"}):
             raise HTTPException(403, "Pre-Ops or Admin access is required")
+
+    def adapter_table(name):
+        """Return adapter storage with a safe, actionable setup error."""
+        try:
+            return table("integration_adapter", name)
+        except RuntimeError as exc:
+            raise HTTPException(
+                503,
+                "Integration Adapter database is not configured. Set "
+                "INTEGRATION_ADAPTER_DATABASE_URL in backend/.env and restart FastAPI.",
+            ) from exc
+        except SQLAlchemyError as exc:
+            raise HTTPException(
+                503,
+                "Integration Adapter database is unavailable or its tables are missing. "
+                "Check INTEGRATION_ADAPTER_DATABASE_URL, run "
+                "scripts\\migrate.ps1 (migration 0001), then restart FastAPI.",
+            ) from exc
 
     def audit(user, action, entity_id, values):
         role_codes = sorted(row["code"] for row in identify(user))
@@ -117,7 +136,7 @@ def create_router(actor_dependency, identify):
     @router.get("/negative-list")
     def list_negative_list(user: int = Depends(actor_dependency)):
         require_preops_or_admin(user)
-        entries = table("integration_adapter", "negative_list")
+        entries = adapter_table("negative_list")
         with database("integration_adapter").connect() as connection:
             rows = connection.execute(select(entries).where(entries.c.status == "ACTIVE").order_by(entries.c.id.desc())).mappings().all()
         return {"items": [dict(row) for row in rows]}
@@ -130,7 +149,7 @@ def create_router(actor_dependency, identify):
             raise HTTPException(422, "PAN must match the valid PAN format")
         if data.match_type == "MOBILE" and (len(value) != 10 or not value.isdigit()):
             raise HTTPException(422, "Mobile must contain exactly 10 digits")
-        entries = table("integration_adapter", "negative_list")
+        entries = adapter_table("negative_list")
         now = datetime.now(timezone.utc).replace(tzinfo=None)
         row = {"match_type": data.match_type, "value_hash": hashlib.sha256(value.encode()).hexdigest(),
                "value_masked": "***" + value[-4:], "reason": data.reason.strip(), "status": "ACTIVE",
@@ -157,7 +176,7 @@ def create_router(actor_dependency, identify):
         if not rows or not {"match_type", "value", "reason"}.issubset(rows[0]):
             raise HTTPException(422, "CSV requires match_type,value,reason headers")
         now = datetime.now(timezone.utc).replace(tzinfo=None)
-        entries = table("integration_adapter", "negative_list")
+        entries = adapter_table("negative_list")
         safe_rows = []
         for row in rows:
             match_type, value = row["match_type"].strip().upper(), row["value"].strip().upper()
@@ -176,7 +195,7 @@ def create_router(actor_dependency, identify):
     @router.delete("/negative-list/{entry_id}")
     def remove_negative_list(entry_id: int, user: int = Depends(actor_dependency)):
         require_admin(user)
-        entries = table("integration_adapter", "negative_list")
+        entries = adapter_table("negative_list")
         with database("integration_adapter").begin() as connection:
             changed = connection.execute(entries.update().where(entries.c.id == entry_id,
                 entries.c.status == "ACTIVE").values(status="INACTIVE", updated_at=datetime.now(timezone.utc).replace(tzinfo=None)))
