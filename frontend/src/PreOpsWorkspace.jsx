@@ -27,10 +27,14 @@ export default function PreOpsWorkspace({ request, base, number, branch, detail,
 
   const refresh = useCallback(async () => {
     setReadiness(null);
+    const load = (label, path, migrationHint = '') => request(path).catch(failure => {
+      const hint = String(failure.message).includes('HTTP 500') ? migrationHint : '';
+      throw new Error(`${label}: ${failure.message}${hint ? ` · ${hint}` : ''}`);
+    });
     try {
       const [ready, current, docs, qs, reasonResponse, kycReasonResponse, duplicateReasonResponse] = await Promise.all([
-        request(`${endpoint}/readiness?step=${encodeURIComponent(step)}`),
-        request(`${endpoint}/state`),
+        load('Pre-Ops readiness', `${endpoint}/readiness?step=${encodeURIComponent(step)}`, 'Check that LOS migration 0033_preops_workspaces is applied.'),
+        load('Pre-Ops case state', `${endpoint}/state`, 'Check that LOS migration 0033_preops_workspaces is applied.'),
         request(`${base}/cases/${encodeURIComponent(number)}/documents`),
         request(`${base}/cases/${encodeURIComponent(number)}/queries`),
         request(`${endpoint}/reason-codes/DOCUMENT_REJECTION`).catch(() => []),
@@ -116,7 +120,7 @@ export default function PreOpsWorkspace({ request, base, number, branch, detail,
 
     {step === 'KYC Verification' && <section className="panel entry">
       <div className="section-title"><div><span className="eyebrow">CUSTOMER CONSENT REQUIRED</span><h3>KYC verification</h3></div><span>{state?.kyc_consent?.consented_at ? 'Consent recorded' : 'Consent missing'}</span></div>
-      {!state?.kyc_consent?.consented_at && <form id="preops-kyc-run" className="form-grid" onSubmit={setConsent}><label className="field-wide">Purpose<input name="purpose" minLength="3" required defaultValue="Identity and bank account verification for loan application" /></label><label>Consent mode<select name="mode"><option>IN_PERSON</option><option>OTP</option><option>DIGITAL</option></select></label><label><input id="preops-kyc-consent" type="checkbox" required /> Customer consent captured</label><button className="accent">Record consent</button></form>}
+      {!state?.kyc_consent?.consented_at && <form id="preops-kyc-run" className="form-grid preops-consent-form" onSubmit={setConsent}><label className="field-wide">Purpose<input name="purpose" minLength="3" required defaultValue="Identity and bank account verification for loan application" /></label><label>Consent mode<select name="mode"><option>IN_PERSON</option><option>OTP</option><option>DIGITAL</option></select></label><label className="preops-consent-check"><input id="preops-kyc-consent" type="checkbox" required /> Customer consent captured</label><button className="accent">Record consent</button></form>}
       {state?.kyc_consent?.consented_at && <div id="preops-kyc-run" tabIndex={-1} className="preops-check-grid">
         <form id="preops-pan" onSubmit={event => {event.preventDefault();kyc('pan', event.currentTarget);}}><h4>PAN verification</h4><label>PAN<input name="pan" required pattern="[A-Za-z]{5}[0-9]{4}[A-Za-z]" defaultValue={detail.product_fields?.pan_number || ''}/></label><label>Name<input name="name" required defaultValue={detail.customer_name || ''}/></label><label>Date of birth<input name="date_of_birth" required placeholder="DD-MM-YYYY" /></label><button disabled={busy || !ops}>Verify PAN</button><Status result={state?.kyc_results?.pan}/></form>
         <form id="preops-aadhaar" onSubmit={event => {event.preventDefault();kyc('aadhaar', event.currentTarget);}}><h4>Aadhaar eKYC / offline</h4><label>Aadhaar last 4 digits<input name="aadhaar_last_four" inputMode="numeric" minLength="4" maxLength="4" pattern="[0-9]{4}" required/></label><label>Method<select name="method" value={aadhaarMethod} onChange={event=>setAadhaarMethod(event.target.value)}><option>OTP</option><option>OFFLINE</option></select></label>{aadhaarMethod==='OFFLINE'&&<label>Verified Aadhaar document<select name="offline_document_id" required defaultValue=""><option value="">Choose verified Aadhaar upload</option>{documents.filter(doc=>['aadhaar','aadhar','aadhaar_card','aadhar_card'].includes(String(doc.category).toLowerCase())&&doc.review_status==='VERIFIED').map(doc=><option key={doc.id} value={doc.id}>{doc.file_name}</option>)}</select></label>}{aadhaarMethod==='OFFLINE'&&!documents.some(doc=>['aadhaar','aadhar','aadhaar_card','aadhar_card'].includes(String(doc.category).toLowerCase())&&doc.review_status==='VERIFIED')&&<p className="field-error">Upload and verify an Aadhaar document in Documents Upload before offline KYC.</p>}<button disabled={busy || !ops}>Verify Aadhaar</button><Status result={state?.kyc_results?.aadhaar}/></form>
@@ -160,14 +164,17 @@ function MockControl({ request, controls, onUpdated }) { return <details classNa
 
 function NegativeListControl({ request }) {
   const [items, setItems] = useState([]); const [error, setError] = useState(''); const [notice, setNotice] = useState('');
-  const load = useCallback(() => request('/integration/negative-list').then(value => setItems(value.items || [])).catch(failure => setError(failure.message)), [request]);
+  const load = useCallback(() => request('/integration/negative-list').then(value => setItems(value.items || [])).catch(failure => {
+    const hint = String(failure.message).includes('HTTP 500') ? ' · Check INTEGRATION_ADAPTER_DATABASE_URL and apply integration_adapter migration 0001.' : '';
+    setError(`Negative list: ${failure.message}${hint}`);
+  }), [request]);
   useEffect(() => { load(); }, [load]);
   const add = async event => { event.preventDefault(); const form=event.currentTarget; const values=Object.fromEntries(new FormData(form)); setError(''); try { await request('/integration/negative-list', values); setNotice('Added to the negative list.'); form.reset(); await load(); } catch (failure) { setError(failure.message); } };
   const upload = async event => { const file=event.target.files?.[0]; if(!file)return; const form=new FormData(); form.append('file',file); setError(''); try {const response=await fetch('/api/integration/negative-list/bulk',{method:'POST',credentials:'include',body:form});const data=await response.json();if(!response.ok)throw new Error(data.detail||'CSV upload failed');setNotice(`${data.created} entries uploaded.`);await load();}catch(failure){setError(failure.message);}finally{event.target.value='';} };
-  return <section className="panel entry"><div className="section-title"><div><span className="eyebrow">ADMIN · SCREENING MASTER</span><h3>Negative list</h3></div><span>{items.length} active</span></div>
-    <form className="form-grid" onSubmit={add}><label>Match type<select name="match_type"><option>PAN</option><option>MOBILE</option></select></label><label>Value<input name="value" required minLength="10" maxLength="24" autoComplete="off"/></label><label>Reason<input name="reason" required minLength="3" maxLength="500"/></label><button className="accent">Add entry</button></form>
-    <label>Bulk upload CSV (match_type,value,reason)<input type="file" accept=".csv,text/csv" onChange={upload}/></label>
+  return <details className="panel entry preops-negative-list"><summary><span><span className="eyebrow">ADMIN · SCREENING MASTER</span><strong>Negative list</strong></span><small>{items.length} active</small></summary>
+    <form className="form-grid preops-negative-list-form" onSubmit={add}><label>Match type<select name="match_type"><option>PAN</option><option>MOBILE</option></select></label><label>Value<input name="value" required minLength="10" maxLength="24" autoComplete="off"/></label><label>Reason<input name="reason" required minLength="3" maxLength="500"/></label><button className="accent">Add entry</button></form>
+    <label className="preops-negative-upload">Bulk upload CSV (match_type,value,reason)<input type="file" accept=".csv,text/csv" onChange={upload}/></label>
     {error&&<p className="field-error" role="alert">{error}</p>}{notice&&<p role="status">{notice}</p>}
     <div className="table-scroll"><table><thead><tr><th>Type</th><th>Masked value</th><th>Reason</th><th>Created</th><th>Action</th></tr></thead><tbody>{items.map(item=><tr key={item.id}><td>{item.match_type}</td><td>{item.value_masked}</td><td>{item.reason}</td><td>{item.created_at}</td><td><button type="button" onClick={async()=>{try{await request(`/integration/negative-list/${item.id}`,undefined,'DELETE');await load();}catch(failure){setError(failure.message);}}}>Remove</button></td></tr>)}</tbody></table></div>
-  </section>;
+  </details>;
 }
