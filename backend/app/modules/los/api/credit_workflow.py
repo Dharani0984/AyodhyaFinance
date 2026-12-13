@@ -30,7 +30,7 @@ from app.shared.events.contracts import (
 )
 from app.modules.los.services.credit_rules import (
     authority_for_amount, calculate_foir, can_access_credit_queue, choose_analyst,
-    credit_analyst_role_codes,
+    credit_case_deviation_data, credit_analyst_role_codes,
     deviation_authority, elapsed_tat_hours,
     maximum_eligible_amount, resolve_pricing_band, workflow_credit_settings,
     validate_cam_tab,
@@ -397,7 +397,7 @@ def create_credit_workflow_router(actor_dependency):
             state_info = connection.execute(select(state).where(state.c.application_id == application_id)).mappings().one_or_none()
             appraisal_rows = connection.execute(select(appraisals).where(appraisals.c.application_id == application_id)
                 .order_by(appraisals.c.version.desc())).mappings().all()
-            deviation_rows = connection.execute(select(deviations).where(deviations.c.application_id == application_id)
+            case_deviation_rows = connection.execute(select(deviations).where(deviations.c.application_id == application_id)
                 .order_by(deviations.c.id)).mappings().all()
             condition_rows = connection.execute(select(conditions).where(conditions.c.application_id == application_id)
                 .order_by(conditions.c.id)).mappings().all()
@@ -431,12 +431,7 @@ def create_credit_workflow_router(actor_dependency):
                                   for person in analyst_candidates]
         bureau_source = sections_data.get("bureau", {}).get("summary") or sections_data.get("bureau", {})
         deviation_matrix = policy_value(record, config.get("deviation_matrix_policy_key", "credit_deviation_approval_matrix"))
-        if isinstance(deviation_matrix, dict) and "value" in deviation_matrix:
-            deviation_matrix = deviation_matrix["value"]
-        deviation_rows = deviation_matrix.get("rules", []) if isinstance(deviation_matrix, dict) else deviation_matrix
-        deviation_types = sorted({str(item.get("deviation_type")) for item in (deviation_rows or [])
-                                  if isinstance(item, dict) and item.get("deviation_type")
-                                  and str(item.get("deviation_type")).upper() not in {"*", "ALL"}})
+        case_deviations, deviation_types = credit_case_deviation_data(case_deviation_rows, deviation_matrix)
         safe_appraisals = [{key: value for key, value in dict(row).items() if key != "memo_pdf"}
                            for row in appraisal_rows]
         return {"application_id": application_id, "application_number": record["application_number"],
@@ -455,7 +450,7 @@ def create_credit_workflow_router(actor_dependency):
             "step_state": (state_info["step_state"] or {}) if state_info else {},
             "sections": sections_data, "bureau_summary": analyze_bureau(bureau_source, "MOCK"),
             "appraisals": safe_appraisals,
-            "deviations": [dict(row) for row in deviation_rows],
+            "deviations": case_deviations,
             "conditions": [dict(row) for row in condition_rows],
             "assignments": [dict(row) for row in assignment_rows],
             "loan_number": dict(loan_number_row) if loan_number_row else None,
