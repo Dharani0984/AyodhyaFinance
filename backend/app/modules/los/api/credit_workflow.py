@@ -387,7 +387,7 @@ def create_credit_workflow_router(actor_dependency):
                 workload = analyst_workloads(connection, branch_id)
             for row in result:
                 row["analyst_candidates"] = []
-                if row.get("stage") != "Credit" or row.get("sub_stage") != "Credit Allocation":
+                if row.get("stage") != "Credit" or row.get("sub_stage") not in {"Credit Allocation", "Credit Appraisal", "CAM (Credit Appraisal Memo)"}:
                     continue
                 try:
                     record = case_record(row["id"], user)
