@@ -248,6 +248,9 @@ def seed():
             products.c.sub_product_code == "STANDARD",
             products.c.version == 1)).scalar_one_or_none()
         if personal_version:
+            credit_state = table("los", "credit_workflow_state")
+            credit_assignments = table("los", "credit_assignments")
+            application_sections = table("los", "application_sections")
             demo_number = "APP-CAM-DEMO-001"
             existing_demo = db.execute(select(cases.c.id).where(
                 cases.c.application_number == demo_number)).scalar_one_or_none()
@@ -290,6 +293,47 @@ def seed():
                 }
                 for section_code, payload in demo_sections.items():
                     db.execute(application_sections.insert().values(application_id=demo_id,
+                        section_code=section_code, payload=payload, completion_status="COMPLETE",
+                        updated_by=creator_id, updated_at=created))
+            foir_demo_number = "APP-CAM-DEMO-FOIR-001"
+            existing_foir_demo = db.execute(select(cases.c.id).where(
+                cases.c.application_number == foir_demo_number)).scalar_one_or_none()
+            if existing_foir_demo is None:
+                analyst_id = credit_test_user_ids["CREDITANALYST001"]
+                creator_id, creator_role_id = employees["SM001"]
+                created = now
+                foir_demo = db.execute(cases.insert().values(application_number=foir_demo_number,
+                    customer_id=customer_ids[0], user_id=creator_id, sourced_by_user_id=creator_id,
+                    branch_id=1, role_id=creator_role_id, created_at=created))
+                foir_demo_id = foir_demo.inserted_primary_key[0]
+                db.execute(requirements.insert().values(application_id=foir_demo_id,
+                    product_version_id=personal_version, requested_amount=300000,
+                    tenure_months=24, purpose="Development CAM FOIR test", product_fields={}))
+                db.execute(summary.insert().values(application_id=foir_demo_id, stage="Credit",
+                    sub_stage="CAM (Credit Appraisal Memo)", status="Assigned",
+                    assignee_user_id=analyst_id, stage_entered_at=created))
+                db.execute(credit_state.insert().values(application_id=foir_demo_id,
+                    assigned_analyst_id=analyst_id, priority="NORMAL", tat_started_at=created,
+                    tat_due_at=created + timedelta(hours=24), tat_paused_at=None, tat_breached=False,
+                    step_state={"Credit Allocation": "Completed", "CAM (Credit Appraisal Memo)": "In Progress",
+                        "Deviations": "Pending", "Recommendation": "Pending", "Credit Approval": "Pending"},
+                    updated_at=created))
+                db.execute(credit_assignments.insert().values(application_id=foir_demo_id,
+                    analyst_id=analyst_id, assigned_by=credit_test_user_ids["CREDITMGR001"],
+                    allocation_type="MANUAL", reason="Development CAM high FOIR demo case",
+                    workload_snapshot={"analyst_id": analyst_id, "branch_id": 1}, assigned_at=created))
+                foir_sections = {
+                    "borrower": {"full_name": "Demo High FOIR Applicant", "date_of_birth": "1992-08-15",
+                        "residential_address": "Branch 1, Demo Residence"},
+                    "employment_income": {"employer_name": "Demo Employer Pvt Ltd", "employer_type": "Salaried",
+                        "employment_type": "Salaried", "employment_months": 12, "gross_salary": 30000,
+                        "net_salary": 28000, "other_income": 0, "existing_emis": 18000,
+                        "salary_bank_name": "Demo Bank"},
+                    "bureau": {"summary": {"score": 650, "active_loans": [], "dpd": [],
+                        "enquiries": [], "written_off": False, "settled": False}},
+                }
+                for section_code, payload in foir_sections.items():
+                    db.execute(application_sections.insert().values(application_id=foir_demo_id,
                         section_code=section_code, payload=payload, completion_status="COMPLETE",
                         updated_by=creator_id, updated_at=created))
     print("Development sample data ready.")

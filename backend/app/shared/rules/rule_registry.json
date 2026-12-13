@@ -38,6 +38,15 @@
       "test_id": "test_registry_required_rule_missing_valid_boundary"
     }
   },
+  "cam_rules": [
+    {"rule_code":"CAM_APPLICANT","label":"Applicant review complete","check_function":"cam_tab_valid","tab":"Applicant","tab_code":"applicant","field":"cam-applicant-remarks","severity":"BLOCKER","step":"CAM","test_id":"test_cam_registry_rules_are_mapped_and_exercised"},
+    {"rule_code":"CAM_INCOME","label":"Income and obligations assessed","check_function":"cam_tab_valid","tab":"Income and obligations","tab_code":"income","field":"cam-assessed-monthly-salary","severity":"BLOCKER","step":"CAM","test_id":"test_cam_registry_rules_are_mapped_and_exercised"},
+    {"rule_code":"CAM_BUREAU","label":"Bureau values reviewed","check_function":"cam_tab_valid","tab":"Bureau","tab_code":"bureau","field":"cam-bureau-score","severity":"BLOCKER","step":"CAM","test_id":"test_cam_registry_rules_are_mapped_and_exercised"},
+    {"rule_code":"CAM_BANK_ANALYSIS","label":"Bank analysis complete","check_function":"cam_tab_valid","tab":"Bank analysis","tab_code":"bank_analysis","field":"cam-average-balance","severity":"BLOCKER","step":"CAM","test_id":"test_cam_registry_rules_are_mapped_and_exercised"},
+    {"rule_code":"CAM_ELIGIBILITY","label":"Approved eligibility checks complete","check_function":"cam_tab_valid","tab":"Eligibility","tab_code":"eligibility","field":"cam-eligibility-preview","severity":"BLOCKER","step":"CAM","test_id":"test_cam_registry_rules_are_mapped_and_exercised"},
+    {"rule_code":"CAM_PROPOSED_TERMS","label":"Proposed terms within limits","check_function":"cam_tab_valid","tab":"Proposed terms","tab_code":"proposed_terms","field":"cam-proposed-amount","severity":"BLOCKER","step":"CAM","test_id":"test_cam_registry_rules_are_mapped_and_exercised"},
+    {"rule_code":"CAM_RISKS","label":"Risks and mitigants recorded","check_function":"cam_tab_valid","tab":"Risks and mitigants","tab_code":"risks","field":"cam-risks","severity":"BLOCKER","step":"CAM","test_id":"test_cam_registry_rules_are_mapped_and_exercised"}
+  ],
   "rules": [
     {
       "rule_code": "APP_MOBILE_FORMAT",

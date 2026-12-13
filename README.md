@@ -563,9 +563,13 @@ corresponding action.
 
 Migration `0037_credit_appraisal_workspace` adds one saved draft per application
 and stores the generated versioned PDF with its SHA-256 digest on each appraisal.
-The assigned Credit Analyst enters seven tabs: Applicant, Income and obligations,
-Bureau, Bank analysis, Eligibility, Proposed terms, and Risks and mitigants. Each
-saved tab advances automatically. Editing an earlier tab invalidates later
+The assigned Credit Analyst or Credit Manager enters seven tabs: Applicant,
+Income and obligations, Bureau, Bank analysis, Eligibility, Proposed terms, and
+Risks and mitigants. Other roles are read-only; cases without an assigned analyst
+link back to Credit Allocation. Each saved tab advances automatically. Readiness
+uses the seven `cam_rules` entries in `backend/app/shared/rules/rule_registry.json`;
+the tab validator and case readiness response use that same rule list and fail
+closed if it is missing or invalid. Editing an earlier tab invalidates later
 completed tabs so the analyst must review FOIR, eligibility, fees, and terms
 again. Eligibility is calculated by the approved policy engine; failed rules
 still require a configured deviation type, active reason, and mitigant. CAM
@@ -573,20 +577,32 @@ submission repeats the policy checks, records an audit event, creates a
 versioned multi-page PDF, and opens Deviations or Recommendation. The PDF remains
 downloadable from CAM history.
 
+When no Pre-Ops bureau result is available, the analyst records a manual result.
+The score must be 300–900, active loan count 0–50, overdue amount non-negative,
+and report date cannot be in the future. Bank analysis records average balance,
+salary-credit count and average, bounces, and EMI debits. FOIR includes declared
+obligations, bank EMI debits, existing bureau EMI values, and the proposed EMI.
+The memo PDF includes applicant and employment details, analyst and timestamp,
+policy results, terms, fees, and strengths. The case API exposes the readiness
+items and their UI tab/field mappings; submit remains disabled until all seven
+registered checks pass.
+
 In development or test only, `python -m ayodhya.seed` creates
-`APP-CAM-DEMO-001` in Branch 1 assigned to `CREDITANALYST001`. Its login uses the
-local `DEMO_EMPLOYEE_PASSWORD` value. Production seeding is rejected, and an
-existing application is never overwritten.
+`APP-CAM-DEMO-001` (standard review) and `APP-CAM-DEMO-FOIR-001` (high-FOIR
+review) in Branch 1, both assigned to `CREDITANALYST001`. Sign in with employee
+code `CREDITANALYST001` and the local `DEMO_EMPLOYEE_PASSWORD` value. The local
+password is set in `backend/.env`; do not commit it. Production seeding is
+rejected, and existing applications are never overwritten.
 
 | CAM tab | Required input or check | Saved data |
 | --- | --- | --- |
-| Applicant | Analyst remarks; name, age, employer and residence are read-only | Draft tab `applicant` |
-| Income and obligations | Assessed salary, other income and obligations; reason for changed values; calculated FOIR | Draft tab `income`; FOIR recalculated at submission |
-| Bureau | Analyst confirms review of the Pre-Ops result | Draft tab `bureau`; result is read-only |
-| Bank analysis | Average balance, salary-credit months, and bounce count | Draft tab `bank_analysis`; values and counts validated |
-| Eligibility | Approved policy result; each failed rule needs deviation type, active reason, and mitigant | `POST .../appraisal/eligibility-preview`; recalculated on submit |
+| Applicant | Analyst remarks; name, age, employer, employment date, residence, product, amount and tenure are shown | Draft tab `applicant` |
+| Income and obligations | Assessed salary, other income and obligations; reason for changed values; FOIR includes proposed EMI | Draft tab `income`; recalculated at preview and submission |
+| Bureau | Pre-Ops result or manually entered score, active loans, overdue and report date | Draft tab `bureau`; manual ranges validated |
+| Bank analysis | Average balance, salary-credit count and average, bounces, EMI debits | Draft tab `bank_analysis`; values and counts validated |
+| Eligibility | Approved policy result; each failed rule needs deviation type, active reason, and mitigant | `POST .../appraisal/eligibility-preview`; failed rules are stored as deviations and rechecked on submit |
 | Proposed terms | Amount, tenure, rate within approved limits; fee quote, EMI, and APR | `POST .../appraisal/terms-preview`; approved product settings |
-| Risks and mitigants | Both fields required | Draft tab `risks` |
+| Risks and mitigants | Each required text is at least 10 characters; strengths are optional | Draft tab `risks` |
 
 Credit domain data is persisted in `credit_workflow_state`,
 `credit_assignments`, `credit_appraisals`, `credit_deviations`,

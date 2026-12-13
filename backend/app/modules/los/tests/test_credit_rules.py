@@ -68,7 +68,7 @@ def test_credit_queue_state_filter_is_built_on_select_not_execute_result():
         Column("priority", String), Column("tat_due_at", DateTime), Column("tat_breached", Integer))
     statement = credit_queue_state_query(state, [6, 7])
     assert statement.whereclause is not None
-    assert str(statement)
+    assert str(statement)  # compiling the SQL expression must succeed
     empty_statement = credit_queue_state_query(state, [])
     assert empty_statement.whereclause is not None
 

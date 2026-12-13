@@ -17,6 +17,7 @@ with REGISTRY_PATH.open(encoding="utf-8") as registry_file:
 
 STATIC_RULES = {item["rule_code"]: item for item in REGISTRY["rules"]}
 TEMPLATES = REGISTRY["templates"]
+CAM_RULES = REGISTRY.get("cam_rules", [])
 SECTION_REQUIRED_FIELDS = REGISTRY.get("section_required_fields", {})
 
 FIELD_METADATA = {
@@ -68,6 +69,15 @@ def validate_registry():
         for key in ("rule_code", "label", "check_function", "tab", "field", "severity", "step", "test_id"):
             if not rule.get(key):
                 raise ValueError(f"Registry rule {rule.get('rule_code')} is missing {key}")
+    cam_codes = [rule.get("rule_code") for rule in CAM_RULES]
+    if len(cam_codes) != len(set(cam_codes)):
+        raise ValueError("CAM registry contains duplicate rule_code values")
+    if {rule.get("tab_code") for rule in CAM_RULES} != {"applicant", "income", "bureau", "bank_analysis", "eligibility", "proposed_terms", "risks"}:
+        raise ValueError("CAM registry must map every CAM tab exactly once")
+    for rule in CAM_RULES:
+        for key in ("rule_code", "label", "check_function", "tab", "tab_code", "field", "severity", "step", "test_id"):
+            if not rule.get(key):
+                raise ValueError(f"CAM registry rule {rule.get('rule_code')} is missing {key}")
     for key in ("required_field", "required_section", "required_document", "no_open_query"):
         template = TEMPLATES.get(key, {})
         for name in ("label", "check_function", "tab", "field", "severity", "step", "test_id"):

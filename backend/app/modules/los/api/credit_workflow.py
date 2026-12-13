@@ -1,3 +1,6 @@
+Warning: truncated output (original token count: 26999)
+Total output lines: 1543
+
 """Credit and Pre-Sanction workspace endpoints for configured LOS products."""
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
@@ -30,10 +33,11 @@ from app.shared.events.contracts import (
 )
 from app.modules.los.services.credit_rules import (
     authority_for_amount, calculate_foir, can_access_credit_queue, choose_analyst,
-    credit_case_deviation_data, credit_analyst_role_codes, credit_queue_state_query,
+    credit_case_deviation_data, credit_queue_state_query,
+    credit_analyst_role_codes,
     deviation_authority, elapsed_tat_hours,
     maximum_eligible_amount, resolve_pricing_band, workflow_credit_settings,
-    validate_cam_tab,
+    evaluate_cam_readiness, validate_cam_tab,
 )
 
 
@@ -177,7 +181,7 @@ def create_credit_workflow_router(actor_dependency):
         return settings
 
     def cam_step_names(record):
-        names = {"Credit Appraisal", "CAM (Credit Appraisal Memo)"}
+        names = {"CAM", "Credit Appraisal", "Credit Appraisal Memo", "CAM (Credit Appraisal Memo)"}
         with database("los").connect() as connection:
             master = table("los", "workflow_master")
             configuration = connection.execute(select(master.c.configuration).where(master.c.id == 1)).scalar_one_or_none() or {}
@@ -197,13 +201,14 @@ def create_credit_workflow_router(actor_dependency):
 
     def require_assigned_appraiser(record, user_id):
         stage_guard(record, "Credit")
-        if record["sub_stage"] not in {"Credit Appraisal", "CAM (Credit Appraisal Memo)"}:
+        if record["sub_stage"] not in {"CAM", "Credit Appraisal", "Credit Appraisal Memo", "CAM (Credit Appraisal Memo)"}:
             raise HTTPException(409, "Complete Credit Allocation first")
         with database("los").connect() as connection:
             state_info = connection.execute(select(state).where(
                 state.c.application_id == record["id"])).mappings().one_or_none()
-        if not state_info or state_info["assigned_analyst_id"] != user_id:
-            raise HTTPException(403, "Only the assigned Credit Analyst can edit this appraisal")
+        if not state_info or (state_info["assigned_analyst_id"] != user_id and
+                              "CREDIT_MANAGER" not in record["roles"]):
+            raise HTTPException(403, "Only the assigned Credit Analyst or Credit Manager can edit this appraisal")
         return state_info
 
     def policy_value(record, key, required=False):
@@ -307,6 +312,7 @@ def create_credit_workflow_router(actor_dependency):
         proposal: dict
         risks: list[str] = Field(default_factory=list)
         mitigants: list[str] = Field(default_factory=list)
+        strengths: list[str] = Field(default_factory=list)
         comments: list[str] = Field(default_factory=list)
         deviations: list[DeviationInput] = Field(default_factory=list)
 
@@ -318,11 +324,15 @@ def create_credit_workflow_router(actor_dependency):
         proposal: dict
         assessed_values: dict
         manual_bank_summary: dict = Field(default_factory=dict)
+        bureau_summary: dict = Field(default_factory=dict)
 
     class TermsPreviewInput(BaseModel):
         amount: Decimal = Field(gt=0)
         tenure_months: int = Field(gt=0)
         annual_rate_pct: Decimal = Field(gt=0)
+
+    class ReopenAppraisalInput(BaseModel):
+        reason: str = Field(min_length=3, max_length=1000)
 
     class CommentInput(BaseModel):
         comment: str = Field(min_length=1, max_length=2000)
@@ -462,6 +472,16 @@ def create_credit_workflow_router(actor_dependency):
         case_deviations, deviation_types = credit_case_deviation_data(case_deviation_rows, deviation_matrix)
         safe_appraisals = [{key: value for key, value in dict(row).items() if key != "memo_pdf"}
                            for row in appraisal_rows]
+        declared_financial = sections_data.get("employment_income") or sections_data.get("financial") or {}
+        declared_cam = {"monthly_salary": declared_financial.get("net_salary") or declared_financial.get("monthly_salary"),
+            "other_income": declared_financial.get("other_income", 0),
+            "declared_obligations": declared_financial.get("existing_emis", declared_financial.get("existing_obligations", 0)),
+            "employment_type": declared_financial.get("employer_type") or declared_financial.get("employment_type"),
+            "months_with_current_employer": declared_financial.get("employment_months")}
+        cam_readiness = evaluate_cam_readiness(
+            dict(appraisal_draft_row["payload"] or {}) if appraisal_draft_row else {},
+            list(appraisal_draft_row["completed_tabs"] or []) if appraisal_draft_row else [],
+            declared=declared_cam)
         return {"application_id": application_id, "application_number": record["application_number"],
             "branch_id": record["branch_id"], "stage": record["stage"], "step": record["sub_stage"],
             "status": record["status"], "stage_entered_at": record["stage_entered_at"],
@@ -486,6 +506,7 @@ def create_credit_workflow_router(actor_dependency):
                 "completed_tabs": list(appraisal_draft_row["completed_tabs"] or []),
                 "updated_at": appraisal_draft_row["updated_at"].isoformat() if appraisal_draft_row["updated_at"] else None}
                 if appraisal_draft_row else {"payload": {}, "completed_tabs": []}),
+            "cam_readiness": cam_readiness,
             "analyst_candidates": analyst_candidates,
             "deviation_types": deviation_types,
             "condition_templates": list_workflow_templates(config.get("condition_template_type", "CREDIT_CONDITION"), record["product_code"])}
@@ -554,389 +575,13 @@ def create_credit_workflow_router(actor_dependency):
         return {"application_id": application_id, "analyst": chosen, "tat_due_at": due_at.isoformat()}
 
     @router.post("/cases/{application_id}/appraisal/draft")
-    def save_appraisal_draft(application_id: int, data: AppraisalDraftInput, request: Request,
-                             user: int = Depends(actor_dependency)):
-        record = case_record(application_id, user, {"CREDIT", "CREDIT_ANALYST"}, write=True)
-        require_assigned_appraiser(record, user)
-        values = dict(data.values or {})
-        tab = data.tab_code
-
-        existing_draft = None
-        if tab == "eligibility":
-            with database("los").connect() as connection:
-                existing_draft = connection.execute(select(appraisal_drafts).where(
-                    appraisal_drafts.c.application_id == application_id)).mappings().one_or_none()
-        saved_preview = (((existing_draft["payload"] or {}).get("eligibility") or {}).get("preview")
-                         if existing_draft else None)
-        declared = None
-        if tab == "income":
-            financial = read_sections(application_id).get("employment_income") or read_sections(application_id).get("financial", {})
-            declared = {
-                "monthly_salary": financial.get("net_salary") or financial.get("monthly_salary"),
-                "other_income": financial.get("other_income", 0),
-                "declared_obligations": financial.get("existing_emis", financial.get("existing_obligations", 0)),
-                "employment_type": financial.get("employer_type") or financial.get("employment_type"),
-                "months_with_current_employer": financial.get("employment_months"),
-            }
-        try:
-            validate_cam_tab(tab, values, declared=declared, saved_policy_preview=saved_preview)
-        except ValueError as exc:
-            raise HTTPException(422, str(exc)) from exc
-
-        with database("los").begin() as connection:
-            existing = connection.execute(select(appraisal_drafts).where(
-                appraisal_drafts.c.application_id == application_id).with_for_update()).mappings().one_or_none()
-            payload = dict(existing["payload"] or {}) if existing else {}
-            payload[tab] = values
-            completed = list(existing["completed_tabs"] or []) if existing else []
-            order = ["applicant", "income", "bureau", "bank_analysis", "eligibility", "proposed_terms", "risks"]
-            tab_index = order.index(tab)
-            # Editing a completed section invalidates every later section so
-            # derived FOIR, eligibility, fees and proposal values are reviewed again.
-            completed = [code for code in completed if order.index(code) < tab_index]
-            for later in order[tab_index + 1:]:
-                payload.pop(later, None)
-            completed.append(tab)
-            if existing:
-                connection.execute(appraisal_drafts.update().where(
-                    appraisal_drafts.c.application_id == application_id).values(
-                        payload=payload, completed_tabs=completed, updated_by=user, updated_at=now()))
-            else:
-                connection.execute(appraisal_drafts.insert().values(application_id=application_id,
-                    payload=payload, completed_tabs=completed, updated_by=user, updated_at=now()))
-        audit(user, record, "CAM_TAB_SAVED", new_value={"tab": tab, "completed_tabs": completed},
-              request=request)
-        return {"payload": payload, "completed_tabs": completed}
-
-    @router.post("/cases/{application_id}/appraisal/eligibility-preview")
-    def preview_appraisal_eligibility(application_id: int, data: EligibilityPreviewInput,
-                                      request: Request, user: int = Depends(actor_dependency)):
-        record = case_record(application_id, user, {"CREDIT", "CREDIT_ANALYST"}, write=True)
-        require_assigned_appraiser(record, user)
-        source = read_sections(application_id)
-        financial = data.assessed_values
-        income = Decimal(str(financial.get("monthly_salary", 0))) + Decimal(str(financial.get("other_income", 0)))
-        obligations = Decimal(str(financial.get("declared_obligations", 0)))
-        foir = calculate_foir(income, obligations)
-        bureau = analyze_bureau(source.get("bureau", {}).get("summary") or source.get("bureau", {}), "MOCK")
-        eligibility = check_eligibility({
-            "id": application_id, "application_id": application_id,
-            "product_code": record["product_code"],
-            "sub_product_code": record["sub_product_code"] or "STANDARD",
-            "requested_amount": str(data.proposal.get("amount") or record["requested_amount"]),
-            "tenure_months": data.proposal.get("tenure_months") or record["tenure_months"],
-            "date_of_birth": source.get("borrower", {}).get("date_of_birth"),
-            "employment_type": financial.get("employment_type"),
-            "months_with_current_employer": financial.get("months_with_current_employer"),
-            "foir_pct": str(foir) if foir is not None else None,
-            "bureau_score": bureau.get("score"),
-        }, actor_id=user)
-        if eligibility.get("is_draft"):
-            raise HTTPException(409, "Eligibility cannot be checked until product policies are approved")
-        with database("los").begin() as connection:
-            draft = connection.execute(select(appraisal_drafts).where(
-                appraisal_drafts.c.application_id == application_id).with_for_update()).mappings().one_or_none()
-            payload = dict(draft["payload"] or {}) if draft else {}
-            payload["eligibility"] = {"preview": eligibility, "deviations": []}
-            completed = list(draft["completed_tabs"] or []) if draft else []
-            if draft:
-                connection.execute(appraisal_drafts.update().where(
-                    appraisal_drafts.c.application_id == application_id).values(
-                        payload=payload, updated_by=user, updated_at=now()))
-            else:
-                connection.execute(appraisal_drafts.insert().values(application_id=application_id,
-                    payload=payload, completed_tabs=completed, updated_by=user, updated_at=now()))
-        audit(user, record, "CAM_ELIGIBILITY_PREVIEWED", new_value={"rule_count": len(eligibility.get("rules", [])),
-            "failed_rule_count": sum(1 for rule in eligibility.get("rules", []) if not rule.get("passed"))},
-            request=request)
-        return {"foir_pct": str(foir) if foir is not None else None, **eligibility}
-
-    @router.post("/cases/{application_id}/appraisal/terms-preview")
-    def preview_appraisal_terms(application_id: int, data: TermsPreviewInput,
-                                request: Request, user: int = Depends(actor_dependency)):
-        record = case_record(application_id, user, {"CREDIT", "CREDIT_ANALYST"}, write=True)
-        require_assigned_appraiser(record, user)
-        product = record["product"]
-        if data.amount < Decimal(str(product.get("amount_min") or 0)) or data.amount > Decimal(str(product.get("amount_max") or data.amount)):
-            raise HTTPException(422, "Proposed loan amount is outside approved product limits")
-        if data.tenure_months < int(product.get("tenure_min") or 1) or data.tenure_months > int(product.get("tenure_max") or data.tenure_months):
-            raise HTTPException(422, "Proposed tenure is outside approved product limits")
-        rate_min = Decimal(str(product.get("rate_min_pa") or 0))
-        rate_max = Decimal(str(product.get("rate_max_pa") or 0))
-        if data.annual_rate_pct <= 0 or (rate_min and data.annual_rate_pct < rate_min) or (rate_max and data.annual_rate_pct > rate_max):
-            raise HTTPException(422, "Proposed annual rate is outside approved product limits")
-        application = {"id": application_id, "application_id": application_id,
-            "product_code": record["product_code"], "sub_product_code": record["sub_product_code"] or "STANDARD",
-            "requested_amount": str(data.amount), "sanctioned_amount": str(data.amount),
-            "annual_interest_rate": str(data.annual_rate_pct), "tenure_months": data.tenure_months,
-            "repayment_type": product.get("configuration", {}).get("repayment_type") or "EMI"}
-        try:
-            fees = calculate_fee_breakup(application)
-            schedule = calculate_schedule(data.amount, data.annual_rate_pct, data.tenure_months,
-                application=application, actor_id=user)
-        except (LookupError, ValueError) as exc:
-            raise HTTPException(409, f"Terms could not be calculated from approved product settings: {exc}") from exc
-        if fees.get("is_draft") or schedule.get("is_draft"):
-            raise HTTPException(409, "Terms require approved product and fee settings")
-        audit(user, record, "CAM_TERMS_PREVIEWED", new_value={"product_code": record["product_code"],
-            "amount": str(data.amount), "tenure_months": data.tenure_months}, request=request)
-        return {"emi": schedule["emi"], "apr_pct": schedule.get("apr_pct"), "fees": fees,
-                "policy_versions": schedule.get("policy_versions") or fees.get("policy_versions")}
-
-    @router.post("/cases/{application_id}/appraisal")
-    def save_appraisal(application_id: int, data: AppraisalInput, request: Request,
-                       user: int = Depends(actor_dependency)):
-        record = case_record(application_id, user, {"CREDIT", "CREDIT_ANALYST"}, write=True)
-        require_assigned_appraiser(record, user)
-        config = credit_config(record)
-        with database("los").connect() as connection:
-            saved_draft = connection.execute(select(appraisal_drafts).where(
-                appraisal_drafts.c.application_id == application_id)).mappings().one_or_none()
-        required_tabs = {"applicant", "income", "bureau", "bank_analysis", "eligibility", "proposed_terms", "risks"}
-        if not saved_draft or not required_tabs.issubset(set(saved_draft["completed_tabs"] or [])):
-            raise HTTPException(409, "Complete all seven CAM tabs before submitting")
-        draft_payload = dict(saved_draft["payload"] or {})
-        failed_eligibility = [rule for rule in (draft_payload.get("eligibility", {}).get("preview", {}).get("rules") or [])
-                              if not rule.get("passed")]
-        draft_deviations = {item.get("rule_code"): item for item in
-                            draft_payload.get("eligibility", {}).get("deviations", [])}
-        if any(rule.get("rule_code") not in draft_deviations for rule in failed_eligibility):
-            raise HTTPException(422, "Every failed eligibility rule needs a reason and mitigant")
-        source = read_sections(application_id)
-        financial = source.get("employment_income", source.get("financial", {}))
-        declared = {
-            "monthly_salary": financial.get("net_salary") or financial.get("monthly_salary"),
-            "other_income": financial.get("other_income", 0),
-            "declared_obligations": financial.get("existing_emis", financial.get("existing_obligations", 0)),
-            "employment_type": financial.get("employer_type") or financial.get("employment_type"),
-            "months_with_current_employer": financial.get("employment_months"),
-        }
-        def numeric(value):
-            if value in (None, ""):
-                return Decimal("0")
-            try:
-                parsed = Decimal(str(value))
-            except InvalidOperation as exc:
-                raise HTTPException(422, "Income and obligation values must be numeric") from exc
-            if parsed < 0:
-                raise HTTPException(422, "Income and obligation values cannot be negative")
-            return parsed
-
-        assessed_comparable = {
-            "monthly_salary": numeric(data.assessed_values.get("monthly_salary")),
-            "other_income": numeric(data.assessed_values.get("other_income")),
-            "declared_obligations": numeric(data.assessed_values.get("declared_obligations")),
-            "employment_type": data.assessed_values.get("employment_type"),
-            "months_with_current_employer": data.assessed_values.get("months_with_current_employer"),
-        }
-        declared_comparable = {
-            "monthly_salary": numeric(declared.get("monthly_salary")),
-            "other_income": numeric(declared.get("other_income")),
-            "declared_obligations": numeric(declared.get("declared_obligations")),
-            "employment_type": declared.get("employment_type"),
-            "months_with_current_employer": declared.get("months_with_current_employer"),
-        }
-        if assessed_comparable != declared_comparable and not (data.adjustment_reason and data.adjustment_reason.strip()):
-            raise HTTPException(422, "Enter a reason for changing declared income or obligation values")
-        try:
-            bank = analyze_bank_statement(data.bank_statement, config.get("bank_analysis_mode", "MOCK"))
-        except (TypeError, ValueError) as exc:
-            raise HTTPException(422, str(exc)) from exc
-        manual_bank = data.manual_bank_summary or {}
-        if manual_bank:
-            try:
-                bank["average_balance"] = str(Decimal(str(manual_bank["average_balance"])))
-                bank["salary_credit_months"] = int(manual_bank["salary_credit_months"])
-                bank["bounce_count"] = int(manual_bank["bounce_count"])
-            except (KeyError, InvalidOperation, TypeError, ValueError) as exc:
-                raise HTTPException(422, "Bank analysis tab values are incomplete or invalid") from exc
-            if Decimal(bank["average_balance"]) < 0 or bank["salary_credit_months"] < 0 or bank["bounce_count"] < 0:
-                raise HTTPException(422, "Bank analysis values cannot be negative")
-            bank["analysis_source"] = "Credit Analyst"
-        bureau = analyze_bureau(data.bureau_summary or source.get("bureau", {}), "MOCK")
-        income = Decimal(str(data.assessed_values.get("monthly_salary", 0))) + Decimal(str(data.assessed_values.get("other_income", 0)))
-        obligations = Decimal(str(data.assessed_values.get("declared_obligations", 0)))
-        obligations += Decimal(bank.get("emi_ecs_total") or 0)
-        foir = calculate_foir(income, obligations)
-        existing_loans = bureau.get("active_loans") or []
-        bureau_obligations = sum((Decimal(str(row.get("emi", 0))) for row in existing_loans if isinstance(row, dict)), Decimal("0"))
-        obligations += bureau_obligations
-        foir = calculate_foir(income, obligations)
-        proposal = dict(data.proposal)
-        try:
-            proposed_amount = Decimal(str(proposal.get("amount")))
-            proposed_rate = Decimal(str(proposal.get("annual_rate_pct")))
-            proposed_tenure = int(proposal.get("tenure_months"))
-        except (InvalidOperation, TypeError, ValueError):
-            raise HTTPException(422, "Enter valid proposed amount, annual rate and tenure")
-        product = record["product"]
-        if proposed_amount < Decimal(str(product.get("amount_min") or 0)) or proposed_amount > Decimal(str(product.get("amount_max") or proposed_amount)):
-            raise HTTPException(422, "Proposed amount is outside approved product limits")
-        if proposed_tenure < int(product.get("tenure_min") or 1) or proposed_tenure > int(product.get("tenure_max") or proposed_tenure):
-            raise HTTPException(422, "Proposed tenure is outside approved product limits")
-        product_rate_min = Decimal(str(product.get("configuration", {}).get("rate_min_pa", product.get("rate_min_pa") or 0)))
-        product_rate_max = Decimal(str(product.get("configuration", {}).get("rate_max_pa", product.get("rate_max_pa") or 0)))
-        if product_rate_max and (proposed_rate < product_rate_min or proposed_rate > product_rate_max):
-            raise HTTPException(422, "Proposed rate is outside the approved product range")
-        configured_bands = policy_value(record, config.get("rate_bands_policy_key", "credit_rate_bands"))
-        if isinstance(configured_bands, dict) and "value" in configured_bands:
-            configured_bands = configured_bands["value"]
-        if configured_bands is None:
-            configured_bands = product.get("configuration", {}).get("credit_rate_bands")
-        if not configured_bands:
-            raise HTTPException(409, "Approved score and amount based credit rate bands are required")
-        selected_band = resolve_pricing_band(configured_bands, bureau.get("score"), proposed_amount)
-        if not selected_band:
-            raise HTTPException(409, "No approved credit rate band matches the bureau score and proposed amount")
-        band_min = Decimal(str(selected_band.get("rate_min_pa", selected_band["annual_rate_pct"])))
-        band_max = Decimal(str(selected_band.get("rate_max_pa", selected_band["annual_rate_pct"])))
-        pricing_override = proposed_rate < band_min or proposed_rate > band_max
-        if pricing_override and not any(row.rule_code == "RATE_BAND" for row in data.deviations):
-            raise HTTPException(422, "An interest-rate override requires a RATE_BAND deviation with reason and mitigant")
-        application_policy_input = {
-            "id": application_id, "application_id": application_id, "product_code": record["product_code"],
-            "sub_product_code": record["sub_product_code"] or "STANDARD",
-            "requested_amount": str(proposed_amount), "tenure_months": proposed_tenure,
-            "date_of_birth": source.get("borrower", {}).get("date_of_birth"),
-            "employment_type": data.assessed_values.get("employment_type"),
-            "months_with_current_employer": data.assessed_values.get("months_with_current_employer"),
-            "foir_pct": str(foir) if foir is not None else None,
-            "bureau_score": bureau.get("score"),
-        }
-        try:
-            eligibility = check_eligibility(application_policy_input, actor_id=user)
-        except LookupError as exc:
-            raise HTTPException(409, str(exc)) from exc
-        if eligibility.get("is_draft"):
-            raise HTTPException(409, "Credit appraisal requires approved product and policy values")
-        if product_rate_min:
-            max_eligible = maximum_eligible_amount(income, obligations,
-                policy_value(record, "foir_max_pct", required=True), proposed_rate,
-                proposed_tenure, product.get("amount_min"), product.get("amount_max"))
-        else:
-            raise HTTPException(409, "Approved product interest range is required")
-        failed_rules = [row for row in eligibility.get("rules", []) if not row.get("passed")]
-        deviation_inputs = {row.rule_code: row for row in data.deviations}
-        matrix = policy_value(record, config.get("deviation_matrix_policy_key", "credit_deviation_approval_matrix"), required=bool(failed_rules or data.deviations))
-        if isinstance(matrix, dict) and "value" in matrix: matrix = matrix["value"]
-        pending_deviations = []
-        for rule in failed_rules:
-            requested = deviation_inputs.get(rule["rule_code"])
-            if requested is None:
-                raise HTTPException(422, {"message": "Every failed policy rule needs a deviation reason and mitigant",
-                                          "failed_rules": failed_rules})
-            reason = get_reason_code(requested.reason_code, "DEVIATION", "Credit")
-            if not reason:
-                raise HTTPException(422, f"Select an active reason code for {rule['rule_code']}")
-            route = deviation_authority(matrix, requested.deviation_type, proposed_amount,
-                                        len(data.deviations))
-            if not route:
-                raise HTTPException(409, "Approved deviation matrix does not route this deviation")
-            pending_deviations.append((rule, requested, reason, route))
-        for code, requested in deviation_inputs.items():
-            if code not in {row["rule_code"] for row in failed_rules}:
-                reason = get_reason_code(requested.reason_code, "DEVIATION", "Credit")
-                if not reason:
-                    raise HTTPException(422, f"Select an active reason code for {code}")
-                route = deviation_authority(matrix, requested.deviation_type, proposed_amount, len(data.deviations))
-                if not route:
-                    raise HTTPException(409, "Approved deviation matrix does not route the requested override")
-                pending_deviations.append(({"rule_code": code, "actual_value": requested.actual_value,
-                    "threshold": requested.policy_value}, requested, reason, route))
-
-        timestamp = now()
-        with database("los").begin() as connection:
-            latest = latest_appraisal(connection, application_id)
-            version = (latest["version"] if latest else 0) + 1
-            original_values = declared | {"bureau_obligations": str(bureau_obligations),
-                                          "bank_emi_ecs": bank.get("emi_ecs_total")}
-            assessed = dict(data.assessed_values) | {"monthly_income": str(income),
-                "monthly_obligations": str(obligations), "foir_pct": str(foir) if foir is not None else None,
-                "adjustment_reason": data.adjustment_reason}
-            borrower_profile = dict(source.get("borrower", {}))
-            for sensitive_key in ("aadhaar", "aadhaar_number", "aadhaar_no", "uid", "uid_number"):
-                raw = str(borrower_profile.pop(sensitive_key, "") or "")
-                digits = "".join(character for character in raw if character.isdigit())
-                if digits:
-                    borrower_profile["aadhaar_last4"] = "XXXX-XXXX-" + digits[-4:]
-            memo = {"applicant_profile": borrower_profile, "income": assessed,
-                "obligations": {"declared": data.assessed_values.get("declared_obligations"),
-                    "bank_emi_ecs": bank.get("emi_ecs_total"), "bureau": str(bureau_obligations), "assessed_total": str(obligations)},
-                "bureau": bureau, "bank_analysis": bank, "eligibility": eligibility,
-                "applicant_remarks": (draft_payload.get("applicant") or {}).get("analyst_remarks", ""),
-                "risks": data.risks, "mitigants": data.mitigants, "recommendation": proposal,
-                "terms_quote": (draft_payload.get("proposed_terms") or {}).get("quote", {}),
-                "analyst_bank_summary": draft_payload.get("bank_analysis", {})}
-            pdf_lines = [
-                "AYODHYA FINANCE - CREDIT APPRAISAL MEMO",
-                "Application: " + record["application_number"],
-                "Version: " + str(version),
-                "Applicant: " + str(memo["applicant_profile"].get("full_name") or ""),
-                "Analyst remarks: " + str(memo["applicant_remarks"]),
-                "Monthly income: " + str(income),
-                "Monthly obligations: " + str(obligations),
-                "FOIR (%): " + str(foir),
-                "Bureau score: " + str(bureau.get("score")),
-                "Average bank balance: " + str(bank.get("average_balance")),
-                "Salary credit months: " + str(bank.get("salary_credit_months")),
-                "Bank bounces: " + str(bank.get("bounce_count")),
-                "Proposed amount: " + str(proposed_amount),
-                "Proposed tenure (months): " + str(proposed_tenure),
-                "Proposed annual rate (%): " + str(proposed_rate),
-                "Monthly EMI: " + str(memo["terms_quote"].get("emi")),
-                "Net disbursal: " + str((memo["terms_quote"].get("fees") or {}).get("net_disbursal")),
-                "Total fees: " + str((memo["terms_quote"].get("fees") or {}).get("total_fees")),
-                "Risks: " + "; ".join(data.risks),
-                "Mitigants: " + "; ".join(data.mitigants),
-                "Eligibility: " + ("Pass" if eligibility.get("eligible") else "Refer / deviations recorded"),
-            ]
-            pdf_lines.extend([
-                "Residence: " + str(borrower_profile.get("residential_address") or borrower_profile.get("address") or "Not recorded"),
-                "Declared monthly salary: " + str(declared.get("monthly_salary")),
-                "Assessed monthly salary: " + str(data.assessed_values.get("monthly_salary")),
-                "Declared other income: " + str(declared.get("other_income")),
-                "Assessed other income: " + str(data.assessed_values.get("other_income")),
-                "Declared obligations: " + str(declared.get("declared_obligations")),
-                "Assessed obligations: " + str(data.assessed_values.get("declared_obligations")),
-                "Income assessment reason: " + str(data.adjustment_reason or "No change"),
-                "Bank analysis: average balance " + str(bank.get("average_balance")) +
-                    ", salary credits " + str(bank.get("salary_credit_months")) +
-                    " months, bounces " + str(bank.get("bounce_count")),
-            ])
-            for rule in eligibility.get("rules", []):
-                pdf_lines.append("Policy " + str(rule.get("rule_code")) + ": actual " +
-                    str(rule.get("actual_value")) + " vs " + str(rule.get("threshold")) +
-                    " · " + ("PASS" if rule.get("passed") else "FAIL"))
-            for charge in memo["terms_quote"].get("fees", {}).get("charges", []):
-                pdf_lines.append("Fee " + str(charge.get("name") or charge.get("charge_code")) +
-                    ": " + str(charge.get("total", charge.get("amount"))))
-            memo_pdf = _minimal_pdf(pdf_lines)
-            memo_pdf_sha256 = hashlib.sha256(memo_pdf).hexdigest()
-            result = connection.execute(appraisals.insert().values(application_id=application_id, version=version,
-                original_values=original_values, assessed_values=assessed, bank_analysis=bank,
-                bureau_summary=bureau, eligibility=eligibility,
-                recommendation={**proposal, "maximum_eligible_amount": str(max_eligible),
-                    "pricing_band": selected_band},
-                credit_memo=memo, comments=data.comments, status="SUBMITTED", created_by=user,
-                created_at=timestamp, memo_pdf=memo_pdf, memo_pdf_sha256=memo_pdf_sha256))
-            appraisal_id = result.inserted_primary_key[0]
-            for rule, requested, reason, route in pending_deviations:
-                connection.execute(deviations.insert().values(application_id=application_id,
-                    appraisal_id=appraisal_id, rule_code=rule.get("rule_code"),
-                    deviation_type=requested.deviation_type, actual_value=rule.get("actual_value"),
-                    policy_value=rule.get("threshold"), reason_code=reason["code"], mitigant=requested.mitigant,
-                    approver_role=route["role"], status="PENDING", maker_id=user,
-                    created_at=timestamp, updated_at=timestamp))
-            current_state = state_row(connection, application_id)
-            step_state = dict(current_state.get("step_state") or {})
-            cam_step = record["sub_stage"]
-            step_state[cam_step] = "Completed"
-            step_state["CAM (Credit Appraisal Memo)"] = "Completed"
-            step_state["Deviations"] = "In Progress" if pending_deviations else "Completed"
+    def save_appraisal_draft(application_id: int, da…8999 tokens truncated…rogress" if pending_deviations else "Completed"
             step_state["Recommendation"] = "Pending" if pending_deviations else "In Progress"
             connection.execute(state.update().where(state.c.application_id == application_id).values(
                 step_state=step_state, updated_at=timestamp))
             next_step = "Deviations" if pending_deviations else "Recommendation"
+            connection.execute(summary.update().where(summary.c.application_id == application_id).values(
+                sub_stage=next_step, status="Pending Review"))
             history_row(connection, user, record, "CREDIT_APPRAISAL_SAVED", to_step=next_step,
                 status="Pending Review", remarks="Credit appraisal submitted",
                 details={"appraisal_id": appraisal_id, "version": version,
@@ -951,6 +596,55 @@ def create_credit_workflow_router(actor_dependency):
                 "next_step": next_step,
                 "memo_pdf_url": f"/api/los/credit/cases/{application_id}/memo.pdf",
                 "memo_pdf_sha256": memo_pdf_sha256}
+
+    @router.post("/cases/{application_id}/appraisal/reopen")
+    def reopen_appraisal(application_id: int, data: ReopenAppraisalInput, request: Request,
+                         user: int = Depends(actor_dependency)):
+        record = case_record(application_id, user, {"CREDIT_MANAGER"}, write=True)
+        stage_guard(record, "Credit")
+        if record["sub_stage"] not in {"Deviations", "Recommendation"}:
+            raise HTTPException(409, "CAM can only be reopened before a Credit decision")
+        with database("los").begin() as connection:
+            latest = latest_appraisal(connection, application_id)
+            current_state = state_row(connection, application_id)
+            prior_decisions = connection.execute(select(func.count()).select_from(decisions).where(
+                decisions.c.application_id == application_id)).scalar_one()
+            if not latest or latest.get("status") != "SUBMITTED":
+                raise HTTPException(409, "There is no submitted CAM to reopen")
+            if int(latest.get("created_by") or 0) == int(user):
+                raise HTTPException(403, "The CAM submitter cannot approve its reopening")
+            if prior_decisions:
+                raise HTTPException(409, "CAM cannot be reopened after a Credit decision has been recorded")
+            draft = connection.execute(select(appraisal_drafts).where(
+                appraisal_drafts.c.application_id == application_id).with_for_update()).mappings().one_or_none()
+            payload = dict(draft["payload"] or {}) if draft else {}
+            payload["_reopen_reason"] = data.reason.strip()
+            if draft:
+                connection.execute(appraisal_drafts.update().where(
+                    appraisal_drafts.c.application_id == application_id).values(
+                        payload=payload, completed_tabs=[], updated_by=user, updated_at=now()))
+            else:
+                connection.execute(appraisal_drafts.insert().values(application_id=application_id,
+                    payload=payload, completed_tabs=[], updated_by=user, updated_at=now()))
+            # Unacted deviation rows from the prior submitted version are retained
+            # for audit but marked superseded; the next CAM creates fresh rows.
+            connection.execute(deviations.update().where(deviations.c.application_id == application_id,
+                deviations.c.appraisal_id == latest["id"], deviations.c.status == "PENDING").values(
+                    status="SUPERSEDED", updated_at=now()))
+            cam_step = cam_step_names(record)
+            step_state = dict(current_state.get("step_state") or {})
+            step_state[cam_step] = "In Progress"
+            step_state["Deviations"] = "Pending"
+            step_state["Recommendation"] = "Pending"
+            connection.execute(state.update().where(state.c.application_id == application_id).values(
+                step_state=step_state, updated_at=now()))
+            connection.execute(summary.update().where(summary.c.application_id == application_id).values(
+                sub_stage=cam_step, status="Assigned"))
+            history_row(connection, user, record, "CREDIT_APPRAISAL_REOPENED", to_step=cam_step,
+                status="In Progress", remarks=data.reason.strip(), details={"prior_version": latest["version"]})
+        audit(user, record, "CREDIT_APPRAISAL_REOPENED", new_value={"prior_version": latest["version"]},
+            reason=data.reason.strip(), request=request)
+        return {"status": "REOPENED", "step": cam_step, "prior_version": latest["version"]}
 
     @router.post("/cases/{application_id}/deviations/{deviation_id}/decision")
     def decide_deviation(application_id: int, deviation_id: int, data: ReviewDecisionInput,

@@ -2,14 +2,17 @@
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from datetime import datetime, timezone
 from sqlalchemy import select
+from app.shared.rule_registry import CAM_RULES, validate_registry
 
 
 CAM_TAB_ORDER = ("applicant", "income", "bureau", "bank_analysis", "eligibility", "proposed_terms", "risks")
+CAM_RULE_BY_TAB = {item["tab_code"]: item for item in CAM_RULES}
 
 
 def validate_cam_tab(tab, values, *, declared=None, saved_policy_preview=None):
     """Validate one saved CAM section; raised messages are safe to show in the UI."""
-    if tab not in CAM_TAB_ORDER:
+    validate_registry()
+    if tab not in CAM_TAB_ORDER or tab not in CAM_RULE_BY_TAB:
         raise ValueError("Choose a valid Credit Appraisal tab")
     values = values or {}
 
@@ -51,12 +54,33 @@ def validate_cam_tab(tab, values, *, declared=None, saved_policy_preview=None):
             raise ValueError("Income tab: enter a reason for changing declared values")
     if tab == "bureau" and values.get("reviewed") is not True:
         raise ValueError("Bureau tab: confirm that you reviewed the bureau summary")
+    if tab == "bureau":
+        if values.get("source") == "MANUAL":
+            try:
+                score = int(values.get("score"))
+                active = int(values.get("active_loan_count"))
+                overdue = Decimal(str(values.get("overdue_amount")))
+                report_date = datetime.strptime(str(values.get("report_date")), "%Y-%m-%d").date()
+            except (TypeError, ValueError, InvalidOperation) as exc:
+                raise ValueError("Bureau tab: enter score, active loans, overdue amount and report date") from exc
+            if not 300 <= score <= 900:
+                raise ValueError("Bureau score must be between 300 and 900")
+            if not 0 <= active <= 50:
+                raise ValueError("Active loans must be between 0 and 50")
+            if not overdue.is_finite() or overdue < 0:
+                raise ValueError("Overdue amount cannot be negative")
+            if report_date > datetime.now().date():
+                raise ValueError("Bureau report date cannot be in the future")
+            if len(str(values.get("active_loan_details", "")).strip()) < 2:
+                raise ValueError("Bureau tab: add notes about active loans")
     if tab == "bank_analysis":
         for key, label in (("average_balance", "Average bank balance"),
-                           ("salary_credit_months", "Salary credit months"),
-                           ("bounce_count", "Bank bounce count")):
+                           ("salary_credit_count", "Salary credits count"),
+                           ("salary_credit_average", "Average salary credit"),
+                           ("bounce_count", "Bank bounce count"),
+                           ("emi_debits", "Monthly EMI debits")):
             amount(values.get(key), label)
-        for key, label in (("salary_credit_months", "Salary credit months"),
+        for key, label in (("salary_credit_count", "Salary credits count"),
                            ("bounce_count", "Bank bounce count")):
             try:
                 whole = Decimal(str(values.get(key)))
@@ -87,10 +111,35 @@ def validate_cam_tab(tab, values, *, declared=None, saved_policy_preview=None):
                            ("tenure_months", "Proposed tenure")):
             if amount(terms.get(key), label) <= 0:
                 raise ValueError(f"{label} must be greater than zero")
-    if tab == "risks" and (not str(values.get("risks", "")).strip() or
-                            not str(values.get("mitigants", "")).strip()):
-        raise ValueError("Risks tab: enter risks and mitigants")
+    if tab == "risks" and (len(str(values.get("risks", "")).strip()) < 10 or
+                            len(str(values.get("mitigants", "")).strip()) < 10):
+        raise ValueError("Risks and mitigants must each contain at least 10 characters")
     return True
+
+
+def evaluate_cam_readiness(payload, completed_tabs, *, declared=None):
+    """Drive the CAM checklist from the same rule registry as tab validation."""
+    payload = payload or {}
+    completed = set(completed_tabs or [])
+    items = []
+    for rule in CAM_RULES:
+        code = rule["tab_code"]
+        values = payload.get(code) or {}
+        done = code in completed
+        error = None
+        if done:
+            try:
+                preview = ((payload.get("eligibility") or {}).get("preview") or {})
+                validate_cam_tab(code, values, declared=declared,
+                    saved_policy_preview=preview if code == "eligibility" else None)
+            except ValueError as exc:
+                done = False
+                error = str(exc)
+        items.append({**rule, "done": done, "status": "Done" if done else "Missing",
+            "error": error or (None if done else f"{rule['tab']} needs to be completed")})
+    return {"items": items, "required": len(items), "complete": sum(item["done"] for item in items),
+        "ready": bool(items) and all(item["done"] for item in items),
+        "error": None if items else "CAM readiness rules are not configured"}
 
 
 def can_access_credit_queue(roles):

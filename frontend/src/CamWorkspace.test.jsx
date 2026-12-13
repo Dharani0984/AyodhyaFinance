@@ -7,6 +7,7 @@ import CamWorkspace, {CAM_TABS} from './CamWorkspace.jsx';
 afterEach(cleanup);
 
 const allTabs=CAM_TABS.map(tab=>tab.code);
+const readyItems=CAM_TABS.map(tab=>({rule_code:`CAM_${tab.code}`,label:tab.label,tab_code:tab.code,field:'cam-applicant-remarks',done:true,status:'Done'}));
 const baseData={application_id:44,application_number:'APP-CAM-044',stage:'Credit',step:'Credit Appraisal',
   status:'Assigned',assigned_analyst_id:7,product_name:'Personal / Employee Loan',requested_amount:'300000',
   tenure_months:24,product_limits:{amount_min:10000,amount_max:500000,tenure_min:6,tenure_max:60,
@@ -14,7 +15,7 @@ const baseData={application_id:44,application_number:'APP-CAM-044',stage:'Credit
     date_of_birth:'1992-08-15',residential_address:'Branch 1'},employment_income:{employer_name:'Test Employer',
     employer_type:'Salaried',employment_months:36,net_salary:52000,other_income:0,existing_emis:5000}},
   bureau_summary:{score:745,active_loans:[],dpd:[],enquiries:[],written_off:false,settled:false},
-  appraisal_draft:{payload:{},completed_tabs:[]},step_state:{}};
+  appraisal_draft:{payload:{},completed_tabs:[]},cam_readiness:{items:readyItems,required:7,complete:7,ready:true},step_state:{}};
 const analyst={employee_id:7,role_codes:['CREDIT_ANALYST']};
 
 describe('CAM tab checklist',()=>{
@@ -45,7 +46,7 @@ describe('CAM tab checklist',()=>{
   it('lets the assigned analyst submit a completed memo and navigates to Deviations',async()=>{
     const request=vi.fn().mockResolvedValue({version:1,next_step:'Deviations',memo_pdf_url:'/api/los/credit/cases/44/memo.pdf'});
     const onNavigateStep=vi.fn();
-    render(<CamWorkspace request={request} data={{...baseData,appraisal_draft:{payload:{},completed_tabs:allTabs}}}
+    render(<CamWorkspace request={request} data={{...baseData,cam_readiness:{items:readyItems,required:7,complete:7,ready:true},appraisal_draft:{payload:{},completed_tabs:allTabs}}}
       session={analyst} stage="Credit" step="Credit Appraisal" onNavigateStep={onNavigateStep}/>);
     fireEvent.click(screen.getByRole('button',{name:'Submit CAM'}));
     await waitFor(()=>expect(onNavigateStep).toHaveBeenCalledWith('Deviations'));
@@ -55,12 +56,34 @@ describe('CAM tab checklist',()=>{
   });
 
   it('keeps completed CAM read-only and allows viewing its checklist',()=>{
-    render(<CamWorkspace request={vi.fn()} data={{...baseData,step:'Deviations',
+    render(<CamWorkspace request={vi.fn()} data={{...baseData,cam_readiness:{items:readyItems,required:7,complete:7,ready:true},step:'Deviations',
       step_state:{'Credit Appraisal':'Completed'},appraisal_draft:{payload:{},completed_tabs:allTabs},
       appraisals:[{version:1,memo_pdf_sha256:'abc'}]}} session={analyst} stage="Credit" step="Credit Appraisal"/>);
     fireEvent.click(screen.getByRole('button',{name:'View details'}));
     expect(screen.getByRole('navigation',{name:'CAM checklist'})).toBeTruthy();
     expect(screen.queryByRole('button',{name:'Save and go to next tab'})).toBeNull();
     expect(screen.getByRole('link',{name:/Download submitted CAM/})).toBeTruthy();
+  });
+
+  it('fails closed when readiness is empty',()=>{
+    render(<CamWorkspace request={vi.fn()} data={{...baseData,cam_readiness:{items:[],required:0,complete:0,ready:true},appraisal_draft:{payload:{},completed_tabs:allTabs}}}
+      session={analyst} stage="Credit" step="Credit Appraisal"/>);
+    expect(screen.queryByRole('button',{name:'Submit CAM'})).toBeNull();
+    expect(screen.getAllByText('Readiness unavailable').length).toBeGreaterThan(0);
+  });
+
+  it('allows a Credit Manager to edit the CAM without being the assigned analyst',()=>{
+    render(<CamWorkspace request={vi.fn()} data={{...baseData,assigned_analyst_id:8,roles:['CREDIT_MANAGER']}}
+      session={{employee_id:9,role_codes:['CREDIT_MANAGER']}} stage="Credit" step="Credit Appraisal"/>);
+    expect(screen.getByRole('button',{name:'Save and go to next tab'}).disabled).toBe(false);
+  });
+
+  it('shows the Allocation link when the case has no assigned analyst',()=>{
+    const onNavigateStep=vi.fn();
+    render(<CamWorkspace request={vi.fn()} data={{...baseData,assigned_analyst_id:null}}
+      session={analyst} stage="Credit" step="Credit Appraisal" onNavigateStep={onNavigateStep}/>);
+    expect(screen.getByText('Assign an analyst first.')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button',{name:'Open Credit Allocation'}));
+    expect(onNavigateStep).toHaveBeenCalledWith('Credit Allocation');
   });
 });

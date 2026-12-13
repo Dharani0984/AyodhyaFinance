@@ -1,6 +1,6 @@
 import pytest
 
-from app.modules.los.services.credit_rules import CAM_TAB_ORDER, validate_cam_tab
+from app.modules.los.services.credit_rules import CAM_RULE_BY_TAB, CAM_TAB_ORDER, evaluate_cam_readiness, validate_cam_tab
 
 
 def test_cam_tab_registry_has_seven_ordered_sections():
@@ -8,6 +8,16 @@ def test_cam_tab_registry_has_seven_ordered_sections():
         "applicant", "income", "bureau", "bank_analysis", "eligibility",
         "proposed_terms", "risks",
     )
+
+
+def test_cam_registry_rules_are_mapped_and_exercised():
+    assert set(CAM_RULE_BY_TAB) == set(CAM_TAB_ORDER)
+    assert all(rule["field"] and rule["test_id"] == "test_cam_registry_rules_are_mapped_and_exercised"
+               for rule in CAM_RULE_BY_TAB.values())
+    readiness = evaluate_cam_readiness({}, [])
+    assert readiness["ready"] is False
+    assert readiness["required"] == 7
+    assert all(row["status"] == "Missing" for row in readiness["items"])
 
 
 @pytest.mark.parametrize("values", [{}, {"analyst_remarks": " "}, {"analyst_remarks": "x"}])
@@ -51,9 +61,29 @@ def test_bureau_tab_requires_review_confirmation():
 
 
 @pytest.mark.parametrize("values", [
-    {"average_balance": -1, "salary_credit_months": 0, "bounce_count": 0},
-    {"average_balance": 0, "salary_credit_months": 1.5, "bounce_count": 0},
-    {"average_balance": 0, "salary_credit_months": 0, "bounce_count": -1},
+    {"source":"MANUAL", "reviewed":True, "score":299, "active_loan_count":0, "overdue_amount":0, "report_date":"2026-12-12", "active_loan_details":"No loans"},
+    {"source":"MANUAL", "reviewed":True, "score":901, "active_loan_count":0, "overdue_amount":0, "report_date":"2026-12-12", "active_loan_details":"No loans"},
+    {"source":"MANUAL", "reviewed":True, "score":700, "active_loan_count":51, "overdue_amount":0, "report_date":"2026-12-12", "active_loan_details":"Loan details"},
+    {"source":"MANUAL", "reviewed":True, "score":700, "active_loan_count":0, "overdue_amount":-1, "report_date":"2026-12-12", "active_loan_details":"No loans"},
+    {"source":"MANUAL", "reviewed":True, "score":700, "active_loan_count":0, "overdue_amount":0, "report_date":"2999-01-01", "active_loan_details":"No loans"},
+])
+def test_manual_bureau_rejects_out_of_range_values(values):
+    with pytest.raises(ValueError):
+        validate_cam_tab("bureau", values)
+
+
+def test_manual_bureau_accepts_boundaries():
+    assert validate_cam_tab("bureau", {"source":"MANUAL", "reviewed":True, "score":300,
+        "active_loan_count":0, "overdue_amount":0, "report_date":"2026-12-12", "active_loan_details":"No loans"})
+    assert validate_cam_tab("bureau", {"source":"MANUAL", "reviewed":True, "score":900,
+        "active_loan_count":50, "overdue_amount":0, "report_date":"2026-12-12", "active_loan_details":"Loan list reviewed"})
+
+
+@pytest.mark.parametrize("values", [
+    {"average_balance": -1, "salary_credit_count": 0, "salary_credit_average": 0, "bounce_count": 0, "emi_debits": 0},
+    {"average_balance": 0, "salary_credit_count": 1.5, "salary_credit_average": 0, "bounce_count": 0, "emi_debits": 0},
+    {"average_balance": 0, "salary_credit_count": 0, "salary_credit_average": 0, "bounce_count": -1, "emi_debits": 0},
+    {"average_balance": 0, "salary_credit_count": 0, "salary_credit_average": 0, "bounce_count": 0, "emi_debits": -1},
 ])
 def test_bank_analysis_rejects_negative_or_non_integer_counts(values):
     with pytest.raises(ValueError):
@@ -62,7 +92,8 @@ def test_bank_analysis_rejects_negative_or_non_integer_counts(values):
 
 def test_bank_analysis_accepts_zero_boundary_and_whole_counts():
     assert validate_cam_tab("bank_analysis", {
-        "average_balance": 0, "salary_credit_months": "0", "bounce_count": "0.0"
+        "average_balance": 0, "salary_credit_count": "0", "salary_credit_average": 0,
+        "bounce_count": "0.0", "emi_debits": 0
     })
 
 
@@ -95,13 +126,13 @@ def test_proposed_terms_accepts_positive_calculated_quote():
     })
 
 
-@pytest.mark.parametrize("values", [{}, {"risks": "Risk"}, {"mitigants": "Mitigant"}])
+@pytest.mark.parametrize("values", [{}, {"risks": "Risk description is adequate", "mitigants": ""}, {"mitigants": "Mitigant description is adequate"}])
 def test_risks_tab_requires_risk_and_mitigant(values):
-    with pytest.raises(ValueError, match="Risks tab"):
+    with pytest.raises(ValueError, match="Risks and mitigants"):
         validate_cam_tab("risks", values)
 
 
 def test_risks_tab_accepts_both_required_texts_and_unknown_tabs_fail_closed():
-    assert validate_cam_tab("risks", {"risks": "Income variance", "mitigants": "Salary history reviewed"})
+    assert validate_cam_tab("risks", {"risks": "Income variance identified", "mitigants": "Salary history reviewed"})
     with pytest.raises(ValueError, match="valid Credit Appraisal tab"):
         validate_cam_tab("not_a_tab", {})
