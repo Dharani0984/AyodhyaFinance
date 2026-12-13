@@ -139,6 +139,7 @@ def seed():
             ("REGIONALCREDIT001", "REGIONAL_CREDIT", "Regional Credit Head", "regional.credit@example.test"),
             ("CCO001", "CHIEF_CREDIT_OFFICER", "Chief Credit Officer", "cco@example.test"),
         )
+        credit_test_user_ids = {}
         for index, (employee_code, role_code, full_name, email) in enumerate(credit_test_users):
             role_row = find_or_add(db, roles, ("code",), code=role_code)
             employee = find_or_add(db, users, ("employee_code",), employee_code=employee_code,
@@ -149,6 +150,7 @@ def seed():
                     password_hash=password_hash(password), status="active"))
             find_or_add(db, assignments, ("user_id", "branch_id", "role_id"),
                 user_id=employee["id"], branch_id=1, role_id=role_row["id"])
+            credit_test_user_ids[employee_code] = employee["id"]
         manager_role = find_or_add(db, roles, ("code",), code="CREDIT_MANAGER")
         super_admin = db.execute(select(users).where(users.c.employee_code == "SUPER01")).mappings().one_or_none()
         if super_admin:
@@ -239,6 +241,57 @@ def seed():
                         status="Draft" if sales else "Submitted",
                         assignee_user_id=user_id if sales else employees["PREOPS001"][0],
                         stage_entered_at=created)
+        # Isolated Credit Appraisal demo case for the Credit Analyst login.
+        # It is created once in dev/test and is never used to overwrite a live case.
+        personal_version = db.execute(select(products.c.id).where(
+            products.c.product_code == "PERSONAL_EMPLOYEE",
+            products.c.sub_product_code == "STANDARD",
+            products.c.version == 1)).scalar_one_or_none()
+        if personal_version:
+            demo_number = "APP-CAM-DEMO-001"
+            existing_demo = db.execute(select(cases.c.id).where(
+                cases.c.application_number == demo_number)).scalar_one_or_none()
+            if existing_demo is None:
+                analyst_id = credit_test_user_ids["CREDITANALYST001"]
+                creator_id, creator_role_id = employees["SM001"]
+                created = now
+                demo = db.execute(cases.insert().values(application_number=demo_number,
+                    customer_id=customer_ids[0], user_id=creator_id, sourced_by_user_id=creator_id,
+                    branch_id=1, role_id=creator_role_id, created_at=created))
+                demo_id = demo.inserted_primary_key[0]
+                db.execute(requirements.insert().values(application_id=demo_id,
+                    product_version_id=personal_version, requested_amount=300000,
+                    tenure_months=24, purpose="Personal expenses", product_fields={}))
+                db.execute(summary.insert().values(application_id=demo_id, stage="Credit",
+                    sub_stage="CAM (Credit Appraisal Memo)", status="Assigned",
+                    assignee_user_id=analyst_id, stage_entered_at=created))
+                credit_state = table("los", "credit_workflow_state")
+                db.execute(credit_state.insert().values(application_id=demo_id,
+                    assigned_analyst_id=analyst_id, priority="NORMAL", tat_started_at=created,
+                    tat_due_at=created + timedelta(hours=24), tat_paused_at=None, tat_breached=False,
+                    step_state={"Credit Allocation": "Completed", "CAM (Credit Appraisal Memo)": "In Progress",
+                        "Deviations": "Pending", "Recommendation": "Pending", "Credit Approval": "Pending"},
+                    updated_at=created))
+                credit_assignments = table("los", "credit_assignments")
+                db.execute(credit_assignments.insert().values(application_id=demo_id,
+                    analyst_id=analyst_id, assigned_by=credit_test_user_ids["CREDITMGR001"],
+                    allocation_type="MANUAL", reason="Development CAM demo case",
+                    workload_snapshot={"analyst_id": analyst_id, "branch_id": 1}, assigned_at=created))
+                application_sections = table("los", "application_sections")
+                demo_sections = {
+                    "borrower": {"full_name": "Demo CAM Applicant", "date_of_birth": "1992-08-15",
+                        "residential_address": "Branch 1, Demo Residence"},
+                    "employment_income": {"employer_name": "Demo Employer Pvt Ltd", "employer_type": "Salaried",
+                        "employment_type": "Salaried", "employment_months": 36, "gross_salary": 60000,
+                        "net_salary": 52000, "other_income": 0, "existing_emis": 5000,
+                        "salary_bank_name": "Demo Bank"},
+                    "bureau": {"summary": {"score": 745, "active_loans": [], "dpd": [],
+                        "enquiries": [], "written_off": False, "settled": False}},
+                }
+                for section_code, payload in demo_sections.items():
+                    db.execute(application_sections.insert().values(application_id=demo_id,
+                        section_code=section_code, payload=payload, completion_status="COMPLETE",
+                        updated_by=creator_id, updated_at=created))
     print("Development sample data ready.")
 
 

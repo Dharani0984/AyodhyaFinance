@@ -1,6 +1,95 @@
 """Pure calculation and policy-matrix helpers for Credit workspace."""
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from datetime import datetime, timezone
+
+
+CAM_TAB_ORDER = ("applicant", "income", "bureau", "bank_analysis", "eligibility", "proposed_terms", "risks")
+
+
+def validate_cam_tab(tab, values, *, declared=None, saved_policy_preview=None):
+    """Validate one saved CAM section; raised messages are safe to show in the UI."""
+    if tab not in CAM_TAB_ORDER:
+        raise ValueError("Choose a valid Credit Appraisal tab")
+    values = values or {}
+
+    def amount(value, label, optional=False):
+        if optional and value in (None, ""):
+            return Decimal("0")
+        try:
+            parsed = Decimal(str(value))
+        except (InvalidOperation, TypeError, ValueError) as exc:
+            raise ValueError(f"{label} must be a valid amount") from exc
+        if not parsed.is_finite() or parsed < 0:
+            raise ValueError(f"{label} cannot be negative")
+        return parsed
+
+    if tab == "applicant" and len(str(values.get("analyst_remarks", "")).strip()) < 2:
+        raise ValueError("Applicant tab: enter analyst remarks")
+    if tab == "income":
+        assessed = values.get("assessed_values") or {}
+        for key, label, optional in (("monthly_salary", "Assessed monthly salary", False),
+                                     ("other_income", "Assessed other income", True),
+                                     ("declared_obligations", "Assessed obligations", False)):
+            amount(assessed.get(key), label, optional)
+        declared = declared or {}
+        def normalized_number(value):
+            if value in (None, ""):
+                return Decimal("0")
+            try:
+                return Decimal(str(value))
+            except (InvalidOperation, TypeError, ValueError):
+                return str(value)
+        numeric_keys = {"monthly_salary", "other_income", "declared_obligations"}
+        comparable = {key: normalized_number(assessed.get(key)) for key in numeric_keys}
+        original = {key: normalized_number(declared.get(key)) for key in numeric_keys}
+        comparable["employment_type"] = str(assessed.get("employment_type") or "")
+        original["employment_type"] = str(declared.get("employment_type") or "")
+        comparable["months_with_current_employer"] = normalized_number(assessed.get("months_with_current_employer"))
+        original["months_with_current_employer"] = normalized_number(declared.get("months_with_current_employer"))
+        if comparable != original and len(str(values.get("adjustment_reason", "")).strip()) < 2:
+            raise ValueError("Income tab: enter a reason for changing declared values")
+    if tab == "bureau" and values.get("reviewed") is not True:
+        raise ValueError("Bureau tab: confirm that you reviewed the bureau summary")
+    if tab == "bank_analysis":
+        for key, label in (("average_balance", "Average bank balance"),
+                           ("salary_credit_months", "Salary credit months"),
+                           ("bounce_count", "Bank bounce count")):
+            amount(values.get(key), label)
+        for key, label in (("salary_credit_months", "Salary credit months"),
+                           ("bounce_count", "Bank bounce count")):
+            try:
+                whole = Decimal(str(values.get(key)))
+            except (InvalidOperation, TypeError, ValueError) as exc:
+                raise ValueError(f"{label} must be a valid whole number") from exc
+            if not whole.is_finite() or whole != whole.to_integral_value():
+                raise ValueError(f"{label} must be a whole number")
+    if tab == "eligibility":
+        preview = values.get("preview") or {}
+        if not isinstance(preview.get("rules"), list):
+            raise ValueError("Eligibility tab: run the policy check before continuing")
+        if not saved_policy_preview or saved_policy_preview.get("rules") != preview.get("rules"):
+            raise ValueError("Eligibility tab: refresh the approved policy result before saving")
+        by_code = {str(item.get("rule_code")): item for item in values.get("deviations", [])}
+        missing = [rule.get("rule_code") for rule in preview["rules"] if not rule.get("passed") and (
+            not by_code.get(str(rule.get("rule_code")), {}).get("deviation_type") or
+            not by_code.get(str(rule.get("rule_code")), {}).get("reason_code") or
+            len(str(by_code.get(str(rule.get("rule_code")), {}).get("mitigant", "")).strip()) < 2)]
+        if missing:
+            raise ValueError("Eligibility tab: explain each failed rule with an approval type, reason and mitigant")
+    if tab == "proposed_terms":
+        quote = values.get("quote") or {}
+        terms = values.get("terms") or {}
+        if not quote.get("emi") or not quote.get("fees"):
+            raise ValueError("Proposed terms tab: calculate EMI and fees before continuing")
+        for key, label in (("amount", "Proposed loan amount"),
+                           ("annual_rate_pct", "Proposed annual rate"),
+                           ("tenure_months", "Proposed tenure")):
+            if amount(terms.get(key), label) <= 0:
+                raise ValueError(f"{label} must be greater than zero")
+    if tab == "risks" and (not str(values.get("risks", "")).strip() or
+                            not str(values.get("mitigants", "")).strip()):
+        raise ValueError("Risks tab: enter risks and mitigants")
+    return True
 
 
 def can_access_credit_queue(roles):

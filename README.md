@@ -559,6 +559,35 @@ pricing, allocation caps, deviation routes and authority limits still come only
 from approved product policies. Missing policy values continue to block the
 corresponding action.
 
+### Credit Appraisal Memo (CAM)
+
+Migration `0037_credit_appraisal_workspace` adds one saved draft per application
+and stores the generated versioned PDF with its SHA-256 digest on each appraisal.
+The assigned Credit Analyst enters seven tabs: Applicant, Income and obligations,
+Bureau, Bank analysis, Eligibility, Proposed terms, and Risks and mitigants. Each
+saved tab advances automatically. Editing an earlier tab invalidates later
+completed tabs so the analyst must review FOIR, eligibility, fees, and terms
+again. Eligibility is calculated by the approved policy engine; failed rules
+still require a configured deviation type, active reason, and mitigant. CAM
+submission repeats the policy checks, records an audit event, creates a
+versioned multi-page PDF, and opens Deviations or Recommendation. The PDF remains
+downloadable from CAM history.
+
+In development or test only, `python -m ayodhya.seed` creates
+`APP-CAM-DEMO-001` in Branch 1 assigned to `CREDITANALYST001`. Its login uses the
+local `DEMO_EMPLOYEE_PASSWORD` value. Production seeding is rejected, and an
+existing application is never overwritten.
+
+| CAM tab | Required input or check | Saved data |
+| --- | --- | --- |
+| Applicant | Analyst remarks; name, age, employer and residence are read-only | Draft tab `applicant` |
+| Income and obligations | Assessed salary, other income and obligations; reason for changed values; calculated FOIR | Draft tab `income`; FOIR recalculated at submission |
+| Bureau | Analyst confirms review of the Pre-Ops result | Draft tab `bureau`; result is read-only |
+| Bank analysis | Average balance, salary-credit months, and bounce count | Draft tab `bank_analysis`; values and counts validated |
+| Eligibility | Approved policy result; each failed rule needs deviation type, active reason, and mitigant | `POST .../appraisal/eligibility-preview`; recalculated on submit |
+| Proposed terms | Amount, tenure, rate within approved limits; fee quote, EMI, and APR | `POST .../appraisal/terms-preview`; approved product settings |
+| Risks and mitigants | Both fields required | Draft tab `risks` |
+
 Credit domain data is persisted in `credit_workflow_state`,
 `credit_assignments`, `credit_appraisals`, `credit_deviations`,
 `credit_conditions`, `credit_decisions`, `loan_numbers` and

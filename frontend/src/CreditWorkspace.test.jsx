@@ -19,7 +19,7 @@ describe('CreditWorkspace loading errors',()=>{
       .mockResolvedValueOnce(caseDetails)
       .mockResolvedValueOnce({items:[]});
     render(<CreditWorkspace request={request} applicationId={1} stage="Credit" step="Credit Allocation" session={{role_codes:['CREDIT']}}/>);
-    expect((await screen.findByRole('alert')).textContent).toContain('Something went wrong');
+    expect((await screen.findByRole('alert')).textContent).toContain('Credit details could not be loaded');
     expect(screen.queryByText(/FastAPI terminal|traceback|HTTP 500/i)).toBeNull();
     fireEvent.click(screen.getByRole('button',{name:'Retry'}));
     await waitFor(()=>expect(screen.getByRole('heading',{name:'Unassigned cases · Branch 1'})).toBeTruthy());
