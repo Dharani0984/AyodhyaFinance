@@ -20,6 +20,7 @@ import {getConfiguredMenuSubmenus, getConfiguredStageMenus} from './workflowNavi
 import {applicationReadinessState} from './applicationReadiness';
 import {buildDocumentCategoryOptions, defaultDocumentCategory} from './documentCategories';
 import {resolveCaseScreen} from './caseScreenRegistry.js';
+import {validateBureauSection} from './bureauValidation.js';
 import './style.css';
 import './shell.css';
 
@@ -974,7 +975,7 @@ function App() {
       children:stepRows.map(step=>{
         const status=completed?'Completed':locked?'Pending':detail?.step_state?.[step.label]||
           (step.label===currentCaseSubstage?'In Progress':'Pending');
-        const targetTab=({'Application Entry':'Borrower','Documents Upload':'Documents','PSR Upload':'PSR','Sales Submission':'Stage'})[step.label]||'Stage';
+        const targetTab=stageItem.code==='Credit'?'Stage':({'Application Entry':'Borrower','Documents Upload':'Documents','PSR Upload':'PSR','Sales Submission':'Stage'})[step.label]||'Stage';
         return {id:`step-${stageItem.code}-${step.code||stepIndex}`,label:step.label,status,locked,
           active:current&&step.label===activeSubstage,
           onSelect:()=>{if(locked)return;setViewedSubstage(step.label);inspectStage(stageItem.code);setDetailTab(targetTab);setDocumentStage(stageItem.code);setDocumentSubstage(step.label);}};
@@ -1013,6 +1014,14 @@ function App() {
     event.preventDefault(); setError('');
     const payload = Object.fromEntries(new FormData(event.currentTarget));
     const completion_status=event.nativeEvent.submitter?.value||'COMPLETE';
+    if(code==='bureau'){
+      const errors=validateBureauSection(payload,completion_status);
+      setFieldErrors(errors);
+      if(Object.keys(errors).length){
+        window.setTimeout(()=>document.getElementById(`field-${Object.keys(errors)[0]}`)?.focus(),80);
+        return;
+      }
+    }
     if(code==='employment_income'){
       setFieldErrors({});
       if(completion_status==='COMPLETE'){
@@ -1283,11 +1292,14 @@ function App() {
             <div className="section-title"><div><span className="eyebrow">APPLICATION DETAILS</span><h2>{detailTabSection}</h2></div><span className="status-pill">{sections[code]?.completion_status || 'Not entered'}</span></div>
             {(detailTab === 'Bureau' || detailTab === 'Bank summary') && <p className="integration-note">{detailTab === 'Bureau' ? 'CIBIL provider API is not connected yet. Values below are manual underwriting notes and are not a bureau response.' : 'Bank statement analysis API is not connected yet. Values below are manual underwriting notes and are not an automated account summary.'}</p>}
             {detailTab==='Borrower' && <p className="muted-copy">{detail.customer_name} · {detail.customer_mobile || 'Mobile not recorded'} · {detail.customer_email || 'Email not recorded'}</p>}
-            <form className={`form-grid section-fields ${detailTab==='PSR'?'psr-fields':''}`} onSubmit={event=>saveSection(event,code)}>
+            <form className={`form-grid section-fields ${detailTab==='PSR'?'psr-fields':''}`} noValidate={code==='bureau'} onSubmit={event=>saveSection(event,code)}>
               {fields.map(([key,label,type,choices])=>{
                 const initial = code==='product_details' ? detail.product_fields?.[key] : key==='full_name'&&code==='borrower' ? detail.customer_name : key==='mobile'&&code==='borrower' ? detail.customer_mobile : key==='email'&&code==='borrower' ? detail.customer_email : key==='customer_type'&&code==='borrower' ? detail.customer_type : key==='requested_amount' ? detail.requested_amount : key==='tenure_months' ? detail.tenure_months : '';
                 const value = sectionDraft[key] ?? saved[key] ?? initial ?? '';
-                return <label className={type==='textarea'?'field-wide':''} key={key}>{label}{type==='textarea' ? <textarea id={'field-'+key} name={key} value={value} onChange={event=>setSectionDraft({...sectionDraft,[key]:event.target.value})} /> : type==='select' ? <select id={'field-'+key} name={key} value={value} onChange={event=>setSectionDraft({...sectionDraft,[key]:event.target.value})}><option value="">Choose</option>{choices.map(choice=><option key={choice}>{choice}</option>)}</select> : <input id={'field-'+key} name={key} type={type} value={value} step={type==='number'?'any':undefined} onChange={event=>setSectionDraft({...sectionDraft,[key]:event.target.value})} />}</label>;
+                const bureauBounds=code==='bureau'?({score:{min:300,max:900,step:1},active_loans:{min:0,max:50,step:1},overdue_amount:{min:0,step:'0.01'},report_date:{max:new Date(Date.now()-new Date().getTimezoneOffset()*60000).toISOString().slice(0,10)}}[key]||{}):{};
+                const clearError=()=>setFieldErrors(current=>{const next={...current};delete next[key];return next;});
+                const changeValue=next=>{setSectionDraft({...sectionDraft,[key]:next});clearError();};
+                return <label className={type==='textarea'?'field-wide':''} key={key}>{label}{type==='textarea' ? <textarea id={'field-'+key} name={key} value={value} minLength={code==='bureau'&&key==='analyst_notes'?10:undefined} aria-invalid={Boolean(fieldErrors[key])} onChange={event=>changeValue(event.target.value)} /> : type==='select' ? <select id={'field-'+key} name={key} value={value} aria-invalid={Boolean(fieldErrors[key])} onChange={event=>changeValue(event.target.value)}><option value="">Choose</option>{choices.map(choice=><option key={choice}>{choice}</option>)}</select> : <input id={'field-'+key} name={key} type={type} value={value} {...(type==='number'?{step:'any'}:{})} {...bureauBounds} aria-invalid={Boolean(fieldErrors[key])} onChange={event=>changeValue(event.target.value)} />}{fieldErrors[key]&&<small className="field-error" role="alert">{fieldErrors[key]}</small>}</label>;
               })}
               <div className="form-actions"><button type="submit" value="DRAFT" disabled={busy}>Save draft</button><button className="accent" type="submit" value="COMPLETE" disabled={busy}>Complete {detailTabSection}</button></div>
             </form>
