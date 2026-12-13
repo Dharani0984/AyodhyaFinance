@@ -22,10 +22,26 @@ $env:DEMO_EMPLOYEE_PASSWORD = $DemoPassword
 $env:RESET_DEMO_PASSWORDS = "1"
 $env:SESSION_SECRET = if ($env:SESSION_SECRET -and $env:SESSION_SECRET.Length -ge 32) { $env:SESSION_SECRET } else { "local-dev-session-secret-change-this-value-2026" }
 $env:SESSION_COOKIE_SECURE = "0"
-if (-not $env:INTEGRATION_ADAPTER_ENCRYPTION_KEY) {
+$backendEnvPath = Join-Path $repoRoot "backend\.env"
+$existingAdapterKey = $env:INTEGRATION_ADAPTER_ENCRYPTION_KEY
+if (-not $existingAdapterKey -and (Test-Path $backendEnvPath)) {
+    $keyLine = Get-Content $backendEnvPath | Where-Object { $_ -match '^\s*INTEGRATION_ADAPTER_ENCRYPTION_KEY\s*=' } | Select-Object -Last 1
+    if ($keyLine) { $existingAdapterKey = ($keyLine -replace '^\s*INTEGRATION_ADAPTER_ENCRYPTION_KEY\s*=\s*', '').Trim().Trim('"').Trim("'") }
+}
+if ($existingAdapterKey -eq "GENERATE_A_FERNET_KEY_AND_STORE_IN_SECRET_MANAGER") { $existingAdapterKey = $null }
+if (-not $existingAdapterKey) {
     $env:INTEGRATION_ADAPTER_ENCRYPTION_KEY = (& $pythonPath -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())").Trim()
     if ($LASTEXITCODE -ne 0 -or -not $env:INTEGRATION_ADAPTER_ENCRYPTION_KEY) { throw "Could not generate the local adapter encryption key." }
+} else {
+    $env:INTEGRATION_ADAPTER_ENCRYPTION_KEY = $existingAdapterKey
 }
+$keyIsValid = & $pythonPath -c "from cryptography.fernet import Fernet; import sys; Fernet(sys.argv[1])" $env:INTEGRATION_ADAPTER_ENCRYPTION_KEY 2>$null
+if ($LASTEXITCODE -ne 0) { throw "INTEGRATION_ADAPTER_ENCRYPTION_KEY in backend/.env must be a valid Fernet key. Keep the existing key if encrypted bureau data is already stored." }
+$envLines = if (Test-Path $backendEnvPath) { @(Get-Content $backendEnvPath) } else { @() }
+$envLines = @($envLines | Where-Object { $_ -notmatch '^\s*INTEGRATION_ADAPTER_ENCRYPTION_KEY\s*=' })
+$envLines += "INTEGRATION_ADAPTER_ENCRYPTION_KEY=$($env:INTEGRATION_ADAPTER_ENCRYPTION_KEY)"
+Set-Content -Path $backendEnvPath -Value $envLines -Encoding utf8
+Write-Host "Saved the local adapter encryption key in backend/.env (git-ignored); keep this key stable."
 
 $composeFile = Join-Path $repoRoot "infra\compose\docker-compose.yml"
 if (-not $SkipDocker) {

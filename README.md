@@ -124,6 +124,19 @@ Provision three MySQL 8 databases, copy backend/.env.example to backend/.env,
 and enter your local database credentials and a SESSION_SECRET of at least 32
 random bytes. Set DEMO_EMPLOYEE_PASSWORD to a local-only password of at least
 12 characters. The API, migrations and seed load these values from backend/.env.
+The screening flow encrypts the bureau response before saving it. Keep
+`INTEGRATION_ADAPTER_ENCRYPTION_KEY` stable: `scripts\\setup.ps1` reuses a saved
+key or creates one and writes it to the git-ignored `backend/.env`. For a manual
+setup in Windows PowerShell, run the following once only if the key is absent:
+
+```powershell
+$key = .\.venv\Scripts\python.exe -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+Add-Content .\backend\.env "INTEGRATION_ADAPTER_ENCRYPTION_KEY=$key"
+```
+
+Then restart the API. Never commit the key or replace it after encrypted bureau
+data has been saved; a different key cannot decrypt old responses. Hosted
+environments should load it from the secret store.
 URL-encode reserved characters in a MySQL password when placing it in a database
 URL (`@` becomes `%40`, for example), or SQLAlchemy will parse part of it as the
 host name.

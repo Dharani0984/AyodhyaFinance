@@ -403,11 +403,11 @@ def create_preops_router(actor_dependency, identify, branch_access, case_loader,
         raw = json.dumps(bureau.get("raw_response") or {}, sort_keys=True).encode()
         key = os.getenv("INTEGRATION_ADAPTER_ENCRYPTION_KEY") or os.getenv("MASTER_ENCRYPTION_KEY")
         if not key:
-            raise HTTPException(503, "Integration adapter encryption key is not configured")
+            raise HTTPException(503, "Screening cannot run: encrypted bureau storage is not configured. Set INTEGRATION_ADAPTER_ENCRYPTION_KEY in backend/.env and restart the API.")
         try:
             encrypted = Fernet(key.encode()).encrypt(raw).decode()
         except Exception as exc:
-            raise HTTPException(503, "Integration adapter encryption key is invalid") from exc
+            raise HTTPException(503, "Screening cannot run: INTEGRATION_ADAPTER_ENCRYPTION_KEY in backend/.env is not a valid Fernet key.") from exc
         screening["bureau"]["raw_response_encrypted"] = encrypted
         screening["bureau"].pop("raw_response", None)
         save_state(record, user, screening=screening)
@@ -425,6 +425,8 @@ def create_preops_router(actor_dependency, identify, branch_access, case_loader,
         if not encrypted:
             raise HTTPException(404, "No bureau raw response is stored")
         key = os.getenv("INTEGRATION_ADAPTER_ENCRYPTION_KEY") or os.getenv("MASTER_ENCRYPTION_KEY")
+        if not key:
+            raise HTTPException(503, "Encrypted bureau storage is not configured. Set INTEGRATION_ADAPTER_ENCRYPTION_KEY in backend/.env and restart the API.")
         return json.loads(Fernet(key.encode()).decrypt(encrypted.encode()))
 
     @router.post("/{step}/complete")
