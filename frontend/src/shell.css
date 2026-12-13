@@ -177,3 +177,40 @@
 .pack-management{display:grid;gap:10px;padding:12px;margin:0 0 12px;border:1px solid #e3e8ef;border-radius:8px;background:var(--surface,#fff)}.pack-management .section-title{margin:0}.pack-management h3{margin:2px 0;font-size:16px}.pack-list{display:grid;gap:6px}.pack-row{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:12px;padding:8px 10px;border:1px solid #e3e8ef;border-radius:6px}.pack-row div{display:grid;gap:3px}.pack-row small,.pack-status-grid small{color:#667085;font-size:12px}.pack-status-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.pack-status-grid>div{display:grid;gap:4px;padding:8px 10px;border-radius:6px;background:#f7f9fc}.pack-management .empty{margin:0}
 .credit-owner-banner{display:inline-block;margin-top:5px;padding:5px 8px;border-radius:6px;background:#f4f7fb;color:#46566d;font-size:12px;font-weight:600}.loan-number-summary{flex:.85}.credit-workspace{margin-top:0}.credit-workspace-heading{margin-top:0}
 .credit-queue-row{display:grid;grid-template-columns:minmax(130px,1fr) minmax(180px,1fr) auto;gap:10px;align-items:center;padding:7px 0;border-top:1px solid #edf0f4;font-size:11px}.credit-queue-row small{color:#758298}@media(max-width:680px){.credit-queue-row{grid-template-columns:1fr;gap:3px}}
+
+/* Credit Allocation and the case shell must fit desktop widths without clipping. */
+.application-detail-layout,.application-detail-content,.application-detail-content .application-content,.credit-workspace{box-sizing:border-box;min-width:0;max-width:100%}
+.application-detail-menu{top:128px!important;min-width:0}
+.case-summary-strip{box-sizing:border-box;width:100%;max-width:100%;min-width:0}
+.case-id-chip{flex:0 1 245px;min-width:190px;max-width:245px}
+.case-summary-item.case-stage-value{flex:1.8 1 190px!important;min-width:180px}
+.case-stage-value .case-stage-chip,.case-stage-value .case-status-chip{overflow:visible;text-overflow:clip;white-space:nowrap;flex:0 0 auto}
+.credit-workspace-heading{box-sizing:border-box;min-width:0;max-width:100%}
+.credit-tat{flex:0 0 148px;min-width:148px;white-space:nowrap}
+.credit-queue-row{grid-template-columns:minmax(175px,.8fr) minmax(0,1.5fr);min-width:0;max-width:100%;box-sizing:border-box}
+.credit-queue-case,.credit-queue-actions{min-width:0}
+.credit-queue-case{display:grid;gap:4px;overflow-wrap:anywhere}
+.credit-assigned-banner{width:max-content;max-width:100%;padding:4px 7px;border-radius:999px;background:#eaf7ef;color:#207747;font-size:10px;font-weight:700}
+.credit-queue-actions{display:grid;grid-template-columns:minmax(140px,1fr) auto auto;align-items:end;gap:7px}
+.credit-queue-actions label{display:grid;gap:4px;min-width:0;color:#627188;font-size:10px;font-weight:650}
+.credit-queue-actions select,.credit-queue-actions input{box-sizing:border-box;width:100%;min-width:0;max-width:100%;min-height:34px;padding:6px 8px}
+.credit-queue-actions button{min-height:34px;padding:6px 10px;white-space:nowrap;font-size:11px}
+.credit-no-analysts{grid-column:1/-1;margin:2px 0 0}
+@media(min-width:1025px) and (max-width:1536px){
+  .application-detail-layout{grid-template-columns:minmax(220px,260px) minmax(0,1fr)!important;gap:10px!important}
+  .application-detail-menu{position:sticky;top:128px!important;width:auto;max-width:none;overflow:visible}
+  .app-shell:has(.application-detail-layout) .case-stage-navigation.is-tracker{width:100%;max-width:100%}
+}
+@media(max-width:1100px){
+  .credit-queue-row{grid-template-columns:minmax(0,1fr)}
+  .credit-queue-actions{grid-template-columns:minmax(0,1fr) auto auto}
+  .case-summary-strip{flex-wrap:wrap;row-gap:6px}
+  .case-id-chip{flex:1 1 230px;max-width:none}
+  .case-summary-item{flex:1 1 120px!important}
+}
+@media(max-width:680px){
+  .application-detail-menu{top:auto!important}
+  .credit-queue-actions{grid-template-columns:minmax(0,1fr)}
+  .credit-queue-actions button{width:100%}
+  .credit-tat{flex:1 1 auto;min-width:0}
+}
