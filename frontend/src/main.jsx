@@ -90,12 +90,19 @@ async function request(path, payload, method = payload === undefined ? 'GET' : '
   const requestId=globalThis.crypto?.randomUUID?.()||`${Date.now()}-${Math.random().toString(16).slice(2)}`;
   const headers={'X-Request-ID':requestId};
   if (payload !== undefined) headers['Content-Type']='application/json';
-  const response = await fetch('/api' + path, {
-    method,
-    headers,
-    credentials:'include',
-    body: payload === undefined ? undefined : JSON.stringify(payload),
-  });
+  let response;
+  try {
+    response = await fetch('/api' + path, {
+      method,
+      headers,
+      credentials:'include',
+      body: payload === undefined ? undefined : JSON.stringify(payload),
+    });
+  } catch {
+    const failure=new Error('Unable to reach the service. Check your connection and retry.');
+    failure.requestId=requestId;
+    throw failure;
+  }
   const data = response.headers.get('content-type')?.includes('application/json')
     ? await response.json().catch(() => null) : null;
   if(response.status===401&&path!=='/login') window.dispatchEvent(new Event('ayodhya-session-expired'));
@@ -105,12 +112,15 @@ async function request(path, payload, method = payload === undefined ? 'GET' : '
       : typeof data?.detail==='string' ? data.detail : data?.detail ? [data.detail.message,
           ...(data.detail.missing_fields||[]),...(data.detail.missing_sections||[]),...(data.detail.missing_documents||[])]
           .filter(Boolean).join(' · ')||JSON.stringify(data.detail) : null;
-    const message = detailMessage || (response.status >= 500
-      ? `The API returned HTTP ${response.status}. Check the FastAPI terminal for the request traceback.`
-      : data === null
+    const message = response.status >= 500
+      ? 'Something went wrong while processing this request. Please retry.'
+      : detailMessage || (data === null
         ? 'Unable to reach the API. Check that FastAPI is running on port 8000.'
         : 'Check the entered values.');
-    throw new Error(typeof message==='string'?message:'The API rejected the request.');
+    const failure=new Error(typeof message==='string'?message:'The request could not be completed.');
+    failure.status=response.status;
+    failure.requestId=requestId;
+    throw failure;
   }
   return data;
 }

@@ -563,6 +563,21 @@ Allocation amount caps, deviation routes, authority bands, rate bands and
 thresholds must exist in approved product configuration or policy rows; the
 workspace does not supply fallback business limits.
 
+The Credit API's exact availability guard is
+`workflow_master.configuration.products[product_code].credit_workspace.enabled
+is True`; migration `0036_credit_approval_and_loan_numbers` sets it for existing
+Personal / Employee product flows. The visible HTTP 500 reported after that
+migration is not the same response as the availability guard (which returns
+409). Its backend cause must be diagnosed from the request-correlated server
+traceback; the browser now shows a retry message and the API logs unhandled
+tracebacks with the `X-Request-ID`, method, and path. Do not infer the cause of
+a 500 from the availability setting.
+
+The Credit Approval screen currently uses the approved amount authority matrix
+to select the final approver. The multi-level approval-chain inbox, delegation,
+escalation, and step-specific demo users/cases are not yet implemented; do not
+use the current screen as evidence that those requested features are available.
+
 Credit endpoints (all under `/api/los/credit`):
 
 - `GET /queue?branch_id=...`, `GET /cases/{application_id}`, `GET /options`

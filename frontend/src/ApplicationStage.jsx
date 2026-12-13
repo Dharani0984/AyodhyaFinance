@@ -2,6 +2,14 @@ import React, {useEffect, useMemo, useState} from 'react';
 import AccordionSidebar from './AccordionSidebar';
 import {displayName, formatDate, formatIndianAmount, maskMobile} from './formatters';
 
+export function workflowStepStatus({stageState, stepState, stepLabel, currentStep}) {
+  if (stageState === 'completed') return 'Completed';
+  if (stageState === 'locked') return 'Pending';
+  // In the active stage, only persisted completion evidence can render a tick.
+  // Position in the configured list alone is not proof that a step was done.
+  return stepState?.[stepLabel] || (currentStep === stepLabel ? 'In Progress' : 'Pending');
+}
+
 const borrowerFields = [
   ['full_name','Full name','text'],['mobile','Mobile number','tel'],['email','Email','email'],
   ['date_of_birth','Date of birth','date'],['pan','PAN','text'],['current_address','Current address','text'],
@@ -201,7 +209,7 @@ export default function ApplicationStage({request, branch, session, onBranchChan
     return {id:`stage-${stage.code||stage.label}`,label:stage.label||stage.code,number:stage.sort_order||index+1,status:state,icon:'stage',
       onToggle:()=>{setSelectedWorkflowStage(stage.code||stage.label);const firstAvailable=steps.find(step=>detail.application_number||detail.legacy_application_id||step.label==='Lead Registration');if(firstAvailable){setSelectedWorkflowStep(firstAvailable.label);setTab(({'Lead Registration':'Summary','Application Entry':'Borrower','Documents Upload':'Documents','PSR Upload':'PSR','Sales Submission':'Summary'})[firstAvailable.label]||'Summary');}},
       children:steps.map((step,stepIndex)=>{
-        const status=state==='completed'?'Completed':state==='locked'?'Pending':detail?.step_state?.[step.label]||(detail?.step===step.label?'In Progress':stepIndex<steps.findIndex(item=>item.label===detail?.step)?'Completed':'Pending');
+        const status=workflowStepStatus({stageState:state,stepState:detail?.step_state,stepLabel:step.label,currentStep:detail?.step});
         const tabName=({'Lead Registration':'Summary','Application Entry':'Borrower','Documents Upload':'Documents','PSR Upload':'PSR','Sales Submission':'Summary'})[step.label]||'Summary';
         const leadNotConverted=!detail?.application_number&&!detail?.legacy_application_id;
         const unavailable=state==='locked'||(leadNotConverted&&step.label!=='Lead Registration');

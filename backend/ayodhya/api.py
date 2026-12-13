@@ -1,6 +1,7 @@
 import hashlib
 import hmac
 import json
+import logging
 import os
 import secrets
 import re
@@ -51,6 +52,21 @@ from app.modules.product_policy.public import (
 from app.shared.maker_checker import register_approval_handler, request_change
 
 app = FastAPI(title="Ayodhya Finance LOS")
+logger = logging.getLogger("ayodhya.api")
+
+
+@app.middleware("http")
+async def log_unhandled_request_errors(request, call_next):
+    try:
+        return await call_next(request)
+    except Exception:
+        # Keep traceback and request correlation in server logs; never return
+        # implementation details to the browser.
+        logger.exception("Unhandled API request failure request_id=%s method=%s path=%s",
+            request.headers.get("X-Request-ID", "-"), request.method, request.url.path)
+        raise
+
+
 event_bus.subscribe(BRANCH_CHANGED, BRANCH_CHANGED_VERSION, handle_branch_changed_v1)
 event_bus.subscribe(NOTIFICATION_REQUESTED, NOTIFICATION_REQUESTED_VERSION, consume_notification_requested)
 subscribe_audit_consumer()
