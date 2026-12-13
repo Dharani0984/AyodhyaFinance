@@ -132,6 +132,21 @@ def workflow_credit_settings(configuration, product_code):
     return dict((flow or {}).get("credit_workspace") or {})
 
 
+def credit_case_deviation_data(case_deviations, policy_matrix):
+    """Keep saved case deviations separate from the optional policy matrix."""
+    matrix = policy_matrix
+    if isinstance(matrix, dict) and "value" in matrix:
+        matrix = matrix["value"]
+    policy_rows = matrix.get("rules", []) if isinstance(matrix, dict) else matrix
+    if not isinstance(policy_rows, list):
+        policy_rows = []
+    deviation_types = sorted({str(item.get("deviation_type")) for item in policy_rows
+        if isinstance(item, dict) and item.get("deviation_type")
+        and str(item.get("deviation_type")).upper() not in {"*", "ALL"}})
+    saved_rows = [dict(row) for row in (case_deviations or [])]
+    return saved_rows, deviation_types
+
+
 def calculate_foir(monthly_income, monthly_obligations):
     income = Decimal(str(monthly_income or 0))
     obligations = Decimal(str(monthly_obligations or 0))
