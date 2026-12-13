@@ -11,7 +11,10 @@ export default function CreditWorkspace({request, applicationId, stage, step, se
   const [queueLoading,setQueueLoading]=useState(false);
   const [loading,setLoading]=useState(false);
   const [notice,setNotice]=useState('');
-  const [analyst,setAnalyst]=useState('');
+  const [rowAnalysts,setRowAnalysts]=useState({});
+  const [rowReasons,setRowReasons]=useState({});
+  const [assigningId,setAssigningId]=useState(null);
+  const [assignmentNotice,setAssignmentNotice]=useState('');
   const [reason,setReason]=useState('');
   const [assessment,setAssessment]=useState({});
   const [statement,setStatement]=useState('{"transactions":[],"monthly_balances":[]}');
@@ -35,12 +38,27 @@ export default function CreditWorkspace({request, applicationId, stage, step, se
   const canCredit=canManageAllocation;
   const canPre=(session?.role_codes||[]).some(role=>['PRESANCTION','ADMIN','SUPER_ADMIN'].includes(role));
   async function post(path,payload){setBusy(true);setError('');setNotice('');try{const result=await request(path,payload,'POST');setNotice('Saved successfully.');await load();onUpdated?.();return result;}catch(failure){setError(failure.message);return null;}finally{setBusy(false);}}
-  async function allocate(mode){
-    const result=await post(`/los/credit/cases/${applicationId}/allocate`,{
-      mode,analyst_id:mode==='MANUAL'&&analyst?Number(analyst):null,
-      reason:reason.trim()||null,priority:data.priority||'NORMAL'
-    });
-    if(result)onNavigateStep?.('CAM (Credit Appraisal Memo)');
+  async function assignQueueCase(item,mode='MANUAL'){
+    const selected=mode==='MANUAL'?rowAnalysts[item.id]:null;
+    const reassignReason=rowReasons[item.id]?.trim()||'';
+    if(mode==='MANUAL'&&!selected){setError('Choose a Credit Analyst for this case.');return;}
+    if(item.assigned_analyst_id&&!reassignReason){setError('Enter a reason before reassigning this case.');return;}
+    setAssigningId(item.id);setError('');setAssignmentNotice('');
+    try{
+      const result=await request(`/los/credit/cases/${item.id}/allocate`,{
+        mode,analyst_id:mode==='MANUAL'?Number(selected):null,
+        reason:reassignReason||null,priority:item.priority||'NORMAL'
+      },'POST');
+      const assignedName=result.analyst?.full_name||item.analyst_candidates?.find(person=>person.id===result.analyst?.id)?.full_name||'Credit Analyst';
+      setCreditQueue(current=>current.map(row=>row.id===item.id?{...row,
+        assigned_analyst_id:result.analyst?.id||Number(selected),assigned_analyst_name:assignedName,
+        analyst_candidates:row.analyst_candidates||[]}:row));
+      setAssignmentNotice(`Assigned to ${assignedName}`);
+      if(Number(item.id)===Number(applicationId)){
+        await load();onUpdated?.();onNavigateStep?.('CAM (Credit Appraisal Memo)');
+      }
+    }catch(failure){setError(failure.message||'The case could not be assigned. Retry.');}
+    finally{setAssigningId(null);}
   }
   function updateField(setter,key,value){setter(current=>({...current,[key]:value}));}
   const pendingDeviations=useMemo(()=>data?.deviations?.filter(item=>item.status==='PENDING')||[],[data]);
@@ -53,9 +71,9 @@ export default function CreditWorkspace({request, applicationId, stage, step, se
   if(isCamStep){
     if(loadError)return <section className="panel credit-workspace" aria-live="polite"><h2>Credit Appraisal Memo</h2><p className="error-banner" role="alert">Credit details could not be loaded. Please retry.</p><button type="button" className="secondary" disabled={loading} onClick={load}>{loading?'Retrying…':'Retry'}</button></section>;
     if(!data)return <section className="panel credit-workspace" aria-live="polite"><h2>Credit Appraisal Memo</h2><p>{loading?'Loading Credit details…':'Credit details are not available.'}</p></section>;
-    return <CamWorkspace request={request} data={data} session={session} stage={stage} step={step}
+    return <div className="credit-workspace">{assignmentNotice&&<p className="success-banner" role="status">{assignmentNotice}</p>}<CamWorkspace request={request} data={data} session={session} stage={stage} step={step}
       deviationOptions={deviationOptions} onUpdated={async()=>{await load();onUpdated?.();}}
-      onNavigateStep={onNavigateStep} />;
+      onNavigateStep={onNavigateStep} /></div>;
   }
   if(stage==='Credit'&&step!=='Credit Allocation')return <div className="credit-workspace"><section className="panel credit-workspace-heading"><div><span className="eyebrow">CREDIT REVIEW</span><h2>{step}</h2><p>{data.application_number} · {data.product_name} · {formatIndianAmount(data.requested_amount)}</p></div></section><section className="panel credit-data-card" aria-live="polite"><h3>This screen is coming next</h3><p className="muted-copy">This Credit step is not part of the current screen. Open Credit Allocation to review or assign this case.</p><button type="button" className="secondary" onClick={()=>onNavigateStep?.('Credit Allocation')}>Open Credit Allocation</button></section></div>;
   return <div className="credit-workspace">
@@ -63,9 +81,9 @@ export default function CreditWorkspace({request, applicationId, stage, step, se
     {loadError&&<div className="error-banner credit-load-error" role="alert"><span>{loadError}</span><button type="button" className="secondary" disabled={loading} onClick={load}>{loading?'Retrying…':'Retry'}</button></div>}
     {(error||notice)&&<div className={error?'error-banner':'success-banner'} role="status">{error||notice}</div>}
     {stage==='Credit'&&step!=='Credit Allocation'&&<section className="panel credit-data-card" aria-live="polite"><h3>{step}</h3><p className="muted-copy">This Credit screen will be enabled in a later step. Credit Allocation is available now.</p><button type="button" className="secondary" onClick={()=>onNavigateStep?.('Credit Allocation')}>Open Credit Allocation</button></section>}
-    {stage==='Credit'&&step==='Credit Allocation'&&canManageAllocation&&<section className="panel credit-data-card"><div className="section-title"><div><span className="eyebrow">CREDIT ALLOCATION</span><h3>Unassigned cases · Branch {data.branch_id}</h3></div><span>{queueLoading?'Loading…':`${creditQueue.filter(item=>!item.assigned_analyst_id).length} waiting`}</span></div>{creditQueue.filter(item=>!item.assigned_analyst_id).map(item=><div className="credit-queue-row" key={item.id}><div><strong>{item.application_number}</strong><small>{formatIndianAmount(item.requested_amount)} · {item.product_code} · Waiting {item.tat_age_hours||0} hours</small></div><a href={`/?branch=${encodeURIComponent(item.branch_id)}&case=${encodeURIComponent(item.application_number)}`}>Open case</a></div>)}{queueLoading&&<p className="empty">Loading unassigned cases…</p>}{!queueLoading&&!queueError&&!creditQueue.some(item=>!item.assigned_analyst_id)&&<p className="empty">No unassigned Credit cases in this branch.</p>}</section>}
+    {stage==='Credit'&&step==='Credit Allocation'&&canManageAllocation&&<section className="panel credit-data-card"><div className="section-title"><div><span className="eyebrow">CREDIT ALLOCATION</span><h3>Cases to assign · Branch {data.branch_id}</h3></div><span>{queueLoading?'Loading…':`${creditQueue.filter(item=>item.stage==='Credit'&&item.sub_stage==='Credit Allocation'&&!item.assigned_analyst_id).length} waiting`}</span></div>{assignmentNotice&&<p className="success-banner" role="status">{assignmentNotice}</p>}{creditQueue.filter(item=>item.stage==='Credit'&&item.sub_stage==='Credit Allocation').map(item=>{const candidates=item.analyst_candidates||[];const isAssigning=assigningId===item.id;return <article className="credit-queue-row" key={item.id}><div className="credit-queue-case"><strong>{item.application_number}</strong><small>{formatIndianAmount(item.requested_amount)} · {item.product_code} · Waiting {item.tat_age_hours||0} hours</small>{item.assigned_analyst_id&&<span className="credit-assigned-banner">Assigned to {item.assigned_analyst_name||'Credit Analyst'}</span>}</div><div className="credit-queue-actions">{!item.assigned_analyst_id?<><label className="credit-analyst-select">Credit Analyst<select aria-label={`Credit Analyst for ${item.application_number}`} value={rowAnalysts[item.id]||''} onChange={event=>setRowAnalysts(current=>({...current,[item.id]:event.target.value}))}><option value="">Choose an analyst</option>{candidates.map(person=><option key={person.id} value={person.id}>{person.full_name} · {person.employee_code} · {person.workload||0} open cases</option>)}</select></label><button className="accent" disabled={isAssigning||!candidates.length||!rowAnalysts[item.id]} onClick={()=>assignQueueCase(item,'MANUAL')}>{isAssigning?'Assigning…':'Assign'}</button><button type="button" disabled={isAssigning||!candidates.length} onClick={()=>assignQueueCase(item,'ROUND_ROBIN')}>{isAssigning?'Assigning…':'Auto-assign'}</button></>:<><label className="credit-analyst-select">Reassign to<select aria-label={`Reassign ${item.application_number}`} value={rowAnalysts[item.id]||''} onChange={event=>setRowAnalysts(current=>({...current,[item.id]:event.target.value}))}><option value="">Choose an analyst</option>{candidates.map(person=><option key={person.id} value={person.id}>{person.full_name} · {person.workload||0} open cases</option>)}</select></label><label className="credit-reassign-reason">Reason for reassignment<input aria-label={`Reason for reassignment ${item.application_number}`} value={rowReasons[item.id]||''} onChange={event=>setRowReasons(current=>({...current,[item.id]:event.target.value}))}/></label><button className="accent" disabled={isAssigning||!rowAnalysts[item.id]||!rowReasons[item.id]?.trim()} onClick={()=>assignQueueCase(item,'MANUAL')}>{isAssigning?'Saving…':'Reassign'}</button></>}</div>{!candidates.length&&!item.assigned_analyst_id&&<p className="muted-copy credit-no-analysts" role="status">No eligible active Credit Analysts are available for this branch and loan amount.</p>}</article>;})}{queueLoading&&<p className="empty">Loading Credit Allocation cases…</p>}{!queueLoading&&!queueError&&!creditQueue.some(item=>item.stage==='Credit'&&item.sub_stage==='Credit Allocation'&&!item.assigned_analyst_id)&&<p className="empty">No unassigned Credit cases in this branch.</p>}</section>}
     {stage==='Credit'&&step==='Credit Allocation'&&canViewMyCases&&<section className="panel credit-data-card"><div className="section-title"><h3>My cases</h3><span>{creditQueue.filter(item=>item.assigned_to_me).length} assigned</span></div>{creditQueue.filter(item=>item.assigned_to_me).map(item=><div className="credit-queue-row" key={item.id}><strong>{item.application_number}</strong><span>{formatIndianAmount(item.requested_amount)} · {item.product_code}</span><small>{item.sub_stage}</small></div>)}{!creditQueue.some(item=>item.assigned_to_me)&&<p className="empty">No cases are assigned to you.</p>}</section>}
-    {stage==='Credit'&&step==='Credit Allocation'&&canManageAllocation&&isCurrent&&<section className="panel entry credit-form"><h3>Assign this case</h3><div className="form-grid"><label>Credit Analyst<select value={analyst} onChange={event=>setAnalyst(event.target.value)}><option value="">Choose an analyst</option>{data.analyst_candidates?.map(person=><option key={person.id} value={person.id}>{person.full_name} · {person.employee_code} · {person.workload||0} open cases</option>)}</select></label>{data.assigned_analyst_id&&<label>Reason for reassignment<input required value={reason} onChange={event=>setReason(event.target.value)} placeholder="Enter why this case is being reassigned"/></label>}</div>{!data.analyst_candidates?.length&&<p className="muted-copy" role="status">No active Credit Analysts are assigned to this branch. Ask an administrator to check branch staff and Credit allocation settings.</p>}<div className="button-row"><button className="accent" disabled={busy||!analyst||Boolean(data.assigned_analyst_id&&!reason.trim())} onClick={()=>allocate('MANUAL')}>{busy?'Saving…':'Assign'}</button><button type="button" disabled={busy||!data.analyst_candidates?.length} onClick={()=>allocate('ROUND_ROBIN')}>{busy?'Saving…':'Auto-assign'}</button></div></section>}
+    
     {queueError&&step==='Credit Allocation'&&<div className="error-banner credit-load-error" role="alert"><span>{queueError}</span><button type="button" className="secondary" disabled={queueLoading} onClick={()=>loadQueue(data.branch_id)}>{queueLoading?'Retrying…':'Retry queue'}</button></div>}
     {stage==='Credit'&&step==='Credit Allocation'&&!canManageAllocation&&!canViewMyCases&&<section className="panel credit-data-card"><p>You do not have Credit Allocation access. Ask your administrator to assign a Credit Manager or Credit Analyst role.</p></section>}
     {stage==='Credit'&&step==='CAM (Credit Appraisal Memo)'&&canCredit&&isCurrent&&<>
