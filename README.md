@@ -880,3 +880,11 @@ Run checks in Windows PowerShell from the repository root with
 `.\scripts\test.ps1` and `.\scripts\e2e.ps1` after applying the migration.
 The Playwright suite contains the end-to-end Pre-Ops flow through Document
 Scrutiny, KYC, Screening, query response and Credit handoff.
+
+### Credit Analyst access
+
+Credit Analysts use their own assigned-case list from the Dashboard; they do not
+need Application-stage lead access. Credit Managers can assign a case to an active
+analyst in Credit Allocation. The analyst then opens that case from **My Credit
+cases** and can edit CAM only while the assignment is theirs. Other analysts cannot
+open or edit that case. The queue includes the assigned analyst's display name.

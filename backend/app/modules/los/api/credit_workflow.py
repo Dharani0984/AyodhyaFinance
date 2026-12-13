@@ -13,7 +13,7 @@ from sqlalchemy import and_, func, or_, select
 
 from app.modules.audit.public import make_event, publish_event
 from app.modules.identity_org.public import (
-    branch_access, branch_employees_by_roles, credit_allocation_candidates, has_role, role_codes,
+    branch_access, branch_employees_by_roles, credit_allocation_candidates, employee_brief, has_role, role_codes,
 )
 from app.modules.integration_adapter.public import analyze_bank_statement, analyze_bureau
 from app.modules.masters.public import (
@@ -29,7 +29,7 @@ from app.shared.events.contracts import (
     NOTIFICATION_REQUESTED, NOTIFICATION_REQUESTED_VERSION, NotificationRequestedV1,
 )
 from app.modules.los.services.credit_rules import (
-    authority_for_amount, calculate_foir, can_access_credit_queue, choose_analyst,
+    authority_for_amount, calculate_foir, can_access_assigned_credit_case, can_access_credit_queue, choose_analyst,
     credit_case_deviation_data, credit_queue_state_query,
     credit_analyst_role_codes,
     deviation_authority, elapsed_tat_hours,
@@ -140,8 +140,15 @@ def create_credit_workflow_router(actor_dependency):
 
     def ensure_routed_case_access(user_id, record):
         roles = record["roles"]
-        if roles.intersection({"ADMIN", "SUPER_ADMIN", "CREDIT", "PRESANCTION"}):
+        if roles.intersection({"ADMIN", "SUPER_ADMIN", "CREDIT", "CREDIT_MANAGER", "PRESANCTION"}):
             return
+        if "CREDIT_ANALYST" in roles:
+            with database("los").connect() as connection:
+                assigned_analyst_id = connection.scalar(select(state.c.assigned_analyst_id).where(
+                    state.c.application_id == record["id"]))
+            if can_access_assigned_credit_case(roles, user_id, assigned_analyst_id):
+                return
+            raise HTTPException(403, "This Credit case is assigned to another analyst")
         routed_roles = roles.intersection({"REGIONAL_CREDIT", "CHIEF_CREDIT_OFFICER"})
         if not routed_roles:
             raise HTTPException(403, "Credit case access denied")
@@ -387,7 +394,8 @@ def create_credit_workflow_router(actor_dependency):
             row.update(state_by_id.get(row["id"], {}))
             row["tat_age_hours"] = elapsed_tat_hours(row.get("stage_entered_at"), row.get("created_at"))
             row["tat_breached"] = bool(row.get("tat_due_at") and now() > row["tat_due_at"])
-            row["assigned_to_me"] = row.get("assigned_analyst_id") == user
+            row["assigned_to_me"] = (row.get("assigned_analyst_id") is not None and
+                int(row["assigned_analyst_id"]) == int(user))
             result.append(row)
         if roles.intersection(manager_roles):
             with database("los").connect() as connection:
@@ -414,7 +422,11 @@ def create_credit_workflow_router(actor_dependency):
                         if choose_analyst([candidate], amount, allocation, "ROUND_ROBIN") is not None]
                     assigned = next((candidate for candidate in candidates
                         if candidate["id"] == row.get("assigned_analyst_id")), None)
-                    row["assigned_analyst_name"] = assigned["full_name"] if assigned else None
+                    if assigned:
+                        row["assigned_analyst_name"] = assigned["full_name"]
+                    elif row.get("assigned_analyst_id"):
+                        person = employee_brief(user, branch_id, int(row["assigned_analyst_id"]))
+                        row["assigned_analyst_name"] = (person or {}).get("full_name")
                 except HTTPException as exc:
                     if exc.status_code not in {404, 409}:
                         raise
@@ -422,6 +434,9 @@ def create_credit_workflow_router(actor_dependency):
         # the branch queue. The API remains the source of access control.
         if roles.intersection(analyst_roles) and not roles.intersection(manager_roles):
             result = [row for row in result if row["assigned_to_me"]]
+            person = employee_brief(user, branch_id, user)
+            for row in result:
+                row["assigned_analyst_name"] = (person or {}).get("full_name") or "Credit Analyst"
         return {"items": result}
 
     @router.get("/cases/{application_id}")

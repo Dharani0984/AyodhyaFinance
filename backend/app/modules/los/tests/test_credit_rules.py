@@ -1,7 +1,7 @@
 from decimal import Decimal
 
 from app.modules.los.services.credit_rules import (
-    authority_for_amount, calculate_foir, can_access_credit_queue, choose_analyst,
+    authority_for_amount, calculate_foir, can_access_assigned_credit_case, can_access_credit_queue, choose_analyst,
     credit_analyst_role_codes, credit_case_deviation_data, credit_queue_state_query, deviation_authority,
     elapsed_tat_hours,
     maximum_eligible_amount, workflow_credit_settings,
@@ -89,6 +89,13 @@ def test_credit_queue_accepts_configured_manager_and_analyst_roles_only():
     assert can_access_credit_queue({"CREDIT_ANALYST"})
     assert can_access_credit_queue({"SUPER_ADMIN"})
     assert not can_access_credit_queue({"SM"})
+
+
+def test_credit_analyst_can_read_only_their_assigned_case():
+    assert can_access_assigned_credit_case({"CREDIT_ANALYST"}, 17, 17)
+    assert not can_access_assigned_credit_case({"CREDIT_ANALYST"}, 17, 18)
+    assert not can_access_assigned_credit_case({"CREDIT_ANALYST"}, 17, None)
+    assert can_access_assigned_credit_case({"CREDIT_MANAGER"}, 19, 17)
 
 
 def test_credit_analyst_role_config_keeps_current_and_legacy_roles():

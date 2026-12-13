@@ -9,6 +9,7 @@ import AuditApprovals from './AuditApprovals';
 import MasterAdmin from './admin/MasterAdmin';
 import ApplicationStage from './ApplicationStage';
 import CreditWorkspace from './CreditWorkspace';
+import CreditMyCases from './CreditMyCases.jsx';
 import PostSanctionWorkspace from './PostSanctionWorkspace';
 import PreOpsWorkspace from './PreOpsWorkspace.jsx';
 import DeveloperTools from './DeveloperTools.jsx';
@@ -21,6 +22,7 @@ import {applicationReadinessState} from './applicationReadiness';
 import {buildDocumentCategoryOptions, defaultDocumentCategory} from './documentCategories';
 import {resolveCaseScreen} from './caseScreenRegistry.js';
 import {validateBureauSection} from './bureauValidation.js';
+import {canReadApplicationLeadQueue, isCreditAnalystOnly} from './creditAccess.js';
 import './style.css';
 import './shell.css';
 
@@ -527,6 +529,7 @@ function App() {
   const number = new URLSearchParams(location.search).get('case');
   const base = '/branches/' + branch;
   const canManageSourcing=Boolean(session?.access_admin||(session?.role_codes||[]).some(role=>['BM','ADMIN','SUPER_ADMIN'].includes(role)));
+  const creditAnalystOnly=isCreditAnalystOnly(session);
   async function load() {
     if (!session || !branch) return;
     try {
@@ -572,13 +575,23 @@ function App() {
         setQueries(openQueries);
       }
       else {
+        if(creditAnalystOnly){
+          setCases([]);setApplicationLeads([]);
+          if(page==='register'){
+            try{const result=await request(`/los/credit/queue?branch_id=${branch}`);setCases((result.items||[]).filter(item=>item.assigned_to_me));}
+            catch{setCases([]);setError('Your assigned Credit cases could not be loaded. Return to Dashboard and retry.');}
+          }
+          return;
+        }
         const canonicalCases=await request(base + '/cases');
         const leads=[];
-        let currentPage=1,total=0;
-        do {
-          const result=await request(`/los/application/leads?branch_id=${branch}&page=${currentPage}&page_size=100`);
-          leads.push(...(result.items||[]));total=result.total||0;currentPage+=1;
-        } while(leads.length<total);
+        if(canReadApplicationLeadQueue(session)){
+          let currentPage=1,total=0;
+          do {
+            const result=await request(`/los/application/leads?branch_id=${branch}&page=${currentPage}&page_size=100`);
+            leads.push(...(result.items||[]));total=result.total||0;currentPage+=1;
+          } while(leads.length<total);
+        }
         setCases(canonicalCases);
         setApplicationLeads(leads);
       }
@@ -944,7 +957,7 @@ function App() {
     ? ribbonContext.sectionItems : [];
   const globalNavItems=[
     {id:'dashboard',label:'Dashboard',icon:'dashboard',onSelect:()=>selectAdminPage('dashboard')},
-    {id:'leads',label:'Leads',icon:'leads',onSelect:()=>selectAdminPage('application_stage')},
+    ...(!creditAnalystOnly?[{id:'leads',label:'Leads',icon:'leads',onSelect:()=>selectAdminPage('application_stage')}]:[]),
     {id:'applications',label:'Applications',icon:'applications',children:applicationStageSections.length
       ? [...applicationStageSections,{id:'application-stage-register',label:'Application register',icon:'register',onSelect:()=>selectAdminPage('register')}]
       : number&&detail
@@ -1375,8 +1388,10 @@ function App() {
         </div>
         </div>
       </> : <>
-        <div className="page-heading"><div><span className="eyebrow">BRANCH {branch} · LOS WORKSPACE</span><h1>{page === 'register' ? 'Application register' : 'Loan origination'}</h1></div>{(session?.entry_branches?.includes(branch) ?? true) && <button className="accent" onClick={openEntry}><span aria-hidden="true">＋</span> Create application</button>}</div>
-        {page === 'dashboard' && <div className="reference-dashboard">
+        <div className="page-heading"><div><span className="eyebrow">BRANCH {branch} · LOS WORKSPACE</span><h1>{creditAnalystOnly&&page==='dashboard'?'My Credit cases':page === 'register' ? 'Application register' : 'Loan origination'}</h1></div>{!creditAnalystOnly&&(session?.entry_branches?.includes(branch) ?? true) && <button className="accent" onClick={openEntry}><span aria-hidden="true">＋</span> Create application</button>}</div>
+        {page === 'dashboard' && (creditAnalystOnly
+          ? <div className="reference-dashboard"><CreditMyCases request={request} branch={branch} /></div>
+          : <div className="reference-dashboard">
           <section className="dashboard-toolbar" aria-label="Dashboard filters">
             <div className="dashboard-filters">
               <label className="period-filter"><span className="sr-only">Date period</span><select aria-label="Date period" value={period} onChange={event=>{setPeriod(event.target.value);setStage('');}}>{periods.map(value=><option key={value}>{value}</option>)}</select></label>
@@ -1402,7 +1417,7 @@ function App() {
             <article className="dashboard-table-widget"><h2>▤&nbsp; Approval Requests</h2><div className="table-scroll"><table><thead><tr><th>App ID</th><th>Loan Amount</th><th>Requested By</th><th>Requested Date</th><th>Requested To</th><th>Status</th></tr></thead><tbody>{dashboardRows.filter(row=>row.status!=='Draft'&&!row.is_application_stage_lead).slice(0,6).map(row=><tr key={row.id}><td><a href={caseLink(row)} target="_blank" rel="noopener">{row.application_number}</a></td><td>{formatIndianAmount(row.requested_amount)}</td><td>Employee {row.user_id}</td><td>{lastUpdated(row)}</td><td>{row.stage}</td><td>{row.status}</td></tr>)}</tbody></table></div>{!dashboardRows.some(row=>row.status!=='Draft'&&!row.is_application_stage_lead)&&<p className="empty">No approval requests</p>}</article>
             <article className="dashboard-table-widget"><h2>▤&nbsp; Queries</h2><div className="table-scroll"><table><thead><tr><th>Query ID</th><th>Application</th><th>Raised By</th><th>Query</th><th>Raised At</th></tr></thead><tbody><tr><td colSpan="5" className="no-query">No query records available</td></tr></tbody></table></div></article>
           </section>
-        </div>}
+        </div>)}
         {options && <form className="panel entry" onSubmit={createCase}><div className="register-head"><div><h2>New LOS application</h2><small>Borrower, sourcing and loan request are captured together in this application.</small></div><button type="button" onClick={() => setOptions(null)}>Cancel</button></div>
           <h3>Borrower details</h3><div className="form-grid">
             <label>Full name<input name="borrower_name" minLength="2" maxLength="200" required /></label>

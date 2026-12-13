@@ -148,6 +148,15 @@ def can_access_credit_queue(roles):
     return bool(set(roles or ()).intersection(allowed))
 
 
+def can_access_assigned_credit_case(roles, user_id, assigned_analyst_id):
+    """Credit Analysts may read only cases assigned to their employee account."""
+    role_set = set(roles or ())
+    if role_set.intersection({"ADMIN", "SUPER_ADMIN", "CREDIT", "CREDIT_MANAGER", "PRESANCTION"}):
+        return True
+    return ("CREDIT_ANALYST" in role_set and user_id is not None and assigned_analyst_id is not None
+            and int(user_id) == int(assigned_analyst_id))
+
+
 def credit_analyst_role_codes(*configured_roles):
     """Merge product-specific analyst roles with supported legacy/current roles."""
     roles = {"CREDIT", "CREDIT_ANALYST"}
