@@ -1,6 +1,7 @@
 """Pure calculation and policy-matrix helpers for Credit workspace."""
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from datetime import datetime, timezone
+from sqlalchemy import select
 
 
 CAM_TAB_ORDER = ("applicant", "income", "bureau", "bank_analysis", "eligibility", "proposed_terms", "risks")
@@ -145,6 +146,14 @@ def credit_case_deviation_data(case_deviations, policy_matrix):
         and str(item.get("deviation_type")).upper() not in {"*", "ALL"}})
     saved_rows = [dict(row) for row in (case_deviations or [])]
     return saved_rows, deviation_types
+
+
+def credit_queue_state_query(state_table, application_ids):
+    """Build the queue state lookup as a Select before it reaches the connection."""
+    ids = list(application_ids or []) or [-1]
+    return select(state_table.c.application_id, state_table.c.assigned_analyst_id,
+        state_table.c.priority, state_table.c.tat_due_at, state_table.c.tat_breached).where(
+            state_table.c.application_id.in_(ids))
 
 
 def calculate_foir(monthly_income, monthly_obligations):
