@@ -2,11 +2,12 @@ from decimal import Decimal
 
 from app.modules.los.services.credit_rules import (
     authority_for_amount, calculate_foir, can_access_credit_queue, choose_analyst,
-    credit_analyst_role_codes, credit_case_deviation_data, deviation_authority,
+    credit_analyst_role_codes, credit_case_deviation_data, credit_queue_state_query, deviation_authority,
     elapsed_tat_hours,
     maximum_eligible_amount, workflow_credit_settings,
 )
 from datetime import datetime, timezone
+from sqlalchemy import Column, DateTime, Integer, MetaData, String, Table
 
 
 def test_credit_analyst_manual_and_round_robin_respect_policy_amount_caps():
@@ -59,6 +60,17 @@ def test_credit_case_unwraps_policy_matrix_without_replacing_saved_deviations():
     case_rows, deviation_types = credit_case_deviation_data(saved, matrix)
     assert case_rows == saved
     assert deviation_types == ["FOIR"]
+
+
+def test_credit_queue_state_filter_is_built_on_select_not_execute_result():
+    state = Table("credit_workflow_state", MetaData(),
+        Column("application_id", Integer), Column("assigned_analyst_id", Integer),
+        Column("priority", String), Column("tat_due_at", DateTime), Column("tat_breached", Integer))
+    statement = credit_queue_state_query(state, [6, 7])
+    assert statement.whereclause is not None
+    assert str(statement)
+    empty_statement = credit_queue_state_query(state, [])
+    assert empty_statement.whereclause is not None
 
 
 def test_credit_enablement_is_read_from_approved_workflow_product_config():
