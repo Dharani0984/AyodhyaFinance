@@ -533,17 +533,28 @@ storage is available.
 
 ## Personal / Employee Credit and Pre-Sanction
 
-Revision `0027_personal_employee_credit_workflow` adds the Credit and
-Pre-Sanction workspace tables without replacing application or stage-history
-records. It configures Personal / Employee products with Credit Allocation,
-Credit Appraisal, Deviation Review and Credit Recommendation, followed by
-Conditions Review and Final Credit Approval. Valuation and Legal (TSR) are not
-configured in this product flow. Credit approval transitions the case to the
-Sanction entry step; Sanction actions remain outside this workspace.
+Revision `0036_credit_approval_and_loan_numbers` aligns the Credit workflow and
+migrates active cases without replacing application or stage-history records.
+Personal / Employee steps are Credit Allocation, CAM (Credit Appraisal Memo),
+Deviations, Recommendation, and Credit Approval. Pre-Sanction contains
+Conditions Review. Credit Approval moves a case to Pre-Sanction; completing
+Conditions Review moves it to Sanction.
+
+The prior access error came from a split source of truth: the Personal / Employee
+`credit_workspace.enabled` flag is approved in `workflow_master`, while the
+Credit API was looking for it in the approved product-policy snapshot. The API
+now reads the per-product workflow setting. A Super Admin edits the product in
+Settings → Workflow master and saves a pending revision; a different Super
+Admin must approve that revision before it takes effect. Product eligibility,
+pricing, allocation caps, deviation routes and authority limits still come only
+from approved product policies. Missing policy values continue to block the
+corresponding action.
 
 Credit domain data is persisted in `credit_workflow_state`,
 `credit_assignments`, `credit_appraisals`, `credit_deviations`,
-`credit_conditions` and `credit_decisions`. Every workflow action appends a
+`credit_conditions`, `credit_decisions`, `loan_numbers` and
+`loan_number_counters`. Credit step indicators now use the migrated current
+step state rather than marking earlier steps complete from stale labels. Every workflow action appends a
 `stage_history` row and publishes an LOS audit event. Credit eligibility and
 policy versions are resolved through `product_policy.public`; reason codes,
 calendar hours and condition templates use `masters.public`; bureau and bank
@@ -565,12 +576,23 @@ Credit endpoints (all under `/api/los/credit`):
 - `GET /cases/{application_id}/conditions/templates`,
   `POST /cases/{application_id}/conditions`,
   `POST /cases/{application_id}/final-approval`
+- `GET /loan-numbers/{loan_number}`, `POST /loan-numbers/{loan_number}/void`
+
+On final Credit Approval, the decision payload freezes the recommended amount,
+tenure, rate, CAM version, policy versions, approver, and generated loan number.
+The default number pattern is `AF{YY}{SEQ:05d}`. Sequence allocation is
+serialized and the number/application are unique; a void number is retained and
+never reused. Branch/product-specific number formats can be set in the approved
+product `credit_workspace.loan_number_format` configuration. The case header
+shows a generated number. A number lookup is restricted by branch access; only
+Admin/Super Admin can void it, with an audited reason.
 
 The case workflow sidebar opens the configured Credit and Pre-Sanction step
-workspace. Credit roles can allocate and appraise; deviation decisions require
-the routed role and a different employee from the maker. Pre-Sanction roles
-record conditions and final approval. The screen consumes the same case layout
-and stepper as the rest of LOS.
+workspace. Credit roles can allocate and prepare the CAM; deviation decisions
+require the routed role and a different employee from the maker. Credit Approval
+is maker/checker protected, and the CAM preparer/recommendation maker cannot
+approve. Pre-Sanction roles record conditions. Workflow enablement uses the
+normal pending-revision maker/checker approval flow.
 
 Apply both the LOS and Masters migrations before using these endpoints:
 

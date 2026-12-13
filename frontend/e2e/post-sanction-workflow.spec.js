@@ -5,8 +5,8 @@ test('Sanction case opens its configured maker-checker workspace',async({page})=
   const stageSteps={
     Application:['Lead Registration','Application Entry','Documents Upload','PSR Upload','Sales Submission'],
     'Pre-Ops':['Document Scrutiny','KYC Verification','Screening (dedupe, bureau, CERSAI)','Query Clearance'],
-    Credit:['Credit Allocation','Credit Appraisal','Deviation Review','Credit Recommendation'],
-    'Pre-Sanction':['Conditions Review','Final Credit Approval'],
+    Credit:['Credit Allocation','CAM (Credit Appraisal Memo)','Deviations','Recommendation','Credit Approval'],
+    'Pre-Sanction':['Conditions Review'],
     Sanction:['Sanction Decision','Sanction Order + KFS','Customer Acceptance'],
     'Post-Ops':['Agreement Generation','Agreement Verification','eSign','eNACH Mandate','Pre-disbursement Clearance'],
     QC:['QC Checklist','Rework','QC Approval'],

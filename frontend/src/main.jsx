@@ -315,14 +315,14 @@ function ProductSetup({request, setError}) {
   </section>;
 }
 
-function WorkflowMaster({request,data,onSaved,setError}) {
+function WorkflowMaster({request,data,onSaved,setError,session}) {
   const [draft,setDraft]=useState(data?.configuration||null);
   const [selectedStage,setSelectedStage]=useState('Pre-Ops');
   const [selectedWorkflowProduct,setSelectedWorkflowProduct]=useState('');
   const [newMenuLabel,setNewMenuLabel]=useState('');
   const [submenuDrafts,setSubmenuDrafts]=useState({});
   const [saving,setSaving]=useState(false);
-  useEffect(()=>{if(data?.configuration)setDraft(data.configuration);},[data]);
+  useEffect(()=>{if(data?.configuration)setDraft(data.configuration);},[data?.configuration]);
   const productCodes=Object.keys(draft?.products||{}).sort();
   useEffect(()=>{if(productCodes.length&&!productCodes.includes(selectedWorkflowProduct))setSelectedWorkflowProduct(productCodes[0]);},[productCodes.join('|'),selectedWorkflowProduct]);
   const stages=(Array.isArray(draft?.stages)?draft.stages:[])
@@ -340,6 +340,8 @@ function WorkflowMaster({request,data,onSaved,setError}) {
   const assigned=current?.menus||[];
   function replaceStage(next) {setDraft(old=>({...old,stages:old.stages.map(item=>item.code===current?.code?next:item)}));}
   function setNegativeListEnabled(enabled) {setDraft(old=>({...old,products:{...(old.products||{}),[selectedWorkflowProduct]:{...(old.products?.[selectedWorkflowProduct]||{}),negative_list_enabled:enabled}}}));}
+  function setCreditWorkspaceEnabled(enabled) {setDraft(old=>({...old,products:{...(old.products||{}),[selectedWorkflowProduct]:{...(old.products?.[selectedWorkflowProduct]||{}),credit_workspace:{...(old.products?.[selectedWorkflowProduct]?.credit_workspace||{}),enabled}}}}));}
+  function setLoanNumberFormat(value) {setDraft(old=>({...old,products:{...(old.products||{}),[selectedWorkflowProduct]:{...(old.products?.[selectedWorkflowProduct]||{}),credit_workspace:{...(old.products?.[selectedWorkflowProduct]?.credit_workspace||{}),loan_number_format:value}}}}));}
   function toggleMenu(entry,checked) {
     if(!current)return;
     let menus=assigned;
@@ -388,17 +390,25 @@ function WorkflowMaster({request,data,onSaved,setError}) {
   }
   async function save(event) {
     event.preventDefault();setSaving(true);setError('');
-    try {const result=await request('/workflow-master',{configuration:draft},'PUT');onSaved({...data,configuration:result.configuration,revision:result.revision});}
+    try {const result=await request('/workflow-master',{configuration:draft},'PUT');onSaved({...data,pending_versions:[...(data?.pending_versions||[]),result.pending].filter(Boolean)});}
+    catch(failure){setError(failure.message);}finally{setSaving(false);}
+  }
+  async function decideWorkflowVersion(version, action) {
+    setSaving(true);setError('');
+    try {await request(`/workflow-master/versions/${version.id}/${action}`,{remarks:`${action==='approve'?'Approved':'Rejected'} workflow revision ${version.revision}`},'POST');onSaved(await request('/workflow-master'));}
     catch(failure){setError(failure.message);}finally{setSaving(false);}
   }
   if(!draft)return <section className="panel workflow-master-empty"><h2>Workflow master unavailable</h2><p>Apply the LOS database migration, then reload this page.</p></section>;
   return <section className="workflow-master-page">
     <div className="page-heading"><div><span className="eyebrow">SUPER ADMIN · LOS WORKFLOW</span><h1>Workflow master</h1><p>Assign menus and sub-menus to every stage. These saved assignments control the application navigation.</p></div><span className="checklist-permission">Revision {data?.revision||1}</span></div>
     <form onSubmit={save}>
-      <section className="panel workflow-product-screening"><div><span className="eyebrow">PRODUCT SCREENING CONFIGURATION</span><h2>Negative-list check</h2><p>Controls this screening check for new screening runs on the selected product. Existing cases keep their recorded results.</p></div>
+      <section className="panel workflow-product-screening"><div><span className="eyebrow">PRODUCT CONFIGURATION</span><h2>Credit workspace, loan number and screening</h2><p>Changes are saved as a pending workflow revision. A different Super Admin must approve them before they take effect. Negative-list setting applies to new screening runs.</p>{(data?.pending_versions||[]).length>0&&<span className="status-pill">Pending approval · not active</span>}</div>
         <label>Product<select aria-label="Workflow product" value={selectedWorkflowProduct} onChange={event=>setSelectedWorkflowProduct(event.target.value)}>{productCodes.map(code=><option key={code} value={code}>{code}</option>)}</select></label>
         {selectedWorkflowProduct&&<label className="check-row"><input type="checkbox" checked={(draft?.products?.[selectedWorkflowProduct]?.negative_list_enabled??true)===true} onChange={event=>setNegativeListEnabled(event.target.checked)} /> Negative-list check enabled</label>}
+        {selectedWorkflowProduct&&<label className="check-row"><input type="checkbox" checked={draft?.products?.[selectedWorkflowProduct]?.credit_workspace?.enabled===true} onChange={event=>setCreditWorkspaceEnabled(event.target.checked)} /> Credit workspace enabled for this product</label>}
+        {selectedWorkflowProduct&&<label>Loan number format<input maxLength="32" value={draft?.products?.[selectedWorkflowProduct]?.credit_workspace?.loan_number_format||'AF{YY}{SEQ:05d}'} onChange={event=>setLoanNumberFormat(event.target.value)} /><small>Available fields: {'{YY}'}, {'{SEQ:05d}'}, {'{BRANCH}'}, {'{PRODUCT}'}. Changes need approval.</small></label>}
       </section>
+      {(data?.pending_versions||[]).length>0&&<section className="panel workflow-pending-approval"><h2>Workflow changes awaiting approval</h2>{data.pending_versions.map(version=><article key={version.id}><span>Revision {version.revision} · Maker {version.maker_id}</span>{session?.employee_id!==version.maker_id&&<button type="button" className="accent" disabled={saving} onClick={()=>decideWorkflowVersion(version,'approve')}>Approve</button>}<button type="button" className="secondary" disabled={saving||session?.employee_id===version.maker_id} onClick={()=>decideWorkflowVersion(version,'reject')}>Reject</button></article>)}</section>}
       <div className="panel workflow-master-stage-list" role="tablist" aria-label="Workflow stages">
         {stages.map(item=><button type="button" role="tab" aria-selected={(current?.code||selectedStage)===item.code} className={(current?.code||selectedStage)===item.code?'selected':''} key={item.code} onClick={()=>setSelectedStage(item.code)}><span>{item.label||item.code}</span><small>{(item.menus||[]).filter(menu=>menu?.active).length} menus</small></button>)}
       </div>
@@ -682,8 +692,8 @@ function App() {
   const fallbackSubstages = {
     Application:['Lead Registration','Application Entry','Documents Upload','PSR Upload','Sales Submission'],
     'Pre-Ops':['Document Scrutiny','KYC Verification','Screening (dedupe, bureau, CERSAI)','Query Clearance'],
-    Credit:['Credit Allocation','Credit Appraisal','Deviation Review','Credit Recommendation'],
-    'Pre-Sanction':['Valuation','Legal (TSR)','Conditions Review','Final Credit Approval'],
+    Credit:['Credit Allocation','CAM (Credit Appraisal Memo)','Deviations','Recommendation','Credit Approval'],
+    'Pre-Sanction':['Conditions Review'],
     Sanction:['Sanction Decision','Sanction Order + KFS','Customer Acceptance'],
     'Post-Ops':['Agreement Generation','Agreement Verification','eSign','eNACH Mandate','Security Creation','Pre-disbursement Clearance'],
     QC:['QC Checklist','Rework','QC Approval'],
@@ -951,9 +961,9 @@ function App() {
     return {id:`stage-${stageItem.code}`,label:stageItem.label||stageItem.code,icon:'stage',number:stageItem.sort_order||index+1,
       status:completed?'completed':current?'current':'locked',
       onToggle:()=>openWorkflowStage(stageItem.code),
-      children:stepRows.map((step,stepIndex)=>{
+      children:stepRows.map(step=>{
         const status=completed?'Completed':locked?'Pending':detail?.step_state?.[step.label]||
-          (step.label===currentCaseSubstage?'In Progress':stepIndex<stepRows.findIndex(row=>row.label===currentCaseSubstage)?'Completed':'Pending');
+          (step.label===currentCaseSubstage?'In Progress':'Pending');
         const targetTab=({'Application Entry':'Borrower','Documents Upload':'Documents','PSR Upload':'PSR','Sales Submission':'Stage'})[step.label]||'Stage';
         return {id:`step-${stageItem.code}-${step.code||stepIndex}`,label:step.label,status,locked,
           active:current&&step.label===activeSubstage,
@@ -1137,11 +1147,12 @@ function App() {
     <aside className={`branch-sidebar admin-sidebar app-sidebar${mobileDrawerOpen?' drawer-open':''}`}><AccordionSidebar items={visibleGlobalNavItems} collapsed={sidebarCollapsed&&!mobileDrawerOpen} activeId={activeGlobalNavId} permissions={session?.permissions||[]} ariaLabel="Main navigation" onToggleCollapsed={toggleSidebar} mobileOpen={mobileDrawerOpen} onCloseMobile={()=>setMobileDrawerOpen(false)}/></aside>
     <main className="workspace">
       {alert}
-      {page === 'settings_hub' ? <SettingsHub groups={settingsGroups} onSelect={(target,screen)=>{selectAdminPage(target,screen);setProductFilter('');setSubProductFilter('');}} /> : page === 'developer_tools' && session?.role_codes?.includes('SUPER_ADMIN') && testingToolsAvailable ? <DeveloperTools request={request} session={session} /> : page === 'audit' && (session?.policy_admin||session?.can_check_approvals) ? <AuditApprovals request={request} mode={adminScreen==='approvals'?'approvals':'audit'} session={session} /> : page === 'support_master' && session?.access_admin && adminScreen==='negative_list' ? <ScreeningMaster request={request} session={session} /> : page === 'support_master' && session?.access_admin ? <MasterAdmin key={adminScreen} request={request} session={session} branch={branch} screen={adminScreen} /> : page === 'settings' && session?.access_admin ? <section className="admin-settings-page"><div className="page-heading"><div><span className="eyebrow">ADMINISTRATION</span><h1>Settings</h1><p>Session and workspace access information.</p></div></div><section className="panel admin-settings-card"><dl><div><dt>Employee</dt><dd>{session?.full_name} · {session?.employee_code}</dd></div><div><dt>Roles</dt><dd>{(session?.role_codes||[]).join(', ')||'—'}</dd></div><div><dt>Granted permissions</dt><dd>{(session?.permissions||[]).length} permission entries</dd></div><div><dt>Accessible branches</dt><dd>{session?.branches.map(id=>`Branch ${id}`).join(', ')||'—'}</dd></div></dl><button className="secondary" onClick={signOut}>Sign out</button></section></section> : page === 'checklist' ? <ProjectChecklist items={checklistItems} canEdit={checklistCanEdit} loading={checklistLoading} savingKey={checklistSaving} onSave={saveChecklistItem} /> : page === 'workflow' && session?.access_admin ? <WorkflowMaster request={request} data={workflowData} onSaved={setWorkflowData} setError={setError} /> : page === 'products' && (session?.access_admin||session?.policy_admin) ? <ProductMasters request={request} session={session} initialTab={adminScreen} /> : page === 'organization' && session?.access_admin ? <OrgMasters request={request} initialTab={adminScreen} /> : page === 'access' && session?.access_admin ? <EmployeeAccess key={branch} branch={branch} request={request} /> : page === 'policies' && session?.policy_admin ? <PolicyMaster request={request} session={session} /> : page === 'application_stage' ? <ApplicationStage request={request} branch={branch} session={session} onBranchChange={setBranch} onRibbonContext={setRibbonContext} initialLeadId={Number(new URLSearchParams(location.search).get('application_lead'))||null} /> : !branch ? <p>No branch assigned.</p> : number ? detail && <>
+      {page === 'settings_hub' ? <SettingsHub groups={settingsGroups} onSelect={(target,screen)=>{selectAdminPage(target,screen);setProductFilter('');setSubProductFilter('');}} /> : page === 'developer_tools' && session?.role_codes?.includes('SUPER_ADMIN') && testingToolsAvailable ? <DeveloperTools request={request} session={session} /> : page === 'audit' && (session?.policy_admin||session?.can_check_approvals) ? <AuditApprovals request={request} mode={adminScreen==='approvals'?'approvals':'audit'} session={session} /> : page === 'support_master' && session?.access_admin && adminScreen==='negative_list' ? <ScreeningMaster request={request} session={session} /> : page === 'support_master' && session?.access_admin ? <MasterAdmin key={adminScreen} request={request} session={session} branch={branch} screen={adminScreen} /> : page === 'settings' && session?.access_admin ? <section className="admin-settings-page"><div className="page-heading"><div><span className="eyebrow">ADMINISTRATION</span><h1>Settings</h1><p>Session and workspace access information.</p></div></div><section className="panel admin-settings-card"><dl><div><dt>Employee</dt><dd>{session?.full_name} · {session?.employee_code}</dd></div><div><dt>Roles</dt><dd>{(session?.role_codes||[]).join(', ')||'—'}</dd></div><div><dt>Granted permissions</dt><dd>{(session?.permissions||[]).length} permission entries</dd></div><div><dt>Accessible branches</dt><dd>{session?.branches.map(id=>`Branch ${id}`).join(', ')||'—'}</dd></div></dl><button className="secondary" onClick={signOut}>Sign out</button></section></section> : page === 'checklist' ? <ProjectChecklist items={checklistItems} canEdit={checklistCanEdit} loading={checklistLoading} savingKey={checklistSaving} onSave={saveChecklistItem} /> : page === 'workflow' && session?.access_admin ? <WorkflowMaster request={request} data={workflowData} onSaved={setWorkflowData} setError={setError} session={session} /> : page === 'products' && (session?.access_admin||session?.policy_admin) ? <ProductMasters request={request} session={session} initialTab={adminScreen} /> : page === 'organization' && session?.access_admin ? <OrgMasters request={request} initialTab={adminScreen} /> : page === 'access' && session?.access_admin ? <EmployeeAccess key={branch} branch={branch} request={request} /> : page === 'policies' && session?.policy_admin ? <PolicyMaster request={request} session={session} /> : page === 'application_stage' ? <ApplicationStage request={request} branch={branch} session={session} onBranchChange={setBranch} onRibbonContext={setRibbonContext} initialLeadId={Number(new URLSearchParams(location.search).get('application_lead'))||null} /> : !branch ? <p>No branch assigned.</p> : number ? detail && <>
         <section className="case-summary-strip" aria-label="Application summary">
           <button type="button" className="case-id-chip" title="Copy application number" onClick={async()=>{try{await navigator.clipboard.writeText(detail.application_number||number);setCopiedApplicationId(true);setTimeout(()=>setCopiedApplicationId(false),1400);}catch{setCopiedApplicationId(false);}}}>
             <span>Application ID</span><strong title={detail.application_number||number}>{detail.application_number||number}</strong><small>{copiedApplicationId?'Copied':'Copy'}</small>
           </button>
+          {detail.loan_number&&<div className="case-summary-item loan-number-summary"><span>Loan number</span><strong title={detail.loan_number}>{detail.loan_number}</strong></div>}
           <div className="case-summary-item"><span>Branch</span><strong title={detail.branch_name||detail.branch_name_snapshot||`Branch ${detail.branch_id||branch}`}>{detail.branch_name||detail.branch_name_snapshot||`Branch ${detail.branch_id||branch}`}</strong></div>
           <div className="case-summary-item"><span>SM / BM</span><strong title={detail.sourcing_employee_name_snapshot||detail.sourced_by_name||detail.sourced_by_user_name||'—'}>{detail.sourcing_employee_name_snapshot||detail.sourced_by_name||detail.sourced_by_user_name||'—'}{(detail.sourcing_employee_role_snapshot||detail.sourced_by_role)?` · ${detail.sourcing_employee_role_snapshot||detail.sourced_by_role}`:''}</strong></div>
           <div className="case-summary-item product-summary"><span>Product</span><strong title={`${displayName(summaryProductName)} · ${displayName(detail.sub_product_name||detail.sub_product_code||'Standard')}`}>{displayName(summaryProductName)} · {displayName(detail.sub_product_name||detail.sub_product_code||'Standard')}</strong></div>

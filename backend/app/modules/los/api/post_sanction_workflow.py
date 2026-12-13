@@ -367,7 +367,7 @@ def create_post_sanction_router(actor_dependency):
                 decisions.c.decision_type == "FINAL_CREDIT_APPROVAL", decisions.c.decision == "APPROVE",
                 decisions.c.status == "APPROVED").order_by(decisions.c.version.desc()).limit(1)).mappings().one_or_none()
         if not row:
-            raise HTTPException(409, "Approved Final Credit Approval is required before sanction")
+            raise HTTPException(409, "Approved Credit Approval is required before sanction")
         payload = dict(row["payload"] or {})
         try:
             amount = Decimal(str(payload["approved_amount"]))

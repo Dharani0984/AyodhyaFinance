@@ -2,7 +2,7 @@ from decimal import Decimal
 
 from app.modules.los.services.credit_rules import (
     authority_for_amount, calculate_foir, choose_analyst, deviation_authority,
-    maximum_eligible_amount,
+    maximum_eligible_amount, workflow_credit_settings,
 )
 
 
@@ -40,3 +40,14 @@ def test_deviation_and_authority_matrix_routes_by_type_amount_and_count():
     assert authority_for_amount(approval, 200000)["role"] == "PRESANCTION"
     assert authority_for_amount(approval, 300000)["role"] == "CHIEF_CREDIT_OFFICER"
     assert authority_for_amount(approval, 600000) is None
+
+
+def test_credit_enablement_is_read_from_approved_workflow_product_config():
+    workflow = {"products": {"PERSONAL_EMPLOYEE": {
+        "credit_workspace": {"enabled": True, "authority_matrix_policy_key": "approved_matrix"}
+    }}}
+    assert workflow_credit_settings(workflow, "PERSONAL_EMPLOYEE")["enabled"] is True
+    assert workflow_credit_settings(workflow, "personal_employee")["enabled"] is True
+    # A similarly named flag in product-policy data is deliberately irrelevant.
+    assert workflow_credit_settings({"configuration": {"credit_workspace": {"enabled": True}}},
+                                    "PERSONAL_EMPLOYEE").get("enabled") is None

@@ -2,6 +2,16 @@
 from decimal import Decimal, ROUND_HALF_UP
 
 
+def workflow_credit_settings(configuration, product_code):
+    """Return maker-checker approved Credit settings for one workflow product."""
+    products = (configuration or {}).get("products") or {}
+    flow = products.get(product_code)
+    if flow is None:
+        flow = next((value for code, value in products.items()
+            if str(code).upper() == str(product_code).upper()), {})
+    return dict((flow or {}).get("credit_workspace") or {})
+
+
 def calculate_foir(monthly_income, monthly_obligations):
     income = Decimal(str(monthly_income or 0))
     obligations = Decimal(str(monthly_obligations or 0))

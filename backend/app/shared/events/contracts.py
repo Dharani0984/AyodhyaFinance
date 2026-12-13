@@ -95,6 +95,19 @@ class ProductPolicySnapshotUpdatedV1(BaseModel):
     payload: dict[str, Any]
 
 
+class LoanNumberGeneratedV1(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    event_id: str
+    application_id: int
+    application_number: str
+    loan_number: str
+    branch_id: int
+    product_code: str
+    generated_at: str
+    approved_by: int
+
+
 LMS_BOARDING_REQUESTED = "lms.boarding.requested"
 LMS_BOARDING_REQUESTED_VERSION = 1
 BRANCH_CHANGED = "identity.branch.changed"
@@ -176,3 +189,5 @@ DISBURSEMENT_COMPLETED = "disbursement_completed"
 DISBURSEMENT_COMPLETED_VERSION = 1
 LOAN_READY_FOR_BOARDING = "loan_ready_for_boarding"
 LOAN_READY_FOR_BOARDING_VERSION = 1
+LOAN_NUMBER_GENERATED = "los.loan_number_generated"
+LOAN_NUMBER_GENERATED_VERSION = 1

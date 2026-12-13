@@ -21,11 +21,12 @@ from app.modules.product_policy.public import check_eligibility, get_application
 from app.shared.db import database, table
 from app.shared.events.bus import event_bus
 from app.shared.events.contracts import (
+    LOAN_NUMBER_GENERATED, LOAN_NUMBER_GENERATED_VERSION, LoanNumberGeneratedV1,
     NOTIFICATION_REQUESTED, NOTIFICATION_REQUESTED_VERSION, NotificationRequestedV1,
 )
 from app.modules.los.services.credit_rules import (
     authority_for_amount, calculate_foir, choose_analyst, deviation_authority,
-    maximum_eligible_amount, resolve_pricing_band,
+    maximum_eligible_amount, resolve_pricing_band, workflow_credit_settings,
 )
 
 
@@ -42,11 +43,55 @@ def create_credit_workflow_router(actor_dependency):
     deviations = table("los", "credit_deviations")
     conditions = table("los", "credit_conditions")
     decisions = table("los", "credit_decisions")
+    loan_numbers = table("los", "loan_numbers")
+    loan_number_counters = table("los", "loan_number_counters")
     history = table("los", "stage_history")
     queries = table("los", "application_queries")
 
     def now():
         return datetime.now(timezone.utc).replace(tzinfo=None)
+
+    def issue_loan_number(connection, record, user_id, settings, stamp):
+        existing = connection.execute(select(loan_numbers).where(
+            loan_numbers.c.application_id == record["id"]).with_for_update()).mappings().one_or_none()
+        if existing:
+            if existing["status"] == "VOID":
+                raise HTTPException(409, "This application already has a void loan number; numbers are never reused")
+            return dict(existing), False
+        year_2 = stamp.strftime("%y")
+        counter = connection.execute(select(loan_number_counters).where(
+            loan_number_counters.c.series_key == "GLOBAL").with_for_update()).mappings().one_or_none()
+        # The locked counter serializes approvals for different applications;
+        # recheck the application after acquiring it to make duplicate clicks
+        # idempotent even when both requests started before the first commit.
+        existing = connection.execute(select(loan_numbers).where(
+            loan_numbers.c.application_id == record["id"]).with_for_update()).mappings().one_or_none()
+        if existing:
+            return dict(existing), False
+        if counter is None:
+            connection.execute(loan_number_counters.insert().values(
+                series_key="GLOBAL", year_2=year_2, next_sequence=2))
+            sequence = 1
+        else:
+            sequence = 1 if counter["year_2"] != year_2 else int(counter["next_sequence"])
+            connection.execute(loan_number_counters.update().where(
+                loan_number_counters.c.series_key == "GLOBAL").values(
+                    year_2=year_2, next_sequence=sequence + 1))
+        template = settings.get("loan_number_format", "AF{YY}{SEQ:05d}")
+        try:
+            number = template.format(YY=year_2, SEQ=sequence,
+                BRANCH=record["branch_id"], PRODUCT=record["product_code"])
+        except (KeyError, ValueError) as exc:
+            raise HTTPException(409, "Approved loan number format is invalid") from exc
+        if not number or len(number) > 32:
+            raise HTTPException(409, "Approved loan number format must produce 1–32 characters")
+        connection.execute(loan_numbers.insert().values(
+            loan_number=number, application_id=record["id"], branch_id=record["branch_id"],
+            product_code=record["product_code"], year_2=year_2, sequence_no=sequence, status="ACTIVE",
+            generated_at=stamp, approved_by=user_id))
+        issued = connection.execute(select(loan_numbers).where(
+            loan_numbers.c.application_id == record["id"])).mappings().one()
+        return dict(issued), True
 
     def roles_for(user_id, branch_id):
         return role_codes(user_id, branch_id) | role_codes(user_id)
@@ -95,12 +140,30 @@ def create_credit_workflow_router(actor_dependency):
             routed = connection.scalar(select(deviations.c.id).where(
                 deviations.c.application_id == record["id"],
                 deviations.c.approver_role.in_(routed_roles), deviations.c.status == "PENDING").limit(1))
+            if not routed and record["stage"] == "Credit" and record["sub_stage"] == "Credit Approval":
+                recommendation = connection.execute(select(decisions.c.id).where(
+                    decisions.c.application_id == record["id"],
+                    decisions.c.decision_type == "RECOMMENDATION",
+                    decisions.c.decision == "APPROVE", decisions.c.status == "APPROVED")
+                    .order_by(decisions.c.version.desc()).limit(1)).first()
+                matrix = policy_value(record, "credit_approval_authority_matrix")
+                matrix = matrix.get("value", matrix) if isinstance(matrix, dict) else matrix
+                latest = latest_appraisal(connection, record["id"])
+                recommended_amount = ((latest or {}).get("recommendation") or {}).get(
+                    "amount", record.get("requested_amount"))
+                current_authority = authority_for_amount(matrix, recommended_amount) if matrix else None
+                routed = recommendation and current_authority and current_authority.get("role") in routed_roles
         if not routed:
             raise HTTPException(404, "No Credit case is routed to this approver")
 
     def credit_config(record):
-        product_config = record["product"].get("configuration") or {}
-        settings = product_config.get("credit_workspace") or {}
+        # Credit enablement is owned by the maker-checker controlled workflow
+        # master. Product policy snapshots own credit limits and rule values;
+        # they do not own workflow availability.
+        master = table("los", "workflow_master")
+        with database("los").connect() as connection:
+            configuration = connection.execute(select(master.c.configuration).where(master.c.id == 1)).scalar_one_or_none() or {}
+        settings = workflow_credit_settings(configuration, record["product_code"])
         if settings.get("enabled") is not True:
             raise HTTPException(409, "Credit workspace is not enabled for this approved product")
         return settings
@@ -224,10 +287,13 @@ def create_credit_workflow_router(actor_dependency):
         items: list[dict]
         remarks: str = Field(min_length=2, max_length=1000)
 
+    class LoanNumberVoidInput(BaseModel):
+        reason: str = Field(min_length=5, max_length=500)
+
     @router.get("/queue")
     def credit_queue(branch_id: int, user: int = Depends(actor_dependency)):
         roles = authorize(user, branch_id)
-        if not roles.intersection({"CREDIT", "PRESANCTION", "ADMIN", "SUPER_ADMIN"}):
+        if not roles.intersection({"CREDIT", "PRESANCTION", "REGIONAL_CREDIT", "CHIEF_CREDIT_OFFICER", "ADMIN", "SUPER_ADMIN"}):
             raise HTTPException(403, "Credit queue access denied")
         stmt = select(applications.c.id, applications.c.application_number, applications.c.branch_id,
                       applications.c.created_at, summary.c.stage, summary.c.sub_stage,
@@ -239,12 +305,9 @@ def create_credit_workflow_router(actor_dependency):
                 applications.c.branch_id == branch_id, summary.c.stage.in_(["Credit", "Pre-Sanction"]))
         with database("los").connect() as connection:
             rows = [dict(row) for row in connection.execute(stmt.order_by(summary.c.stage_entered_at)).mappings()]
-            routed_roles = roles.intersection({"REGIONAL_CREDIT", "CHIEF_CREDIT_OFFICER"})
-            if routed_roles and not roles.intersection({"CREDIT", "PRESANCTION", "ADMIN", "SUPER_ADMIN"}):
-                routed_ids = set(connection.execute(select(deviations.c.application_id).where(
-                    deviations.c.approver_role.in_(routed_roles), deviations.c.status == "PENDING"
-                ).distinct()).scalars())
-                rows = [row for row in rows if row["id"] in routed_ids]
+            # Regional and chief approvers need to see the Credit Approval inbox
+            # as well as deviation items. The case endpoint and decision endpoint
+            # still enforce the exact configured role and authority.
             assigned = connection.execute(select(state.c.application_id, state.c.assigned_analyst_id,
                 state.c.priority, state.c.tat_due_at, state.c.tat_breached)).where(
                     state.c.application_id.in_([row["id"] for row in rows] or [-1])).mappings().all()
@@ -272,6 +335,8 @@ def create_credit_workflow_router(actor_dependency):
                 .order_by(conditions.c.id)).mappings().all()
             assignment_rows = connection.execute(select(assignments).where(assignments.c.application_id == application_id)
                 .order_by(assignments.c.id.desc())).mappings().all()
+            loan_number_row = connection.execute(select(loan_numbers).where(
+                loan_numbers.c.application_id == application_id)).mappings().one_or_none()
         sections_data = read_sections(application_id)
         product = record["product"]
         config = credit_config(record)
@@ -306,6 +371,7 @@ def create_credit_workflow_router(actor_dependency):
             "deviations": [dict(row) for row in deviation_rows],
             "conditions": [dict(row) for row in condition_rows],
             "assignments": [dict(row) for row in assignment_rows],
+            "loan_number": dict(loan_number_row) if loan_number_row else None,
             "analyst_candidates": analyst_candidates,
             "condition_templates": list_workflow_templates(config.get("condition_template_type", "CREDIT_CONDITION"), record["product_code"])}
 
@@ -314,8 +380,8 @@ def create_credit_workflow_router(actor_dependency):
                   user: int = Depends(actor_dependency)):
         record = case_record(application_id, user, {"CREDIT"}, write=True)
         stage_guard(record, "Credit")
-        if record["sub_stage"] not in {"Credit Allocation", "Credit Appraisal"}:
-            raise HTTPException(409, "Analyst allocation is closed after Credit Appraisal begins")
+        if record["sub_stage"] not in {"Credit Allocation", "CAM (Credit Appraisal Memo)"}:
+            raise HTTPException(409, "Analyst allocation is closed after CAM begins")
         config = credit_config(record)
         allocation = policy_value(record, config.get("allocation_policy_key", "credit_allocation"), required=True)
         allocation = allocation.get("value", allocation) if isinstance(allocation, dict) else allocation
@@ -359,11 +425,11 @@ def create_credit_workflow_router(actor_dependency):
                 reason=data.reason, workload_snapshot={"analyst_id": chosen["id"], "workload": chosen["workload"], "branch_id": record["branch_id"]},
                 assigned_at=stamp))
             step_state = dict(current.get("step_state") or {})
-            step_state.update({"Credit Allocation": "Completed", "Credit Appraisal": "In Progress"})
+            step_state.update({"Credit Allocation": "Completed", "CAM (Credit Appraisal Memo)": "In Progress"})
             connection.execute(state.update().where(state.c.application_id == application_id).values(
                 assigned_analyst_id=chosen["id"], priority=data.priority, tat_started_at=stamp,
                 tat_due_at=due_at, tat_paused_at=None, step_state=step_state, updated_at=stamp))
-            history_row(connection, user, record, "CREDIT_ALLOCATED", to_step="Credit Appraisal",
+            history_row(connection, user, record, "CREDIT_ALLOCATED", to_step="CAM (Credit Appraisal Memo)",
                         status="Assigned", remarks=data.reason or "Credit analyst allocated",
                         details={"analyst_id": chosen["id"], "allocation_type": data.mode})
         audit(user, record, "CREDIT_ALLOCATED", new_value={"analyst_id": chosen["id"], "mode": data.mode},
@@ -375,7 +441,7 @@ def create_credit_workflow_router(actor_dependency):
     def save_appraisal(application_id: int, data: AppraisalInput, request: Request,
                        user: int = Depends(actor_dependency)):
         record = case_record(application_id, user, {"CREDIT"}, write=True)
-        stage_guard(record, "Credit", "Credit Appraisal")
+        stage_guard(record, "Credit", "CAM (Credit Appraisal Memo)")
         config = credit_config(record)
         with database("los").connect() as connection:
             state_info = connection.execute(select(state).where(state.c.application_id == application_id)).mappings().one_or_none()
@@ -542,12 +608,12 @@ def create_credit_workflow_router(actor_dependency):
                     created_at=timestamp, updated_at=timestamp))
             current_state = state_row(connection, application_id)
             step_state = dict(current_state.get("step_state") or {})
-            step_state["Credit Appraisal"] = "Completed"
-            step_state["Deviation Review"] = "In Progress" if pending_deviations else "Completed"
-            step_state["Credit Recommendation"] = "Pending" if pending_deviations else "In Progress"
+            step_state["CAM (Credit Appraisal Memo)"] = "Completed"
+            step_state["Deviations"] = "In Progress" if pending_deviations else "Completed"
+            step_state["Recommendation"] = "Pending" if pending_deviations else "In Progress"
             connection.execute(state.update().where(state.c.application_id == application_id).values(
                 step_state=step_state, updated_at=timestamp))
-            next_step = "Deviation Review" if pending_deviations else "Credit Recommendation"
+            next_step = "Deviations" if pending_deviations else "Recommendation"
             history_row(connection, user, record, "CREDIT_APPRAISAL_SAVED", to_step=next_step,
                 status="Pending Review", remarks="Credit appraisal submitted",
                 details={"appraisal_id": appraisal_id, "version": version,
@@ -564,7 +630,7 @@ def create_credit_workflow_router(actor_dependency):
     def decide_deviation(application_id: int, deviation_id: int, data: ReviewDecisionInput,
                          request: Request, user: int = Depends(actor_dependency)):
         record = case_record(application_id, user, {"CREDIT", "REGIONAL_CREDIT", "CHIEF_CREDIT_OFFICER"}, write=True)
-        stage_guard(record, "Credit", "Deviation Review")
+        stage_guard(record, "Credit", "Deviations")
         with database("los").begin() as connection:
             deviation = connection.execute(select(deviations).where(deviations.c.id == deviation_id,
                 deviations.c.application_id == application_id).with_for_update()).mappings().one_or_none()
@@ -589,11 +655,11 @@ def create_credit_workflow_router(actor_dependency):
             current_state = state_row(connection, application_id)
             step_state = dict(current_state.get("step_state") or {})
             if not pending_count and not rejected_count:
-                step_state["Deviation Review"] = "Completed"
-                step_state["Credit Recommendation"] = "In Progress"
-                next_step = "Credit Recommendation"
+                step_state["Deviations"] = "Completed"
+                step_state["Recommendation"] = "In Progress"
+                next_step = "Recommendation"
             else:
-                next_step = "Deviation Review"
+                next_step = "Deviations"
             connection.execute(state.update().where(state.c.application_id == application_id).values(
                 step_state=step_state, updated_at=now()))
             history_row(connection, user, record, "DEVIATION_" + data.decision,
@@ -607,7 +673,7 @@ def create_credit_workflow_router(actor_dependency):
     def submit_recommendation(application_id: int, data: RecommendationInput, request: Request,
                               user: int = Depends(actor_dependency)):
         record = case_record(application_id, user, {"CREDIT"}, write=True)
-        stage_guard(record, "Credit", "Credit Recommendation")
+        stage_guard(record, "Credit", "Recommendation")
         with database("los").connect() as connection:
             appraisal = latest_appraisal(connection, application_id)
             state_info = connection.execute(select(state).where(state.c.application_id == application_id)).mappings().one_or_none()
@@ -644,10 +710,10 @@ def create_credit_workflow_router(actor_dependency):
             current_state = state_row(connection, application_id)
             step_state = dict(current_state.get("step_state") or {})
             if data.decision == "APPROVE":
-                step_state["Credit Recommendation"] = "Completed"
-                step_state["Conditions Review"] = "In Progress"
+                step_state["Recommendation"] = "Completed"
+                step_state["Credit Approval"] = "In Progress"
                 history_row(connection, user, record, "CREDIT_RECOMMENDATION_APPROVED",
-                    to_stage="Pre-Sanction", to_step="Conditions Review", status="Recommended",
+                    to_stage="Credit", to_step="Credit Approval", status="Awaiting Credit Approval",
                     remarks=data.remarks, details={"decision_id": decision_id})
                 connection.execute(state.update().where(state.c.application_id == application_id).values(
                     step_state=step_state, tat_started_at=stamp, tat_paused_at=None, updated_at=stamp))
@@ -658,7 +724,7 @@ def create_credit_workflow_router(actor_dependency):
                 query_id = inserted_query.inserted_primary_key[0]
                 connection.execute(state.update().where(state.c.application_id == application_id).values(
                     tat_paused_at=stamp, updated_at=stamp))
-                step_state["Credit Recommendation"] = "Query Raised"
+                step_state["Recommendation"] = "Query Raised"
                 connection.execute(state.update().where(state.c.application_id == application_id).values(step_state=step_state))
                 history_row(connection, user, record, "CREDIT_QUERY_RAISED", status="Query Raised",
                     remarks=data.remarks, details={"query_id": query_id, "assigned_role": data.assigned_role})
@@ -668,7 +734,7 @@ def create_credit_workflow_router(actor_dependency):
         audit(user, record, "CREDIT_RECOMMENDATION_SUBMITTED", new_value={"decision": data.decision,
             "decision_id": decision_id}, reason=data.remarks, request=request)
         return {"decision_id": decision_id, "decision": data.decision, "status": decision_status,
-                "stage": "Pre-Sanction" if data.decision == "APPROVE" else "Credit"}
+                "stage": "Credit"}
 
     @router.post("/cases/{application_id}/recommendation/{decision_id}/decision")
     def decide_recommendation(application_id: int, decision_id: int, data: ReviewDecisionInput,
@@ -682,17 +748,26 @@ def create_credit_workflow_router(actor_dependency):
                 raise HTTPException(409, "Recommendation is not awaiting a checker")
             if decision["maker_id"] == user:
                 raise HTTPException(403, "Recommendation maker and checker must be different employees")
-            if data.decision != "REJECT":
-                raise HTTPException(422, "A rejection recommendation can only be approved or sent back by its checker")
-            reason = get_reason_code(data.reason_code, "CREDIT_REJECTION", "Credit")
-            if not reason:
-                raise HTTPException(422, "Select an active rejection reason")
+            if data.decision not in {"APPROVE", "SEND_BACK"}:
+                raise HTTPException(422, "Choose approve or send back for the rejection recommendation")
+            stamp = now()
+            status = "REJECTED" if data.decision == "APPROVE" else "SENT_BACK"
             connection.execute(decisions.update().where(decisions.c.id == decision_id).values(
-                status="REJECTED", checker_id=user, checker_comment=data.comment, approved_at=now()))
-            history_row(connection, user, record, "CREDIT_REJECTED", status="Rejected",
-                remarks=data.comment, details={"decision_id": decision_id, "reason_code": reason["code"]})
-        audit(user, record, "CREDIT_REJECTED", new_value={"decision_id": decision_id}, reason=data.comment, request=request)
-        return {"status": "Rejected"}
+                status=status, checker_id=user, checker_comment=data.comment,
+                approved_at=stamp if status == "REJECTED" else None))
+            if status == "REJECTED":
+                reason = get_reason_code(decision["reason_code"], "CREDIT_REJECTION", "Credit")
+                if not reason:
+                    raise HTTPException(409, "The saved rejection reason is no longer active")
+                history_row(connection, user, record, "CREDIT_REJECTED", status="Rejected",
+                    remarks=data.comment, details={"decision_id": decision_id, "reason_code": reason["code"]})
+            else:
+                history_row(connection, user, record, "CREDIT_REJECTION_SENT_BACK",
+                    to_step="Recommendation", status="Rework",
+                    remarks=data.comment, details={"decision_id": decision_id})
+        audit(user, record, "CREDIT_REJECTED" if status == "REJECTED" else "CREDIT_REJECTION_SENT_BACK",
+            new_value={"decision_id": decision_id, "status": status}, reason=data.comment, request=request)
+        return {"status": status}
 
     @router.post("/cases/{application_id}/queries/{query_id}/respond")
     def respond_query(application_id: int, query_id: int, data: CommentInput, request: Request,
@@ -718,9 +793,9 @@ def create_credit_workflow_router(actor_dependency):
             connection.execute(state.update().where(state.c.application_id == application_id).values(
                 tat_paused_at=None, tat_due_at=due, updated_at=stamp))
             step_state = dict(current_state["step_state"] or {})
-            step_state["Credit Recommendation"] = "In Progress"
+            step_state["Recommendation"] = "In Progress"
             connection.execute(state.update().where(state.c.application_id == application_id).values(step_state=step_state))
-            history_row(connection, user, record, "CREDIT_QUERY_RESPONDED", to_step="Credit Recommendation",
+            history_row(connection, user, record, "CREDIT_QUERY_RESPONDED", to_step="Recommendation",
                 status="Pending Review", remarks=data.comment, details={"query_id": query_id})
         audit(user, record, "CREDIT_QUERY_RESPONDED", new_value={"query_id": query_id}, reason=data.comment, request=request)
         return {"status": "RESPONDED", "tat_due_at": due.isoformat() if due else None}
@@ -796,20 +871,19 @@ def create_credit_workflow_router(actor_dependency):
             current_state = state_row(connection, application_id)
             step_state = dict(current_state.get("step_state") or {})
             step_state["Conditions Review"] = "Completed"
-            step_state["Final Credit Approval"] = "In Progress"
             connection.execute(state.update().where(state.c.application_id == application_id).values(
                 step_state=step_state, updated_at=now()))
-            history_row(connection, user, record, "CONDITIONS_REVIEWED", to_step="Final Credit Approval",
-                status="Awaiting Final Credit Approval", remarks=data.remarks,
+            history_row(connection, user, record, "CONDITIONS_REVIEWED", to_stage="Sanction", to_step="Sanction Decision",
+                status="Awaiting Sanction", remarks=data.remarks,
                 details={"conditions": normalized})
         audit(user, record, "CONDITIONS_REVIEWED", new_value={"conditions": normalized}, reason=data.remarks, request=request)
-        return {"count": len(normalized), "next_step": "Final Credit Approval"}
+        return {"count": len(normalized), "next_step": "Sanction Decision"}
 
     @router.post("/cases/{application_id}/final-approval")
     def final_credit_approval(application_id: int, data: FinalApprovalInput, request: Request,
                               user: int = Depends(actor_dependency)):
         record = case_record(application_id, user, {"PRESANCTION", "CREDIT", "REGIONAL_CREDIT", "CHIEF_CREDIT_OFFICER"}, write=True)
-        stage_guard(record, "Pre-Sanction", "Final Credit Approval")
+        stage_guard(record, "Credit", "Credit Approval")
         config = credit_config(record)
         matrix = policy_value(record, config.get("authority_matrix_policy_key", "credit_approval_authority_matrix"), required=True)
         if isinstance(matrix, dict) and "value" in matrix: matrix = matrix["value"]
@@ -839,49 +913,100 @@ def create_credit_workflow_router(actor_dependency):
             raise HTTPException(403, "Final approval is routed to " + authority["role"])
         if approved_rec["maker_id"] == user:
             raise HTTPException(403, "Credit recommendation maker and final approver must be different employees")
+        if latest_credit["created_by"] == user:
+            raise HTTPException(403, "The employee who prepared the CAM cannot approve this case")
         if pending:
             raise HTTPException(409, "Resolve all deviations before final approval")
         if assigned_state and assigned_state["decision_locked_at"]:
             raise HTTPException(409, "Credit decision is already locked")
         timestamp = now()
+        issued_number = None
+        issued_number_created = False
         with database("los").begin() as connection:
+            locked_state = connection.execute(select(state).where(
+                state.c.application_id == application_id).with_for_update()).mappings().one_or_none()
+            if locked_state and locked_state["decision_locked_at"]:
+                raise HTTPException(409, "Credit decision is already locked")
             latest = connection.scalar(select(decisions.c.version).where(decisions.c.application_id == application_id,
                 decisions.c.decision_type == "FINAL_CREDIT_APPROVAL").order_by(decisions.c.version.desc()).limit(1)) or 0
             if data.decision != "APPROVE":
-                reason = get_reason_code(data.reason_code, "CREDIT_REJECTION", "Pre-Sanction")
+                reason = get_reason_code(data.reason_code, "CREDIT_REJECTION", "Credit")
                 if not reason:
                     raise HTTPException(422, "Select an active reason for rejecting final approval")
                 status = "REJECTED"
             else:
                 status = "APPROVED"
+                issued_number, issued_number_created = issue_loan_number(connection, record, user, config, timestamp)
             connection.execute(decisions.insert().values(application_id=application_id,
                 decision_type="FINAL_CREDIT_APPROVAL", version=latest + 1, decision=data.decision,
                 payload={"approved_amount": str(amount), "approved_tenure_months": tenure,
                     "annual_rate_pct": str(rate),
-                    "conditions": "credit_conditions", "policy_versions": record["product"].get("policy_versions")},
+                    "conditions": "credit_conditions", "cam_version": latest_credit["version"],
+                    "loan_number": issued_number["loan_number"] if issued_number else None,
+                    "policy_versions": record["product"].get("policy_versions")},
                 status=status, maker_id=approved_rec["maker_id"], checker_id=user,
                 reason_code=data.reason_code, checker_comment=data.comment, created_at=timestamp,
                 approved_at=timestamp if status == "APPROVED" else None))
             if data.decision == "APPROVE":
                 step_state = dict((assigned_state or {}).get("step_state") or {})
-                step_state["Final Credit Approval"] = "Completed"
+                step_state["Credit Approval"] = "Completed"
+                step_state["Conditions Review"] = "In Progress"
                 connection.execute(state.update().where(state.c.application_id == application_id).values(
                     decision_locked_at=timestamp, step_state=step_state, updated_at=timestamp))
-                history_row(connection, user, record, "FINAL_CREDIT_APPROVED", to_stage="Sanction",
-                    to_step="Sanction Decision", status="Awaiting Decision", remarks=data.comment,
-                    details={"authority_role": authority["role"], "policy_versions": record["product"].get("policy_versions")})
+                history_row(connection, user, record, "FINAL_CREDIT_APPROVED", to_stage="Pre-Sanction",
+                    to_step="Conditions Review", status="Awaiting Conditions Review", remarks=data.comment,
+                    details={"authority_role": authority["role"], "loan_number": issued_number["loan_number"],
+                        "policy_versions": record["product"].get("policy_versions")})
             else:
                 history_row(connection, user, record, "FINAL_CREDIT_REJECTED", status="Rejected",
                     remarks=data.comment, details={"reason_code": data.reason_code})
         audit(user, record, "FINAL_CREDIT_" + data.decision, new_value={"authority_role": authority["role"],
-            "decision": data.decision}, reason=data.comment, request=request)
-        return {"status": status, "stage": "Sanction" if status == "APPROVED" else "Pre-Sanction",
-                "decision_locked": status == "APPROVED", "authority_role": authority["role"]}
+            "decision": data.decision, "loan_number": issued_number["loan_number"] if issued_number else None},
+            reason=data.comment, request=request)
+        if issued_number and issued_number_created:
+            event_bus.publish(LOAN_NUMBER_GENERATED, LOAN_NUMBER_GENERATED_VERSION, LoanNumberGeneratedV1(
+                event_id=str(uuid.uuid4()),
+                application_id=application_id, application_number=record["application_number"],
+                loan_number=issued_number["loan_number"], branch_id=record["branch_id"],
+                product_code=record["product_code"], generated_at=timestamp.isoformat(),
+                approved_by=user,
+            ))
+        return {"status": status, "stage": "Pre-Sanction" if status == "APPROVED" else "Credit",
+                "decision_locked": status == "APPROVED", "authority_role": authority["role"],
+                "loan_number": issued_number["loan_number"] if issued_number else None}
 
     @router.get("/options")
     def options(user: int = Depends(actor_dependency)):
         return {"deviation_reasons": list_reason_codes("DEVIATION", "Credit"),
                 "rejection_reasons": list_reason_codes("CREDIT_REJECTION", "Credit")}
+
+    @router.get("/loan-numbers/{loan_number}")
+    def find_loan_number(loan_number: str, user: int = Depends(actor_dependency)):
+        with database("los").connect() as connection:
+            row = connection.execute(select(loan_numbers).where(
+                loan_numbers.c.loan_number == loan_number)).mappings().one_or_none()
+        if not row:
+            raise HTTPException(404, "Loan number not found")
+        branch_access(user, row["branch_id"])
+        return dict(row)
+
+    @router.post("/loan-numbers/{loan_number}/void")
+    def void_loan_number(loan_number: str, data: LoanNumberVoidInput, request: Request,
+                         user: int = Depends(actor_dependency)):
+        with database("los").begin() as connection:
+            row = connection.execute(select(loan_numbers).where(
+                loan_numbers.c.loan_number == loan_number).with_for_update()).mappings().one_or_none()
+            if not row:
+                raise HTTPException(404, "Loan number not found")
+            roles = authorize(user, row["branch_id"], {"ADMIN", "SUPER_ADMIN"}, write=True)
+            if row["status"] == "VOID":
+                raise HTTPException(409, "Loan number is already void")
+            connection.execute(loan_numbers.update().where(loan_numbers.c.id == row["id"]).values(
+                status="VOID", voided_at=now(), void_reason=data.reason))
+        audit(user, {"id": row["application_id"], "branch_id": row["branch_id"], "roles": roles},
+              "LOAN_NUMBER_VOIDED", old_value={"status": row["status"]},
+              new_value={"loan_number": loan_number, "status": "VOID"}, reason=data.reason, request=request)
+        return {"loan_number": loan_number, "status": "VOID"}
 
     return router
 

@@ -1225,7 +1225,7 @@
     },
     {
       "name": "Credit and Pre-Sanction · Personal / Employee",
-      "description": "Credit allocation, appraisal, deviation review, recommendation, conditions review and final approval. Requires approved product policy keys and workflow configuration.",
+      "description": "Credit allocation, CAM, deviations, recommendation, Credit Approval, loan number and Pre-Sanction conditions. Requires approved workflow enablement and product policy values.",
       "item": [
         {
           "name": "Credit queue",
@@ -1359,6 +1359,31 @@
             "method": "GET",
             "header": [],
             "url": "{{baseUrl}}/los/credit/cases/{{applicationId}}/memo.pdf"
+          }
+        },
+        {
+          "name": "Search loan number",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/los/credit/loan-numbers/{{loanNumber}}"
+          }
+        },
+        {
+          "name": "Void a loan number (Admin only)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/los/credit/loan-numbers/{{loanNumber}}/void",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"reason\":\"Application cancelled before disbursal\"}"
+            }
           }
         }
       ]

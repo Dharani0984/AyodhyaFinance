@@ -116,7 +116,7 @@
       "tab": "Financial",
       "field": "field-monthly_obligations",
       "severity": "BLOCKER",
-      "step": "Credit Appraisal",
+      "step": "CAM (Credit Appraisal Memo)",
       "test_id": "test_registry_static_rules_are_exercised"
     },
     {
@@ -126,7 +126,7 @@
       "tab": "Bureau",
       "field": "field-score",
       "severity": "BLOCKER",
-      "step": "Credit Appraisal",
+      "step": "CAM (Credit Appraisal Memo)",
       "test_id": "test_registry_static_rules_are_exercised"
     },
     {

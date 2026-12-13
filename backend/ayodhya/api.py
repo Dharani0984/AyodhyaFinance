@@ -116,8 +116,8 @@ def update_project_checklist(checklist_key: str, data: ChecklistUpdate, user: Ac
 WORKFLOW_STAGE_SUBSTAGES = {
     "Application": {"Lead Registration", "Application Entry", "Documents Upload", "PSR Upload", "Sales Submission"},
     "Pre-Ops": {"Document Scrutiny", "KYC Verification", "Screening (dedupe, bureau, CERSAI)", "Query Clearance"},
-    "Credit": {"Credit Allocation", "Credit Appraisal", "Deviation Review", "Credit Recommendation"},
-    "Pre-Sanction": {"Valuation", "Legal (TSR)", "Conditions Review", "Final Credit Approval"},
+    "Credit": {"Credit Allocation", "CAM (Credit Appraisal Memo)", "Deviations", "Recommendation", "Credit Approval"},
+    "Pre-Sanction": {"Conditions Review"},
     "Sanction": {"Sanction Decision", "Sanction Order + KFS", "Customer Acceptance"},
     "Post-Ops": {"Agreement Generation", "Agreement Verification", "eSign", "eNACH Mandate", "Security Creation", "Pre-disbursement Clearance"},
     "QC": {"QC Checklist", "Rework", "QC Approval"},
@@ -164,6 +164,16 @@ def validate_workflow_master(configuration):
     for product_code, product_config in products.items():
         if not isinstance(product_config, dict):
             raise HTTPException(422, f"Workflow configuration for {product_code} must be an object")
+        credit_workspace = product_config.get("credit_workspace", {})
+        if not isinstance(credit_workspace, dict):
+            raise HTTPException(422, f"Workflow product {product_code} credit_workspace must be an object")
+        if "enabled" in credit_workspace and not isinstance(credit_workspace["enabled"], bool):
+            raise HTTPException(422, f"Workflow product {product_code} credit_workspace.enabled must be true or false")
+        number_format = credit_workspace.get("loan_number_format", "AF{YY}{SEQ:05d}")
+        if (not isinstance(number_format, str) or not number_format or len(number_format) > 32
+                or re.sub(r"\{(?:YY|SEQ(?::0\d+d)?|BRANCH|PRODUCT)\}", "", number_format).find("{") >= 0
+                or "}" in re.sub(r"\{(?:YY|SEQ(?::0\d+d)?|BRANCH|PRODUCT)\}", "", number_format)):
+            raise HTTPException(422, f"Workflow product {product_code} loan_number_format has unsupported placeholders")
         if "negative_list_enabled" in product_config and not isinstance(product_config["negative_list_enabled"], bool):
             raise HTTPException(422, f"Workflow product {product_code} negative_list_enabled must be true or false")
         provider_settings = product_config.get("kyc_providers", {})
@@ -824,10 +834,16 @@ def list_cases(branch: int, user: Actor):
 def case_detail(branch: int, number: str, user: Actor):
     branch_access(user, branch)
     query, cases = case_query()
+    credit_state = table("los", "credit_workflow_state")
+    loan_numbers = table("los", "loan_numbers")
     with database("los").connect() as connection:
         row = connection.execute(query.where(
             cases.c.branch_id == branch, cases.c.application_number == number
         )).mappings().one_or_none()
+        state_row = connection.execute(select(credit_state.c.step_state).where(
+            credit_state.c.application_id == row["id"])).scalar_one_or_none() if row else None
+        loan_number_row = connection.execute(select(loan_numbers.c.loan_number, loan_numbers.c.status).where(
+            loan_numbers.c.application_id == row["id"])).mappings().one_or_none() if row else None
     if row is None:
         raise HTTPException(404, "Application not found")
     record = include_customer_names([row])[0]
@@ -859,6 +875,8 @@ def case_detail(branch: int, number: str, user: Actor):
         "document_checklist": product_record.get("document_checklist") or [],
         "fee_breakup": fee_breakup,
         "fee_breakup_locked": bool(locked_breakup),
+        "step_state": state_row or {},
+        "loan_number": loan_number_row["loan_number"] if loan_number_row else None,
     }
 
 
