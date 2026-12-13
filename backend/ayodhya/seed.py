@@ -74,6 +74,9 @@ def find_or_add(connection, target, keys, **values):
 
 
 def seed():
+    environment = os.environ.get("ENVIRONMENT", "development").strip().lower()
+    if environment not in {"dev", "development", "test", "testing"}:
+        raise RuntimeError("Synthetic demo users and cases may only be seeded in development or test environments")
     password = os.environ["DEMO_EMPLOYEE_PASSWORD"]
     if len(password) < 12:
         raise ValueError("Choose a development password with at least 12 characters")
@@ -127,6 +130,30 @@ def seed():
             for branch in branches:
                 find_or_add(db, assignments, ("user_id", "branch_id", "role_id"),
                             user_id=employee["id"], branch_id=branch, role_id=role_row["id"])
+        # Credit-only test identities use the same local DEMO_EMPLOYEE_PASSWORD
+        # as every other seeded account. They are guarded from production above.
+        credit_test_users = (
+            ("CREDITMGR001", "CREDIT_MANAGER", "Credit Manager", "credit.manager@example.test"),
+            ("CREDITANALYST001", "CREDIT_ANALYST", "Credit Analyst One", "credit.analyst1@example.test"),
+            ("CREDITANALYST002", "CREDIT_ANALYST", "Credit Analyst Two", "credit.analyst2@example.test"),
+            ("REGIONALCREDIT001", "REGIONAL_CREDIT", "Regional Credit Head", "regional.credit@example.test"),
+            ("CCO001", "CHIEF_CREDIT_OFFICER", "Chief Credit Officer", "cco@example.test"),
+        )
+        for index, (employee_code, role_code, full_name, email) in enumerate(credit_test_users):
+            role_row = find_or_add(db, roles, ("code",), code=role_code)
+            employee = find_or_add(db, users, ("employee_code",), employee_code=employee_code,
+                email=email, mobile=f"+91{1000000001 + index:010d}", password_hash=password_hash(password),
+                status="active", full_name=full_name)
+            if os.environ.get("RESET_DEMO_PASSWORDS") == "1":
+                db.execute(users.update().where(users.c.id == employee["id"]).values(
+                    password_hash=password_hash(password), status="active"))
+            find_or_add(db, assignments, ("user_id", "branch_id", "role_id"),
+                user_id=employee["id"], branch_id=1, role_id=role_row["id"])
+        manager_role = find_or_add(db, roles, ("code",), code="CREDIT_MANAGER")
+        super_admin = db.execute(select(users).where(users.c.employee_code == "SUPER01")).mappings().one_or_none()
+        if super_admin:
+            find_or_add(db, assignments, ("user_id", "branch_id", "role_id"),
+                user_id=super_admin["id"], branch_id=1, role_id=manager_role["id"])
         # Synthetic branch officers make the branch -> SM/BM selectors usable in development.
         branch_officers = (
             (3, "DEMO_SM_NLR", "Demo SM - Nellore", "sm.nellore@example.test", "+910000000021", "SM"),

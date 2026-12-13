@@ -207,6 +207,11 @@ New sample accounts use the password supplied via DEMO_EMPLOYEE_PASSWORD.
 | PREOPS001 | Pre-Ops | 1, 2 |
 | SM002 | Sales Manager | 2 |
 | CREDIT001 | Credit | 1, 2 |
+| CREDITMGR001 | Credit Manager | 1 |
+| CREDITANALYST001 | Credit Analyst | 1 |
+| CREDITANALYST002 | Credit Analyst | 1 |
+| REGIONALCREDIT001 | Regional Credit Head | 1 |
+| CCO001 | Chief Credit Officer | 1 |
 | PRESAN001 | Pre-Sanction | 1, 2 |
 | SANCTION001 | Sanction | 1, 2 |
 | POSTOPS001 | Post-Ops | 1, 2 |
@@ -222,6 +227,10 @@ until a checker approves the product and its mapped charge/document versions.
 Open Employee access as SUPER01 to assign or revoke existing employees' branch
 roles and view the audit log. Sign in again as the employee to reload their
 assigned branches. APIs enforce branch access separately on every request.
+All seeded employee accounts, including these Credit test users, use the local
+`DEMO_EMPLOYEE_PASSWORD` value. The seed command refuses to create synthetic
+accounts unless `ENVIRONMENT` is `dev`, `development`, `test`, or `testing`.
+SUPER01 also receives the Credit Manager role in Branch 1 in those environments.
 
 Super Admins can open **Workflow master** to assign the supported application
 sections to each workflow stage, change their display labels/order, configure
