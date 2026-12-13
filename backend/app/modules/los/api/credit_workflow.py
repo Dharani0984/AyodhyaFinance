@@ -30,7 +30,7 @@ from app.shared.events.contracts import (
 )
 from app.modules.los.services.credit_rules import (
     authority_for_amount, calculate_foir, can_access_credit_queue, choose_analyst,
-    credit_case_deviation_data, credit_analyst_role_codes,
+    credit_case_deviation_data, credit_analyst_role_codes, credit_queue_state_query,
     deviation_authority, elapsed_tat_hours,
     maximum_eligible_amount, resolve_pricing_band, workflow_credit_settings,
     validate_cam_tab,
@@ -372,9 +372,8 @@ def create_credit_workflow_router(actor_dependency):
             # Regional and chief approvers need to see the Credit Approval inbox
             # as well as deviation items. The case endpoint and decision endpoint
             # still enforce the exact configured role and authority.
-            assigned = connection.execute(select(state.c.application_id, state.c.assigned_analyst_id,
-                state.c.priority, state.c.tat_due_at, state.c.tat_breached)).where(
-                    state.c.application_id.in_([row["id"] for row in rows] or [-1])).mappings().all()
+            assigned = connection.execute(credit_queue_state_query(
+                state, [row["id"] for row in rows])).mappings().all()
         state_by_id = {row["application_id"]: dict(row) for row in assigned}
         result = []
         for row in rows:
