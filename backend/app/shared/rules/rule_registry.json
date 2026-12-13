@@ -39,13 +39,83 @@
     }
   },
   "cam_rules": [
-    {"rule_code":"CAM_APPLICANT","label":"Applicant review complete","check_function":"cam_tab_valid","tab":"Applicant","tab_code":"applicant","field":"cam-applicant-remarks","severity":"BLOCKER","step":"CAM","test_id":"test_cam_registry_rules_are_mapped_and_exercised"},
-    {"rule_code":"CAM_INCOME","label":"Income and obligations assessed","check_function":"cam_tab_valid","tab":"Income and obligations","tab_code":"income","field":"cam-assessed-monthly-salary","severity":"BLOCKER","step":"CAM","test_id":"test_cam_registry_rules_are_mapped_and_exercised"},
-    {"rule_code":"CAM_BUREAU","label":"Bureau values reviewed","check_function":"cam_tab_valid","tab":"Bureau","tab_code":"bureau","field":"cam-bureau-score","severity":"BLOCKER","step":"CAM","test_id":"test_cam_registry_rules_are_mapped_and_exercised"},
-    {"rule_code":"CAM_BANK_ANALYSIS","label":"Bank analysis complete","check_function":"cam_tab_valid","tab":"Bank analysis","tab_code":"bank_analysis","field":"cam-average-balance","severity":"BLOCKER","step":"CAM","test_id":"test_cam_registry_rules_are_mapped_and_exercised"},
-    {"rule_code":"CAM_ELIGIBILITY","label":"Approved eligibility checks complete","check_function":"cam_tab_valid","tab":"Eligibility","tab_code":"eligibility","field":"cam-eligibility-preview","severity":"BLOCKER","step":"CAM","test_id":"test_cam_registry_rules_are_mapped_and_exercised"},
-    {"rule_code":"CAM_PROPOSED_TERMS","label":"Proposed terms within limits","check_function":"cam_tab_valid","tab":"Proposed terms","tab_code":"proposed_terms","field":"cam-proposed-amount","severity":"BLOCKER","step":"CAM","test_id":"test_cam_registry_rules_are_mapped_and_exercised"},
-    {"rule_code":"CAM_RISKS","label":"Risks and mitigants recorded","check_function":"cam_tab_valid","tab":"Risks and mitigants","tab_code":"risks","field":"cam-risks","severity":"BLOCKER","step":"CAM","test_id":"test_cam_registry_rules_are_mapped_and_exercised"}
+    {
+      "rule_code": "CAM_APPLICANT",
+      "label": "Applicant review complete",
+      "check_function": "cam_tab_valid",
+      "tab": "Applicant",
+      "tab_code": "applicant",
+      "field": "cam-applicant-remarks",
+      "severity": "BLOCKER",
+      "step": "CAM",
+      "test_id": "test_cam_registry_rules_are_mapped_and_exercised"
+    },
+    {
+      "rule_code": "CAM_INCOME",
+      "label": "Income and obligations assessed",
+      "check_function": "cam_tab_valid",
+      "tab": "Income and obligations",
+      "tab_code": "income",
+      "field": "cam-assessed-monthly-salary",
+      "severity": "BLOCKER",
+      "step": "CAM",
+      "test_id": "test_cam_registry_rules_are_mapped_and_exercised"
+    },
+    {
+      "rule_code": "CAM_BUREAU",
+      "label": "Bureau values reviewed",
+      "check_function": "cam_tab_valid",
+      "tab": "Bureau",
+      "tab_code": "bureau",
+      "field": "cam-bureau-score",
+      "severity": "BLOCKER",
+      "step": "CAM",
+      "test_id": "test_cam_registry_rules_are_mapped_and_exercised"
+    },
+    {
+      "rule_code": "CAM_BANK_ANALYSIS",
+      "label": "Bank analysis complete",
+      "check_function": "cam_tab_valid",
+      "tab": "Bank analysis",
+      "tab_code": "bank_analysis",
+      "field": "cam-average-balance",
+      "severity": "BLOCKER",
+      "step": "CAM",
+      "test_id": "test_cam_registry_rules_are_mapped_and_exercised"
+    },
+    {
+      "rule_code": "CAM_ELIGIBILITY",
+      "label": "Approved eligibility checks complete",
+      "check_function": "cam_tab_valid",
+      "tab": "Eligibility",
+      "tab_code": "eligibility",
+      "field": "cam-eligibility-preview",
+      "severity": "BLOCKER",
+      "step": "CAM",
+      "test_id": "test_cam_registry_rules_are_mapped_and_exercised"
+    },
+    {
+      "rule_code": "CAM_PROPOSED_TERMS",
+      "label": "Proposed terms within limits",
+      "check_function": "cam_tab_valid",
+      "tab": "Proposed terms",
+      "tab_code": "proposed_terms",
+      "field": "cam-proposed-amount",
+      "severity": "BLOCKER",
+      "step": "CAM",
+      "test_id": "test_cam_registry_rules_are_mapped_and_exercised"
+    },
+    {
+      "rule_code": "CAM_RISKS",
+      "label": "Risks and mitigants recorded",
+      "check_function": "cam_tab_valid",
+      "tab": "Risks and mitigants",
+      "tab_code": "risks",
+      "field": "cam-risks",
+      "severity": "BLOCKER",
+      "step": "CAM",
+      "test_id": "test_cam_registry_rules_are_mapped_and_exercised"
+    }
   ],
   "rules": [
     {
@@ -374,5 +444,287 @@
       "disbursement_verified",
       "review_remarks"
     ]
-  }
+  },
+  "credit_rules": [
+    {
+      "rule_code": "CREDIT_ALLOCATION_ROLE",
+      "label": "Only Credit managers and analysts can use allocation",
+      "check_function": "credit_queue_role",
+      "tab": "Credit Allocation",
+      "field": "credit-analyst-select",
+      "severity": "BLOCKER",
+      "step": "Credit Allocation",
+      "test_id": "test_credit_queue_accepts_configured_manager_and_analyst_roles_only"
+    },
+    {
+      "rule_code": "CREDIT_ALLOCATION_AMOUNT_CAP",
+      "label": "Analyst assignment must respect approved amount caps",
+      "check_function": "analyst_amount_cap",
+      "tab": "Credit Allocation",
+      "field": "credit-analyst-select",
+      "severity": "BLOCKER",
+      "step": "Credit Allocation",
+      "test_id": "test_credit_analyst_manual_and_round_robin_respect_policy_amount_caps"
+    },
+    {
+      "rule_code": "CREDIT_ALLOCATION_REASSIGN_REASON",
+      "label": "Reassignment requires a reason",
+      "check_function": "required_reason",
+      "tab": "Credit Allocation",
+      "field": "credit-reassign-reason",
+      "severity": "BLOCKER",
+      "step": "Credit Allocation",
+      "test_id": null,
+      "test_gap": "No direct Credit API or browser test is present in this environment."
+    },
+    {
+      "rule_code": "CREDIT_CASE_BRANCH_SCOPE",
+      "label": "Credit case access must stay within the user branch",
+      "check_function": "branch_scope",
+      "tab": "Credit case",
+      "field": "case-summary-strip",
+      "severity": "BLOCKER",
+      "step": "Credit Allocation",
+      "test_id": null,
+      "test_gap": "No direct Credit API or browser test is present in this environment."
+    },
+    {
+      "rule_code": "CREDIT_CAM_FOIR_LIMIT",
+      "label": "FOIR must respect the approved policy limit",
+      "check_function": "maximum_value",
+      "tab": "Income and obligations",
+      "field": "field-monthly_obligations",
+      "severity": "BLOCKER",
+      "step": "CAM (Credit Appraisal Memo)",
+      "test_id": "test_income_foir_and_eligible_amount_use_policy_thresholds"
+    },
+    {
+      "rule_code": "CREDIT_CAM_BUREAU_RANGE",
+      "label": "Manual bureau values must stay within accepted bounds",
+      "check_function": "numeric_range",
+      "tab": "Bureau",
+      "field": "cam-bureau-score",
+      "severity": "BLOCKER",
+      "step": "CAM (Credit Appraisal Memo)",
+      "test_id": "test_manual_bureau_accepts_boundaries"
+    },
+    {
+      "rule_code": "CREDIT_DEVIATION_AUTHORITY",
+      "label": "Deviation must route to a configured authority",
+      "check_function": "deviation_authority",
+      "tab": "Deviations",
+      "field": "credit-deviation",
+      "severity": "BLOCKER",
+      "step": "Deviations",
+      "test_id": "test_deviation_and_authority_matrix_routes_by_type_amount_and_count"
+    },
+    {
+      "rule_code": "CREDIT_RECOMMENDATION_CAM_READY",
+      "label": "Recommendation requires a submitted CAM",
+      "check_function": "submitted_cam",
+      "tab": "Recommendation",
+      "field": "credit-recommendation-remarks",
+      "severity": "BLOCKER",
+      "step": "CAM (Credit Appraisal Memo)",
+      "test_id": null,
+      "test_gap": "No direct Credit API or browser test is present in this environment."
+    },
+    {
+      "rule_code": "CREDIT_RECOMMENDATION_DEVIATIONS_CLEAR",
+      "label": "Recommendation requires all deviations resolved",
+      "check_function": "deviations_cleared",
+      "tab": "Recommendation",
+      "field": "credit-recommendation-remarks",
+      "severity": "BLOCKER",
+      "step": "Deviations",
+      "test_id": null,
+      "test_gap": "No direct Credit API or browser test is present in this environment."
+    },
+    {
+      "rule_code": "CREDIT_RECOMMENDATION_REJECTION_REASON",
+      "label": "Reject recommendation requires an active reason code",
+      "check_function": "reason_code",
+      "tab": "Recommendation",
+      "field": "credit-recommendation-remarks",
+      "severity": "BLOCKER",
+      "step": "Recommendation",
+      "test_id": null,
+      "test_gap": "No direct Credit API or browser test is present in this environment."
+    },
+    {
+      "rule_code": "CREDIT_RECOMMENDATION_SALES_QUERY_TAT",
+      "label": "Send-back to Sales creates a query and pauses TAT",
+      "check_function": "query_and_pause_tat",
+      "tab": "Recommendation",
+      "field": "credit-recommendation-remarks",
+      "severity": "BLOCKER",
+      "step": "Recommendation",
+      "test_id": null,
+      "test_gap": "No direct Credit API or browser test is present in this environment."
+    },
+    {
+      "rule_code": "CREDIT_APPROVAL_REQUIRED_LEVEL",
+      "label": "Required level is the higher of amount and deviation authority",
+      "check_function": "approval_level",
+      "tab": "Credit Approval",
+      "field": "credit-approval-remarks",
+      "severity": "BLOCKER",
+      "step": "Credit Approval",
+      "test_id": "test_hierarchical_approval_required_level_uses_amount_and_deviations"
+    },
+    {
+      "rule_code": "CREDIT_APPROVAL_AMOUNT_BOUNDARY",
+      "label": "Approval forwards until the required level; exact limit is final",
+      "check_function": "approval_progression",
+      "tab": "Credit Approval",
+      "field": "credit-approval-remarks",
+      "severity": "BLOCKER",
+      "step": "Credit Approval",
+      "test_id": "test_approval_forwarding_and_exact_limit_finality"
+    },
+    {
+      "rule_code": "CREDIT_APPROVAL_MAKER_CHECKER",
+      "label": "Approver must differ from CAM and recommendation makers",
+      "check_function": "different_employee",
+      "tab": "Credit Approval",
+      "field": "credit-approval-remarks",
+      "severity": "BLOCKER",
+      "step": "Credit Approval",
+      "test_id": "test_credit_approval_checker_must_differ_from_cam_and_recommendation_makers"
+    },
+    {
+      "rule_code": "CREDIT_APPROVAL_REJECT_REASON",
+      "label": "Credit rejection requires an active reason code",
+      "check_function": "reason_code",
+      "tab": "Credit Approval",
+      "field": "credit-approval-rejection-reason",
+      "severity": "BLOCKER",
+      "step": "Credit Approval",
+      "test_id": null,
+      "test_gap": "No direct Credit API or browser test is present in this environment."
+    },
+    {
+      "rule_code": "CREDIT_APPROVAL_SEND_BACK",
+      "label": "Send-back must target analyst or previous approval level",
+      "check_function": "send_back_target",
+      "tab": "Credit Approval",
+      "field": "credit-approval-send-back-target",
+      "severity": "BLOCKER",
+      "step": "Credit Approval",
+      "test_id": "test_approval_forwarding_and_exact_limit_finality"
+    },
+    {
+      "rule_code": "CREDIT_APPROVAL_ESCALATION",
+      "label": "Escalation moves one level higher and requires remarks",
+      "check_function": "escalation",
+      "tab": "Credit Approval",
+      "field": "credit-approval-remarks",
+      "severity": "BLOCKER",
+      "step": "Credit Approval",
+      "test_id": "test_approval_forwarding_and_exact_limit_finality"
+    },
+    {
+      "rule_code": "CREDIT_APPROVAL_DELEGATION",
+      "label": "Delegation is role-bound, dated and auditable",
+      "check_function": "delegation_active",
+      "tab": "Credit Approval",
+      "field": "credit-approval-delegation-reason",
+      "severity": "BLOCKER",
+      "step": "Credit Approval",
+      "test_id": "test_credit_approval_delegation_is_user_role_and_date_bound"
+    },
+    {
+      "rule_code": "CREDIT_APPROVAL_AUDIT",
+      "label": "Every Credit decision action is audited",
+      "check_function": "audit_action",
+      "tab": "Credit Approval",
+      "field": "credit-approval-remarks",
+      "severity": "BLOCKER",
+      "step": "Credit Approval",
+      "test_id": null,
+      "test_gap": "No direct Credit API or browser test is present in this environment."
+    },
+    {
+      "rule_code": "CREDIT_FINAL_DECISION_FREEZE",
+      "label": "Final approval freezes amount, tenure, rate, conditions and CAM version",
+      "check_function": "decision_freeze",
+      "tab": "Credit Approval",
+      "field": "credit-approval-condition",
+      "severity": "BLOCKER",
+      "step": "Credit Approval",
+      "test_id": null,
+      "test_gap": "No direct Credit API or browser test is present in this environment."
+    },
+    {
+      "rule_code": "CREDIT_REJECT_NO_LOAN_NUMBER",
+      "label": "Rejected case must not receive a loan number",
+      "check_function": "no_number_on_reject",
+      "tab": "Credit Approval",
+      "field": "loan_number",
+      "severity": "BLOCKER",
+      "step": "Credit Approval",
+      "test_id": null,
+      "test_gap": "No direct Credit API or browser test is present in this environment."
+    },
+    {
+      "rule_code": "LOAN_NUMBER_FINAL_EVENT_ONLY",
+      "label": "Loan number is issued only from final credit-approved event",
+      "check_function": "credit_approved_event",
+      "tab": "Credit Approval",
+      "field": "loan_number",
+      "severity": "BLOCKER",
+      "step": "Credit Approval",
+      "test_id": "test_default_number_format_and_parallel_approval_are_unique"
+    },
+    {
+      "rule_code": "LOAN_NUMBER_CONCURRENT_UNIQUE",
+      "label": "Concurrent approvals must generate unique numbers",
+      "check_function": "unique_concurrent",
+      "tab": "Credit Approval",
+      "field": "loan_number",
+      "severity": "BLOCKER",
+      "step": "Credit Approval",
+      "test_id": "test_default_number_format_and_parallel_approval_are_unique"
+    },
+    {
+      "rule_code": "LOAN_NUMBER_IDEMPOTENT",
+      "label": "Repeated approval event returns one number",
+      "check_function": "idempotent_event",
+      "tab": "Credit Approval",
+      "field": "loan_number",
+      "severity": "BLOCKER",
+      "step": "Credit Approval",
+      "test_id": "test_product_branch_format_mapping_idempotence_and_void_never_reuses"
+    },
+    {
+      "rule_code": "LOAN_NUMBER_IMMUTABLE",
+      "label": "Issued loan number identity cannot be changed or deleted",
+      "check_function": "immutable_number",
+      "tab": "Credit Approval",
+      "field": "loan_number",
+      "severity": "BLOCKER",
+      "step": "Credit Approval",
+      "test_id": "test_loan_number_migration_adds_event_identity_and_prevents_edits_or_deletes"
+    },
+    {
+      "rule_code": "LOAN_NUMBER_VOID_NEVER_REUSE",
+      "label": "Voided loan number stays void and its sequence is never reused",
+      "check_function": "void_no_reuse",
+      "tab": "Credit Approval",
+      "field": "loan_number",
+      "severity": "BLOCKER",
+      "step": "Credit Approval",
+      "test_id": "test_product_branch_format_mapping_idempotence_and_void_never_reuses"
+    },
+    {
+      "rule_code": "LOAN_NUMBER_SEARCH_MAPPING",
+      "label": "Loan number maps to the case and is searchable both ways",
+      "check_function": "loan_number_mapping",
+      "tab": "Credit Approval",
+      "field": "loan_number",
+      "severity": "BLOCKER",
+      "step": "Credit Approval",
+      "test_id": "test_product_branch_format_mapping_idempotence_and_void_never_reuses"
+    }
+  ]
 }

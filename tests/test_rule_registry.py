@@ -9,6 +9,17 @@ from app.modules.los.services.rule_registry import (
 )
 
 
+def test_credit_rule_inventory_maps_ui_fields_and_exposes_missing_tests():
+    credit_rules = REGISTRY.get("credit_rules", [])
+    assert credit_rules
+    assert len({rule["rule_code"] for rule in credit_rules}) == len(credit_rules)
+    for rule in credit_rules:
+        assert all(rule.get(key) for key in (
+            "rule_code", "label", "check_function", "tab", "field", "severity", "step"
+        ))
+        assert rule.get("test_id") or rule.get("test_gap")
+
+
 @pytest.mark.parametrize("rule", registry_rules(), ids=lambda rule: rule["rule_code"])
 def test_registry_static_rules_are_exercised(rule):
     assert rule["check_function"] in {

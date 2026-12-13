@@ -78,6 +78,16 @@ def validate_registry():
         for key in ("rule_code", "label", "check_function", "tab", "tab_code", "field", "severity", "step", "test_id"):
             if not rule.get(key):
                 raise ValueError(f"CAM registry rule {rule.get('rule_code')} is missing {key}")
+    credit_rules = REGISTRY.get("credit_rules", [])
+    credit_codes = [rule.get("rule_code") for rule in credit_rules]
+    if len(credit_codes) != len(set(credit_codes)):
+        raise ValueError("Credit rule registry contains duplicate rule_code values")
+    for rule in credit_rules:
+        for key in ("rule_code", "label", "check_function", "tab", "field", "severity", "step"):
+            if not rule.get(key):
+                raise ValueError(f"Credit registry rule {rule.get('rule_code')} is missing {key}")
+        if not rule.get("test_id") and not rule.get("test_gap"):
+            raise ValueError(f"Credit registry rule {rule.get('rule_code')} must map a test or document the test gap")
     for key in ("required_field", "required_section", "required_document", "no_open_query"):
         template = TEMPLATES.get(key, {})
         for name in ("label", "check_function", "tab", "field", "severity", "step", "test_id"):

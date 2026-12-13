@@ -25,6 +25,18 @@ for(const rule of registry.cam_rules||[]) {
   if(rule.test_id&&!tests.includes(rule.test_id))failures.push(`${rule.rule_code}: no test ${rule.test_id}`);
   if(rule.field&&!source.includes(rule.field))failures.push(`${rule.rule_code}: no UI control for ${rule.field}`);
 }
+let creditRulesWithoutTests=0;
+for(const rule of registry.credit_rules||[]) {
+  for(const key of ['rule_code','label','check_function','tab','field','severity','step'])
+    if(!rule[key])failures.push(`${rule.rule_code||'<unnamed>'}: missing ${key}`);
+  if(rule.test_id&&!tests.includes(rule.test_id))failures.push(`${rule.rule_code}: no test ${rule.test_id}`);
+  if(!rule.test_id){
+    creditRulesWithoutTests++;
+    if(!rule.test_gap)failures.push(`${rule.rule_code}: missing test and documented test gap`);
+  }
+  if(rule.field&&!source.includes(rule.field)&&!source.includes(String(rule.field).replace(/^field-/,'').replaceAll('-','_')))
+    failures.push(`${rule.rule_code}: no UI control or displayed mapping for ${rule.field}`);
+}
 for(const [code,rule] of Object.entries(registry.templates||{})) {
   for(const key of ['label','check_function','tab','field','severity','step','test_id'])
     if(!rule[key])failures.push(`template ${code}: missing ${key}`);
@@ -32,4 +44,4 @@ for(const [code,rule] of Object.entries(registry.templates||{})) {
   if(rule.field&&!source.includes(rule.field)&&!source.includes('field-'))failures.push(`template ${code}: no UI field mapping ${rule.field}`);
 }
 if(failures.length){console.error('Rule registry validation failed:\n- '+failures.join('\n- '));process.exit(1);}
-console.log(`Rule registry valid: ${(registry.rules||[]).length} static rules, ${(registry.cam_rules||[]).length} CAM rules, ${Object.keys(registry.templates||{}).length} templates; UI and tests mapped.`);
+console.log(`Rule registry valid: ${(registry.rules||[]).length} static rules, ${(registry.cam_rules||[]).length} CAM rules, ${(registry.credit_rules||[]).length} Credit rules (${creditRulesWithoutTests} without direct tests), ${Object.keys(registry.templates||{}).length} templates; UI mappings checked.`);

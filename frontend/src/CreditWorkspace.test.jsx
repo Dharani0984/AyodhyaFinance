@@ -67,13 +67,26 @@ describe('CreditWorkspace loading errors',()=>{
     expect(screen.queryByRole('link',{name:'Open case'})).toBeNull();
   });
 
-  it('never leaves an unavailable Credit step blank',async()=>{
-    const request=vi.fn().mockResolvedValue({...caseDetails,step:'Credit Allocation'});
-    const onNavigateStep=vi.fn();
+  it('routes Recommendation to its own screen and form',async()=>{
+    const appraisal={version:1,created_by:5,recommendation:{amount:'500000',tenure_months:36,annual_rate_pct:'24'}};
+    const request=vi.fn(async path=>path==='/los/credit/cases/1'
+      ?{...caseDetails,step:'Recommendation',appraisals:[appraisal],deviations:[]}
+      :{deviation_reasons:[],rejection_reasons:[]});
     render(<CreditWorkspace request={request} applicationId={1} stage="Credit" step="Recommendation"
-      session={{role_codes:['CREDIT_MANAGER']}} onNavigateStep={onNavigateStep}/>);
-    expect(await screen.findByRole('heading',{name:'This screen is coming next'})).toBeTruthy();
-    fireEvent.click(screen.getByRole('button',{name:'Open Credit Allocation'}));
-    expect(onNavigateStep).toHaveBeenCalledWith('Credit Allocation');
+      session={{employee_id:7,role_codes:['CREDIT_MANAGER']}}/>);
+    expect(await screen.findByRole('heading',{name:'Credit recommendation'})).toBeTruthy();
+    expect(screen.getByLabelText('Remarks')).toBeTruthy();
+    expect(screen.queryByText(/This screen is coming next/)).toBeNull();
+  });
+
+  it('routes Deviations to the deviation review screen',async()=>{
+    const request=vi.fn(async path=>path==='/los/credit/cases/1'
+      ?{...caseDetails,step:'Deviations',appraisals:[],deviations:[{id:7,status:'PENDING',rule_code:'FOIR',maker_id:4,approver_role:'CREDIT_MANAGER'}]}
+      :{deviation_reasons:[],rejection_reasons:[]});
+    render(<CreditWorkspace request={request} applicationId={1} stage="Credit" step="Deviations"
+      session={{employee_id:7,role_codes:['CREDIT_MANAGER']}}/>);
+    expect(await screen.findByRole('heading',{name:'Deviation approvals'})).toBeTruthy();
+    expect(screen.getByText('FOIR')).toBeTruthy();
+    expect(screen.queryByText(/This screen is coming next/)).toBeNull();
   });
 });
