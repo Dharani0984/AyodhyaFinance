@@ -382,6 +382,35 @@ def create_credit_workflow_router(actor_dependency):
             row["tat_breached"] = bool(row.get("tat_due_at") and now() > row["tat_due_at"])
             row["assigned_to_me"] = row.get("assigned_analyst_id") == user
             result.append(row)
+        if roles.intersection(manager_roles):
+            with database("los").connect() as connection:
+                workload = analyst_workloads(connection, branch_id)
+            for row in result:
+                row["analyst_candidates"] = []
+                if row.get("stage") != "Credit" or row.get("sub_stage") != "Credit Allocation":
+                    continue
+                try:
+                    record = case_record(row["id"], user)
+                    config = credit_config(record)
+                    allocation = policy_value(record,
+                        config.get("allocation_policy_key", "credit_allocation"), required=True)
+                    allocation = allocation.get("value", allocation) if isinstance(allocation, dict) else allocation
+                    if not isinstance(allocation, dict):
+                        continue
+                    candidate_roles = credit_analyst_role_codes(allocation.get("analyst_roles"),
+                                                                  config.get("analyst_roles"))
+                    candidates = credit_allocation_candidates(user, branch_id, candidate_roles,
+                        allocation.get("scope", "BRANCH"))
+                    amount = Decimal(str(record["requested_amount"]))
+                    row["analyst_candidates"] = [candidate | {"workload": workload.get(candidate["id"], 0)}
+                        for candidate in candidates
+                        if choose_analyst([candidate], amount, allocation, "ROUND_ROBIN") is not None]
+                    assigned = next((candidate for candidate in candidates
+                        if candidate["id"] == row.get("assigned_analyst_id")), None)
+                    row["assigned_analyst_name"] = assigned["full_name"] if assigned else None
+                except HTTPException as exc:
+                    if exc.status_code not in {404, 409}:
+                        raise
         # Analysts see only their assigned cases; managers and approvers see
         # the branch queue. The API remains the source of access control.
         if roles.intersection(analyst_roles) and not roles.intersection(manager_roles):
