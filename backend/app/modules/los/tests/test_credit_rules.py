@@ -2,7 +2,7 @@ from decimal import Decimal
 
 from app.modules.los.services.credit_rules import (
     authority_for_amount, calculate_foir, can_access_credit_queue, choose_analyst,
-    credit_analyst_role_codes, deviation_authority,
+    credit_analyst_role_codes, credit_case_deviation_data, deviation_authority,
     elapsed_tat_hours,
     maximum_eligible_amount, workflow_credit_settings,
 )
@@ -43,6 +43,22 @@ def test_deviation_and_authority_matrix_routes_by_type_amount_and_count():
     assert authority_for_amount(approval, 200000)["role"] == "PRESANCTION"
     assert authority_for_amount(approval, 300000)["role"] == "CHIEF_CREDIT_OFFICER"
     assert authority_for_amount(approval, 600000) is None
+
+
+def test_credit_case_without_deviation_policy_returns_saved_deviations_without_500():
+    saved = [{"id": 7, "application_id": 6, "rule_code": "FOIR", "status": "PENDING"}]
+    case_rows, deviation_types = credit_case_deviation_data(saved, None)
+    assert case_rows == saved
+    assert deviation_types == []
+
+
+def test_credit_case_unwraps_policy_matrix_without_replacing_saved_deviations():
+    saved = [{"id": 7, "application_id": 6, "rule_code": "FOIR", "status": "PENDING"}]
+    matrix = {"value": {"rules": [{"deviation_type": "FOIR", "role": "CREDIT_MANAGER"},
+                                  {"deviation_type": "*", "role": "REGIONAL_CREDIT"}]}}
+    case_rows, deviation_types = credit_case_deviation_data(saved, matrix)
+    assert case_rows == saved
+    assert deviation_types == ["FOIR"]
 
 
 def test_credit_enablement_is_read_from_approved_workflow_product_config():
