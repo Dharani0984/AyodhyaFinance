@@ -1,5 +1,36 @@
 """Pure calculation and policy-matrix helpers for Credit workspace."""
 from decimal import Decimal, ROUND_HALF_UP
+from datetime import datetime, timezone
+
+
+def can_access_credit_queue(roles):
+    allowed = {"CREDIT", "CREDIT_MANAGER", "CREDIT_ANALYST", "PRESANCTION",
+               "REGIONAL_CREDIT", "CHIEF_CREDIT_OFFICER", "ADMIN", "SUPER_ADMIN"}
+    return bool(set(roles or ()).intersection(allowed))
+
+
+def credit_analyst_role_codes(*configured_roles):
+    """Merge product-specific analyst roles with supported legacy/current roles."""
+    roles = {"CREDIT", "CREDIT_ANALYST"}
+    for configured in configured_roles:
+        if isinstance(configured, str):
+            roles.add(configured.upper())
+        elif configured:
+            roles.update(str(role).upper() for role in configured if role)
+    return sorted(roles)
+
+
+def elapsed_tat_hours(stage_entered_at, created_at, reference=None):
+    """Return a safe queue age when a legacy case lacks a stage timestamp."""
+    started_at = stage_entered_at or created_at
+    if started_at is None:
+        return 0.0
+    reference = reference or datetime.now(timezone.utc).replace(tzinfo=None)
+    if getattr(started_at, "tzinfo", None) is not None:
+        started_at = started_at.replace(tzinfo=None)
+    if getattr(reference, "tzinfo", None) is not None:
+        reference = reference.replace(tzinfo=None)
+    return round(max(0, (reference - started_at).total_seconds()) / 3600, 1)
 
 
 def workflow_credit_settings(configuration, product_code):

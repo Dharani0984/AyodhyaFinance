@@ -21,7 +21,8 @@ test('Credit application opens the configured allocation workspace',async({page}
   await page.getByRole('button',{name:'Expand stage panel'}).click();
   await page.getByRole('button',{name:'Credit',exact:true}).click();
   await page.getByRole('button',{name:'Credit Allocation',exact:true}).click();
-  await expect(page.getByRole('heading',{name:'Allocate Credit Analyst'})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'Assign this case'})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'Unassigned cases · Branch 1'})).toBeVisible();
   await expect(page.getByText('TAT not started')).toBeVisible();
   await expect(page.getByRole('navigation',{name:'Case workflow stages'}).getByRole('button',{name:'Credit Allocation'})).toBeVisible();
 });

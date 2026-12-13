@@ -7,7 +7,7 @@ import uuid
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, func, or_, select
 
 from app.modules.audit.public import make_event, publish_event
 from app.modules.identity_org.public import (
@@ -25,7 +25,9 @@ from app.shared.events.contracts import (
     NOTIFICATION_REQUESTED, NOTIFICATION_REQUESTED_VERSION, NotificationRequestedV1,
 )
 from app.modules.los.services.credit_rules import (
-    authority_for_amount, calculate_foir, choose_analyst, deviation_authority,
+    authority_for_amount, calculate_foir, can_access_credit_queue, choose_analyst,
+    credit_analyst_role_codes,
+    deviation_authority, elapsed_tat_hours,
     maximum_eligible_amount, resolve_pricing_band, workflow_credit_settings,
 )
 
@@ -237,6 +239,15 @@ def create_credit_workflow_router(actor_dependency):
             .order_by(appraisals.c.version.desc()).limit(1)).mappings().one_or_none()
         return dict(row) if row else None
 
+    def analyst_workloads(connection, branch_id):
+        rows = connection.execute(select(assignments.c.analyst_id,
+            func.count(func.distinct(assignments.c.application_id)).label("workload")).select_from(
+                assignments.join(applications, applications.c.id == assignments.c.application_id)
+                .join(summary, summary.c.application_id == assignments.c.application_id)
+            ).where(assignments.c.released_at.is_(None), applications.c.branch_id == branch_id,
+                    summary.c.stage == "Credit").group_by(assignments.c.analyst_id)).all()
+        return {row[0]: int(row[1]) for row in rows}
+
     class AllocationInput(BaseModel):
         analyst_id: int | None = None
         mode: str = Field(default="MANUAL", pattern="^(MANUAL|ROUND_ROBIN)$")
@@ -293,7 +304,9 @@ def create_credit_workflow_router(actor_dependency):
     @router.get("/queue")
     def credit_queue(branch_id: int, user: int = Depends(actor_dependency)):
         roles = authorize(user, branch_id)
-        if not roles.intersection({"CREDIT", "PRESANCTION", "REGIONAL_CREDIT", "CHIEF_CREDIT_OFFICER", "ADMIN", "SUPER_ADMIN"}):
+        manager_roles = {"CREDIT", "CREDIT_MANAGER", "ADMIN", "SUPER_ADMIN"}
+        analyst_roles = {"CREDIT_ANALYST"}
+        if not can_access_credit_queue(roles):
             raise HTTPException(403, "Credit queue access denied")
         stmt = select(applications.c.id, applications.c.application_number, applications.c.branch_id,
                       applications.c.created_at, summary.c.stage, summary.c.sub_stage,
@@ -315,10 +328,14 @@ def create_credit_workflow_router(actor_dependency):
         result = []
         for row in rows:
             row.update(state_by_id.get(row["id"], {}))
-            row["tat_age_hours"] = round((now() - row["stage_entered_at"]).total_seconds() / 3600, 1)
+            row["tat_age_hours"] = elapsed_tat_hours(row.get("stage_entered_at"), row.get("created_at"))
             row["tat_breached"] = bool(row.get("tat_due_at") and now() > row["tat_due_at"])
             row["assigned_to_me"] = row.get("assigned_analyst_id") == user
             result.append(row)
+        # Analysts see only their assigned cases; managers and approvers see
+        # the branch queue. The API remains the source of access control.
+        if roles.intersection(analyst_roles) and not roles.intersection(manager_roles):
+            result = [row for row in result if row["assigned_to_me"]]
         return {"items": result}
 
     @router.get("/cases/{application_id}")
@@ -351,7 +368,14 @@ def create_credit_workflow_router(actor_dependency):
                 final_authority = authority_for_amount(authority_matrix, proposed["amount"])
         analyst_candidates = []
         if record["stage"] == "Credit":
-            analyst_candidates = branch_employees_by_roles(user, record["branch_id"], config.get("analyst_roles", ["CREDIT"]))
+            # Preserve any product-specific analyst roles while supporting the
+            # standard roles used by current and legacy employee masters.
+            candidate_roles = credit_analyst_role_codes(config.get("analyst_roles"))
+            analyst_candidates = branch_employees_by_roles(user, record["branch_id"], candidate_roles)
+            with database("los").connect() as connection:
+                workload = analyst_workloads(connection, record["branch_id"])
+            analyst_candidates = [person | {"workload": workload.get(person["id"], 0)}
+                                  for person in analyst_candidates]
         bureau_source = sections_data.get("bureau", {}).get("summary") or sections_data.get("bureau", {})
         return {"application_id": application_id, "application_number": record["application_number"],
             "branch_id": record["branch_id"], "stage": record["stage"], "step": record["sub_stage"],
@@ -378,7 +402,7 @@ def create_credit_workflow_router(actor_dependency):
     @router.post("/cases/{application_id}/allocate")
     def allocate(application_id: int, data: AllocationInput, request: Request,
                   user: int = Depends(actor_dependency)):
-        record = case_record(application_id, user, {"CREDIT"}, write=True)
+        record = case_record(application_id, user, {"CREDIT", "CREDIT_MANAGER"}, write=True)
         stage_guard(record, "Credit")
         if record["sub_stage"] not in {"Credit Allocation", "CAM (Credit Appraisal Memo)"}:
             raise HTTPException(409, "Analyst allocation is closed after CAM begins")
@@ -387,15 +411,13 @@ def create_credit_workflow_router(actor_dependency):
         allocation = allocation.get("value", allocation) if isinstance(allocation, dict) else allocation
         if not isinstance(allocation, dict):
             raise HTTPException(409, "Approved credit allocation policy is not configured")
-        roles_allowed = allocation.get("analyst_roles") or config.get("analyst_roles") or ["CREDIT"]
+        roles_allowed = credit_analyst_role_codes(allocation.get("analyst_roles"),
+                                                   config.get("analyst_roles"))
         candidates = credit_allocation_candidates(user, record["branch_id"], roles_allowed,
             allocation.get("scope", "BRANCH"))
         amount = Decimal(str(record["requested_amount"]))
         with database("los").connect() as connection:
-            counts = connection.execute(select(assignments.c.analyst_id,
-                __import__("sqlalchemy").func.count(assignments.c.id).label("workload")).where(
-                    assignments.c.released_at.is_(None)).group_by(assignments.c.analyst_id)).all()
-        workload = {row[0]: int(row[1]) for row in counts}
+            workload = analyst_workloads(connection, record["branch_id"])
         candidates = [candidate | {"workload": workload.get(candidate["id"], 0)} for candidate in candidates]
         chosen = choose_analyst(candidates, amount, allocation, data.mode, data.analyst_id)
         eligible_candidates = [candidate for candidate in candidates if choose_analyst(
@@ -404,7 +426,9 @@ def create_credit_workflow_router(actor_dependency):
             raise HTTPException(409, "No eligible Credit Analyst is configured for this branch and amount")
         if data.mode == "MANUAL" and chosen is None:
             raise HTTPException(422, "Choose an eligible Credit Analyst")
-        if record.get("roles") and "CREDIT" not in record["roles"] and data.mode == "MANUAL":
+        if data.mode == "MANUAL" and not record.get("roles", set()).intersection(
+            {"CREDIT", "CREDIT_MANAGER", "ADMIN", "SUPER_ADMIN"}
+        ):
             raise HTTPException(403, "Only Credit Manager may allocate manually")
         if record["status"] == "Assigned" and not (data.reason and data.reason.strip()):
             raise HTTPException(422, "Reallocation requires a reason")

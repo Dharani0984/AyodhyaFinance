@@ -1203,7 +1203,8 @@ function App() {
         {detailTab==='Stage'&&['Sanction','Post-Ops'].includes(viewedStage)&&<DocumentPackPanel documentPacks={documentPacks} insuranceStatus={insuranceStatus} busy={busy} onGenerate={generateDocumentPack} canGenerate={viewedStage==='Sanction'}/>}
         {detailTab === 'Stage' && (['Credit','Pre-Sanction'].includes(viewedStage)
           ? <CreditWorkspace request={request} applicationId={detail.id} stage={viewedStage}
-              step={activeSubstage} session={session} onUpdated={load} />
+              step={activeSubstage} session={session} onUpdated={load}
+              onNavigateStep={nextStep=>{setViewedSubstage(nextStep);inspectStage('Credit');setDetailTab('Stage');}} />
           : viewedStage==='Pre-Ops'
             ? <PreOpsWorkspace request={request} base={base} number={number} branch={branch} detail={detail} step={activeSubstage} session={session} onUpdated={load}/>
           : ['Sanction','Post-Ops','QC','Disbursal'].includes(viewedStage)

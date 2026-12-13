@@ -1,9 +1,12 @@
 from decimal import Decimal
 
 from app.modules.los.services.credit_rules import (
-    authority_for_amount, calculate_foir, choose_analyst, deviation_authority,
+    authority_for_amount, calculate_foir, can_access_credit_queue, choose_analyst,
+    credit_analyst_role_codes, deviation_authority,
+    elapsed_tat_hours,
     maximum_eligible_amount, workflow_credit_settings,
 )
+from datetime import datetime, timezone
 
 
 def test_credit_analyst_manual_and_round_robin_respect_policy_amount_caps():
@@ -51,3 +54,26 @@ def test_credit_enablement_is_read_from_approved_workflow_product_config():
     # A similarly named flag in product-policy data is deliberately irrelevant.
     assert workflow_credit_settings({"configuration": {"credit_workspace": {"enabled": True}}},
                                     "PERSONAL_EMPLOYEE").get("enabled") is None
+
+
+def test_credit_queue_accepts_configured_manager_and_analyst_roles_only():
+    assert can_access_credit_queue({"CREDIT_MANAGER"})
+    assert can_access_credit_queue({"CREDIT_ANALYST"})
+    assert can_access_credit_queue({"SUPER_ADMIN"})
+    assert not can_access_credit_queue({"SM"})
+
+
+def test_credit_analyst_role_config_keeps_current_and_legacy_roles():
+    assert credit_analyst_role_codes(["SENIOR_CREDIT"]) == [
+        "CREDIT", "CREDIT_ANALYST", "SENIOR_CREDIT"
+    ]
+    assert credit_analyst_role_codes("Credit_Analyst") == ["CREDIT", "CREDIT_ANALYST"]
+
+
+def test_credit_queue_age_handles_missing_stage_timestamp_and_timezone_values():
+    reference = datetime(2026, 12, 13, 12, 0)
+    created = datetime(2026, 12, 13, 9, 0)
+    assert elapsed_tat_hours(None, created, reference) == 3.0
+    assert elapsed_tat_hours(None, None, reference) == 0.0
+    assert elapsed_tat_hours(datetime(2026, 12, 13, 11, 0, tzinfo=timezone.utc),
+                             None, reference) == 1.0
