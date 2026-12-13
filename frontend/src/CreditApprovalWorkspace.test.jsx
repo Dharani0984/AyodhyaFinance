@@ -40,13 +40,14 @@ describe('CreditApprovalWorkspace',()=>{
     expect(await screen.findByText(/Sent to Regional Credit Head/)).toBeTruthy();
   });
 
-  it('shows a completed approval as frozen read-only history with the loan number deferred',async()=>{
+  it('shows a completed approval as frozen read-only history with its generated loan number',async()=>{
     const completed={...data,stage:'Pre-Sanction',step:'Conditions Review',decision_locked_at:'2026-12-13T12:00:00',
       current_approval:null,approval_chain:[{...data.approval_chain[0],status:'APPROVED',decision:'APPROVE',decided_at:'2026-12-13T12:00:00'}],
+      loan_number:{loan_number:'AF2600123',status:'ACTIVE'},
       final_approval:{payload:{validity_days:30,cam_version:1,conditions:[]}}};
     render(<CreditApprovalWorkspace request={vi.fn().mockResolvedValue({items:[]})} applicationId={1} data={completed}
       session={{role_codes:['CREDIT_MANAGER'],employee_id:7}}/>);
-    expect(await screen.findByText('Credit decision is frozen. Loan number: next step.')).toBeTruthy();
+    expect(await screen.findByText('Credit decision is frozen. Loan number: AF2600123.')).toBeTruthy();
     expect(screen.queryByRole('button',{name:'Approve'})).toBeNull();
     expect(screen.getByText('30 days')).toBeTruthy();
   });

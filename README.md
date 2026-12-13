@@ -667,14 +667,35 @@ Credit endpoints (all under `/api/los/credit`):
   `POST /cases/{application_id}/final-approval`
 - `GET /loan-numbers/{loan_number}`, `POST /loan-numbers/{loan_number}/void`
 
-On final Credit Approval, the decision payload freezes the recommended amount,
-tenure, rate, CAM version, policy versions, approver, and generated loan number.
-The default number pattern is `AF{YY}{SEQ:05d}`. Sequence allocation is
-serialized and the number/application are unique; a void number is retained and
-never reused. Branch/product-specific number formats can be set in the approved
-product `credit_workspace.loan_number_format` configuration. The case header
-shows a generated number. A number lookup is restricted by branch access; only
-Admin/Super Admin can void it, with an audited reason.
+Final Credit Approval publishes `los.credit_approved` v1. Its LOS event consumer
+then creates exactly one immutable loan number, writes stage history and audit,
+and publishes `los.loan_number_generated` v1. Approval retries return the same
+number. The default pattern is `AF{YY}{SEQ:05d}` (for example `AF2600123`).
+Formats are stored per product in the approved workflow master, with optional
+branch overrides, and changes use the existing different-maker/checker approval
+flow. The dedicated screen is **Masters → Loan number formats**. Supported
+fields are `{YY}`, `{SEQ:05d}` (sequence is required), `{BRANCH}`, and `{PRODUCT}`.
+An approved effective date can schedule a format change; until that date the
+latest eligible approved format remains active.
+
+The sequence is global within a year, even when products or branches use different
+formats. This prevents collisions when a configured format does not include a
+branch or product token. Sequences are never reused. Gaps are expected when an
+issued number is later voided, or if a process stops after the number transaction
+commits but before downstream event delivery; the stored number and audit/history
+remain the source of truth. A sanction rejection, case cancellation/rejection
+before disbursal, or expired sanction marks the number `VOID` with a reason; it is
+never deleted or reactivated. Database constraints and triggers protect number
+identity and history from edits, including Admin edits.
+
+Numbers are mapped in `loan_numbers` to application ID, branch, product, generated
+time, approver and `ACTIVE`/`VOID` state. They appear in the case header, summary,
+timeline, Credit Approval and global application search. `get_loan_number(application_id)`
+is the public LOS lookup for Sanction, KFS, agreement, insurance forms (Loan
+Account No.) and future LMS use. Search endpoints are
+`GET /api/los/credit/loan-numbers/search?q=...`,
+`GET /api/los/credit/loan-numbers/by-application/{application_id}`, and
+`GET /api/los/credit/loan-numbers/{loan_number}`; branch access is enforced.
 
 The case workflow sidebar opens the configured Credit and Pre-Sanction step
 workspace. Credit roles can allocate and prepare the CAM; deviation decisions

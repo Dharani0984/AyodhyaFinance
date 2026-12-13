@@ -1479,6 +1479,36 @@ def create_credit_workflow_router(actor_dependency):
                               user: int = Depends(actor_dependency)):
         approval_roles = {"CREDIT_MANAGER", "REGIONAL_CREDIT", "CHIEF_CREDIT_OFFICER"}
         record = case_record(application_id, user, approval_roles | {"ADMIN", "SUPER_ADMIN"}, write=True)
+        # A retried final-approval request returns the already frozen decision
+        # and replays its idempotent event so a transient consumer failure can
+        # finish number issuance without creating another approval or number.
+        with database("los").connect() as connection:
+            already_locked = connection.execute(select(state).where(
+                state.c.application_id == application_id)).mappings().one_or_none()
+            frozen_decision = connection.execute(select(decisions).where(
+                decisions.c.application_id == application_id,
+                decisions.c.decision_type == "FINAL_CREDIT_APPROVAL",
+                decisions.c.decision == "APPROVE", decisions.c.status == "APPROVED"
+            ).order_by(decisions.c.version.desc()).limit(1)).mappings().one_or_none()
+        if already_locked and already_locked["decision_locked_at"] and frozen_decision:
+            payload = dict(frozen_decision["payload"] or {})
+            from app.modules.los.services.loan_number_service import get_loan_number
+            event_bus.publish(CREDIT_APPROVED, CREDIT_APPROVED_VERSION, CreditApprovedV1(
+                event_id=str(uuid.uuid5(uuid.NAMESPACE_URL,
+                    f"credit-approved:{application_id}:{frozen_decision['version']}")),
+                application_id=application_id, application_number=record["application_number"],
+                branch_id=record["branch_id"], product_code=record["product_code"],
+                approved_amount=str(payload["approved_amount"]), tenure_months=int(payload["approved_tenure_months"]),
+                annual_rate_pct=str(payload["annual_rate_pct"]), cam_version=int(payload["cam_version"]),
+                approved_at=(frozen_decision["approved_at"] or already_locked["decision_locked_at"]).isoformat(),
+                approved_by=int(frozen_decision["checker_id"])))
+            number = get_loan_number(application_id)
+            with database("los").connect() as connection:
+                current_stage = connection.execute(select(summary.c.stage, summary.c.sub_stage).where(
+                    summary.c.application_id == application_id)).mappings().one()
+            return {"status": "APPROVED", "stage": current_stage["stage"],
+                "next_step": current_stage["sub_stage"], "decision_locked": True,
+                "loan_number": number, "loan_number_message": number or "Loan number is being issued"}
         stage_guard(record, "Credit", "Credit Approval")
         config = credit_config(record)
         stamp = now()
@@ -1693,11 +1723,20 @@ def create_credit_workflow_router(actor_dependency):
             reason=data.comment, request=request)
         if result.get("status") == "APPROVED":
             event_bus.publish(CREDIT_APPROVED, CREDIT_APPROVED_VERSION, CreditApprovedV1(
-                event_id=str(uuid.uuid4()), application_id=application_id,
+                event_id=str(uuid.uuid5(uuid.NAMESPACE_URL,
+                    f"credit-approved:{application_id}:{latest + 1}")), application_id=application_id,
                 application_number=record["application_number"], branch_id=record["branch_id"],
                 product_code=record["product_code"], approved_amount=str(amount), tenure_months=tenure,
                 annual_rate_pct=str(rate), cam_version=latest_credit["version"],
                 approved_at=stamp.isoformat(), approved_by=user))
+            from app.modules.los.services.loan_number_service import get_loan_number
+            result["loan_number"] = get_loan_number(application_id)
+            result["loan_number_message"] = result["loan_number"] or "Loan number is being issued"
+            with database("los").connect() as connection:
+                current_stage = connection.execute(select(summary.c.stage, summary.c.sub_stage).where(
+                    summary.c.application_id == application_id)).mappings().one()
+            result["stage"] = current_stage["stage"]
+            result["next_step"] = current_stage["sub_stage"]
         return result
 
     @router.get("/approval-inbox")
@@ -1785,6 +1824,40 @@ def create_credit_workflow_router(actor_dependency):
     def options(user: int = Depends(actor_dependency)):
         return {"deviation_reasons": list_reason_codes("DEVIATION", "Credit"),
                 "rejection_reasons": list_reason_codes("CREDIT_REJECTION", "Credit")}
+
+    @router.get("/loan-numbers/by-application/{application_id}")
+    def loan_number_by_application(application_id: int, user: int = Depends(actor_dependency)):
+        with database("los").connect() as connection:
+            value = connection.execute(select(loan_numbers).where(
+                loan_numbers.c.application_id == application_id)).mappings().one_or_none()
+        row = dict(value) if value else None
+        if not row:
+            raise HTTPException(404, "Loan number not found for this application")
+        branch_access(user, row["branch_id"])
+        return row
+
+    @router.get("/loan-numbers/search")
+    def search_loan_numbers(q: str, user: int = Depends(actor_dependency)):
+        q = q.strip()
+        if not q or len(q) > 100:
+            raise HTTPException(422, "Enter an application ID or loan number to search")
+        pattern = f"%{q.strip()}%"
+        predicates = [loan_numbers.c.loan_number.ilike(pattern),
+            applications.c.application_number.ilike(pattern)]
+        if q.isdigit():
+            predicates.append(loan_numbers.c.application_id == int(q))
+        with database("los").connect() as connection:
+            rows = connection.execute(select(loan_numbers, applications.c.application_number).select_from(
+                loan_numbers.join(applications, applications.c.id == loan_numbers.c.application_id)
+            ).where(or_(*predicates)).order_by(loan_numbers.c.generated_at.desc()).limit(50)).mappings().all()
+        visible = []
+        for row in rows:
+            try:
+                branch_access(user, row["branch_id"])
+            except HTTPException:
+                continue
+            visible.append(dict(row))
+        return {"items": visible}
 
     @router.get("/loan-numbers/{loan_number}")
     def find_loan_number(loan_number: str, user: int = Depends(actor_dependency)):

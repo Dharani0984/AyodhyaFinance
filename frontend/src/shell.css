@@ -184,6 +184,7 @@
 .case-summary-strip{box-sizing:border-box;width:100%;max-width:100%;min-width:0}
 .case-id-chip{flex:0 1 245px;min-width:190px;max-width:245px}
 .case-summary-item.case-stage-value{flex:1.8 1 190px!important;min-width:180px}
+.case-summary-item.loan-number-summary{flex:0.9 1 115px!important;min-width:105px}
 .case-stage-value .case-stage-chip,.case-stage-value .case-status-chip{overflow:visible;text-overflow:clip;white-space:nowrap;flex:0 0 auto}
 .credit-workspace-heading{box-sizing:border-box;min-width:0;max-width:100%}
 .credit-tat{flex:0 0 148px;min-width:148px;white-space:nowrap}

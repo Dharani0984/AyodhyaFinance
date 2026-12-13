@@ -6,7 +6,7 @@ import os
 import secrets
 import re
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -36,7 +36,8 @@ from app.modules.identity_org.public import (
     register_approval_handlers, require_access_admin, require_master_role, require_super_admin,
 )
 from app.modules.los.public import (create_application_stage_router, create_credit_workflow_router,
-    create_post_sanction_router, handle_branch_changed_v1, load_document_context)
+    create_post_sanction_router, handle_branch_changed_v1, load_document_context,
+    subscribe_loan_number_consumer)
 from app.modules.los.api.preops import create_preops_router
 from app.modules.integration_adapter.api.router import create_router as create_integration_adapter_router
 from app.modules.masters.public import create_router as create_masters_router, get_reason_code
@@ -71,6 +72,7 @@ event_bus.subscribe(BRANCH_CHANGED, BRANCH_CHANGED_VERSION, handle_branch_change
 event_bus.subscribe(NOTIFICATION_REQUESTED, NOTIFICATION_REQUESTED_VERSION, consume_notification_requested)
 subscribe_audit_consumer()
 subscribe_snapshot_consumer()
+subscribe_loan_number_consumer()
 register_approval_handlers()
 
 
@@ -185,11 +187,28 @@ def validate_workflow_master(configuration):
             raise HTTPException(422, f"Workflow product {product_code} credit_workspace must be an object")
         if "enabled" in credit_workspace and not isinstance(credit_workspace["enabled"], bool):
             raise HTTPException(422, f"Workflow product {product_code} credit_workspace.enabled must be true or false")
+        def valid_loan_number_format(value):
+            if not isinstance(value, str) or not value or len(value) > 32:
+                return False
+            remainder = re.sub(r"\{(?:YY|SEQ(?::0[1-9][0-9]?d)?|BRANCH|PRODUCT)\}", "", value)
+            return "{" not in remainder and "}" not in remainder and bool(re.search(r"\{SEQ(?::0[1-9][0-9]?d)?\}", value))
         number_format = credit_workspace.get("loan_number_format", "AF{YY}{SEQ:05d}")
-        if (not isinstance(number_format, str) or not number_format or len(number_format) > 32
-                or re.sub(r"\{(?:YY|SEQ(?::0\d+d)?|BRANCH|PRODUCT)\}", "", number_format).find("{") >= 0
-                or "}" in re.sub(r"\{(?:YY|SEQ(?::0\d+d)?|BRANCH|PRODUCT)\}", "", number_format)):
-            raise HTTPException(422, f"Workflow product {product_code} loan_number_format has unsupported placeholders")
+        if not valid_loan_number_format(number_format):
+            raise HTTPException(422, f"Workflow product {product_code} loan number format has unsupported placeholders")
+        branch_series = credit_workspace.get("loan_number_branch_series", {})
+        if not isinstance(branch_series, dict) or len(branch_series) > 500:
+            raise HTTPException(422, f"Workflow product {product_code} branch loan number series must be an object")
+        for branch_id, series in branch_series.items():
+            if not str(branch_id).isdigit() or int(branch_id) <= 0 or not isinstance(series, dict):
+                raise HTTPException(422, f"Workflow product {product_code} has an invalid branch loan number series")
+            if set(series) - {"format"} or ("format" in series and not valid_loan_number_format(series["format"])):
+                raise HTTPException(422, f"Workflow product {product_code} branch {branch_id} has an invalid loan number format")
+        effective_from = credit_workspace.get("loan_number_effective_from")
+        if effective_from:
+            try:
+                date.fromisoformat(str(effective_from))
+            except ValueError as exc:
+                raise HTTPException(422, f"Workflow product {product_code} loan number effective date must be YYYY-MM-DD") from exc
         if "negative_list_enabled" in product_config and not isinstance(product_config["negative_list_enabled"], bool):
             raise HTTPException(422, f"Workflow product {product_code} negative_list_enabled must be true or false")
         provider_settings = product_config.get("kyc_providers", {})
@@ -780,9 +799,15 @@ def include_customer_names(rows):
 def list_cases(branch: int, user: Actor):
     branch_access(user, branch)
     query, cases = case_query()
+    loan_numbers = table("los", "loan_numbers")
     with database("los").connect() as connection:
         rows = connection.execute(query.where(cases.c.branch_id == branch).order_by(cases.c.id.desc())).mappings().all()
-    return include_customer_names(rows)
+        numbers = connection.execute(select(loan_numbers.c.application_id, loan_numbers.c.loan_number,
+            loan_numbers.c.status).where(loan_numbers.c.branch_id == branch)).mappings().all()
+    by_application = {row["application_id"]: row for row in numbers}
+    return [dict(row) | {"loan_number": by_application.get(row["id"], {}).get("loan_number"),
+        "loan_number_status": by_application.get(row["id"], {}).get("status")}
+        for row in include_customer_names(rows)]
 
 
 @app.get("/api/branches/{branch}/cases/{number}/eligibility")
@@ -841,9 +866,15 @@ def include_customer_names(rows):
 def list_cases(branch: int, user: Actor):
     branch_access(user, branch)
     query, cases = case_query()
+    loan_numbers = table("los", "loan_numbers")
     with database("los").connect() as connection:
         rows = connection.execute(query.where(cases.c.branch_id == branch).order_by(cases.c.id.desc())).mappings().all()
-    return include_customer_names(rows)
+        numbers = connection.execute(select(loan_numbers.c.application_id, loan_numbers.c.loan_number,
+            loan_numbers.c.status).where(loan_numbers.c.branch_id == branch)).mappings().all()
+    by_application = {row["application_id"]: row for row in numbers}
+    return [dict(row) | {"loan_number": by_application.get(row["id"], {}).get("loan_number"),
+        "loan_number_status": by_application.get(row["id"], {}).get("status")}
+        for row in include_customer_names(rows)]
 
 
 @app.get("/api/branches/{branch}/cases/{number}")
@@ -862,6 +893,12 @@ def case_detail(branch: int, number: str, user: Actor):
             loan_numbers.c.application_id == row["id"])).mappings().one_or_none() if row else None
     if row is None:
         raise HTTPException(404, "Application not found")
+    if row.get("status") in {"Rejected", "Cancelled", "Declined"} and row.get("stage") != "Disbursal":
+        from app.modules.los.services.loan_number_service import void_loan_number_for_application
+        void_loan_number_for_application(row["id"], f"Case {row['status'].lower()} before disbursal")
+        with database("los").connect() as connection:
+            loan_number_row = connection.execute(select(loan_numbers.c.loan_number, loan_numbers.c.status).where(
+                loan_numbers.c.application_id == row["id"])).mappings().one_or_none()
     record = include_customer_names([row])[0]
     branch_record = branch_snapshot(user, branch)
     try:
@@ -893,6 +930,7 @@ def case_detail(branch: int, number: str, user: Actor):
         "fee_breakup_locked": bool(locked_breakup),
         "step_state": state_row or {},
         "loan_number": loan_number_row["loan_number"] if loan_number_row else None,
+        "loan_number_status": loan_number_row["status"] if loan_number_row else None,
     }
 
 

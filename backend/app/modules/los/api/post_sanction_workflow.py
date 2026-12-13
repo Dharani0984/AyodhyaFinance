@@ -35,6 +35,9 @@ from app.shared.events.contracts import (
 from app.modules.los.services.post_sanction_rules import (
     require_different_employee, require_locked_fee_match, require_net_payout,
 )
+from app.modules.los.services.loan_number_service import (
+    get_loan_number, void_expired_sanction_number, void_loan_number_for_application,
+)
 from app.modules.audit.public import make_event as make_audit_event, publish_event as publish_audit_event
 
 
@@ -146,6 +149,7 @@ def create_post_sanction_router(actor_dependency):
         record["settings"] = flow.get("post_sanction_workflow") or {}
         if record["settings"].get("enabled") is not True:
             raise HTTPException(409, "Post-Sanction workflow is not enabled for this product")
+        void_expired_sanction_number(application_id)
         return record
 
     def state_table():
@@ -420,6 +424,7 @@ def create_post_sanction_router(actor_dependency):
                 approval_table().c.application_id == application_id).order_by(approval_table().c.created_at.desc())).mappings().all()
         return {"application_id": application_id, "application_number": record["application_number"],
             "stage": record["stage"], "sub_stage": record["sub_stage"], "status": record["status"],
+            "loan_number": get_loan_number(application_id),
             "flow": record["flow"], "settings": record["settings"], "roles": sorted(record["roles"]),
             "state": state, "conditions": [dict(row) for row in condition_rows],
             "approvals": [dict(row) for row in approval_rows],
@@ -518,6 +523,8 @@ def create_post_sanction_router(actor_dependency):
                 audit_action(user, record, "SANCTION_DECISION_REJECTED", request,
                     old={"approval_id": approval_id, "status": "PENDING"},
                     new={"status": "REJECTED", "reason_code": data.reason_code}, reason=data.comment)
+                void_loan_number_for_application(application_id,
+                    f"Sanction rejected: {data.comment}", user)
                 return {"status": "REJECTED"}
             days = policy_setting(record, "sanction_validity_policy_key")
             if int(days) <= 0: raise HTTPException(409, "Sanction validity policy must be positive")
@@ -561,6 +568,7 @@ def create_post_sanction_router(actor_dependency):
         sanction = state.get("sanction") or {}
         if not sanction.get("valid_until") or date.today() <= date.fromisoformat(sanction["valid_until"]):
             raise HTTPException(409, "Only an expired sanction can be sent for re-approval")
+        void_expired_sanction_number(application_id)
         with database("los").begin() as connection:
             current = ensure_state(connection, record, user)
             steps = dict(current.get("step_state") or {})
@@ -583,6 +591,7 @@ def create_post_sanction_router(actor_dependency):
         sanction = (state or {}).get("sanction") or {}
         if not sanction: raise HTTPException(409, "Approved sanction order is required")
         if date.today() > date.fromisoformat(sanction["valid_until"]):
+            void_expired_sanction_number(application_id)
             raise HTTPException(409, "Sanction has expired; return it for fresh maker-checker re-approval")
         if data.accepted_at.date() > date.today(): raise HTTPException(422, "Acceptance date cannot be in the future")
         acceptance = {"mode": data.mode, "accepted_at": data.accepted_at.isoformat(), "recorded_by": user,

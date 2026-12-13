@@ -16,6 +16,19 @@ def create_post_sanction_router(actor_dependency):
     return build(actor_dependency)
 
 
+def subscribe_loan_number_consumer():
+    from app.shared.events.bus import event_bus
+    from app.shared.events.contracts import CREDIT_APPROVED, CREDIT_APPROVED_VERSION
+    from app.modules.los.services.loan_number_service import handle_credit_approved_v1
+    event_bus.subscribe(CREDIT_APPROVED, CREDIT_APPROVED_VERSION, handle_credit_approved_v1)
+
+
+def get_loan_number(application_id: int):
+    """Return the immutable loan number for a case, or None before approval."""
+    from app.modules.los.services.loan_number_service import get_loan_number as lookup
+    return lookup(application_id)
+
+
 def load_document_context(application_id, user_id):
     """Build document inputs from saved case, approved decision and locked sanction snapshot."""
     from decimal import Decimal
@@ -99,6 +112,8 @@ def load_document_context(application_id, user_id):
             "mobile": company_signatory.get("mobile"), "email": company_signatory.get("email"),
             "method": company_signatory.get("method")})
     election = get_application_election(application_id)
+    from app.modules.los.services.loan_number_service import get_loan_number
+    loan_number = get_loan_number(application_id)
     insurance_values = {"election": election.get("election") if election else None,
         "election_status": election.get("status") if election else None,
         "premium_total": str(election.get("premium_total")) if election and election.get("premium_total") is not None else None,
@@ -106,7 +121,7 @@ def load_document_context(application_id, user_id):
         "cover_term_months": election.get("cover_term_months") if election else None,
         "nominee": election.get("nominee_json") if election else None}
     values = {"application": {"application_number": record.get("application_number"), "id": application_id,
-        "execution_state": execution_state}, "insurance": insurance_values,
+        "loan_account_number": loan_number, "execution_state": execution_state}, "insurance": insurance_values,
         "borrower": borrower, "co_borrower": dict(co_borrower) if co_borrower else None,
         "guarantor": dict(guarantor) if guarantor else None, "approved_credit": {
             "amount": approved_payload.get("approved_amount"), "tenure_months": approved_payload.get("approved_tenure_months"),
@@ -127,10 +142,11 @@ def load_document_context(application_id, user_id):
         "co_borrower_required": bool(product_configuration.get("co_borrower_required")),
         "guarantor": dict(guarantor) if guarantor else None, "insurance_offered": bool(product_configuration.get("credit_life_offered")),
         "insurance_election": election.get("election") if election else None, "source_hashes": source_hashes,
-        "template_values": values, "signers": signers,
+        "template_values": values, "loan_number": loan_number, "signers": signers,
         "integration_mock": product_configuration.get("integration_mock", {})}
     return context
 
 
 __all__ = ["create_application_stage_router", "create_credit_workflow_router",
-           "create_post_sanction_router", "handle_branch_changed_v1", "load_document_context"]
+           "create_post_sanction_router", "handle_branch_changed_v1", "load_document_context",
+           "get_loan_number", "subscribe_loan_number_consumer"]
