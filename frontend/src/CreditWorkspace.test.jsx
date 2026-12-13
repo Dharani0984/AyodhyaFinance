@@ -22,7 +22,7 @@ describe('CreditWorkspace loading errors',()=>{
     expect((await screen.findByRole('alert')).textContent).toContain('Credit details could not be loaded');
     expect(screen.queryByText(/FastAPI terminal|traceback|HTTP 500/i)).toBeNull();
     fireEvent.click(screen.getByRole('button',{name:'Retry'}));
-    await waitFor(()=>expect(screen.getByRole('heading',{name:'Unassigned cases · Branch 1'})).toBeTruthy());
+    await waitFor(()=>expect(screen.getByRole('heading',{name:'Cases to assign · Branch 1'})).toBeTruthy());
     expect(request).toHaveBeenCalledTimes(3);
   });
 
@@ -30,16 +30,28 @@ describe('CreditWorkspace loading errors',()=>{
     const request=vi.fn().mockResolvedValueOnce(caseDetails)
       .mockRejectedValueOnce(new Error('Something went wrong while processing this request. Please retry.'));
     render(<CreditWorkspace request={request} applicationId={1} stage="Credit" step="Credit Allocation" session={{role_codes:['CREDIT']}}/>);
-    expect(await screen.findByRole('heading',{name:'Assign this case'})).toBeTruthy();
+    expect(await screen.findByRole('heading',{name:'Cases to assign · Branch 1'})).toBeTruthy();
     expect(screen.getByRole('alert').textContent).toContain('Credit queue is temporarily unavailable');
     expect(screen.getByRole('button',{name:'Retry queue'})).toBeTruthy();
   });
 
-  it('shows Credit Manager queue workload and navigates after assignment',async()=>{
+  it('explains when no eligible active analysts are available',async()=>{
+    const request=vi.fn(async path=>path==='/los/credit/cases/1'?caseDetails:{items:[{
+      id:1,branch_id:1,stage:'Credit',sub_stage:'Credit Allocation',application_number:'APP-CREDIT-001',
+      requested_amount:'500000',product_code:'PERSONAL_EMPLOYEE',analyst_candidates:[],assigned_analyst_id:null,
+    }]});
+    render(<CreditWorkspace request={request} applicationId={1} stage="Credit" step="Credit Allocation"
+      session={{role_codes:['CREDIT_MANAGER']}}/>);
+    expect(await screen.findByText(/No eligible active Credit Analysts are available/)).toBeTruthy();
+    expect(screen.getByRole('button',{name:'Assign',exact:true}).disabled).toBe(true);
+    expect(screen.getByRole('button',{name:'Auto-assign'}).disabled).toBe(true);
+  });
+
+  it('assigns a case from its queue row without opening the case and navigates to CAM',async()=>{
     const request=vi.fn(async(path,payload,method)=>{
       if(path==='/los/credit/cases/1')return {...caseDetails,analyst_candidates:[{id:7,employee_code:'CA007',full_name:'Analyst One',workload:3}]};
-      if(path==='/los/credit/queue?branch_id=1')return {items:[{id:1,branch_id:1,application_number:'APP-CREDIT-001',requested_amount:'500000',product_code:'PERSONAL_EMPLOYEE',assigned_analyst_id:null,tat_age_hours:2}]};
-      if(path==='/los/credit/cases/1/allocate'&&method==='POST')return {application_id:1};
+      if(path==='/los/credit/queue?branch_id=1')return {items:[{id:1,branch_id:1,stage:'Credit',sub_stage:'Credit Allocation',application_number:'APP-CREDIT-001',requested_amount:'500000',product_code:'PERSONAL_EMPLOYEE',assigned_analyst_id:null,tat_age_hours:2,analyst_candidates:[{id:7,employee_code:'CA007',full_name:'Analyst One',workload:3}]}]};
+      if(path==='/los/credit/cases/1/allocate'&&method==='POST')return {application_id:1,analyst:{id:7,full_name:'Analyst One'}};
       throw new Error(`Unexpected request ${path}`);
     });
     const onNavigateStep=vi.fn();
@@ -47,10 +59,12 @@ describe('CreditWorkspace loading errors',()=>{
       session={{role_codes:['CREDIT_MANAGER']}} onNavigateStep={onNavigateStep}/>);
     expect(await screen.findByText('APP-CREDIT-001')).toBeTruthy();
     expect(screen.getByRole('option',{name:/Analyst One.*3 open cases/})).toBeTruthy();
-    fireEvent.change(screen.getByLabelText('Credit Analyst'),{target:{value:'7'}});
+    fireEvent.change(screen.getByLabelText('Credit Analyst for APP-CREDIT-001'),{target:{value:'7'}});
     fireEvent.click(screen.getByRole('button',{name:'Assign',exact:true}));
     await waitFor(()=>expect(onNavigateStep).toHaveBeenCalledWith('CAM (Credit Appraisal Memo)'));
     expect(request).toHaveBeenCalledWith('/los/credit/cases/1/allocate',expect.objectContaining({mode:'MANUAL',analyst_id:7}), 'POST');
+    expect(await screen.findByText('Assigned to Analyst One')).toBeTruthy();
+    expect(screen.queryByRole('link',{name:'Open case'})).toBeNull();
   });
 
   it('never leaves an unavailable Credit step blank',async()=>{
