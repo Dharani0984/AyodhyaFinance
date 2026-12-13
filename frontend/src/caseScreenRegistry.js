@@ -21,3 +21,9 @@ export const CASE_SCREEN_REGISTRY = Object.freeze({
 export function resolveCaseScreen(screenKey) {
   return CASE_SCREEN_REGISTRY[screenKey] || null;
 }
+
+export function defaultCaseDetailScreen(stage, firstConfiguredScreen) {
+  return String(stage || '').toLowerCase() === 'credit'
+    ? CASE_SCREEN_REGISTRY.Stage
+    : resolveCaseScreen(firstConfiguredScreen);
+}

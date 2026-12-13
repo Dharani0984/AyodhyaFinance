@@ -20,7 +20,7 @@ import {displayName, formatDate, formatIndianAmount} from './formatters';
 import {getConfiguredMenuSubmenus, getConfiguredStageMenus} from './workflowNavigation';
 import {applicationReadinessState} from './applicationReadiness';
 import {buildDocumentCategoryOptions, defaultDocumentCategory} from './documentCategories';
-import {resolveCaseScreen} from './caseScreenRegistry.js';
+import {defaultCaseDetailScreen, resolveCaseScreen} from './caseScreenRegistry.js';
 import {validateBureauSection} from './bureauValidation.js';
 import {canReadApplicationLeadQueue, isCreditAnalystOnly} from './creditAccess.js';
 import './style.css';
@@ -822,7 +822,8 @@ function App() {
     if(configured)return;
     const first=visibleStageMenus[0];
     const firstSubmenu=getConfiguredMenuSubmenus(first)[0];
-    setDetailTab(first.screen_key);
+    const defaultScreen=defaultCaseDetailScreen(viewedStage,first?.screen_key);
+    setDetailTab(defaultScreen||first.screen_key);
     setSelectedCustomMenu(first.screen_key==='Custom'?first.code:'');
     if(firstSubmenu&&first.screen_key==='PSR')setPsrSubTab(firstSubmenu.code);
     if(firstSubmenu&&first.screen_key==='Custom')setCustomSubTab(firstSubmenu.code);
