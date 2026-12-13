@@ -6,6 +6,7 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import select
 
 from .api import database, password_hash, table
+from app.modules.los.api.credit_workflow import _minimal_pdf
 from app.modules.identity_org.events.branch_events import BRANCH_CHANGED, BRANCH_CHANGED_VERSION
 from app.shared.events.bus import event_bus
 from app.shared.events.contracts import BranchChangedV1
@@ -134,9 +135,11 @@ def seed():
         # as every other seeded account. They are guarded from production above.
         credit_test_users = (
             ("CREDITMGR001", "CREDIT_MANAGER", "Credit Manager", "credit.manager@example.test"),
+            ("CREDITMGR002", "CREDIT_MANAGER", "Credit Manager Two", "credit.manager2@example.test"),
             ("CREDITANALYST001", "CREDIT_ANALYST", "Credit Analyst One", "credit.analyst1@example.test"),
             ("CREDITANALYST002", "CREDIT_ANALYST", "Credit Analyst Two", "credit.analyst2@example.test"),
             ("REGIONALCREDIT001", "REGIONAL_CREDIT", "Regional Credit Head", "regional.credit@example.test"),
+            ("REGIONALCREDIT002", "REGIONAL_CREDIT", "Regional Credit Head Two", "regional.credit2@example.test"),
             ("CCO001", "CHIEF_CREDIT_OFFICER", "Chief Credit Officer", "cco@example.test"),
         )
         credit_test_user_ids = {}
@@ -336,6 +339,90 @@ def seed():
                     db.execute(application_sections.insert().values(application_id=foir_demo_id,
                         section_code=section_code, payload=payload, completion_status="COMPLETE",
                         updated_by=creator_id, updated_at=created))
+
+            # One read-to-approve demo is seeded at each configured approval
+            # level. These synthetic cases are development/test only and are
+            # never used to overwrite a live application.
+            approvals = table("los", "credit_approval_chain")
+            demo_appraisals = table("los", "credit_appraisals")
+            demo_decisions = table("los", "credit_decisions")
+            approval_demos = (
+                ("APP-CREDIT-APPROVAL-CM-001", 250000, ["CREDIT_MANAGER"]),
+                ("APP-CREDIT-APPROVAL-REGIONAL-001", 250000, ["CREDIT_MANAGER", "REGIONAL_CREDIT"]),
+                ("APP-CREDIT-APPROVAL-CCO-001", 250000, ["CREDIT_MANAGER", "REGIONAL_CREDIT", "CHIEF_CREDIT_OFFICER"]),
+            )
+            approval_chain_data = []
+            for app_number, amount, roles_needed in approval_demos:
+                already = db.execute(select(cases.c.id).where(cases.c.application_number == app_number)).scalar_one_or_none()
+                if already is not None:
+                    continue
+                analyst_id = credit_test_user_ids["CREDITANALYST002"]
+                creator_id, creator_role_id = employees["SM001"]
+                created = now
+                result = db.execute(cases.insert().values(application_number=app_number,
+                    customer_id=customer_ids[0], user_id=creator_id, sourced_by_user_id=creator_id,
+                    branch_id=1, role_id=creator_role_id, created_at=created))
+                approval_id = result.inserted_primary_key[0]
+                db.execute(requirements.insert().values(application_id=approval_id,
+                    product_version_id=personal_version, requested_amount=amount, tenure_months=24,
+                    purpose="Development Credit Approval review", product_fields={}))
+                db.execute(summary.insert().values(application_id=approval_id, stage="Credit",
+                    sub_stage="Credit Approval", status="Awaiting Credit Approval",
+                    assignee_user_id=analyst_id, stage_entered_at=created))
+                db.execute(credit_state.insert().values(application_id=approval_id,
+                    assigned_analyst_id=analyst_id, priority="NORMAL", tat_started_at=created,
+                    tat_due_at=created + timedelta(hours=24), tat_paused_at=None, tat_breached=False,
+                    step_state={"Credit Allocation":"Completed","CAM (Credit Appraisal Memo)":"Completed",
+                        "Deviations":"Completed","Recommendation":"Completed","Credit Approval":"In Progress"},
+                    updated_at=created))
+                db.execute(application_sections.insert().values(application_id=approval_id,
+                    section_code="borrower", payload={"full_name":"Demo Credit Approval Applicant",
+                        "date_of_birth":"1990-01-01","residential_address":"Branch 1, Demo Residence"},
+                    completion_status="COMPLETE", updated_by=creator_id, updated_at=created))
+                db.execute(application_sections.insert().values(application_id=approval_id,
+                    section_code="employment_income", payload={"employer_name":"Demo Employer Pvt Ltd",
+                        "employer_type":"Salaried","net_salary":70000,"existing_emis":5000},
+                    completion_status="COMPLETE", updated_by=creator_id, updated_at=created))
+                memo_pdf = _minimal_pdf(["Ayodhya Finance - Credit Appraisal Memo", app_number,
+                    "Demo applicant", f"Recommended amount: INR {amount}", "Seeded approval-chain demonstration"])
+                app_result = db.execute(demo_appraisals.insert().values(application_id=approval_id, version=1,
+                    original_values={"monthly_salary":70000,"declared_obligations":5000},
+                    assessed_values={"monthly_salary":70000,"declared_obligations":5000},
+                    bank_analysis={"average_balance":50000,"salary_credit_count":6,"salary_credit_average":70000,"bounce_count":0,"emi_debits":5000},
+                    bureau_summary={"score":750,"active_loan_count":0,"overdue_amount":0},
+                    eligibility={"rules":[{"rule_code":"FOIR_MAX","actual_value":20,"threshold":50,"passed":True}],"policy_version":"DEMO"},
+                    recommendation={"decision":"APPROVE","amount":str(amount),"tenure_months":24,"annual_rate_pct":"26"},
+                    credit_memo={"risks":["Seeded demonstration case"],"mitigants":["Manual reviewer assessment"]},
+                    comments=[],status="SUBMITTED",created_by=analyst_id,created_at=created,
+                    memo_pdf=memo_pdf,memo_pdf_sha256=__import__("hashlib").sha256(memo_pdf).hexdigest()))
+                appraisal_id = app_result.inserted_primary_key[0]
+                if roles_needed[-1] != "CREDIT_MANAGER":
+                    deviations_table = table("los", "credit_deviations")
+                    db.execute(deviations_table.insert().values(application_id=approval_id,appraisal_id=appraisal_id,
+                        rule_code="DEMO_AUTHORITY_ROUTE",deviation_type="DEMO",actual_value="Demo deviation",
+                        policy_value="Review required",reason_code="DEMO_APPROVED",mitigant="Seeded approved deviation for approval chain demo",
+                        approver_role=roles_needed[-1],status="APPROVED",maker_id=analyst_id,
+                        checker_id=credit_test_user_ids["CREDITMGR001"],checker_comment="Development demo only",
+                        created_at=created,updated_at=created))
+                db.execute(demo_decisions.insert().values(application_id=approval_id, decision_type="RECOMMENDATION",
+                    version=1, decision="APPROVE", payload={"remarks":"Seeded recommendation for approval flow","appraisal_id":appraisal_id},
+                    status="APPROVED", maker_id=analyst_id, created_at=created))
+                for level_index, role_code in enumerate(roles_needed, start=1):
+                    status = "APPROVED" if level_index < len(roles_needed) else "PENDING"
+                    decided_by = None
+                    decided_at = None
+                    decision = None
+                    if status == "APPROVED":
+                        decided_by = credit_test_user_ids["CREDITMGR001"] if role_code=="CREDIT_MANAGER" else credit_test_user_ids["REGIONALCREDIT001"]
+                        decided_at = created - timedelta(hours=1)
+                        decision = "APPROVE"
+                    inserted_chain = db.execute(approvals.insert().values(application_id=approval_id,
+                        chain_version=1,level_order=level_index,role_code=role_code,status=status,
+                        assigned_to=None,started_at=created-timedelta(hours=2) if level_index>1 else created,
+                        decided_by=decided_by,decided_at=decided_at,decision=decision,remarks="Seeded approval demo" if decision else None,
+                        details={"required_role":roles_needed[-1],"amount_role":roles_needed[-1]}))
+                    approval_chain_data.append({"id":inserted_chain.inserted_primary_key[0],"application_id":approval_id,
+                        "role":role_code,"status":status})
     print("Development sample data ready.")
 
 

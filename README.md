@@ -208,9 +208,11 @@ New sample accounts use the password supplied via DEMO_EMPLOYEE_PASSWORD.
 | SM002 | Sales Manager | 2 |
 | CREDIT001 | Credit | 1, 2 |
 | CREDITMGR001 | Credit Manager | 1 |
+| CREDITMGR002 | Credit Manager Two | 1 |
 | CREDITANALYST001 | Credit Analyst | 1 |
 | CREDITANALYST002 | Credit Analyst | 1 |
 | REGIONALCREDIT001 | Regional Credit Head | 1 |
+| REGIONALCREDIT002 | Regional Credit Head Two | 1 |
 | CCO001 | Chief Credit Officer | 1 |
 | PRESAN001 | Pre-Sanction | 1, 2 |
 | SANCTION001 | Sanction | 1, 2 |
@@ -231,6 +233,24 @@ All seeded employee accounts, including these Credit test users, use the local
 `DEMO_EMPLOYEE_PASSWORD` value. The seed command refuses to create synthetic
 accounts unless `ENVIRONMENT` is `dev`, `development`, `test`, or `testing`.
 SUPER01 also receives the Credit Manager role in Branch 1 in those environments.
+Credit Approval demo users are `CREDITMGR001`, `CREDITMGR002`,
+`REGIONALCREDIT001`, `REGIONALCREDIT002`, and `CCO001`; their documented local
+password is the value you set in `DEMO_EMPLOYEE_PASSWORD` (the same password is
+used for all seeded employees). The approval chain demos are
+`APP-CREDIT-APPROVAL-CM-001`, `APP-CREDIT-APPROVAL-REGIONAL-001`, and
+`APP-CREDIT-APPROVAL-CCO-001`. They are development/test-only synthetic records.
+
+### Credit Approval authority
+
+Open **Masters → Policies** and select the Personal / Employee product. The
+`Credit Approval authority matrix` is an effective-dated product policy. The
+migration creates the requested Credit Manager (₹3,00,000), Regional Credit
+Head (₹10,00,000), and CCO (above ₹10,00,000) values as a draft. A different
+policy approver must approve a draft before it can route real cases. Saved
+deviation authority roles raise the required level when they are higher than
+the amount level. Every approval action is recorded in the approval-chain,
+decision, stage-history, and audit records. Final Credit Approval freezes the
+decision and moves to Conditions Review; loan-number generation is a later step.
 
 Super Admins can open **Workflow master** to assign the supported application
 sections to each workflow stage, change their display labels/order, configure

@@ -25,12 +25,13 @@ from app.modules.product_policy.public import (
 from app.shared.db import database, table
 from app.shared.events.bus import event_bus
 from app.shared.events.contracts import (
-    LOAN_NUMBER_GENERATED, LOAN_NUMBER_GENERATED_VERSION, LoanNumberGeneratedV1,
+    CREDIT_APPROVED, CREDIT_APPROVED_VERSION, CreditApprovedV1,
     NOTIFICATION_REQUESTED, NOTIFICATION_REQUESTED_VERSION, NotificationRequestedV1,
 )
 from app.modules.los.services.credit_rules import (
     authority_for_amount, calculate_foir, can_access_assigned_credit_case, can_access_credit_queue, choose_analyst,
-    credit_case_deviation_data, credit_queue_state_query,
+    approval_action_result, credit_approval_chain, credit_approver_is_independent,
+    credit_case_deviation_data, credit_queue_state_query, credit_delegation_is_active,
     credit_analyst_role_codes,
     deviation_authority, elapsed_tat_hours,
     maximum_eligible_amount, resolve_pricing_band, workflow_credit_settings,
@@ -53,54 +54,14 @@ def create_credit_workflow_router(actor_dependency):
     decisions = table("los", "credit_decisions")
     loan_numbers = table("los", "loan_numbers")
     loan_number_counters = table("los", "loan_number_counters")
+    approval_chain = table("los", "credit_approval_chain")
+    approval_delegations = table("los", "credit_approval_delegations")
     appraisal_drafts = table("los", "credit_appraisal_drafts")
     history = table("los", "stage_history")
     queries = table("los", "application_queries")
 
     def now():
         return datetime.now(timezone.utc).replace(tzinfo=None)
-
-    def issue_loan_number(connection, record, user_id, settings, stamp):
-        existing = connection.execute(select(loan_numbers).where(
-            loan_numbers.c.application_id == record["id"]).with_for_update()).mappings().one_or_none()
-        if existing:
-            if existing["status"] == "VOID":
-                raise HTTPException(409, "This application already has a void loan number; numbers are never reused")
-            return dict(existing), False
-        year_2 = stamp.strftime("%y")
-        counter = connection.execute(select(loan_number_counters).where(
-            loan_number_counters.c.series_key == "GLOBAL").with_for_update()).mappings().one_or_none()
-        # The locked counter serializes approvals for different applications;
-        # recheck the application after acquiring it to make duplicate clicks
-        # idempotent even when both requests started before the first commit.
-        existing = connection.execute(select(loan_numbers).where(
-            loan_numbers.c.application_id == record["id"]).with_for_update()).mappings().one_or_none()
-        if existing:
-            return dict(existing), False
-        if counter is None:
-            connection.execute(loan_number_counters.insert().values(
-                series_key="GLOBAL", year_2=year_2, next_sequence=2))
-            sequence = 1
-        else:
-            sequence = 1 if counter["year_2"] != year_2 else int(counter["next_sequence"])
-            connection.execute(loan_number_counters.update().where(
-                loan_number_counters.c.series_key == "GLOBAL").values(
-                    year_2=year_2, next_sequence=sequence + 1))
-        template = settings.get("loan_number_format", "AF{YY}{SEQ:05d}")
-        try:
-            number = template.format(YY=year_2, SEQ=sequence,
-                BRANCH=record["branch_id"], PRODUCT=record["product_code"])
-        except (KeyError, ValueError) as exc:
-            raise HTTPException(409, "Approved loan number format is invalid") from exc
-        if not number or len(number) > 32:
-            raise HTTPException(409, "Approved loan number format must produce 1–32 characters")
-        connection.execute(loan_numbers.insert().values(
-            loan_number=number, application_id=record["id"], branch_id=record["branch_id"],
-            product_code=record["product_code"], year_2=year_2, sequence_no=sequence, status="ACTIVE",
-            generated_at=stamp, approved_by=user_id))
-        issued = connection.execute(select(loan_numbers).where(
-            loan_numbers.c.application_id == record["id"])).mappings().one()
-        return dict(issued), True
 
     def roles_for(user_id, branch_id):
         return role_codes(user_id, branch_id) | role_codes(user_id)
@@ -153,6 +114,13 @@ def create_credit_workflow_router(actor_dependency):
         if not routed_roles:
             raise HTTPException(403, "Credit case access denied")
         with database("los").connect() as connection:
+            if record["stage"] == "Credit" and record["sub_stage"] == "Credit Approval":
+                chain_row = connection.execute(select(approval_chain).where(
+                    approval_chain.c.application_id == record["id"],
+                    approval_chain.c.status == "PENDING").order_by(
+                    approval_chain.c.chain_version.desc(), approval_chain.c.level_order).limit(1)).mappings().one_or_none()
+                if chain_row and (chain_row["role_code"] in routed_roles or chain_row["assigned_to"] == user_id):
+                    return
             routed = connection.scalar(select(deviations.c.id).where(
                 deviations.c.application_id == record["id"],
                 deviations.c.approver_role.in_(routed_roles), deviations.c.status == "PENDING").limit(1))
@@ -222,6 +190,59 @@ def create_credit_workflow_router(actor_dependency):
         if value is None and required:
             raise HTTPException(409, f"Approved policy '{key}' is required")
         return value
+
+    def approved_approval_matrix(record):
+        config = credit_config(record)
+        key = config.get("authority_matrix_policy_key", "credit_approval_authority_matrix")
+        matrix = policy_value(record, key)
+        if matrix:
+            return matrix.get("value", matrix) if isinstance(matrix, dict) else matrix
+        policies = table("los", "policy_master")
+        with database("los").connect() as connection:
+            row = connection.execute(select(policies.c.policy_value).where(
+                policies.c.product_code == record["product_code"], policies.c.policy_key == key,
+                policies.c.status == "APPROVED", policies.c.effective_from <= now().date(),
+                or_(policies.c.effective_to.is_(None), policies.c.effective_to >= now().date())
+            ).order_by(policies.c.version.desc()).limit(1)).scalar_one_or_none()
+        if row is None:
+            raise HTTPException(409, "Credit Approval matrix is awaiting maker-checker approval in Masters > Policies")
+        return row
+
+    def required_approval(record, connection, amount):
+        matrix = approved_approval_matrix(record)
+        rows = connection.execute(select(deviations.c.approver_role).where(
+            deviations.c.application_id == record["id"]).distinct()).scalars().all()
+        result = credit_approval_chain(matrix, amount, rows)
+        if result["error"]:
+            raise HTTPException(409, result["error"])
+        return matrix, result
+
+    def active_delegation(connection, record, role_code, user_id, stamp):
+        row = connection.execute(select(approval_delegations).where(
+            approval_delegations.c.branch_id == record["branch_id"],
+            approval_delegations.c.product_code == record["product_code"],
+            approval_delegations.c.role_code == role_code,
+            approval_delegations.c.delegate_id == user_id,
+            approval_delegations.c.effective_from <= stamp,
+            approval_delegations.c.effective_to >= stamp,
+            approval_delegations.c.revoked_at.is_(None)
+        ).order_by(approval_delegations.c.id.desc()).limit(1)).mappings().one_or_none()
+        return dict(row) if credit_delegation_is_active(row, user_id, role_code, stamp) else None
+
+    def seed_approval_chain(connection, record, amount, stamp, version=None):
+        _, plan = required_approval(record, connection, amount)
+        chain_version = version or ((connection.scalar(select(func.max(approval_chain.c.chain_version)).where(
+            approval_chain.c.application_id == record["id"])) or 0) + 1)
+        if not plan["roles"]:
+            raise HTTPException(409, "No approval levels are configured for this case")
+        for index, role_code in enumerate(plan["roles"]):
+            connection.execute(approval_chain.insert().values(
+                application_id=record["id"], chain_version=chain_version, level_order=index + 1,
+                role_code=role_code, status="PENDING" if index == 0 else "SKIPPED",
+                assigned_to=None, started_at=stamp if index == 0 else stamp,
+                decided_by=None, decided_at=None, decision=None, remarks=None,
+                details={"required_role": plan["required_role"], "amount_role": plan["amount_role"]}))
+        return chain_version, plan
 
     def stage_guard(record, stage, step=None):
         if record["stage"] != stage:
@@ -355,9 +376,21 @@ def create_credit_workflow_router(actor_dependency):
         reason_code: str | None = None
 
     class FinalApprovalInput(BaseModel):
-        decision: str = Field(pattern="^(APPROVE|REJECT)$")
+        decision: str = Field(pattern="^(APPROVE|REJECT|SEND_BACK|ESCALATE)$")
         comment: str = Field(min_length=2, max_length=1000)
         reason_code: str | None = None
+        target: str | None = Field(default=None, pattern="^(ANALYST|PREVIOUS|NEXT)$")
+        conditions: list[dict] = Field(default_factory=list)
+        validity_days: int = Field(default=30, ge=1, le=3650)
+
+    class DelegationInput(BaseModel):
+        branch_id: int = Field(gt=0)
+        product_code: str = Field(min_length=2, max_length=40)
+        role_code: str = Field(pattern="^(CREDIT_MANAGER|REGIONAL_CREDIT|CHIEF_CREDIT_OFFICER)$")
+        delegate_id: int = Field(gt=0)
+        effective_from: datetime
+        effective_to: datetime
+        reason: str = Field(min_length=5, max_length=500)
 
     class ConditionsInput(BaseModel):
         items: list[dict]
@@ -457,6 +490,18 @@ def create_credit_workflow_router(actor_dependency):
                 appraisal_drafts.c.application_id == application_id)).mappings().one_or_none()
             loan_number_row = connection.execute(select(loan_numbers).where(
                 loan_numbers.c.application_id == application_id)).mappings().one_or_none()
+            approval_rows = connection.execute(select(approval_chain).where(
+                approval_chain.c.application_id == application_id).order_by(
+                approval_chain.c.chain_version.desc(), approval_chain.c.level_order)).mappings().all()
+            recommendation_row = connection.execute(select(decisions).where(
+                decisions.c.application_id == application_id,
+                decisions.c.decision_type == "RECOMMENDATION",
+                decisions.c.decision == "APPROVE", decisions.c.status == "APPROVED"
+            ).order_by(decisions.c.version.desc()).limit(1)).mappings().one_or_none()
+            final_approval_row = connection.execute(select(decisions).where(
+                decisions.c.application_id == application_id,
+                decisions.c.decision_type == "FINAL_CREDIT_APPROVAL"
+            ).order_by(decisions.c.version.desc()).limit(1)).mappings().one_or_none()
         sections_data = read_sections(application_id)
         product = record["product"]
         config = credit_config(record)
@@ -494,6 +539,17 @@ def create_credit_workflow_router(actor_dependency):
             dict(appraisal_draft_row["payload"] or {}) if appraisal_draft_row else {},
             list(appraisal_draft_row["completed_tabs"] or []) if appraisal_draft_row else [],
             declared=declared_cam)
+        approval_chain_data = []
+        for row in approval_rows:
+            item = dict(row)
+            person_id = row["assigned_to"] or row["decided_by"]
+            principal = employee_brief(user, record["branch_id"], int(person_id)) if person_id else None
+            if not principal and row["status"] == "PENDING":
+                people = branch_employees_by_roles(user, record["branch_id"], [row["role_code"]])
+                principal = people[0] if people else None
+            item["approver_name"] = (principal or {}).get("full_name") or row["role_code"].replace("_", " ").title()
+            approval_chain_data.append(item)
+        active_approval = next((item for item in approval_chain_data if item["status"] == "PENDING"), None)
         return {"application_id": application_id, "application_number": record["application_number"],
             "branch_id": record["branch_id"], "stage": record["stage"], "step": record["sub_stage"],
             "status": record["status"], "stage_entered_at": record["stage_entered_at"],
@@ -506,6 +562,7 @@ def create_credit_workflow_router(actor_dependency):
             "priority": state_info["priority"] if state_info else "NORMAL",
             "tat_due_at": state_info["tat_due_at"] if state_info else None,
             "tat_breached": bool(state_info and state_info["tat_due_at"] and now() > state_info["tat_due_at"]),
+            "decision_locked_at": state_info["decision_locked_at"].isoformat() if state_info and state_info["decision_locked_at"] else None,
             "final_approval_role": final_authority.get("role") if final_authority else None,
             "step_state": (state_info["step_state"] or {}) if state_info else {},
             "sections": sections_data, "bureau_summary": analyze_bureau(bureau_source, "MOCK"),
@@ -514,6 +571,16 @@ def create_credit_workflow_router(actor_dependency):
             "conditions": [dict(row) for row in condition_rows],
             "assignments": [dict(row) for row in assignment_rows],
             "loan_number": dict(loan_number_row) if loan_number_row else None,
+            "loan_number_next": True,
+            "approval_chain": approval_chain_data,
+            "current_approval": active_approval,
+            "current_approval_banner": ({"role": active_approval["role_code"].replace("_", " ").title(),
+                "name": active_approval["approver_name"],
+                "since": active_approval["started_at"].isoformat() if active_approval["started_at"] else None,
+                "tat_due_at": state_info["tat_due_at"].isoformat() if state_info and state_info["tat_due_at"] else None}
+                if active_approval else None),
+            "recommendation": dict(recommendation_row) if recommendation_row else None,
+            "final_approval": dict(final_approval_row) if final_approval_row else None,
             "appraisal_draft": ({"payload": dict(appraisal_draft_row["payload"] or {}),
                 "completed_tabs": list(appraisal_draft_row["completed_tabs"] or []),
                 "updated_at": appraisal_draft_row["updated_at"].isoformat() if appraisal_draft_row["updated_at"] else None}
@@ -1221,6 +1288,18 @@ def create_credit_workflow_router(actor_dependency):
             current_state = state_row(connection, application_id)
             step_state = dict(current_state.get("step_state") or {})
             if data.decision == "APPROVE":
+                proposed = appraisal.get("recommendation") or {}
+                matrix, plan = required_approval(record, connection, proposed.get("amount", record["requested_amount"]))
+                if not plan["roles"]:
+                    raise HTTPException(409, "No approval levels are configured for this case")
+                latest_chain_version = connection.scalar(select(func.max(approval_chain.c.chain_version)).where(
+                    approval_chain.c.application_id == application_id)) or 0
+                active_chain = connection.scalar(select(approval_chain.c.id).where(
+                    approval_chain.c.application_id == application_id,
+                    approval_chain.c.chain_version == latest_chain_version,
+                    approval_chain.c.status == "PENDING").limit(1)) if latest_chain_version else None
+                if not active_chain:
+                    seed_approval_chain(connection, record, proposed.get("amount", record["requested_amount"]), stamp)
                 step_state["Recommendation"] = "Completed"
                 step_state["Credit Approval"] = "In Progress"
                 history_row(connection, user, record, "CREDIT_RECOMMENDATION_APPROVED",
@@ -1398,11 +1477,11 @@ def create_credit_workflow_router(actor_dependency):
     @router.post("/cases/{application_id}/final-approval")
     def final_credit_approval(application_id: int, data: FinalApprovalInput, request: Request,
                               user: int = Depends(actor_dependency)):
-        record = case_record(application_id, user, {"PRESANCTION", "CREDIT", "REGIONAL_CREDIT", "CHIEF_CREDIT_OFFICER"}, write=True)
+        approval_roles = {"CREDIT_MANAGER", "REGIONAL_CREDIT", "CHIEF_CREDIT_OFFICER"}
+        record = case_record(application_id, user, approval_roles | {"ADMIN", "SUPER_ADMIN"}, write=True)
         stage_guard(record, "Credit", "Credit Approval")
         config = credit_config(record)
-        matrix = policy_value(record, config.get("authority_matrix_policy_key", "credit_approval_authority_matrix"), required=True)
-        if isinstance(matrix, dict) and "value" in matrix: matrix = matrix["value"]
+        stamp = now()
         with database("los").connect() as connection:
             approved_rec = connection.execute(select(decisions).where(decisions.c.application_id == application_id,
                 decisions.c.decision_type == "RECOMMENDATION", decisions.c.decision == "APPROVE",
@@ -1411,6 +1490,9 @@ def create_credit_workflow_router(actor_dependency):
             latest_credit = latest_appraisal(connection, application_id)
             pending = connection.scalar(select(__import__("sqlalchemy").func.count()).select_from(deviations).where(
                 deviations.c.application_id == application_id, deviations.c.status == "PENDING"))
+            chain_rows = connection.execute(select(approval_chain).where(
+                approval_chain.c.application_id == application_id).order_by(
+                approval_chain.c.chain_version.desc(), approval_chain.c.level_order)).mappings().all()
         if not approved_rec:
             raise HTTPException(409, "Approved Credit Recommendation is required before final approval")
         if not latest_credit:
@@ -1422,74 +1504,282 @@ def create_credit_workflow_router(actor_dependency):
             rate = Decimal(str(proposed["annual_rate_pct"]))
         except (KeyError, InvalidOperation, TypeError, ValueError):
             raise HTTPException(409, "Credit appraisal must include an approved amount, rate and tenure")
-        authority = authority_for_amount(matrix, amount)
-        if not authority:
-            raise HTTPException(409, "Approved credit authority matrix does not cover the recommended amount")
-        if authority["role"] not in record["roles"] and not record["roles"].intersection({"ADMIN", "SUPER_ADMIN"}):
-            raise HTTPException(403, "Final approval is routed to " + authority["role"])
-        if approved_rec["maker_id"] == user:
-            raise HTTPException(403, "Credit recommendation maker and final approver must be different employees")
-        if latest_credit["created_by"] == user:
-            raise HTTPException(403, "The employee who prepared the CAM cannot approve this case")
+        if not credit_approver_is_independent(user, latest_credit["created_by"], approved_rec["maker_id"]):
+            raise HTTPException(403, "The CAM preparer and recommendation maker cannot approve this case")
         if pending:
             raise HTTPException(409, "Resolve all deviations before final approval")
         if assigned_state and assigned_state["decision_locked_at"]:
             raise HTTPException(409, "Credit decision is already locked")
-        timestamp = now()
-        issued_number = None
-        issued_number_created = False
+        with database("los").connect() as connection:
+            matrix, plan = required_approval(record, connection, amount)
+        if not plan["roles"]:
+            raise HTTPException(409, plan.get("error") or "Credit Approval levels are not configured")
+        if not chain_rows:
+            with database("los").begin() as connection:
+                seed_approval_chain(connection, record, amount, stamp, 1)
+            with database("los").connect() as connection:
+                chain_rows = connection.execute(select(approval_chain).where(
+                    approval_chain.c.application_id == application_id).order_by(approval_chain.c.level_order)).mappings().all()
+        active_rows = [dict(row) for row in chain_rows if row["chain_version"] == chain_rows[0]["chain_version"]]
+        current = next((row for row in active_rows if row["status"] == "PENDING"), None)
+        if not current:
+            raise HTTPException(409, "There is no pending approval action for this case")
+        actor_role = next((role for role in record["roles"] if role in approval_roles and role == current["role_code"]), None)
+        delegation = None
+        if not actor_role:
+            with database("los").connect() as connection:
+                delegation = active_delegation(connection, record, current["role_code"], user, stamp)
+            if delegation:
+                actor_role = current["role_code"]
+        if not actor_role and not record["roles"].intersection({"ADMIN", "SUPER_ADMIN"}):
+            raise HTTPException(403, "This approval is waiting for " + current["role_code"].replace("_", " "))
+        if record["roles"].intersection({"ADMIN", "SUPER_ADMIN"}) and not actor_role:
+            raise HTTPException(403, "Super users can view the approval chain; an assigned approver must take the action")
+        if data.decision in {"REJECT", "SEND_BACK", "ESCALATE"} and not data.comment.strip():
+            raise HTTPException(422, "Enter remarks for this approval action")
+        if data.decision == "REJECT":
+            reason = get_reason_code(data.reason_code, "CREDIT_REJECTION", "Credit")
+            if not reason:
+                raise HTTPException(422, "Choose an active rejection reason code")
+        if data.decision == "ESCALATE":
+            try:
+                target_role = approval_action_result(current["role_code"], plan["required_role"], "ESCALATE")["next_role"]
+            except ValueError as exc:
+                raise HTTPException(409, str(exc)) from exc
+        elif data.decision == "SEND_BACK" and data.target == "NEXT":
+            raise HTTPException(422, "Choose the previous level or the analyst for send-back")
+        if data.decision == "SEND_BACK":
+            try:
+                approval_action_result(current["role_code"], plan["required_role"], "SEND_BACK", data.target or "ANALYST")
+            except ValueError as exc:
+                raise HTTPException(422, str(exc)) from exc
         with database("los").begin() as connection:
             locked_state = connection.execute(select(state).where(
                 state.c.application_id == application_id).with_for_update()).mappings().one_or_none()
             if locked_state and locked_state["decision_locked_at"]:
                 raise HTTPException(409, "Credit decision is already locked")
-            latest = connection.scalar(select(decisions.c.version).where(decisions.c.application_id == application_id,
-                decisions.c.decision_type == "FINAL_CREDIT_APPROVAL").order_by(decisions.c.version.desc()).limit(1)) or 0
-            if data.decision != "APPROVE":
-                reason = get_reason_code(data.reason_code, "CREDIT_REJECTION", "Credit")
-                if not reason:
-                    raise HTTPException(422, "Select an active reason for rejecting final approval")
-                status = "REJECTED"
-            else:
-                status = "APPROVED"
-                issued_number, issued_number_created = issue_loan_number(connection, record, user, config, timestamp)
-            connection.execute(decisions.insert().values(application_id=application_id,
-                decision_type="FINAL_CREDIT_APPROVAL", version=latest + 1, decision=data.decision,
-                payload={"approved_amount": str(amount), "approved_tenure_months": tenure,
-                    "annual_rate_pct": str(rate),
-                    "conditions": "credit_conditions", "cam_version": latest_credit["version"],
-                    "loan_number": issued_number["loan_number"] if issued_number else None,
-                    "policy_versions": record["product"].get("policy_versions")},
-                status=status, maker_id=approved_rec["maker_id"], checker_id=user,
-                reason_code=data.reason_code, checker_comment=data.comment, created_at=timestamp,
-                approved_at=timestamp if status == "APPROVED" else None))
-            if data.decision == "APPROVE":
-                step_state = dict((assigned_state or {}).get("step_state") or {})
-                step_state["Credit Approval"] = "Completed"
-                step_state["Conditions Review"] = "In Progress"
+            live_chain = connection.execute(select(approval_chain).where(
+                approval_chain.c.application_id == application_id,
+                approval_chain.c.chain_version == current["chain_version"]).order_by(
+                approval_chain.c.level_order).with_for_update()).mappings().all()
+            live_current = next((row for row in live_chain if row["status"] == "PENDING"), None)
+            if not live_current or live_current["id"] != current["id"]:
+                raise HTTPException(409, "Another approver has already updated this case. Refresh the page.")
+            step_state = dict((locked_state or {}).get("step_state") or {})
+            if data.decision == "REJECT":
+                connection.execute(approval_chain.update().where(approval_chain.c.id == current["id"]).values(
+                    status="REJECTED", decided_by=user, decided_at=stamp, decision="REJECT", remarks=data.comment))
+                for row in live_chain:
+                    if row["status"] == "SKIPPED":
+                        connection.execute(approval_chain.update().where(approval_chain.c.id == row["id"]).values(status="SKIPPED"))
+                step_state["Credit Approval"] = "Rejected"
                 connection.execute(state.update().where(state.c.application_id == application_id).values(
-                    decision_locked_at=timestamp, step_state=step_state, updated_at=timestamp))
-                history_row(connection, user, record, "FINAL_CREDIT_APPROVED", to_stage="Pre-Sanction",
-                    to_step="Conditions Review", status="Awaiting Conditions Review", remarks=data.comment,
-                    details={"authority_role": authority["role"], "loan_number": issued_number["loan_number"],
-                        "policy_versions": record["product"].get("policy_versions")})
+                    step_state=step_state, updated_at=stamp))
+                summary_update = summary.update().where(summary.c.application_id == application_id).values(status="Rejected", stage_entered_at=stamp)
+                connection.execute(summary_update)
+                history_row(connection, user, record, "CREDIT_APPROVAL_REJECTED", status="Rejected",
+                    remarks=data.comment, details={"reason_code": data.reason_code, "level": current["role_code"]})
+                result = {"status": "REJECTED", "stage": "Credit", "loan_number": None}
+            elif data.decision == "SEND_BACK":
+                connection.execute(approval_chain.update().where(approval_chain.c.id == current["id"]).values(
+                    status="SENT_BACK", decided_by=user, decided_at=stamp, decision="SEND_BACK", remarks=data.comment))
+                if data.target == "PREVIOUS":
+                    previous = next((row for row in reversed(live_chain) if row["level_order"] < current["level_order"] and row["status"] == "APPROVED"), None)
+                    if not previous:
+                        raise HTTPException(409, "There is no previous approver. Send the case back to the analyst.")
+                    connection.execute(approval_chain.update().where(approval_chain.c.id == current["id"]).values(status="SKIPPED"))
+                    connection.execute(approval_chain.update().where(approval_chain.c.id == previous["id"]).values(
+                        status="PENDING", started_at=stamp, decided_by=None, decided_at=None, decision=None, remarks=None))
+                    target_step = "Credit Approval"
+                else:
+                    step_state["Credit Approval"] = "Sent Back"
+                    step_state["CAM (Credit Appraisal Memo)"] = "In Progress"
+                    connection.execute(summary.update().where(summary.c.application_id == application_id).values(
+                        stage="Credit", sub_stage="CAM (Credit Appraisal Memo)", status="Assigned", stage_entered_at=stamp))
+                    target_step = "CAM (Credit Appraisal Memo)"
+                connection.execute(state.update().where(state.c.application_id == application_id).values(
+                    step_state=step_state, updated_at=stamp))
+                history_row(connection, user, record, "CREDIT_APPROVAL_SENT_BACK", to_stage="Credit", to_step=target_step,
+                    status="Sent Back", remarks=data.comment, details={"level": current["role_code"]})
+                result = {"status": "SENT_BACK", "stage": "Credit", "next_step": target_step, "loan_number": None}
+            elif data.decision == "ESCALATE":
+                connection.execute(approval_chain.update().where(approval_chain.c.id == current["id"]).values(
+                    status="ESCALATED", decided_by=user, decided_at=stamp, decision="ESCALATE", remarks=data.comment))
+                next_order = max(int(row["level_order"]) for row in live_chain) + 1
+                next_existing = next((row for row in live_chain if row["role_code"] == target_role), None)
+                if next_existing:
+                    connection.execute(approval_chain.update().where(approval_chain.c.id == next_existing["id"]).values(
+                        status="PENDING", started_at=stamp,
+                        details={**(next_existing["details"] or {}), "escalated_from": current["role_code"],
+                            "reason": data.comment}))
+                else:
+                    connection.execute(approval_chain.insert().values(application_id=application_id,
+                        chain_version=current["chain_version"], level_order=next_order, role_code=target_role,
+                        status="PENDING", assigned_to=None, started_at=stamp, decided_by=None,
+                        decided_at=None, decision=None, remarks=None,
+                        details={"escalated_from": current["role_code"], "reason": data.comment}))
+                history_row(connection, user, record, "CREDIT_APPROVAL_ESCALATED", to_stage="Credit", to_step="Credit Approval",
+                    status="Awaiting " + target_role, remarks=data.comment, details={"from": current["role_code"], "to": target_role})
+                result = {"status": "ESCALATED", "stage": "Credit", "next_role": target_role, "loan_number": None}
             else:
-                history_row(connection, user, record, "FINAL_CREDIT_REJECTED", status="Rejected",
-                    remarks=data.comment, details={"reason_code": data.reason_code})
-        audit(user, record, "FINAL_CREDIT_" + data.decision, new_value={"authority_role": authority["role"],
-            "decision": data.decision, "loan_number": issued_number["loan_number"] if issued_number else None},
+                decision_required_role = plan["required_role"]
+                if (current.get("details") or {}).get("escalated_from"):
+                    decision_required_role = current["role_code"]
+                progress = approval_action_result(current["role_code"], decision_required_role, "APPROVE")
+                if delegation:
+                    # Delegates act only within the named level, retaining the principal in the audit trail.
+                    actor_details = {"delegated_for": delegation["approver_id"], "delegation_id": delegation["id"]}
+                else:
+                    actor_details = {}
+                connection.execute(approval_chain.update().where(approval_chain.c.id == current["id"]).values(
+                    status="APPROVED", decided_by=user, decided_at=stamp, decision="APPROVE", remarks=data.comment,
+                    details={**(current.get("details") or {}), **actor_details}))
+                if not progress["final"]:
+                    next_row = next((row for row in live_chain if row["level_order"] > current["level_order"] and row["status"] == "SKIPPED"), None)
+                    if not next_row:
+                        raise HTTPException(409, "The next approval level is missing from the configured chain")
+                    connection.execute(approval_chain.update().where(approval_chain.c.id == next_row["id"]).values(
+                        status="PENDING", started_at=stamp))
+                    history_row(connection, user, record, "CREDIT_APPROVAL_FORWARDED", to_stage="Credit", to_step="Credit Approval",
+                        status="Awaiting " + next_row["role_code"], remarks=data.comment,
+                        details={"approved_level": current["role_code"], "next_level": next_row["role_code"]})
+                    result = {"status": "FORWARDED", "stage": "Credit", "next_role": next_row["role_code"], "loan_number": None}
+                else:
+                    latest = connection.scalar(select(decisions.c.version).where(decisions.c.application_id == application_id,
+                        decisions.c.decision_type == "FINAL_CREDIT_APPROVAL").order_by(decisions.c.version.desc()).limit(1)) or 0
+                    condition_items = []
+                    for item in data.conditions:
+                        description = str(item.get("description", "")).strip()
+                        if len(description) < 3:
+                            raise HTTPException(422, "Each sanction condition needs a description")
+                        condition_type = str(item.get("condition_type", "SANCTION")).upper()
+                        owner_role = str(item.get("owner_role", "SANCTION")).upper()
+                        due_stage = str(item.get("due_stage", "Sanction Decision")).strip()
+                        if condition_type not in {"SANCTION", "PRE_DISBURSAL"} or not owner_role or not due_stage:
+                            raise HTTPException(422, "Each condition needs a valid type, owner and due stage")
+                        condition_items.append({"description": description, "condition_type": condition_type,
+                            "owner_role": owner_role, "due_stage": due_stage})
+                        connection.execute(conditions.insert().values(application_id=application_id,
+                            condition_type=condition_type, description=description, owner_role=owner_role,
+                            due_stage=due_stage, status="OPEN", created_by=user, created_at=stamp))
+                    approvers = [{"level": row["role_code"],
+                        "user_id": user if row["id"] == current["id"] else row["decided_by"],
+                        "decided_at": stamp.isoformat() if row["id"] == current["id"] else
+                            row["decided_at"].isoformat() if row["decided_at"] else None,
+                        "decision": "APPROVE" if row["id"] == current["id"] else row["decision"]}
+                        for row in live_chain if row["status"] == "APPROVED" or row["id"] == current["id"]]
+                    frozen = {"approved_amount": str(amount), "approved_tenure_months": tenure,
+                        "annual_rate_pct": str(rate), "conditions": condition_items,
+                        "validity_days": data.validity_days, "cam_version": latest_credit["version"],
+                        "approvers": approvers, "policy_versions": record["product"].get("policy_versions"),
+                        "loan_number": None}
+                    connection.execute(decisions.insert().values(application_id=application_id,
+                        decision_type="FINAL_CREDIT_APPROVAL", version=latest + 1, decision="APPROVE",
+                        payload=frozen, status="APPROVED", maker_id=approved_rec["maker_id"], checker_id=user,
+                        checker_comment=data.comment, created_at=stamp, approved_at=stamp))
+                    step_state["Credit Approval"] = "Completed"
+                    step_state["Conditions Review"] = "In Progress"
+                    connection.execute(state.update().where(state.c.application_id == application_id).values(
+                        decision_locked_at=stamp, step_state=step_state, updated_at=stamp))
+                    connection.execute(summary.update().where(summary.c.application_id == application_id).values(
+                        stage="Pre-Sanction", sub_stage="Conditions Review", status="Credit approved", stage_entered_at=stamp))
+                    history_row(connection, user, record, "CREDIT_APPROVED", to_stage="Pre-Sanction",
+                        to_step="Conditions Review", status="Credit approved", remarks=data.comment,
+                        details={"decision": frozen, "credit_approval_policy": "versioned"})
+                    result = {"status": "APPROVED", "stage": "Pre-Sanction", "next_step": "Conditions Review",
+                        "decision_locked": True, "loan_number": None, "loan_number_message": "Loan number: next step"}
+        audit(user, record, "CREDIT_APPROVAL_" + data.decision, new_value={"level": current["role_code"],
+            "result": result, "conditions": data.conditions, "validity_days": data.validity_days},
             reason=data.comment, request=request)
-        if issued_number and issued_number_created:
-            event_bus.publish(LOAN_NUMBER_GENERATED, LOAN_NUMBER_GENERATED_VERSION, LoanNumberGeneratedV1(
-                event_id=str(uuid.uuid4()),
-                application_id=application_id, application_number=record["application_number"],
-                loan_number=issued_number["loan_number"], branch_id=record["branch_id"],
-                product_code=record["product_code"], generated_at=timestamp.isoformat(),
-                approved_by=user,
-            ))
-        return {"status": status, "stage": "Pre-Sanction" if status == "APPROVED" else "Credit",
-                "decision_locked": status == "APPROVED", "authority_role": authority["role"],
-                "loan_number": issued_number["loan_number"] if issued_number else None}
+        if result.get("status") == "APPROVED":
+            event_bus.publish(CREDIT_APPROVED, CREDIT_APPROVED_VERSION, CreditApprovedV1(
+                event_id=str(uuid.uuid4()), application_id=application_id,
+                application_number=record["application_number"], branch_id=record["branch_id"],
+                product_code=record["product_code"], approved_amount=str(amount), tenure_months=tenure,
+                annual_rate_pct=str(rate), cam_version=latest_credit["version"],
+                approved_at=stamp.isoformat(), approved_by=user))
+        return result
+
+    @router.get("/approval-inbox")
+    def approval_inbox(user: int = Depends(actor_dependency)):
+        roles = roles_for(user, 1)
+        if not roles.intersection({"CREDIT_MANAGER", "REGIONAL_CREDIT", "CHIEF_CREDIT_OFFICER", "ADMIN", "SUPER_ADMIN"}):
+            raise HTTPException(403, "Credit Approval inbox access denied")
+        with database("los").connect() as connection:
+            rows = connection.execute(select(approval_chain, applications.c.application_number,
+                applications.c.branch_id, summary.c.status, requirements.c.requested_amount,
+                requirements.c.tenure_months, products.c.product_code, state.c.tat_due_at).select_from(
+                    approval_chain.join(applications, applications.c.id == approval_chain.c.application_id)
+                    .join(summary, summary.c.application_id == applications.c.id)
+                    .join(requirements, requirements.c.application_id == applications.c.id)
+                    .join(products, products.c.id == requirements.c.product_version_id)
+                    .outerjoin(state, state.c.application_id == applications.c.id)
+                ).where(approval_chain.c.status == "PENDING", summary.c.stage == "Credit",
+                    summary.c.sub_stage == "Credit Approval").order_by(approval_chain.c.started_at)).mappings().all()
+            result = []
+            for row in rows:
+                if row["role_code"] in roles or active_delegation(connection, {"branch_id": row["branch_id"],
+                    "product_code": row["product_code"]}, row["role_code"], user, now()):
+                    try:
+                        branch_access(user, row["branch_id"])
+                    except HTTPException:
+                        continue
+                    item = dict(row)
+                    result.append(item)
+        return {"items": result}
+
+    @router.get("/approval-delegates")
+    def approval_delegate_options(branch_id: int, role_code: str, user: int = Depends(actor_dependency)):
+        roles = roles_for(user, branch_id)
+        if role_code not in {"CREDIT_MANAGER", "REGIONAL_CREDIT", "CHIEF_CREDIT_OFFICER"}:
+            raise HTTPException(422, "Choose a configured Credit approval level")
+        if role_code not in roles and not roles.intersection({"ADMIN", "SUPER_ADMIN"}):
+            raise HTTPException(403, "Only the approver for this level can choose a delegate")
+        try:
+            branch_access(user, branch_id)
+        except HTTPException:
+            if not roles.intersection({"ADMIN", "SUPER_ADMIN"}):
+                raise
+        people = branch_employees_by_roles(user, branch_id, [role_code])
+        return {"items": [{"id": person["id"], "employee_code": person.get("employee_code"),
+            "full_name": person.get("full_name")} for person in people if person["id"] != user]}
+
+    @router.post("/delegations")
+    def create_delegation(data: DelegationInput, request: Request, user: int = Depends(actor_dependency)):
+        record_roles = roles_for(user, data.branch_id)
+        if data.role_code not in record_roles and not record_roles.intersection({"ADMIN", "SUPER_ADMIN"}):
+            raise HTTPException(403, "Only an approver can delegate their own approval level")
+        if data.delegate_id == user or data.effective_to <= data.effective_from:
+            raise HTTPException(422, "Choose another employee and a valid delegation period")
+        delegate_roles = roles_for(data.delegate_id, data.branch_id)
+        if data.role_code not in delegate_roles:
+            raise HTTPException(422, "The delegate must have the same Credit approval role")
+        try:
+            branch_access(user, data.branch_id)
+        except HTTPException:
+            if not record_roles.intersection({"ADMIN", "SUPER_ADMIN"}):
+                raise
+        stamp = now()
+        with database("los").begin() as connection:
+            overlap = connection.scalar(select(approval_delegations.c.id).where(
+                approval_delegations.c.branch_id == data.branch_id,
+                approval_delegations.c.product_code == data.product_code,
+                approval_delegations.c.role_code == data.role_code,
+                approval_delegations.c.approver_id == user, approval_delegations.c.revoked_at.is_(None),
+                approval_delegations.c.effective_from <= data.effective_to,
+                approval_delegations.c.effective_to >= data.effective_from).limit(1))
+            if overlap:
+                raise HTTPException(409, "An active delegation already covers this period")
+            inserted = connection.execute(approval_delegations.insert().values(branch_id=data.branch_id,
+                product_code=data.product_code, role_code=data.role_code, approver_id=user,
+                delegate_id=data.delegate_id, effective_from=data.effective_from,
+                effective_to=data.effective_to, reason=data.reason, created_by=user, created_at=stamp))
+            delegation_id = inserted.inserted_primary_key[0]
+        audit(user, {"id": 0, "branch_id": data.branch_id, "roles": record_roles}, "CREDIT_APPROVAL_DELEGATED",
+            new_value={"delegation_id": delegation_id, "delegate_id": data.delegate_id,
+                "role_code": data.role_code, "effective_from": data.effective_from.isoformat(),
+                "effective_to": data.effective_to.isoformat()}, reason=data.reason, request=request)
+        return {"id": delegation_id, "status": "ACTIVE"}
 
     @router.get("/options")
     def options(user: int = Depends(actor_dependency)):

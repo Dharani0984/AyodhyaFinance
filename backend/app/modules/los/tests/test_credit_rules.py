@@ -1,11 +1,55 @@
 from decimal import Decimal
 
 from app.modules.los.services.credit_rules import (
+    approval_action_result, credit_approval_chain, credit_approver_is_independent, credit_delegation_is_active,
     authority_for_amount, calculate_foir, can_access_assigned_credit_case, can_access_credit_queue, choose_analyst,
     credit_analyst_role_codes, credit_case_deviation_data, credit_queue_state_query, deviation_authority,
     elapsed_tat_hours,
     maximum_eligible_amount, workflow_credit_settings,
 )
+
+
+def test_hierarchical_approval_required_level_uses_amount_and_deviations():
+    matrix={"bands":[
+        {"role":"CREDIT_MANAGER","max_amount":300000},
+        {"role":"REGIONAL_CREDIT","max_amount":1000000},
+        {"role":"CHIEF_CREDIT_OFFICER","max_amount":None},
+    ]}
+    assert credit_approval_chain(matrix,300000)["roles"]==["CREDIT_MANAGER"]
+    assert credit_approval_chain(matrix,300001)["required_role"]=="REGIONAL_CREDIT"
+    assert credit_approval_chain(matrix,1000000)["required_role"]=="REGIONAL_CREDIT"
+    assert credit_approval_chain(matrix,1000001)["required_role"]=="CHIEF_CREDIT_OFFICER"
+    assert credit_approval_chain(matrix,250000,["CHIEF_CREDIT_OFFICER"])["required_role"]=="CHIEF_CREDIT_OFFICER"
+    assert credit_approval_chain(matrix,900000,["CREDIT_MANAGER"])["required_role"]=="REGIONAL_CREDIT"
+
+
+def test_approval_forwarding_and_exact_limit_finality():
+    assert approval_action_result("CREDIT_MANAGER","CREDIT_MANAGER","APPROVE")=={
+        "final":True,"next_role":None,"status":"APPROVED"}
+    assert approval_action_result("CREDIT_MANAGER","REGIONAL_CREDIT","APPROVE")=={
+        "final":False,"next_role":"REGIONAL_CREDIT","status":"FORWARDED"}
+    assert approval_action_result("REGIONAL_CREDIT","CHIEF_CREDIT_OFFICER","ESCALATE")=={
+        "final":False,"next_role":"CHIEF_CREDIT_OFFICER","status":"ESCALATED"}
+    assert approval_action_result("REGIONAL_CREDIT","CHIEF_CREDIT_OFFICER","SEND_BACK","PREVIOUS")=={
+        "final":False,"next_role":"PREVIOUS","status":"SENT_BACK"}
+    assert approval_action_result("CREDIT_MANAGER","CREDIT_MANAGER","REJECT")=={
+        "final":True,"next_role":None,"status":"REJECTED"}
+
+
+def test_credit_approval_checker_must_differ_from_cam_and_recommendation_makers():
+    assert credit_approver_is_independent(12, 10, 11)
+    assert not credit_approver_is_independent(10, 10, 11)
+    assert not credit_approver_is_independent(11, 10, 11)
+
+
+def test_credit_approval_delegation_is_user_role_and_date_bound():
+    from datetime import datetime
+    delegation={"delegate_id":22,"role_code":"REGIONAL_CREDIT",
+        "effective_from":datetime(2026,12,1),"effective_to":datetime(2026,12,31),"revoked_at":None}
+    assert credit_delegation_is_active(delegation,22,"REGIONAL_CREDIT",datetime(2026,12,13))
+    assert not credit_delegation_is_active(delegation,23,"REGIONAL_CREDIT",datetime(2026,12,13))
+    assert not credit_delegation_is_active(delegation,22,"CHIEF_CREDIT_OFFICER",datetime(2026,12,13))
+    assert not credit_delegation_is_active(delegation,22,"REGIONAL_CREDIT",datetime(2027,1,1))
 from datetime import datetime, timezone
 from sqlalchemy import Column, DateTime, Integer, MetaData, String, Table
 

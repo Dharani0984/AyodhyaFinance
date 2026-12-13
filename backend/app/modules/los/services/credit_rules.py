@@ -258,6 +258,85 @@ def authority_for_amount(matrix, amount):
     return min(candidates, key=lambda row: row[0])[1] if candidates else None
 
 
+CREDIT_APPROVAL_ROLE_ORDER = ("CREDIT_MANAGER", "REGIONAL_CREDIT", "CHIEF_CREDIT_OFFICER")
+_CREDIT_APPROVAL_ROLE_ALIASES = {
+    "CREDIT": "CREDIT_MANAGER", "REGIONAL_CREDIT_HEAD": "REGIONAL_CREDIT",
+    "CHIEF_CREDIT": "CHIEF_CREDIT_OFFICER", "CCO": "CHIEF_CREDIT_OFFICER",
+}
+
+
+def credit_approval_chain(matrix, amount, deviation_roles=()):
+    """Return ordered required roles and authority role for an approval case.
+
+    The matrix is an approved product policy. Amount authority and every
+    saved deviation approver role are evaluated independently; the higher
+    configured level controls the chain.
+    """
+    amount_authority = authority_for_amount(matrix, amount)
+    if not amount_authority:
+        return {"roles": [], "required_role": None, "amount_role": None, "error": "Amount is outside approved authority bands"}
+    role_order = list(CREDIT_APPROVAL_ROLE_ORDER)
+    amount_role = str(amount_authority.get("role", "")).upper()
+    amount_role = _CREDIT_APPROVAL_ROLE_ALIASES.get(amount_role, amount_role)
+    involved = [amount_role, *(_CREDIT_APPROVAL_ROLE_ALIASES.get(str(role).upper(), str(role).upper())
+        for role in deviation_roles if role)]
+    unknown = [role for role in involved if role not in role_order]
+    if unknown:
+        return {"roles": [], "required_role": None, "amount_role": amount_role,
+                "error": "Approval matrix is missing a required deviation authority level"}
+    required_index = max(role_order.index(role) for role in involved)
+    required_role = role_order[required_index]
+    return {"roles": role_order[:required_index + 1], "required_role": required_role,
+            "amount_role": amount_role, "error": None}
+
+
+def approval_action_result(current_role, required_role, decision, target=None):
+    """Resolve hierarchical approval progression without bypassing authority."""
+    current = str(current_role or "").upper()
+    required = str(required_role or "").upper()
+    if decision == "REJECT":
+        return {"final": True, "next_role": None, "status": "REJECTED"}
+    if decision == "SEND_BACK":
+        if target not in {"ANALYST", "PREVIOUS"}:
+            raise ValueError("Choose the analyst or previous approver for send-back")
+        return {"final": False, "next_role": target, "status": "SENT_BACK"}
+    try:
+        current_index = CREDIT_APPROVAL_ROLE_ORDER.index(current)
+        required_index = CREDIT_APPROVAL_ROLE_ORDER.index(required)
+    except ValueError:
+        raise ValueError("Approval role is not configured")
+    if decision == "ESCALATE":
+        if current_index >= len(CREDIT_APPROVAL_ROLE_ORDER) - 1:
+            raise ValueError("This is already the highest approval level")
+        return {"final": False, "next_role": CREDIT_APPROVAL_ROLE_ORDER[current_index + 1], "status": "ESCALATED"}
+    if decision != "APPROVE":
+        raise ValueError("Choose a valid Credit Approval action")
+    if current_index > required_index:
+        raise ValueError("Approval role is above the configured required level")
+    if current_index == required_index:
+        return {"final": True, "next_role": None, "status": "APPROVED"}
+    return {"final": False, "next_role": CREDIT_APPROVAL_ROLE_ORDER[current_index + 1], "status": "FORWARDED"}
+
+
+def credit_approver_is_independent(user_id, cam_maker_id, recommender_id):
+    """A checker must be a different employee from both upstream makers."""
+    return user_id is not None and user_id != cam_maker_id and user_id != recommender_id
+
+
+def credit_delegation_is_active(delegation, delegate_id, role_code, reference):
+    """Check the dated, role-bound delegation at the point of approval."""
+    if not delegation or delegation.get("revoked_at") is not None:
+        return False
+    if int(delegation.get("delegate_id", -1)) != int(delegate_id):
+        return False
+    if str(delegation.get("role_code", "")).upper() != str(role_code or "").upper():
+        return False
+    start, end = delegation.get("effective_from"), delegation.get("effective_to")
+    if not start or not end or not reference:
+        return False
+    return start <= reference <= end
+
+
 def deviation_authority(matrix, deviation_type, amount, count):
     """Choose configured deviation authority by type, amount, and open count."""
     rows = matrix.get("rules", matrix) if isinstance(matrix, dict) else matrix

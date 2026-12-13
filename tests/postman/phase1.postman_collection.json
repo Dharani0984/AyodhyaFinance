@@ -1225,7 +1225,7 @@
     },
     {
       "name": "Credit and Pre-Sanction · Personal / Employee",
-      "description": "Credit allocation, CAM, deviations, recommendation, Credit Approval, loan number and Pre-Sanction conditions. Requires approved workflow enablement and product policy values.",
+      "description": "Credit allocation, CAM, deviations, recommendation, hierarchical Credit Approval, and Pre-Sanction conditions. Credit Approval does not generate a loan number; that is a later step. Requires an approved product authority matrix.",
       "item": [
         {
           "name": "Credit queue",
