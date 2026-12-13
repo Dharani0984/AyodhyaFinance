@@ -113,7 +113,7 @@ async function request(path, payload, method = payload === undefined ? 'GET' : '
           ...(data.detail.missing_fields||[]),...(data.detail.missing_sections||[]),...(data.detail.missing_documents||[])]
           .filter(Boolean).join(' · ')||JSON.stringify(data.detail) : null;
     const message = response.status >= 500
-      ? 'Something went wrong while processing this request. Please retry.'
+      ? `Something went wrong while processing this request. Please retry. Reference: ${requestId}`
       : detailMessage || (data === null
         ? 'Unable to reach the API. Check that FastAPI is running on port 8000.'
         : 'Check the entered values.');
@@ -1419,4 +1419,4 @@ function App() {
   </>;
 }
 
-createRoot(document.getElementById('root')).render(<App />);
+createRoot(document.getElementById('root')).render(<App />
