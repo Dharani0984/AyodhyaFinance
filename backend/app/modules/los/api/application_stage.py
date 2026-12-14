@@ -282,7 +282,35 @@ def create_application_stage_router(actor_dependency):
                 stages.c.branch_id == branch_id, case_link, stages.c.deleted_at.is_(None)
             ).order_by(stages.c.updated_at.desc(), stages.c.id.desc()).limit(1)).mappings().first()
         if row is None:
-            raise HTTPException(404, "Application-stage case link not found")
+            # Older and development-seeded cases can predate the application
+            # stage link while still carrying the sourcing assignment on the
+            # canonical application. Return that stable snapshot instead of
+            # making the case header display a blank SM / BM.
+            if canonical_id is None:
+                raise HTTPException(404, "Application-stage case link not found")
+            cases = table("los", "application_details")
+            with database("los").connect() as connection:
+                canonical = connection.execute(select(cases.c.id, cases.c.branch_id,
+                    cases.c.user_id, cases.c.sourced_by_user_id, cases.c.created_at).where(
+                    cases.c.id == canonical_id)).mappings().one_or_none()
+            if not canonical:
+                raise HTTPException(404, "Application-stage case link not found")
+            if int(canonical["branch_id"]) != int(branch_id):
+                raise HTTPException(404, "Application-stage case link not found")
+            source_person = employee_snapshot(user, branch_id, int(canonical["sourced_by_user_id"])) if canonical["sourced_by_user_id"] else None
+            creator = employee_brief(user, branch_id, int(canonical["user_id"])) if canonical["user_id"] else None
+            return {
+                "application_stage_case_id": None,
+                "source": None,
+                "source_name_code": None,
+                "created_by": canonical["user_id"],
+                "created_by_name": creator.get("full_name") if creator else None,
+                "created_at": canonical["created_at"],
+                "sourcing_employee_id": canonical["sourced_by_user_id"],
+                "sourcing_employee_name_snapshot": (source_person or {}).get("full_name"),
+                "sourcing_employee_code_snapshot": (source_person or {}).get("employee_code"),
+                "sourcing_employee_role_snapshot": (source_person or {}).get("role_code"),
+            }
         creator = employee_brief(user, branch_id, row["created_by"]) if row.get("created_by") else None
         values = dict(row)
         return {

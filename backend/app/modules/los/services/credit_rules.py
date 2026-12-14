@@ -9,6 +9,17 @@ CAM_TAB_ORDER = ("applicant", "income", "bureau", "bank_analysis", "eligibility"
 CAM_RULE_BY_TAB = {item["tab_code"]: item for item in CAM_RULES}
 
 
+def cam_decimal(value, label):
+    """Parse a user supplied CAM amount as a finite, non-negative Decimal."""
+    try:
+        parsed = Decimal(str(value if value not in (None, "") else 0))
+    except (InvalidOperation, TypeError, ValueError) as exc:
+        raise ValueError(f"{label} must be a valid number") from exc
+    if not parsed.is_finite() or parsed < 0:
+        raise ValueError(f"{label} must be zero or more")
+    return parsed
+
+
 def validate_cam_tab(tab, values, *, declared=None, saved_policy_preview=None):
     """Validate one saved CAM section; raised messages are safe to show in the UI."""
     validate_registry()
@@ -212,6 +223,24 @@ def credit_queue_state_query(state_table, application_ids):
     return select(state_table.c.application_id, state_table.c.assigned_analyst_id,
         state_table.c.priority, state_table.c.tat_due_at, state_table.c.tat_breached).where(
             state_table.c.application_id.in_(ids))
+
+
+def credit_approval_inbox_query(approval_chain, applications, summary, requirements, products, state):
+    """Build an approval inbox select with explicit, collision-free result keys."""
+    chain_columns = ("id", "application_id", "chain_version", "level_order", "role_code", "status",
+                     "assigned_to", "started_at", "decided_by", "decided_at", "decision", "remarks", "details")
+    return select(*(approval_chain.c[name] for name in chain_columns),
+        applications.c.application_number.label("application_number"),
+        applications.c.branch_id.label("branch_id"),
+        summary.c.status.label("case_status"), requirements.c.requested_amount,
+        requirements.c.tenure_months, products.c.product_code, state.c.tat_due_at).select_from(
+            approval_chain.join(applications, applications.c.id == approval_chain.c.application_id)
+            .join(summary, summary.c.application_id == applications.c.id)
+            .join(requirements, requirements.c.application_id == applications.c.id)
+            .join(products, products.c.id == requirements.c.product_version_id)
+            .outerjoin(state, state.c.application_id == applications.c.id)
+        ).where(approval_chain.c.status == "PENDING", summary.c.stage == "Credit",
+                summary.c.sub_stage == "Credit Approval").order_by(approval_chain.c.started_at)
 
 
 def calculate_foir(monthly_income, monthly_obligations):

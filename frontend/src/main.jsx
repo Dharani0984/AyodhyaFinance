@@ -111,19 +111,24 @@ async function request(path, payload, method = payload === undefined ? 'GET' : '
     ? await response.json().catch(() => null) : null;
   if(response.status===401&&path!=='/login') window.dispatchEvent(new Event('ayodhya-session-expired'));
   if (!response.ok || data === null) {
+    const serverDetail=data?.detail&&typeof data.detail==='object'?data.detail:{};
+    const technicalDetails=serverDetail.technical_details||null;
+    const referenceId=technicalDetails?.reference_id||serverDetail.reference_id||response.headers.get('X-Request-ID')||requestId;
     const detailMessage=Array.isArray(data?.detail)
       ? data.detail.map(item=>item?.msg||item?.loc?.join('.')||'Invalid request').join('; ')
       : typeof data?.detail==='string' ? data.detail : data?.detail ? [data.detail.message,
           ...(data.detail.missing_fields||[]),...(data.detail.missing_sections||[]),...(data.detail.missing_documents||[])]
           .filter(Boolean).join(' · ')||JSON.stringify(data.detail) : null;
     const message = response.status >= 500
-      ? `Something went wrong while processing this request. Please retry. Reference: ${requestId}`
+      ? `Something went wrong while processing this request. Please retry. Reference: ${referenceId}`
       : detailMessage || (data === null
         ? 'Unable to reach the API. Check that FastAPI is running on port 8000.'
         : 'Check the entered values.');
     const failure=new Error(typeof message==='string'?message:'The request could not be completed.');
     failure.status=response.status;
-    failure.requestId=requestId;
+    failure.requestId=referenceId;
+    failure.requestPath=technicalDetails?.request_path||path;
+    failure.technicalDetails=technicalDetails;
     throw failure;
   }
   return data;

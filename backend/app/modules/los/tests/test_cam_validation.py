@@ -1,6 +1,7 @@
 import pytest
+from decimal import Decimal
 
-from app.modules.los.services.credit_rules import CAM_RULE_BY_TAB, CAM_TAB_ORDER, evaluate_cam_readiness, validate_cam_tab
+from app.modules.los.services.credit_rules import CAM_RULE_BY_TAB, CAM_TAB_ORDER, cam_decimal, evaluate_cam_readiness, validate_cam_tab
 
 
 def test_cam_tab_registry_has_seven_ordered_sections():
@@ -8,6 +9,17 @@ def test_cam_tab_registry_has_seven_ordered_sections():
         "applicant", "income", "bureau", "bank_analysis", "eligibility",
         "proposed_terms", "risks",
     )
+
+
+@pytest.mark.parametrize("value", [None, "", "not-a-number", "NaN", "Infinity", -1])
+def test_cam_calculation_rejects_invalid_or_negative_amounts_before_calculator(value):
+    with pytest.raises(ValueError):
+        cam_decimal(value, "Amount")
+
+
+def test_cam_calculation_accepts_zero_and_valid_decimal_amounts():
+    assert cam_decimal(None, "Amount") == 0
+    assert cam_decimal("0.01", "Amount") == Decimal("0.01")
 
 
 def test_cam_registry_rules_are_mapped_and_exercised():

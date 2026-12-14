@@ -74,19 +74,52 @@ describe('CreditWorkspace loading errors',()=>{
       :{deviation_reasons:[],rejection_reasons:[]});
     render(<CreditWorkspace request={request} applicationId={1} stage="Credit" step="Recommendation"
       session={{employee_id:7,role_codes:['CREDIT_MANAGER']}}/>);
-    expect(await screen.findByRole('heading',{name:'Credit recommendation'})).toBeTruthy();
+    expect(await screen.findByRole('heading',{name:'Recommendation'})).toBeTruthy();
     expect(screen.getByLabelText('Remarks')).toBeTruthy();
     expect(screen.queryByText(/This screen is coming next/)).toBeNull();
   });
 
-  it('routes Deviations to the deviation review screen',async()=>{
+  it('gates Deviations until CAM is complete and links to CAM',async()=>{
     const request=vi.fn(async path=>path==='/los/credit/cases/1'
       ?{...caseDetails,step:'Deviations',appraisals:[],deviations:[{id:7,status:'PENDING',rule_code:'FOIR',maker_id:4,approver_role:'CREDIT_MANAGER'}]}
       :{deviation_reasons:[],rejection_reasons:[]});
     render(<CreditWorkspace request={request} applicationId={1} stage="Credit" step="Deviations"
       session={{employee_id:7,role_codes:['CREDIT_MANAGER']}}/>);
-    expect(await screen.findByRole('heading',{name:'Deviation approvals'})).toBeTruthy();
-    expect(screen.getByText('FOIR')).toBeTruthy();
+    expect(await screen.findByRole('heading',{name:'Deviations'})).toBeTruthy();
+    expect(screen.getByText('Complete CAM first.')).toBeTruthy();
+    expect(screen.getByRole('button',{name:'Open CAM (Credit Appraisal Memo)'})).toBeTruthy();
     expect(screen.queryByText(/This screen is coming next/)).toBeNull();
+  });
+
+  it('shows the configured deviation screen only after CAM is submitted',async()=>{
+    const request=vi.fn(async path=>path==='/los/credit/cases/1'
+      ?{...caseDetails,step:'Deviations',appraisals:[{version:1}],deviations:[{id:7,status:'PENDING',rule_code:'FOIR',maker_id:4,approver_role:'CREDIT_MANAGER'}]}
+      :{deviation_reasons:[],rejection_reasons:[]});
+    render(<CreditWorkspace request={request} applicationId={1} stage="Credit" step="Deviations"
+      session={{employee_id:7,role_codes:['CREDIT_MANAGER']}}/>);
+    expect(await screen.findByRole('heading',{name:'Deviations'})).toBeTruthy();
+    expect(screen.getByText('FOIR')).toBeTruthy();
+    expect(screen.queryByRole('heading',{name:'Deviation approvals'})).toBeNull();
+  });
+
+  it('routes CAM to its own titled, stateful workspace',async()=>{
+    const request=vi.fn(async path=>path==='/los/credit/cases/1'
+      ?{...caseDetails,step:'CAM (Credit Appraisal Memo)',assigned_analyst_id:7,assigned_analyst_name:'Analyst One'}
+      :{deviation_reasons:[],rejection_reasons:[]});
+    render(<CreditWorkspace request={request} applicationId={1} stage="Credit" step="CAM (Credit Appraisal Memo)"
+      session={{employee_id:7,role_codes:['CREDIT_ANALYST']}}/>);
+    expect(await screen.findByRole('heading',{name:'Credit Appraisal Memo'})).toBeTruthy();
+    expect(screen.getByText('Ready',{selector:'.status-pill'})).toBeTruthy();
+  });
+
+  it('routes Credit Approval to its own heading and shows the missing-prerequisite state',async()=>{
+    const request=vi.fn(path=>Promise.resolve(path==='/los/credit/cases/1'?{...caseDetails,step:'Recommendation'}:{}));
+    const onNavigateStep=vi.fn();
+    render(<CreditWorkspace request={request} applicationId={1} stage="Credit" step="Credit Approval"
+      session={{role_codes:['CREDIT_MANAGER']}} onNavigateStep={onNavigateStep}/>);
+    expect(await screen.findByRole('heading',{name:'Credit Approval'})).toBeTruthy();
+    expect(screen.getByText('Complete Recommendation first.')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button',{name:'Open Recommendation'}));
+    expect(onNavigateStep).toHaveBeenCalledWith('Recommendation');
   });
 });

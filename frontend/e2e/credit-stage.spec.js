@@ -62,8 +62,8 @@ test('Credit application opens the configured allocation workspace',async({page}
     if(step!=='Credit Allocation'){
       await expect(page.getByLabel('CIBIL score')).toHaveCount(0);
       if(step==='Credit Approval') await expect(page.getByRole('heading',{name:'Required approval levels'})).toBeVisible();
-      else if(step==='Deviations') await expect(page.getByRole('heading',{name:'Deviation approvals'})).toBeVisible();
-      else if(step==='Recommendation') await expect(page.getByRole('heading',{name:'Credit recommendation'})).toBeVisible();
+      else if(step==='Deviations') await expect(page.getByText('No policy deviations were found.')).toBeVisible();
+      else if(step==='Recommendation') await expect(page.getByRole('heading',{name:'Recommendation',exact:true})).toBeVisible();
     }
   }
 });

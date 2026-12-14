@@ -607,6 +607,16 @@ policy results, terms, fees, and strengths. The case API exposes the readiness
 items and their UI tab/field mappings; submit remains disabled until all seven
 registered checks pass.
 
+Unexpected API failures include a request reference in the response and are
+logged server-side with that same reference. For local diagnosis only, set
+`ENVIRONMENT=development` (or `test`) before starting the API; error panels then
+show a **Show technical details** expander with the request path, exception and
+traceback. Production responses never include exception details. The Credit
+approval inbox query gives the approval status and case status distinct field
+names to avoid ambiguous row mappings. CAM amount parsing and quote calculation
+errors return a validation or configuration response instead of an unhandled
+server error; they do not bypass product limits or approved fee/policy checks.
+
 In development or test only, `python -m ayodhya.seed` creates
 `APP-CAM-DEMO-001` (standard review) and `APP-CAM-DEMO-FOIR-001` (high-FOIR
 review) in Branch 1, both assigned to `CREDITANALYST001`. Sign in with employee

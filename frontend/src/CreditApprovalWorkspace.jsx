@@ -1,5 +1,6 @@
 import React, {useEffect, useState} from 'react';
 import {formatDate, formatIndianAmount} from './formatters';
+import TechnicalErrorDetails from './TechnicalErrorDetails.jsx';
 
 const ROLE_LABEL={CREDIT_MANAGER:'Credit Manager',REGIONAL_CREDIT:'Regional Credit Head',CHIEF_CREDIT_OFFICER:'Chief Credit Officer'};
 const money=value=>value==null?'—':formatIndianAmount(value);
@@ -7,7 +8,9 @@ const dateTime=value=>value?formatDate(value):'—';
 
 export default function CreditApprovalWorkspace({request,applicationId,data,session,rejectionOptions=[],onUpdated}) {
   const [inbox,setInbox]=useState([]);const [inboxLoading,setInboxLoading]=useState(false);const [inboxError,setInboxError]=useState('');
+  const [inboxFailure,setInboxFailure]=useState(null);
   const [busy,setBusy]=useState(false);const [error,setError]=useState('');const [notice,setNotice]=useState('');const [retryDecision,setRetryDecision]=useState('APPROVE');
+  const [actionFailure,setActionFailure]=useState(null);
   const [remarks,setRemarks]=useState('');const [reasonCode,setReasonCode]=useState('');const [target,setTarget]=useState('ANALYST');
   const [condition,setCondition]=useState('');const [validity,setValidity]=useState(30);
   const [showDelegation,setShowDelegation]=useState(false);const [delegates,setDelegates]=useState([]);const [delegateId,setDelegateId]=useState('');
@@ -18,7 +21,7 @@ export default function CreditApprovalWorkspace({request,applicationId,data,sess
   const makerBlocked=Boolean(appraisal?.created_by===session?.employee_id||recommendation?.maker_id===session?.employee_id);
   const readOnly=['Pre-Sanction','Sanction','Post-Ops','QC','Disbursal'].includes(data?.stage)||Boolean(data?.decision_locked_at);
 
-  async function loadInbox(){setInboxLoading(true);setInboxError('');try{const response=await request('/los/credit/approval-inbox');setInbox(response.items||[]);}catch(e){setInbox([]);setInboxError('Approval list could not be loaded. Retry to check your cases.');}finally{setInboxLoading(false);}}
+  async function loadInbox(){setInboxLoading(true);setInboxError('');setInboxFailure(null);try{const response=await request('/los/credit/approval-inbox');setInbox(response.items||[]);}catch(e){setInbox([]);setInboxFailure(e);setInboxError('The approval list could not be loaded. Please retry.');}finally{setInboxLoading(false);}}
   useEffect(()=>{loadInbox();},[applicationId]);
   async function act(decision){setRetryDecision(decision);setBusy(true);setError('');setNotice('');try{
     const conditions=condition.trim()?[{description:condition.trim(),condition_type:'SANCTION',owner_role:'SANCTION',due_stage:'Sanction Decision'}]:[];
@@ -28,12 +31,12 @@ export default function CreditApprovalWorkspace({request,applicationId,data,sess
     },'POST');
     setNotice(result.status==='APPROVED'?`Credit approved. Loan number: ${result.loan_number||'being issued'}.`:result.status==='FORWARDED'?`Sent to ${ROLE_LABEL[result.next_role]||result.next_role}.`:result.status==='ESCALATED'?`Escalated to ${ROLE_LABEL[result.next_role]||result.next_role}.`:result.status==='REJECTED'?'Case rejected with reason.':`Sent back to ${result.next_step||'the previous step'}.`);
     await loadInbox();onUpdated?.();
-  }catch(e){setError(e.message||'The approval action could not be saved. Retry.');}finally{setBusy(false);}}
-  async function openDelegation(){setShowDelegation(value=>!value);if(showDelegation)return;try{const options=await request(`/los/credit/approval-delegates?branch_id=${data.branch_id}&role_code=${current.role_code}`);setDelegates(options.items||[]);}catch(e){setError('Delegate options could not be loaded. Retry to choose a delegate.');}}
+  }catch(e){setActionFailure(e);setError(e.message||'The approval action could not be saved. Retry.');}finally{setBusy(false);}}
+  async function openDelegation(){setShowDelegation(value=>!value);if(showDelegation)return;try{const options=await request(`/los/credit/approval-delegates?branch_id=${data.branch_id}&role_code=${current.role_code}`);setDelegates(options.items||[]);}catch(e){setActionFailure(e);setError('Delegate options could not be loaded. Retry to choose a delegate.');}}
   async function saveDelegation(event){event.preventDefault();setBusy(true);setError('');try{await request('/los/credit/delegations',{
     branch_id:data.branch_id,product_code:data.product_code,role_code:current.role_code,delegate_id:Number(delegateId),
     effective_from:`${delegateFrom}T00:00:00`,effective_to:`${delegateTo}T23:59:59`,reason:delegateReason.trim(),
-  },'POST');setNotice('Delegation saved and audited.');setShowDelegation(false);}catch(e){setError(e.message||'Delegation could not be saved. Retry.');}finally{setBusy(false);}}
+  },'POST');setNotice('Delegation saved and audited.');setShowDelegation(false);}catch(e){setActionFailure(e);setError(e.message||'Delegation could not be saved. Retry.');}finally{setBusy(false);}}
 
   const amount=payload.amount??payload.approved_amount;const tenure=payload.tenure_months??payload.approved_tenure_months;const rate=payload.annual_rate_pct;
   const tatDue=data?.current_approval_banner?.tat_due_at||data?.tat_due_at;
@@ -42,15 +45,15 @@ export default function CreditApprovalWorkspace({request,applicationId,data,sess
     <section className="panel credit-approval-title">
         <div><span className="eyebrow">CREDIT APPROVAL</span><h3>Credit Approval</h3><p>{data.application_number} · {data.product_name} · {money(amount??data.requested_amount)}{data.loan_number?.loan_number?` · Loan ${data.loan_number.loan_number}${data.loan_number.status==='VOID'?' (VOID)':''}`:''}</p>
         <div className="credit-owner-banner">{current?`With: ${ROLE_LABEL[current.role_code]||current.role_code}, ${current.approver_name} since ${dateTime(current.started_at)} · ${tatLeft}`:'No approval is waiting right now'}</div>
-      </div><span className={'checklist-status '+(readOnly?'completed':'in_progress')}>{readOnly?'Decision frozen':current?'Waiting for approval':'In progress'}</span>
+      </div><span className={'checklist-status '+(readOnly?'completed':'in_progress')}>{readOnly?'Done':current?'Ready':'Not ready'}</span>
     </section>
 
-    {error&&<div className="error-banner" role="alert"><span>{error}</span><button type="button" className="secondary" disabled={busy} onClick={()=>act(retryDecision)}>Retry</button></div>}
+    {error&&<div className="error-banner" role="alert"><span>{error}</span><TechnicalErrorDetails failure={actionFailure}/><button type="button" className="secondary" disabled={busy} onClick={()=>act(retryDecision)}>Retry</button></div>}
     {notice&&<p className="success-banner" role="status">{notice}</p>}
 
     <section className="panel credit-approval-inbox">
       <div className="section-title"><div><span className="eyebrow">MY WORK</span><h3>Waiting for my approval</h3></div><button className="secondary" type="button" disabled={inboxLoading} onClick={loadInbox}>{inboxLoading?'Loading…':'Refresh'}</button></div>
-      {inboxError&&<p className="field-error" role="alert">{inboxError} <button className="secondary" type="button" onClick={loadInbox}>Retry</button></p>}
+      {inboxError&&<div className="field-error" role="alert">{inboxError}<TechnicalErrorDetails failure={inboxFailure}/> <button className="secondary" type="button" disabled={inboxLoading} onClick={loadInbox}>Retry</button></div>}
       {inbox.length>0?<div className="credit-approval-inbox-list">{inbox.map(row=><article key={row.id}><strong>{row.application_number}</strong><span>{ROLE_LABEL[row.role_code]||row.role_code}</span><b>{money(row.requested_amount)}</b><small>{row.tat_due_at?`TAT due ${dateTime(row.tat_due_at)}`:'TAT active'}</small></article>)}</div>:!inboxLoading&&!inboxError&&<p className="empty">No cases are waiting for your approval.</p>}
     </section>
 

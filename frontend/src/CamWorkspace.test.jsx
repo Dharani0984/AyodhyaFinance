@@ -86,4 +86,10 @@ describe('CAM tab checklist',()=>{
     fireEvent.click(screen.getByRole('button',{name:'Open Credit Allocation'}));
     expect(onNavigateStep).toHaveBeenCalledWith('Credit Allocation');
   });
+
+  it('does not expose an employee id as the analyst display name',()=>{
+    render(<CamWorkspace request={vi.fn()} data={baseData} session={analyst} stage="Credit" step="Credit Appraisal"/>);
+    expect(screen.getByText('Assigned analyst: Assigned analyst')).toBeTruthy();
+    expect(screen.queryByText(/Employee 7/)).toBeNull();
+  });
 });

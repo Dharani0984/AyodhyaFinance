@@ -6,6 +6,7 @@ import os
 import secrets
 import re
 import uuid
+import traceback as traceback_module
 from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 from decimal import Decimal, InvalidOperation
@@ -15,12 +16,13 @@ from typing import Annotated
 
 import jwt
 from fastapi import Cookie, Depends, FastAPI, File, Form, HTTPException, Response, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
 from app.shared.db import database, table
+from app.shared.api_errors import unhandled_error_detail
 from app.shared.security import password_hash, session_secret as secret
 from ayodhya.product_field_validation import validate_product_fields
 from app.modules.los.services.rule_registry import (evaluate_application_rules,
@@ -58,14 +60,20 @@ logger = logging.getLogger("ayodhya.api")
 
 @app.middleware("http")
 async def log_unhandled_request_errors(request, call_next):
+    request_id = request.headers.get("X-Request-ID") or str(uuid.uuid4())
     try:
-        return await call_next(request)
-    except Exception:
-        # Keep traceback and request correlation in server logs; never return
-        # implementation details to the browser.
-        logger.exception("Unhandled API request failure request_id=%s method=%s path=%s",
-            request.headers.get("X-Request-ID", "-"), request.method, request.url.path)
-        raise
+        response = await call_next(request)
+        response.headers.setdefault("X-Request-ID", request_id)
+        return response
+    except Exception as exc:
+        trace = traceback_module.format_exc()
+        logger.error("Unhandled API request failure request_id=%s method=%s path=%s\n%s",
+            request_id, request.method, request.url.path, trace)
+        detail = unhandled_error_detail(request_id, request.url.path, exc, trace,
+            os.getenv("ENVIRONMENT", "production"))
+        response = JSONResponse(status_code=500, content={"detail": detail})
+        response.headers["X-Request-ID"] = request_id
+        return response
 
 
 event_bus.subscribe(BRANCH_CHANGED, BRANCH_CHANGED_VERSION, handle_branch_changed_v1)

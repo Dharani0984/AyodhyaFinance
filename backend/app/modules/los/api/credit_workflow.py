@@ -35,7 +35,8 @@ from app.modules.los.services.credit_rules import (
     credit_analyst_role_codes,
     deviation_authority, elapsed_tat_hours,
     maximum_eligible_amount, resolve_pricing_band, workflow_credit_settings,
-    evaluate_cam_readiness, validate_cam_tab,
+    evaluate_cam_readiness, validate_cam_tab, credit_approval_inbox_query,
+    cam_decimal,
 )
 
 
@@ -529,6 +530,8 @@ def create_credit_workflow_router(actor_dependency):
         case_deviations, deviation_types = credit_case_deviation_data(case_deviation_rows, deviation_matrix)
         safe_appraisals = [{key: value for key, value in dict(row).items() if key != "memo_pdf"}
                            for row in appraisal_rows]
+        assigned_analyst = (employee_brief(user, record["branch_id"], int(state_info["assigned_analyst_id"]))
+                            if state_info and state_info["assigned_analyst_id"] else None)
         declared_financial = sections_data.get("employment_income") or sections_data.get("financial") or {}
         declared_cam = {"monthly_salary": declared_financial.get("net_salary") or declared_financial.get("monthly_salary"),
             "other_income": declared_financial.get("other_income", 0),
@@ -559,6 +562,7 @@ def create_credit_workflow_router(actor_dependency):
             "product_name": product.get("product_name"), "product_configuration": product.get("configuration"),
             "policy_versions": product.get("policy_versions"), "roles": sorted(record["roles"]),
             "assigned_analyst_id": state_info["assigned_analyst_id"] if state_info else None,
+            "assigned_analyst_name": (assigned_analyst or {}).get("full_name"),
             "priority": state_info["priority"] if state_info else "NORMAL",
             "tat_due_at": state_info["tat_due_at"] if state_info else None,
             "tat_breached": bool(state_info and state_info["tat_due_at"] and now() > state_info["tat_due_at"]),
@@ -720,13 +724,18 @@ def create_credit_workflow_router(actor_dependency):
         require_assigned_appraiser(record, user)
         source = read_sections(application_id)
         financial = data.assessed_values
-        income = Decimal(str(financial.get("monthly_salary", 0))) + Decimal(str(financial.get("other_income", 0)))
-        obligations = Decimal(str(financial.get("declared_obligations", 0)))
-        bank = data.manual_bank_summary or {}
-        obligations += Decimal(str(bank.get("emi_debits", 0) or 0))
-        bureau_source = source.get("bureau", {}).get("summary") or source.get("bureau", {})
-        bureau = analyze_bureau(data.bureau_summary or bureau_source, "MOCK")
-        obligations += sum((Decimal(str(row.get("emi", 0))) for row in bureau.get("active_loans", []) if isinstance(row, dict)), Decimal("0"))
+        try:
+            income = cam_decimal(financial.get("monthly_salary"), "Assessed monthly salary") + cam_decimal(
+                financial.get("other_income"), "Assessed other income")
+            obligations = cam_decimal(financial.get("declared_obligations"), "Assessed obligations")
+            bank = data.manual_bank_summary or {}
+            obligations += cam_decimal(bank.get("emi_debits"), "Monthly EMI debits")
+            bureau_source = source.get("bureau", {}).get("summary") or source.get("bureau", {})
+            bureau = analyze_bureau(data.bureau_summary or bureau_source, "MOCK")
+            obligations += sum((cam_decimal(row.get("emi"), "Bureau EMI") for row in bureau.get("active_loans", [])
+                                if isinstance(row, dict)), Decimal("0"))
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
         proposal = data.proposal or {}
         try:
             if proposal.get("amount") and proposal.get("annual_rate_pct") and proposal.get("tenure_months"):
@@ -736,7 +745,7 @@ def create_credit_workflow_router(actor_dependency):
                     "requested_amount": str(proposal["amount"]), "sanctioned_amount": str(proposal["amount"]),
                     "annual_interest_rate": str(proposal["annual_rate_pct"]), "tenure_months": int(proposal["tenure_months"])}, actor_id=user)
                 obligations += Decimal(str(preview_schedule["emi"]))
-        except (LookupError, ValueError, InvalidOperation):
+        except (LookupError, ValueError, InvalidOperation, TypeError, ArithmeticError, OverflowError):
             raise HTTPException(409, "Proposed EMI could not be calculated from approved product settings")
         foir = calculate_foir(income, obligations)
         eligibility = check_eligibility({
@@ -777,12 +786,19 @@ def create_credit_workflow_router(actor_dependency):
         record = case_record(application_id, user, {"CREDIT", "CREDIT_MANAGER", "CREDIT_ANALYST"}, write=True)
         require_assigned_appraiser(record, user)
         product = record["product"]
-        if data.amount < Decimal(str(product.get("amount_min") or 0)) or data.amount > Decimal(str(product.get("amount_max") or data.amount)):
+        try:
+            amount_min = cam_decimal(product.get("amount_min"), "Approved product minimum amount")
+            amount_max = cam_decimal(product.get("amount_max") or data.amount, "Approved product maximum amount")
+            tenure_min = int(product.get("tenure_min") or 1)
+            tenure_max = int(product.get("tenure_max") or data.tenure_months)
+            rate_min = cam_decimal(product.get("rate_min_pa"), "Approved product minimum rate")
+            rate_max = cam_decimal(product.get("rate_max_pa"), "Approved product maximum rate")
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(409, "Approved product limits are incomplete or invalid. Ask an administrator to review the product.") from exc
+        if data.amount < amount_min or data.amount > amount_max:
             raise HTTPException(422, "Proposed loan amount is outside approved product limits")
-        if data.tenure_months < int(product.get("tenure_min") or 1) or data.tenure_months > int(product.get("tenure_max") or data.tenure_months):
+        if data.tenure_months < tenure_min or data.tenure_months > tenure_max:
             raise HTTPException(422, "Proposed tenure is outside approved product limits")
-        rate_min = Decimal(str(product.get("rate_min_pa") or 0))
-        rate_max = Decimal(str(product.get("rate_max_pa") or 0))
         if data.annual_rate_pct <= 0 or (rate_min and data.annual_rate_pct < rate_min) or (rate_max and data.annual_rate_pct > rate_max):
             raise HTTPException(422, "Proposed annual rate is outside approved product limits")
         application = {"id": application_id, "application_id": application_id,
@@ -794,7 +810,7 @@ def create_credit_workflow_router(actor_dependency):
             fees = calculate_fee_breakup(application)
             schedule = calculate_schedule(data.amount, data.annual_rate_pct, data.tenure_months,
                 application=application, actor_id=user)
-        except (LookupError, ValueError) as exc:
+        except (LookupError, ValueError, InvalidOperation, TypeError, ArithmeticError, OverflowError) as exc:
             raise HTTPException(409, f"Terms could not be calculated from approved product settings: {exc}") from exc
         if fees.get("is_draft") or schedule.get("is_draft"):
             raise HTTPException(409, "Terms require approved product and fee settings")
@@ -1133,7 +1149,7 @@ def create_credit_workflow_router(actor_dependency):
             cam_step = record["sub_stage"]
             step_state[cam_step] = "Completed"
             step_state["CAM (Credit Appraisal Memo)"] = "Completed"
-            step_state["Deviations"] = "In Progress" if pending_deviations else "Completed"
+            step_state["Deviations"] = "In Progress" if pending_deviations else "Skipped"
             step_state["Recommendation"] = "Pending" if pending_deviations else "In Progress"
             connection.execute(state.update().where(state.c.application_id == application_id).values(
                 step_state=step_state, updated_at=timestamp))
@@ -1745,16 +1761,9 @@ def create_credit_workflow_router(actor_dependency):
         if not roles.intersection({"CREDIT_MANAGER", "REGIONAL_CREDIT", "CHIEF_CREDIT_OFFICER", "ADMIN", "SUPER_ADMIN"}):
             raise HTTPException(403, "Credit Approval inbox access denied")
         with database("los").connect() as connection:
-            rows = connection.execute(select(approval_chain, applications.c.application_number,
-                applications.c.branch_id, summary.c.status, requirements.c.requested_amount,
-                requirements.c.tenure_months, products.c.product_code, state.c.tat_due_at).select_from(
-                    approval_chain.join(applications, applications.c.id == approval_chain.c.application_id)
-                    .join(summary, summary.c.application_id == applications.c.id)
-                    .join(requirements, requirements.c.application_id == applications.c.id)
-                    .join(products, products.c.id == requirements.c.product_version_id)
-                    .outerjoin(state, state.c.application_id == applications.c.id)
-                ).where(approval_chain.c.status == "PENDING", summary.c.stage == "Credit",
-                    summary.c.sub_stage == "Credit Approval").order_by(approval_chain.c.started_at)).mappings().all()
+            query = credit_approval_inbox_query(approval_chain, applications, summary,
+                requirements, products, state)
+            rows = connection.execute(query).mappings().all()
             result = []
             for row in rows:
                 if row["role_code"] in roles or active_delegation(connection, {"branch_id": row["branch_id"],

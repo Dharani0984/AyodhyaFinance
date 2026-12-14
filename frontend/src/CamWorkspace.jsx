@@ -1,5 +1,6 @@
 import React, {useEffect, useState} from 'react';
 import {formatIndianAmount} from './formatters';
+import TechnicalErrorDetails from './TechnicalErrorDetails.jsx';
 
 const TABS = [
   {code:'applicant', label:'Applicant'},
@@ -42,10 +43,12 @@ export default function CamWorkspace({request, data, session, stage, step, devia
   const [expanded,setExpanded]=useState((data.appraisal_draft?.completed_tabs||[]).length<TABS.length);
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState('');
+  const [technicalFailure,setTechnicalFailure]=useState(null);
   const [retryKind,setRetryKind]=useState('');
   const [notice,setNotice]=useState('');
   const [quoteLoading,setQuoteLoading]=useState(false);
   const [quoteError,setQuoteError]=useState('');
+  const [quoteFailure,setQuoteFailure]=useState(null);
   const [quoteRetry,setQuoteRetry]=useState(0);
   const [reopenReason,setReopenReason]=useState('');
   const assignedIds=[session?.employee_id,session?.user_id,session?.id].filter(value=>value!=null).map(Number);
@@ -78,7 +81,7 @@ export default function CamWorkspace({request, data, session, stage, step, devia
     const done=data.appraisal_draft?.completed_tabs||[];
     setPayload(initializedPayload(data));setCompleted(done);setReadiness(data.cam_readiness||null);setExpanded(done.length<TABS.length);
     setActive(TABS.find(tab=>!done.includes(tab.code))?.code||'applicant');
-    setError('');setNotice('');
+    setError('');setTechnicalFailure(null);setNotice('');
   },[data.application_id,data.appraisal_draft?.updated_at]);
 
   useEffect(()=>{
@@ -87,9 +90,9 @@ export default function CamWorkspace({request, data, session, stage, step, devia
     if(!(amountValue>0&&tenure>0&&rate>0)){updateTab('proposed_terms',{quote:null});return;}
     let cancelled=false;
     const timer=setTimeout(async()=>{
-      setQuoteLoading(true);setQuoteError('');
+      setQuoteLoading(true);setQuoteError('');setQuoteFailure(null);
       try{const quote=await request(`/los/credit/cases/${data.application_id}/appraisal/terms-preview`,{amount:amountValue,tenure_months:tenure,annual_rate_pct:rate},'POST');if(!cancelled)updateTab('proposed_terms',{quote});}
-      catch(failure){if(!cancelled){setQuoteError(failure.message||'Terms could not be calculated. Retry by changing a value.');updateTab('proposed_terms',{quote:null});}}
+      catch(failure){if(!cancelled){setQuoteFailure(failure);setQuoteError(failure.message||'Terms could not be calculated. Retry by changing a value.');updateTab('proposed_terms',{quote:null});}}
       finally{if(!cancelled)setQuoteLoading(false);}
     },350);
     return()=>{cancelled=true;clearTimeout(timer);};
@@ -97,7 +100,7 @@ export default function CamWorkspace({request, data, session, stage, step, devia
 
   async function saveAndNext(){
     if(!canEdit){setError('Only the assigned Credit Analyst can edit this CAM.');return;}
-    setBusy(true);setError('');setRetryKind('');setNotice('');
+    setBusy(true);setError('');setTechnicalFailure(null);setRetryKind('');setNotice('');
     try{
       let tabValues=payload[active]||{};
       if(active==='eligibility'){
@@ -130,7 +133,7 @@ export default function CamWorkspace({request, data, session, stage, step, devia
       const next=TABS.find(tab=>!(result.completed_tabs||[]).includes(tab.code));
       if(next){setActive(next.code);setExpanded(true);}else{setExpanded(false);setNotice('CAM complete. Submit it to create the versioned memo PDF.');}
       onUpdated?.();
-    }catch(failure){setError(failure.status>=500?'This CAM tab could not be saved right now. Please retry.':(failure.message||'This CAM tab could not be saved. Please retry.'));setRetryKind('save');}
+    }catch(failure){setTechnicalFailure(failure);setError(failure.status>=500?'This CAM tab could not be saved right now. Please retry.':(failure.message||'This CAM tab could not be saved. Please retry.'));setRetryKind('save');}
     finally{setBusy(false);}
   }
 
@@ -158,7 +161,7 @@ export default function CamWorkspace({request, data, session, stage, step, devia
       },'POST');
       setNotice(`CAM submitted · version ${response.version}`);onUpdated?.();
       onNavigateStep?.(response.next_step||'Deviations');
-    }catch(failure){setError(failure.status>=500?'CAM could not be submitted right now. Please retry.':(failure.message||'CAM submission failed. Please retry.'));setRetryKind('submit');}
+    }catch(failure){setTechnicalFailure(failure);setError(failure.status>=500?'CAM could not be submitted right now. Please retry.':(failure.message||'CAM submission failed. Please retry.'));setRetryKind('submit');}
     finally{setBusy(false);}
   }
 
@@ -169,7 +172,7 @@ export default function CamWorkspace({request, data, session, stage, step, devia
       const result=await request(`/los/credit/cases/${data.application_id}/appraisal/reopen`,{reason:reopenReason.trim()},'POST');
       setNotice('CAM reopened as a new version. The previous PDF remains unchanged.');
       await onUpdated?.();onNavigateStep?.(result.step||'CAM (Credit Appraisal Memo)');
-    }catch(failure){setError(failure.status>=500?'CAM could not be reopened right now. Please retry.':(failure.message||'CAM could not be reopened.'));setRetryKind('reopen');}
+    }catch(failure){setTechnicalFailure(failure);setError(failure.status>=500?'CAM could not be reopened right now. Please retry.':(failure.message||'CAM could not be reopened.'));setRetryKind('reopen');}
     finally{setBusy(false);}
   }
 
@@ -206,7 +209,7 @@ export default function CamWorkspace({request, data, session, stage, step, devia
       const limits=data.product_limits||{};const quote=payload.proposed_terms?.quote;
       return <>
         <div className="form-grid"><label>Amount <small>Min {money(limits.amount_min)} · Max {money(limits.amount_max)}</small><input id="cam-proposed-amount" aria-label="Proposed amount" type="number" min={limits.amount_min||0} max={limits.amount_max||undefined} value={amount(proposedTerms.amount)} disabled={!canEdit} onChange={event=>updateTerms('amount',event.target.value)}/></label><label>Tenure in months <small>Min {limits.tenure_min??'—'} · Max {limits.tenure_max??'—'}</small><input aria-label="Proposed tenure" type="number" min={limits.tenure_min||1} max={limits.tenure_max||undefined} value={amount(proposedTerms.tenure_months)} disabled={!canEdit} onChange={event=>updateTerms('tenure_months',event.target.value)}/></label><label>Annual rate (%) <small>Min {limits.rate_min_pa??'—'} · Max {limits.rate_max_pa??'—'}</small><input aria-label="Proposed annual rate" type="number" min={limits.rate_min_pa||0} max={limits.rate_max_pa||undefined} step="0.001" value={amount(proposedTerms.annual_rate_pct)} disabled={!canEdit} onChange={event=>updateTerms('annual_rate_pct',event.target.value)}/></label></div>
-        {quoteLoading&&<p className="muted-copy">Calculating EMI and fees…</p>}{quoteError&&<div className="error-banner" role="alert"><span>{quoteError}</span><button type="button" className="secondary" disabled={quoteLoading} onClick={()=>setQuoteRetry(value=>value+1)}>Retry</button></div>}
+        {quoteLoading&&<p className="muted-copy">Calculating EMI and fees…</p>}{quoteError&&<div className="error-banner" role="alert"><span>{quoteError}</span><button type="button" className="secondary" disabled={quoteLoading} onClick={()=>setQuoteRetry(value=>value+1)}>Retry</button><TechnicalErrorDetails failure={quoteFailure}/></div>}
         {quote&&<><div className="cam-summary-grid"><p><span>Monthly EMI</span><strong>{money(quote.emi)}</strong></p><p><span>Net disbursal</span><strong>{money(quote.fees?.net_disbursal)}</strong></p><p><span>Total fees</span><strong>{money(quote.fees?.total_fees)}</strong></p><p><span>APR</span><strong>{quote.apr_pct??quote.fees?.apr_pct??'—'}%</strong></p></div>{quote.fees?.charges?.length>0&&<div className="table-scroll"><table><thead><tr><th>Fee</th><th>Amount</th></tr></thead><tbody>{quote.fees.charges.map((fee,index)=><tr key={`${fee.charge_code||fee.name}-${index}`}><td>{fee.name||fee.charge_code}</td><td>{money(fee.total??fee.amount)}</td></tr>)}</tbody></table></div>}</>}
       </>;
     }
@@ -216,12 +219,12 @@ export default function CamWorkspace({request, data, session, stage, step, devia
   if(!data.assigned_analyst_id&&!completedStep&&!data.appraisals?.length)return <div className="cam-workspace"><section className="panel"><h2>Credit Appraisal Memo</h2><p className="muted-copy">Assign an analyst first.</p><button type="button" className="secondary" onClick={()=>onNavigateStep?.('Credit Allocation')}>Open Credit Allocation</button></section></div>;
 
   return <div className="cam-workspace">
-    <section className="panel cam-header"><div><span className="eyebrow">CREDIT APPRAISAL</span><h2>Credit Appraisal Memo</h2><p>{data.application_number} · {data.product_name}</p></div><span className={`status-pill ${allDone?'status-success':''}`}>{allDone?'CAM complete':readinessItems.length===TABS.length?`In progress - ${readiness.complete} of ${TABS.length} tabs done`:'Readiness unavailable'}</span></section>
+    <section className="panel cam-header"><div><span className="eyebrow">CREDIT APPRAISAL</span><h2>Credit Appraisal Memo</h2><p>{data.application_number} · {data.product_name}</p>{readinessItems.length===TABS.length&&<small className="muted-copy">{allDone?'CAM checklist complete':`${readiness.complete} of ${TABS.length} tabs done`}</small>}</div><span className={`status-pill ${completedStep?'status-success':''}`}>{completedStep?'Done':currentStep?'Ready':'Not ready'}</span></section>
     {!canEdit&&<p className="muted-copy">This CAM is read-only. Only the assigned Credit Analyst or Credit Manager can make changes.</p>}
     {completedStep&&<p className="muted-copy">This submitted CAM is read-only history.</p>}
     {completedStep&&(data.roles||[]).includes('CREDIT_MANAGER')&&<section className="panel cam-reopen"><label>Reason to reopen this CAM<input aria-label="Reason to reopen CAM" value={reopenReason} onChange={event=>setReopenReason(event.target.value)}/></label><button type="button" className="secondary" disabled={busy||reopenReason.trim().length<3} onClick={reopenCam}>{busy?'Reopening…':'Reopen CAM'}</button></section>}
     {data.appraisals?.[0]?.memo_pdf_sha256&&<p><a href={`/api/los/credit/cases/${data.application_id}/memo.pdf`} target="_blank" rel="noreferrer">Download submitted CAM · Version {data.appraisals[0].version}</a></p>}
-    {error&&<div className="error-banner" role="alert"><span>{error}</span>{retryKind&&<button type="button" className="secondary" disabled={busy} onClick={retryKind==='submit'?submitCam:retryKind==='reopen'?reopenCam:saveAndNext}>{busy?'Retrying…':'Retry'}</button>}</div>}{notice&&<p className="success-banner" role="status">{notice}</p>}
+    {error&&<div className="error-banner" role="alert"><span>{error}</span>{retryKind&&<button type="button" className="secondary" disabled={busy} onClick={retryKind==='submit'?submitCam:retryKind==='reopen'?reopenCam:saveAndNext}>{busy?'Retrying…':'Retry'}</button>}<TechnicalErrorDetails failure={technicalFailure}/></div>}{notice&&<p className="success-banner" role="status">{notice}</p>}
     <section className="panel cam-readiness" aria-label="CAM readiness"><strong>{readinessItems.length===TABS.length?(allDone?'All set':`${missingCount} items pending`):'Readiness unavailable'}</strong>{readinessItems.length===TABS.length&&!allDone&&readinessItems.filter(item=>!item.done).map(item=><button type="button" className="secondary" key={item.rule_code} onClick={()=>{setExpanded(true);setActive(item.tab_code);window.requestAnimationFrame(()=>document.getElementById(item.field)?.focus());}}>{item.label} · Go to {item.tab}</button>)}{readinessItems.length!==TABS.length&&<span>CAM checks could not be confirmed. Reload the case and retry.</span>}</section>
     {allDone&&!expanded?<section className="panel cam-done-line"><strong>CAM complete (7 of 7)</strong><button type="button" className="secondary" onClick={()=>setExpanded(true)}>View details</button></section>:<section className="panel cam-checklist">
       <nav className="cam-tabs" aria-label="CAM checklist">{TABS.map((tab,index)=><button type="button" key={tab.code} className={`${active===tab.code?'current':''} ${completed.includes(tab.code)?'done':''}`} aria-current={active===tab.code?'step':undefined} onClick={()=>setActive(tab.code)}><span>{completed.includes(tab.code)?'✓':active===tab.code?'●':'○'}</span>{tab.label}</button>)}</nav>
@@ -229,7 +232,7 @@ export default function CamWorkspace({request, data, session, stage, step, devia
       {canEdit&&<button type="button" className="accent cam-next" disabled={busy||quoteLoading} onClick={saveAndNext}>{busy?'Saving…':'Save and go to next tab'}</button>}
     </section>}
     {allDone?canEdit&&<button type="button" className="accent cam-submit" disabled={busy||!readiness?.ready} onClick={submitCam}>{busy?'Submitting…':'Submit CAM'}</button>:<button type="button" className="secondary cam-pending" disabled={!readinessItems.length} onClick={()=>{const first=readinessItems.find(item=>!item.done);if(first){setExpanded(true);setActive(first.tab_code);}}}>{readinessItems.length===TABS.length?`${missingCount} tab${missingCount===1?'':'s'} pending · Go to first pending`:'Readiness unavailable · Retry case load'}</button>}
-    {currentStep&&data.assigned_analyst_id&&<p className="muted-copy">Assigned analyst: {data.assigned_analyst_name||`Employee ${data.assigned_analyst_id}`}</p>}
+    {currentStep&&data.assigned_analyst_id&&<p className="muted-copy">Assigned analyst: {data.assigned_analyst_name||'Assigned analyst'}</p>}
   </div>;
 }
 

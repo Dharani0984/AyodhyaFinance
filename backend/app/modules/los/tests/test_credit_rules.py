@@ -1,9 +1,11 @@
 from decimal import Decimal
+from sqlalchemy import Column, DateTime, Integer, JSON, MetaData, String, Table
 
 from app.modules.los.services.credit_rules import (
     approval_action_result, credit_approval_chain, credit_approver_is_independent, credit_delegation_is_active,
     authority_for_amount, calculate_foir, can_access_assigned_credit_case, can_access_credit_queue, choose_analyst,
-    credit_analyst_role_codes, credit_case_deviation_data, credit_queue_state_query, deviation_authority,
+    credit_analyst_role_codes, credit_case_deviation_data, credit_queue_state_query,
+    credit_approval_inbox_query, deviation_authority,
     elapsed_tat_hours,
     maximum_eligible_amount, workflow_credit_settings,
 )
@@ -156,3 +158,28 @@ def test_credit_queue_age_handles_missing_stage_timestamp_and_timezone_values():
     assert elapsed_tat_hours(None, None, reference) == 0.0
     assert elapsed_tat_hours(datetime(2026, 12, 13, 11, 0, tzinfo=timezone.utc),
                              None, reference) == 1.0
+
+
+def test_approval_inbox_select_uses_unique_result_names():
+    metadata = MetaData()
+    chain = Table("credit_approval_chain", metadata,
+        Column("id", Integer), Column("application_id", Integer), Column("chain_version", Integer),
+        Column("level_order", Integer), Column("role_code", String), Column("status", String),
+        Column("assigned_to", Integer), Column("started_at", DateTime), Column("decided_by", Integer),
+        Column("decided_at", DateTime), Column("decision", String), Column("remarks", String), Column("details", JSON))
+    applications = Table("application_details", metadata, Column("id", Integer),
+        Column("application_number", String), Column("branch_id", Integer))
+    summary = Table("los_summary", metadata, Column("application_id", Integer), Column("status", String),
+        Column("stage", String), Column("sub_stage", String))
+    requirements = Table("loan_requirement", metadata, Column("application_id", Integer),
+        Column("product_version_id", Integer), Column("requested_amount", Integer), Column("tenure_months", Integer))
+    products = Table("product_versions", metadata, Column("id", Integer), Column("product_code", String))
+    state = Table("credit_workflow_state", metadata, Column("application_id", Integer), Column("tat_due_at", DateTime))
+
+    query = credit_approval_inbox_query(chain, applications, summary, requirements, products, state)
+    result_names = [column.key for column in query.selected_columns]
+    assert len(result_names) == len(set(result_names))
+    assert "status" in result_names
+    assert "case_status" in result_names
+    assert "application_number" in result_names
+    assert "tat_due_at" in result_names
