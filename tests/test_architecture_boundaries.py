@@ -50,6 +50,10 @@ def test_modules_import_other_modules_only_through_public_interfaces():
 
     for path in MODULE_ROOT.rglob("*.py"):
         relative = path.relative_to(MODULE_ROOT)
+        # Tests may import an implementation module directly to exercise it.
+        # This boundary applies to runtime module dependencies, not test helpers.
+        if "tests" in relative.parts:
+            continue
         source_module = relative.parts[0]
         if source_module not in MODULES:
             continue
