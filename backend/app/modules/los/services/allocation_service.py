@@ -187,11 +187,13 @@ def allocate_stage_entry(application_id: int, stage_code: str, source_stage: str
 
 
 def process_pending_stage_events():
-    events, summary = table("los", "allocation_stage_events"), table("los", "los_summary")
+    events, summary, cases = (table("los", name) for name in
+        ("allocation_stage_events", "los_summary", "application_details"))
     with database("los").connect() as connection:
         rows = connection.execute(select(events.c.event_key, events.c.application_id, events.c.stage_code,
-            events.c.source_stage, summary.c.branch_id, summary.c.stage_entered_at
-        ).select_from(events.join(summary, summary.c.application_id == events.c.application_id)).where(
+            events.c.source_stage, cases.c.branch_id, summary.c.stage_entered_at
+        ).select_from(events.join(summary, summary.c.application_id == events.c.application_id).join(
+            cases, cases.c.id == events.c.application_id)).where(
             events.c.result == "PENDING", events.c.stage_code == summary.c.stage
         ).order_by(events.c.created_at).limit(50)).mappings().all()
     results = []
@@ -203,10 +205,12 @@ def process_pending_stage_events():
 
 def reconcile_unavailable_assignments():
     """Move open cases off users who are inactive, exited or on leave today."""
-    assignments, summary = table("los", "allocation_assignments"), table("los", "los_summary")
+    assignments, summary, cases = (table("los", name) for name in
+        ("allocation_assignments", "los_summary", "application_details"))
     with database("los").connect() as connection:
         current_cases = connection.execute(select(summary.c.application_id, summary.c.stage,
-            summary.c.assignee_user_id, summary.c.branch_id, summary.c.stage_entered_at).where(
+            summary.c.assignee_user_id, cases.c.branch_id, summary.c.stage_entered_at).select_from(
+                summary.join(cases, cases.c.id == summary.c.application_id)).where(
                 summary.c.stage.in_(AUTO_STAGES))).mappings().all()
     for case in current_cases:
         if not allocation_stage_team(case["stage"]):
@@ -232,8 +236,9 @@ def reconcile_unavailable_assignments():
     with database("los").connect() as connection:
         rows = connection.execute(select(assignments.c.application_id, assignments.c.stage_code,
             assignments.c.team_id, assignments.c.assigned_user_id, assignments.c.assigned_at,
-            summary.c.branch_id, summary.c.stage_entered_at).select_from(assignments.join(summary,
-            summary.c.application_id == assignments.c.application_id)).where(
+            cases.c.branch_id, summary.c.stage_entered_at).select_from(assignments.join(summary,
+            summary.c.application_id == assignments.c.application_id).join(
+            cases, cases.c.id == assignments.c.application_id)).where(
                 assignments.c.status == "OPEN", assignments.c.assigned_user_id.is_not(None),
                 assignments.c.stage_code == summary.c.stage
             )).mappings().all()
