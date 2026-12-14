@@ -1,12 +1,77 @@
 """Pure calculation and policy-matrix helpers for Credit workspace."""
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from datetime import datetime, timezone
+import hashlib
+import json
 from sqlalchemy import select
 from app.shared.rule_registry import CAM_RULES, validate_registry
 
 
 CAM_TAB_ORDER = ("applicant", "income", "bureau", "bank_analysis", "eligibility", "proposed_terms", "risks")
 CAM_RULE_BY_TAB = {item["tab_code"]: item for item in CAM_RULES}
+
+
+class CamValidationError(ValueError):
+    """CAM validation failure with field-specific, safe-to-display messages."""
+
+    def __init__(self, issues):
+        self.issues = issues
+        super().__init__("; ".join(item["message"] for item in issues))
+
+
+CAM_FIELD_MAP = {
+    "analyst_remarks": ("Analyst remarks", "cam-applicant-remarks"),
+    "monthly_salary": ("Assessed monthly salary", "cam-assessed-monthly-salary"),
+    "other_income": ("Assessed other income", "cam-assessed-other-income"),
+    "declared_obligations": ("Assessed obligations", "cam-assessed-obligations"),
+    "adjustment_reason": ("Reason for changed assessment", "cam-assessment-reason"),
+    "reviewed": ("Bureau review confirmation", "cam-bureau-reviewed"),
+    "score": ("Bureau score", "cam-bureau-score"),
+    "active_loan_count": ("Active loans", "cam-active-loan-count"),
+    "overdue_amount": ("Overdue amount", "cam-overdue-amount"),
+    "report_date": ("Report date", "cam-bureau-report-date"),
+    "active_loan_details": ("Active loan notes", "cam-active-loan-details"),
+    "average_balance": ("Average monthly balance", "cam-average-balance"),
+    "salary_credit_count": ("Salary credits count", "cam-salary-credit-count"),
+    "salary_credit_average": ("Average salary credit", "cam-salary-credit-average"),
+    "bounce_count": ("Bank bounces", "cam-bounce-count"),
+    "emi_debits": ("Monthly EMI debits", "cam-emi-debits"),
+    "preview": ("Eligibility check", "cam-eligibility-preview"),
+    "rule_code": ("Policy rule", "cam-eligibility-preview"),
+    "deviation_type": ("Deviation approval type", "cam-deviation-type"),
+    "reason_code": ("Deviation reason", "cam-deviation-reason"),
+    "mitigant": ("Deviation mitigant", "cam-deviation-mitigant"),
+    "amount": ("Proposed amount", "cam-proposed-amount"),
+    "annual_rate_pct": ("Proposed annual rate", "cam-proposed-rate"),
+    "tenure_months": ("Proposed tenure", "cam-proposed-tenure"),
+    "quote": ("EMI and fee calculation", "cam-terms-quote"),
+    "risks": ("Risks", "cam-risks"),
+    "mitigants": ("Mitigants", "cam-mitigants"),
+    "strengths": ("Strengths", "cam-strengths"),
+}
+
+
+def cam_field_issue(tab_code, field, message, *, rule_code=None):
+    """Build a UI-ready validation item from the shared CAM tab registry."""
+    rule = CAM_RULE_BY_TAB[tab_code]
+    label, selector = CAM_FIELD_MAP.get(field, (field.replace("_", " ").title(), rule["field"]))
+    if rule_code and field in {"deviation_type", "reason_code", "mitigant"}:
+        suffix = {"deviation_type": "type", "reason_code": "reason", "mitigant": "mitigant"}[field]
+        selector = f"cam-deviation-{rule_code}-{suffix}"
+    issue = {"tab_code": tab_code, "tab": rule["tab"], "field": field,
+        "field_id": selector, "field_label": label, "message": message}
+    if rule_code:
+        issue["rule_code"] = rule_code
+    return issue
+
+
+def cam_draft_version(payload, completed_tabs, updated_at):
+    """Return an opaque optimistic-lock version for exactly the saved draft."""
+    if updated_at is None:
+        return None
+    serialized = json.dumps({"payload": payload or {}, "completed_tabs": completed_tabs or []},
+        sort_keys=True, separators=(",", ":"), default=str)
+    return hashlib.sha256(serialized.encode("utf-8")).hexdigest()
 
 
 def super_admin_decision_denied(role_codes, authority_roles):
@@ -36,6 +101,9 @@ def validate_cam_tab(tab, values, *, declared=None, saved_policy_preview=None):
         raise ValueError("Choose a valid Credit Appraisal tab")
     values = values or {}
 
+    def fail(field, message, *, rule_code=None):
+        raise CamValidationError([cam_field_issue(tab, field, message, rule_code=rule_code)])
+
     def amount(value, label, optional=False):
         if optional and value in (None, ""):
             return Decimal("0")
@@ -48,13 +116,17 @@ def validate_cam_tab(tab, values, *, declared=None, saved_policy_preview=None):
         return parsed
 
     if tab == "applicant" and len(str(values.get("analyst_remarks", "")).strip()) < 2:
-        raise ValueError("Applicant tab: enter analyst remarks")
+        fail("analyst_remarks", "Applicant tab - Analyst remarks must contain at least 2 characters")
     if tab == "income":
         assessed = values.get("assessed_values") or {}
         for key, label, optional in (("monthly_salary", "Assessed monthly salary", False),
                                      ("other_income", "Assessed other income", True),
                                      ("declared_obligations", "Assessed obligations", False)):
-            amount(assessed.get(key), label, optional)
+            try:
+                amount(assessed.get(key), label, optional)
+            except ValueError as exc:
+                field = key
+                fail(field, f"Income and obligations tab - {label} is required or must be a valid non-negative amount")
         declared = declared or {}
         def normalized_number(value):
             if value in (None, ""):
@@ -71,9 +143,9 @@ def validate_cam_tab(tab, values, *, declared=None, saved_policy_preview=None):
         comparable["months_with_current_employer"] = normalized_number(assessed.get("months_with_current_employer"))
         original["months_with_current_employer"] = normalized_number(declared.get("months_with_current_employer"))
         if comparable != original and len(str(values.get("adjustment_reason", "")).strip()) < 2:
-            raise ValueError("Income tab: enter a reason for changing declared values")
+            fail("adjustment_reason", "Income and obligations tab - Reason for changed assessment is required")
     if tab == "bureau" and values.get("reviewed") is not True:
-        raise ValueError("Bureau tab: confirm that you reviewed the bureau summary")
+        fail("reviewed", "Bureau tab - Confirm that you reviewed the bureau summary")
     if tab == "bureau":
         if values.get("source") == "MANUAL":
             try:
@@ -82,54 +154,104 @@ def validate_cam_tab(tab, values, *, declared=None, saved_policy_preview=None):
                 overdue = Decimal(str(values.get("overdue_amount")))
                 report_date = datetime.strptime(str(values.get("report_date")), "%Y-%m-%d").date()
             except (TypeError, ValueError, InvalidOperation) as exc:
-                raise ValueError("Bureau tab: enter score, active loans, overdue amount and report date") from exc
+                fail("score", "Bureau tab - Enter a valid score, active loan count, overdue amount and report date")
             if not 300 <= score <= 900:
-                raise ValueError("Bureau score must be between 300 and 900")
+                fail("score", "Bureau tab - Score must be between 300 and 900")
             if not 0 <= active <= 50:
-                raise ValueError("Active loans must be between 0 and 50")
+                fail("active_loan_count", "Bureau tab - Active loans must be between 0 and 50")
             if not overdue.is_finite() or overdue < 0:
-                raise ValueError("Overdue amount cannot be negative")
+                fail("overdue_amount", "Bureau tab - Overdue amount must be zero or more")
             if report_date > datetime.now().date():
-                raise ValueError("Bureau report date cannot be in the future")
+                fail("report_date", "Bureau tab - Report date cannot be in the future")
             if len(str(values.get("active_loan_details", "")).strip()) < 2:
-                raise ValueError("Bureau tab: add notes about active loans")
+                fail("active_loan_details", "Bureau tab - Add notes about active loans")
     if tab == "bank_analysis":
         for key, label in (("average_balance", "Average bank balance"),
                            ("salary_credit_count", "Salary credits count"),
                            ("salary_credit_average", "Average salary credit"),
                            ("bounce_count", "Bank bounce count"),
                            ("emi_debits", "Monthly EMI debits")):
-            amount(values.get(key), label)
+                try:
+                    amount(values.get(key), label)
+                except ValueError:
+                    fail(key, f"Bank analysis tab - {label} is required or must be a valid non-negative amount")
         for key, label in (("salary_credit_count", "Salary credits count"),
                            ("bounce_count", "Bank bounce count")):
             try:
                 whole = Decimal(str(values.get(key)))
             except (InvalidOperation, TypeError, ValueError) as exc:
-                raise ValueError(f"{label} must be a valid whole number") from exc
+                fail(key, f"Bank analysis tab - {label} must be a valid whole number")
             if not whole.is_finite() or whole != whole.to_integral_value():
-                raise ValueError(f"{label} must be a whole number")
+                fail(key, f"Bank analysis tab - {label} must be a whole number")
     if tab == "eligibility":
         preview = values.get("preview") or {}
         if not isinstance(preview.get("rules"), list):
-            raise ValueError("Eligibility tab: run the policy check before continuing")
+            fail("preview", "Eligibility tab - Run the policy check before continuing")
         if not saved_policy_preview or saved_policy_preview.get("rules") != preview.get("rules"):
-            raise ValueError("Eligibility tab: refresh the approved policy result before saving")
+            fail("preview", "Eligibility tab - Refresh the approved policy result before saving")
+        failed = [row for row in preview.get("rules", []) if not row.get("passed")]
+        deviation_rows = values.get("deviations", [])
+        if not isinstance(deviation_rows, list):
+            fail("preview", "Eligibility tab - Deviation details must be a list of saved rows")
+        deviations = {str(row.get("rule_code")): row for row in deviation_rows
+                      if isinstance(row, dict) and row.get("rule_code")}
+        issues = []
+        for rule in failed:
+            code = str(rule.get("rule_code") or "")
+            deviation = deviations.get(code, {})
+            if not str(deviation.get("deviation_type") or "").strip():
+                issues.append(cam_field_issue(tab, "deviation_type",
+                    f"Eligibility tab - Choose an approval type for {code}", rule_code=code))
+            if not str(deviation.get("reason_code") or "").strip():
+                issues.append(cam_field_issue(tab, "reason_code",
+                    f"Eligibility tab - Choose an active reason for {code}", rule_code=code))
+            if len(str(deviation.get("mitigant") or "").strip()) < 2:
+                issues.append(cam_field_issue(tab, "mitigant",
+                    f"Eligibility tab - Add at least 2 characters explaining {code}", rule_code=code))
+        failed_codes = {str(row.get("rule_code") or "") for row in failed}
+        for row in deviation_rows:
+            if not isinstance(row, dict):
+                issues.append(cam_field_issue(tab, "rule_code", "Eligibility tab - Each deviation needs a policy rule"))
+                continue
+            code = str(row.get("rule_code") or "")
+            if not code:
+                issues.append(cam_field_issue(tab, "rule_code", "Eligibility tab - Choose a policy rule"))
+            elif code not in failed_codes:
+                if not str(row.get("deviation_type") or "").strip():
+                    issues.append(cam_field_issue(tab, "deviation_type",
+                        f"Eligibility tab - Choose an approval type for {code}", rule_code=code))
+                if not str(row.get("reason_code") or "").strip():
+                    issues.append(cam_field_issue(tab, "reason_code",
+                        f"Eligibility tab - Choose an active reason for {code}", rule_code=code))
+                if len(str(row.get("mitigant") or "").strip()) < 2:
+                    issues.append(cam_field_issue(tab, "mitigant",
+                        f"Eligibility tab - Add at least 2 characters explaining {code}", rule_code=code))
+        if issues:
+            raise CamValidationError(issues)
     if tab == "proposed_terms":
         quote = values.get("quote") or {}
         terms = values.get("terms") or {}
         if not quote.get("emi") or not quote.get("fees"):
-            raise ValueError("Proposed terms tab: calculate EMI and fees before continuing")
+            fail("quote", "Proposed terms tab - Calculate EMI and fees before continuing")
         for key, label in (("amount", "Amount"),
                            ("annual_rate_pct", "Proposed annual rate"),
                            ("tenure_months", "Proposed tenure")):
-            parsed = cam_decimal(terms.get(key), label) if key == "amount" else amount(terms.get(key), label)
+            try:
+                parsed = cam_decimal(terms.get(key), label) if key == "amount" else amount(terms.get(key), label)
+            except ValueError:
+                fail(key, f"Proposed terms tab - {label} is required and must be valid")
             if parsed <= 0:
-                raise ValueError(f"{label} must be greater than zero")
+                fail(key, f"Proposed terms tab - {label} must be greater than zero")
     if tab == "risks" and (len(str(values.get("risks", "")).strip()) < 10 or
                             len(str(values.get("mitigants", "")).strip()) < 10):
-        raise ValueError("Risks and mitigants must each contain at least 10 characters")
+        issues = []
+        if len(str(values.get("risks", "")).strip()) < 10:
+            issues.append(cam_field_issue(tab, "risks", "Risks and mitigants tab - Write at least 10 characters about the risks"))
+        if len(str(values.get("mitigants", "")).strip()) < 10:
+            issues.append(cam_field_issue(tab, "mitigants", "Risks and mitigants tab - Write at least 10 characters about the mitigants"))
+        raise CamValidationError(issues)
     if tab == "risks" and len(str(values.get("strengths", ""))) > 2000:
-        raise ValueError("Strengths must be 2,000 characters or fewer")
+        fail("strengths", "Risks and mitigants tab - Strengths must be 2,000 characters or fewer")
     return True
 
 
@@ -143,19 +265,30 @@ def evaluate_cam_readiness(payload, completed_tabs, *, declared=None):
         values = payload.get(code) or {}
         done = code in completed
         error = None
-        if done:
-            try:
-                preview = ((payload.get("eligibility") or {}).get("preview") or {})
-                validate_cam_tab(code, values, declared=declared,
-                    saved_policy_preview=preview if code == "eligibility" else None)
-            except ValueError as exc:
-                done = False
-                error = str(exc)
+        issues = []
+        try:
+            preview = ((payload.get("eligibility") or {}).get("preview") or {})
+            validate_cam_tab(code, values, declared=declared,
+                saved_policy_preview=preview if code == "eligibility" else None)
+        except CamValidationError as exc:
+            done = False
+            error = str(exc)
+            issues = exc.issues
+        except ValueError as exc:
+            done = False
+            error = str(exc)
+            issues = [cam_field_issue(code, "tab", f"{rule['tab']} tab - {str(exc)}")]
+        if code not in completed and not error:
+            error = f"{rule['tab']} tab has not been saved"
+        done = done and not error
         items.append({**rule, "done": done, "status": "Done" if done else "Missing",
-            "error": error or (None if done else f"{rule['tab']} needs to be completed")})
+            "error": error or (None if done else f"{rule['tab']} needs to be completed"),
+            "errors": issues})
+    missing_fields = [issue for item in items for issue in item.get("errors", [])]
     return {"items": items, "required": len(items), "complete": sum(item["done"] for item in items),
         "ready": bool(items) and all(item["done"] for item in items),
-        "error": None if items else "CAM readiness rules are not configured"}
+        "error": None if items else "CAM readiness rules are not configured",
+        "missing_fields": missing_fields}
 
 
 def can_access_credit_queue(roles):
