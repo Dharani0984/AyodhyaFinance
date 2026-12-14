@@ -18,6 +18,7 @@ from app.modules.integration_adapter.public import (
     create_pack_signing_session, request_estamp, send_sign_link,
 )
 from app.modules.documents.services.document_service import add_mock_signature_stamps, merge_html_templates, validate_document_pack
+from app.modules.documents.services.document_access import can_generate_pack
 
 
 def create_router(actor_dependency, identify, context_loader):
@@ -43,6 +44,10 @@ def create_router(actor_dependency, identify, context_loader):
     def require_admin(user):
         if not roles(user).intersection({"ADMIN", "SUPER_ADMIN"}):
             raise HTTPException(403, "Admin access required")
+
+    def require_pack_generation(user, stage, case_stage):
+        if not can_generate_pack(roles(user), stage, case_stage):
+            raise HTTPException(403, "Sanction or Operations access required for this pack")
 
     class TemplateInput(BaseModel):
         doc_code: str = Field(min_length=5, max_length=48)
@@ -158,11 +163,11 @@ def create_router(actor_dependency, identify, context_loader):
 
     @router.post("/applications/{application_id}/packs/generate", status_code=201)
     def generate_pack(application_id: int, data: GenerateInput, request: Request, user: int = Depends(actor_dependency)):
-        require_ops(user)
         try:
             context = context_loader(application_id, user)
         except (LookupError, PermissionError) as exc:
             raise HTTPException(404 if isinstance(exc, LookupError) else 403, str(exc)) from exc
+        require_pack_generation(user, data.stage, context.get("case_stage"))
         pack_table = table("documents", "pack_versions")
         with database("documents").connect() as conn:
             started = conn.execute(select(pack_table.c.id).where(pack_table.c.application_id == application_id,
