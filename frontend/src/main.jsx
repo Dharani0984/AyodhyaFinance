@@ -1,1455 +1,45 @@
-import React, {useEffect, useState} from 'react';
-import {createRoot} from 'react-dom/client';
-import logo from './assets/ayodhya-finance.webp';
-import EmployeeAccess from './EmployeeAccess';
-import OrgMasters from './OrgMasters';
-import ProductMasters from './ProductMasters';
-import PolicyMaster from './PolicyMaster';
-import AuditApprovals from './AuditApprovals';
-import MasterAdmin from './admin/MasterAdmin';
-import ApplicationStage from './ApplicationStage';
-import CreditWorkspace from './CreditWorkspace';
-import CreditMyCases from './CreditMyCases.jsx';
-import PostSanctionWorkspace from './PostSanctionWorkspace';
-import PreOpsWorkspace from './PreOpsWorkspace.jsx';
-import DeveloperTools from './DeveloperTools.jsx';
-import ScreeningMaster from './ScreeningMaster.jsx';
-import LoanNumberMaster from './LoanNumberMaster.jsx';
-import AccordionSidebar, {SidebarIcon} from './AccordionSidebar';
-import CaseStageNavigation from './CaseStageNavigation.jsx';
-import {displayName, formatDate, formatIndianAmount} from './formatters';
-import {getConfiguredMenuSubmenus, getConfiguredStageMenus} from './workflowNavigation';
-import {applicationReadinessState} from './applicationReadiness';
-import {buildDocumentCategoryOptions, defaultDocumentCategory} from './documentCategories';
-import {defaultCaseDetailScreen, resolveCaseScreen} from './caseScreenRegistry.js';
-import {validateBureauSection} from './bureauValidation.js';
-import {canReadApplicationLeadQueue, isCreditAnalystOnly} from './creditAccess.js';
-import './style.css';
-import './shell.css';
-
-function PackStatus({packId}) {
-  const [status,setStatus]=useState(null);
-  useEffect(()=>{let active=true;request('/documents/packs/'+packId).then(value=>{if(active)setStatus(value);}).catch(()=>{});return()=>{active=false;};},[packId]);
-  if(!status)return <small>Loading pack statusâ€¦</small>;
-  return <><small>{status.stamps?.length?`Stamp: ${status.stamps[0].status}`:'Stamp: pending'}</small>{status.signers?.length>0&&status.signers.map(signer=><small key={signer.id}>{displayName(signer.signer_role)} Â· {signer.status}</small>)}</>;
-}
-
-function DocumentPackPanel({documentPacks,insuranceStatus,busy,onGenerate,canGenerate}) {
-  return <section className="pack-management">
-    <div className="section-title"><div><span className="eyebrow">SANCTION Â· POST-OPS</span><h3>Document pack, e-stamp &amp; e-sign</h3></div>{canGenerate&&<button type="button" className="accent" disabled={busy} onClick={onGenerate}>Generate pre-disbursal pack</button>}</div>
-    {documentPacks.length===0?<p className="empty">No generated pack yet. Pack creation uses saved application data and approved templates.</p>:<div className="pack-list">{documentPacks.map(pack=><article className="pack-row" key={pack.id}><div><strong>Pack v{pack.version}</strong><small>{pack.stage?.replaceAll('_',' ')} Â· {pack.language} Â· {pack.page_count||0} pages Â· SHA-256 {pack.sha256?.slice(0,12)||'â€”'}</small></div><span className="status-pill">{pack.status}</span>{pack.storage_key&&<a href={'/api/documents/packs/'+pack.id+'/download'} target="_blank" rel="noopener">Download</a>}</article>)}</div>}
-    <div className="pack-status-grid"><div><strong>E-stamp</strong>{documentPacks.length?documentPacks.slice(0,1).map(pack=><PackStatus key={pack.id} packId={pack.id}/>):<small>Waiting for pack</small>}</div><div><strong>Insurance</strong>{insuranceStatus.length?insuranceStatus.map((item,index)=><small key={index}>{item.election?.election==='OPT_OUT'?'Declined':item.election?.status||'Elected'}{item.submission?.status?' Â· '+item.submission.status:''}</small>):<small>No election recorded</small>}</div></div>
-  </section>;
-}
-
-const retiredLoginFeeNames = new Set(['login fee', 'login_fee', 'login_fee_received']);
-function isRetiredLoginFeeStep(step) {
-  const values = typeof step === 'string' ? [step] : [step?.label, step?.code, step?.name];
-  return values.some(value => retiredLoginFeeNames.has(String(value || '').trim().toLowerCase()));
-}
-function hasWorkflowStepLabel(step) {
-  const label = typeof step === 'string' ? step : step?.label;
-  return typeof label === 'string' && label.trim().length > 0;
-}
-function withoutRetiredLoginFee(stage) {
-  return {
-    ...stage,
-    sub_stages: Array.isArray(stage.sub_stages) ? stage.sub_stages.filter(step => hasWorkflowStepLabel(step) && !isRetiredLoginFeeStep(step)) : stage.sub_stages,
-    steps: Array.isArray(stage.steps) ? stage.steps.filter(step => hasWorkflowStepLabel(step) && !isRetiredLoginFeeStep(step)) : stage.steps,
-  };
-}
-
-const EMPLOYMENT_FIELD_LABELS={
-  employer_name:{label:'Employer name',aliases:['Employer name']},
-  employer_type:{label:'Employer type',aliases:['Employer type']},
-  designation:{label:'Designation',aliases:['Designation']},
-  employment_since:{label:'Employed since',aliases:['Employed since','Current employment start date']},
-  employee_id:{label:'Employee ID',aliases:['Employee ID']},
-  employment_type:{label:'Employment type',aliases:['Employment type']},
-  gross_salary:{label:'Gross monthly salary',aliases:['Gross monthly salary']},
-  net_salary:{label:'Net salary',aliases:['Net salary','Net monthly salary']},
-  other_income:{label:'Other monthly income',aliases:['Other monthly income']},
-  monthly_obligations:{label:'Existing monthly obligations',aliases:['Existing monthly obligations']},
-  salary_bank_name:{label:'Salary bank account bank name',aliases:['Salary bank account bank name','Salary account bank']},
-  salary_account:{label:'Salary bank account available',aliases:['Salary bank account available','Salary bank account is required','Salary bank account']},
-};
-const REQUIRED_EMPLOYMENT_FIELDS=Object.keys(EMPLOYMENT_FIELD_LABELS).filter(key=>!['other_income','monthly_obligations'].includes(key));
-function financialFieldErrors(message) {
-  const text=String(message||'');
-  const listed=text.match(/Complete required field\(s\):\s*(.*)$/i)?.[1];
-  const labels=listed?listed.split(/,\s*/):Object.values(EMPLOYMENT_FIELD_LABELS)
-    .filter(item=>item.aliases.some(alias=>text.toLowerCase().includes(alias.toLowerCase())))
-    .map(item=>item.label);
-  const errors={};
-  for(const label of labels){
-    const found=Object.entries(EMPLOYMENT_FIELD_LABELS).find(([,item])=>
-      item.aliases.some(alias=>alias.toLowerCase()===label.trim().toLowerCase())||
-      (!listed&&item.aliases.some(alias=>text.toLowerCase().includes(alias.toLowerCase()))));
-    if(found)errors[found[0]]=listed?`${found[1].label} is required.`:text;
-  }
-  return errors;
-}
-
-async function request(path, payload, method = payload === undefined ? 'GET' : 'POST') {
-  const requestId=globalThis.crypto?.randomUUID?.()||`${Date.now()}-${Math.random().toString(16).slice(2)}`;
-  const headers={'X-Request-ID':requestId};
-  if (payload !== undefined) headers['Content-Type']='application/json';
-  let response;
-  try {
-    response = await fetch('/api' + path, {
-      method,
-      headers,
-      credentials:'include',
-      body: payload === undefined ? undefined : JSON.stringify(payload),
-    });
-  } catch {
-    const failure=new Error('Unable to reach the service. Check your connection and retry.');
-    failure.requestId=requestId;
-    throw failure;
-  }
-  const data = response.headers.get('content-type')?.includes('application/json')
-    ? await response.json().catch(() => null) : null;
-  if(response.status===401&&path!=='/login') window.dispatchEvent(new Event('ayodhya-session-expired'));
-  if (!response.ok || data === null) {
-    const serverDetail=data?.detail&&typeof data.detail==='object'?data.detail:{};
-    const technicalDetails=serverDetail.technical_details||null;
-    const referenceId=technicalDetails?.reference_id||serverDetail.reference_id||response.headers.get('X-Request-ID')||requestId;
-    const detailMessage=Array.isArray(data?.detail)
-      ? data.detail.map(item=>item?.msg||item?.loc?.join('.')||'Invalid request').join('; ')
-      : typeof data?.detail==='string' ? data.detail : data?.detail ? [data.detail.message,
-          ...(data.detail.missing_fields||[]),...(data.detail.missing_sections||[]),...(data.detail.missing_documents||[])]
-          .filter(Boolean).join(' Â· ')||JSON.stringify(data.detail) : null;
-    const message = response.status >= 500
-      ? `Something went wrong while processing this request. Please retry. Reference: ${referenceId}`
-      : detailMessage || (data === null
-        ? 'Unable to reach the API. Check that FastAPI is running on port 8000.'
-        : 'Check the entered values.');
-    const failure=new Error(typeof message==='string'?message:'The request could not be completed.');
-    failure.status=response.status;
-    failure.requestId=referenceId;
-    failure.requestPath=technicalDetails?.request_path||path;
-    failure.technicalDetails=technicalDetails;
-    throw failure;
-  }
-  return data;
-}
-
-const businessDate = new Intl.DateTimeFormat('en-CA', {timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit'});
-const dayLabel = new Intl.DateTimeFormat('en-IN', {timeZone: 'Asia/Kolkata', weekday: 'short'});
-const iconPaths = {
-  dashboard: 'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
-  register: 'M5 3h14v18H5z M8 8h8 M8 12h8 M8 16h5',
-  access: 'M12 3l8 3v5c0 5-4 8-8 10-4-2-8-5-8-10V6z M8 12l3 3 5-6',
-  checklist: 'M9 6h11 M9 12h11 M9 18h11 M3 6l1 1 2-2 M3 12l1 1 2-2 M3 18l1 1 2-2',
-  products: 'M4 4h7v7H4z M13 4h7v7h-7z M4 13h7v7H4z M13 13h7v7h-7z',
-  workflow: 'M4 5h16 M4 12h16 M4 19h16 M8 3v4 M16 10v4 M10 17v4',
-  policies: 'M6 3h12v18H6z M9 8h6 M9 12h6 M9 16h4',
-  organization: 'M16 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2 M10 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M20 8v6 M23 11h-6',
-  calendar: 'M3 6h18v15H3z M7 3v6 M17 3v6 M3 11h18 M7 15h4',
-  audit: 'M4 4h16v16H4z M8 8h8 M8 12h8 M8 16h5',
-  developer_tools: 'M12 8v4l3 2 M4 4l3 1 2-2 3 1 1 3 3 1-1 3 2 2-2 3-3-1-2 2-3-1-1-3-3-1 1-3-2-2z',
-};
-function WorkspaceIcon({name}) {
-  return <svg className="workspace-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={iconPaths[name]} /></svg>;
-}
-const ADMIN_ITEM_ICONS={
-  Branches:'organization',Employees:'organization','Roles & permissions':'access',
-  Products:'products',Charges:'register',Documents:'register',Policies:'policies',
-  vendors:'organization',banks:'register',lenders:'register',states:'calendar',cities:'calendar',
-  pincodes:'calendar',branch_serviceability:'calendar',reason_codes:'register',
-  notification_templates:'checklist',holidays:'calendar',weekly_offs:'calendar',
-  working_hours:'calendar',approvals:'checklist',audit:'audit',settings:'workflow',
-  access:'access',workflow:'workflow','Excel import':'register',
-  developer_tools:'developer_tools',negative_list:'audit',
-};
-function SettingsHub({groups,onSelect}) {
-  return <section className="settings-hub-page">
-    <div className="page-heading"><div><span className="eyebrow">ADMINISTRATION</span><h1>Settings</h1><p>Choose a configuration screen. Options are shown based on your permissions.</p></div></div>
-    <div className="settings-hub-groups">{groups.map(group=><section className="panel settings-hub-group" key={group.title}>
-      <h2>{group.title}</h2><div className="settings-hub-grid">{group.items.map(([label,target,, ,screen])=><button type="button" className="settings-hub-item" key={`${target}-${screen||label}`} title={label} aria-label={label} data-tooltip={label} onClick={()=>onSelect(target,screen)}>
-        <WorkspaceIcon name={ADMIN_ITEM_ICONS[screen]||ADMIN_ITEM_ICONS[label]||'workflow'} /><span className="settings-hub-sr-only">{label}</span>
-      </button>)}</div>
-    </section>)}</div>
-  </section>;
-}
-
-function Activity({cases}) {
-  const today = Date.now();
-  const counts = new Map();
-  for (const record of cases) {
-    if (!record.created_at) continue;
-    const date = new Date(record.created_at + (/Z$|[+-]\d{2}:\d{2}$/.test(record.created_at) ? '' : 'Z'));
-    if (Number.isNaN(date.getTime())) continue;
-    const key = businessDate.format(date);
-    counts.set(key, (counts.get(key) || 0) + 1);
-  }
-  const days = Array.from({length: 7}, (_, index) => {
-    const date = new Date(today - (6 - index) * 86400000);
-    return {label: dayLabel.format(date), count: counts.get(businessDate.format(date)) || 0};
-  });
-  const peak = Math.max(1, ...days.map(day => day.count));
-  return <section className="panel activity">
-    <div className="widget-heading"><div><h2>Application activity</h2><small>Applications created Â· last 7 days (IST)</small></div><strong>{days.reduce((total, day) => total + day.count, 0)}</strong></div>
-    <div className="activity-chart" aria-label="Applications created by day">
-      {days.map(day => <div className="activity-day" key={day.label}>
-        <div className="activity-bar-area"><div className="activity-bar" style={{height: day.count ? (day.count / peak * 80 + 12) + '%' : '3px'}}><span>{day.count}</span></div></div>
-        <small>{day.label}</small>
-      </div>)}
-    </div>
-  </section>;
-}
-
-function readEmployeeSession() {
-  try {
-    const employee = JSON.parse(localStorage.getItem('employee') || 'null');
-    return employee && Array.isArray(employee.branches) ? employee : null;
-  } catch {
-    return null;
-  }
-}
-
-function ProjectChecklist({items, canEdit, loading, savingKey, onSave}) {
-  const [drafts, setDrafts] = useState({});
-  const grouped = items.reduce((result, item) => {
-    (result[item.area] ||= []).push(item);
-    return result;
-  }, {});
-  const completed = items.filter(item => item.status === 'COMPLETED').length;
-  const counts = Object.fromEntries(['PENDING','IN_PROGRESS','COMPLETED','BLOCKED'].map(status => [
-    status, items.filter(item => item.status === status).length,
-  ]));
-  const statusLabel = {PENDING:'Pending', IN_PROGRESS:'In progress', COMPLETED:'Completed', BLOCKED:'Blocked'};
-  return <section className="project-checklist-page">
-    <div className="page-heading checklist-heading"><div><span className="eyebrow">AYODHYA FINANCE Â· PROJECT TRACKER</span><h1>Project completion checklist</h1><p>LOS, every product, LMS, Accounts, integrations and go-live readiness.</p></div><span className="checklist-permission">{canEdit ? 'Super Admin Â· editable' : 'Read only'}</span></div>
-    <section className="panel checklist-overview">
-      <div className="checklist-progress-copy"><strong>{completed} of {items.length} completed</strong><span>{items.length ? Math.round(completed / items.length * 100) : 0}% overall</span></div>
-      <div className="checklist-progress"><span style={{width: `${items.length ? completed / items.length * 100 : 0}%`}} /></div>
-      <div className="checklist-counts">{Object.entries(counts).map(([status,count])=><span key={status} className={`checklist-count ${status.toLowerCase()}`}><strong>{count}</strong>{statusLabel[status]}</span>)}</div>
-    </section>
-    {loading ? <section className="panel checklist-empty">Loading checklistâ€¦</section> : !items.length ? <section className="panel checklist-empty">Checklist is empty. Apply the LOS migration and run the seed command to load the project steps.</section> : Object.entries(grouped).map(([area, rows])=><section className="panel checklist-area" key={area}>
-      <div className="checklist-area-heading"><div><span className="eyebrow">PROJECT AREA</span><h2>{area}</h2></div><span>{rows.filter(item=>item.status==='COMPLETED').length} / {rows.length} complete</span></div>
-      <div className="checklist-items">{rows.map(item=>{
-        const draft = drafts[item.checklist_key] || {status:item.status,owner:item.owner||'',notes:item.notes||''};
-        const changed = draft.status !== item.status || draft.owner !== (item.owner||'') || draft.notes !== (item.notes||'');
-        const patchDraft = values=>setDrafts(current=>({...current,[item.checklist_key]:{...draft,...values}}));
-        return <article className={`checklist-item ${item.status.toLowerCase()}`} key={item.checklist_key}>
-          <div className="checklist-item-copy"><div className="checklist-item-title"><h3>{item.title}</h3><span className={`checklist-status ${item.status.toLowerCase()}`}>{statusLabel[item.status]}</span>{item.is_blocking&&item.status!=='COMPLETED'&&<span className="blocking-tag">Blocks launch</span>}</div><p>{item.definition_of_done}</p>{item.updated_at&&<small>Updated {formatDate(item.updated_at)}</small>}</div>
-          <div className="checklist-item-fields">
-            <label>Status<select disabled={!canEdit} value={draft.status} onChange={event=>patchDraft({status:event.target.value})}>{Object.entries(statusLabel).map(([value,label])=><option value={value} key={value}>{label}</option>)}</select></label>
-            <label>Owner<input disabled={!canEdit} maxLength="120" value={draft.owner} placeholder="Assign owner" onChange={event=>patchDraft({owner:event.target.value})} /></label>
-            <label className="checklist-notes">Notes<textarea disabled={!canEdit} maxLength="2000" value={draft.notes} placeholder="Dependency, evidence or next action" onChange={event=>patchDraft({notes:event.target.value})} /></label>
-            {canEdit&&<button className="accent checklist-save" disabled={!changed||savingKey===item.checklist_key} onClick={()=>onSave(item,draft)}>{savingKey===item.checklist_key?'Savingâ€¦':'Save update'}</button>}
-          </div>
-        </article>;
-      })}</div>
-    </section>)}
-  </section>;
-}
-
-function ProductSetup({request, setError}) {
-  const [items, setItems] = useState([]);
-  const [selected, setSelected] = useState(null);
-  const [form, setForm] = useState(null);
-  const [newProduct, setNewProduct] = useState({product_code:'',sub_product_code:''});
-  const [loading, setLoading] = useState(true);
-  const [busy, setBusy] = useState(false);
-  async function reload(selectId) {
-    setLoading(true);
-    try {
-      const result=await request('/product-versions');
-      setItems(result.items||[]);
-      const current=(result.items||[]).find(item=>item.id===(selectId||selected?.id));
-      if(current) choose(current);
-      else if(!selected&&result.items?.length) choose(result.items[0]);
-    } catch(failure) {setError(failure.message);} finally {setLoading(false);}
-  }
-  function choose(item) {
-    setSelected(item);
-    const config=item.configuration||{};
-    setForm({min_amount:config.min_amount??'',max_amount:config.max_amount??'',min_tenure_months:config.min_tenure_months??'',max_tenure_months:config.max_tenure_months??'',min_rate_pa:config.min_rate_pa??'',max_rate_pa:config.max_rate_pa??'',charges_policy_keys:(config.charges_policy_keys||[]).join(', '),
-      required_sections:(config.required_sections||[]).join(', '),required_documents:(config.required_documents||[]).join(', '),
-      fields_json:JSON.stringify(config.fields||[],null,2),policy_limits_pending:config.policy_limits_pending!==false,
-      workflow_requirements_pending_business_approval:config.workflow_requirements_pending_business_approval!==false});
-  }
-  useEffect(()=>{reload();},[]);
-  function configuration() {
-    let fields;
-    try {fields=JSON.parse(form.fields_json||'[]');} catch {throw new Error('Product fields JSON is invalid.');}
-    return {...(selected.configuration||{}),min_amount:form.min_amount===''?null:Number(form.min_amount),
-      max_amount:form.max_amount===''?null:Number(form.max_amount),min_tenure_months:form.min_tenure_months===''?null:Number(form.min_tenure_months),max_tenure_months:form.max_tenure_months===''?null:Number(form.max_tenure_months),min_rate_pa:form.min_rate_pa===''?null:Number(form.min_rate_pa),max_rate_pa:form.max_rate_pa===''?null:Number(form.max_rate_pa),charges_policy_keys:form.charges_policy_keys.split(',').map(x=>x.trim()).filter(Boolean),
-      required_sections:form.required_sections.split(',').map(x=>x.trim()).filter(Boolean),
-      required_documents:form.required_documents.split(',').map(x=>x.trim()).filter(Boolean),fields,
-      policy_limits_pending:form.policy_limits_pending,
-      workflow_requirements_pending_business_approval:form.workflow_requirements_pending_business_approval};
-  }
-  async function saveDraft(event) {
-    event.preventDefault();setBusy(true);setError('');
-    try {const result=await request('/product-versions/'+selected.id,{configuration:configuration()},'PUT');await reload(result.id);}
-    catch(failure){setError(failure.message);}finally{setBusy(false);}
-  }
-  async function cloneDraft() {
-    setBusy(true);setError('');
-    try {const item=await request('/product-versions/'+selected.id+'/draft',{},'POST');await reload(item.id);}
-    catch(failure){setError(failure.message);}finally{setBusy(false);}
-  }
-  async function addProduct(event) {
-    event.preventDefault();setBusy(true);setError('');
-    try {const item=await request('/product-versions',{...newProduct,configuration:{fields:[],required_sections:[],required_documents:[],policy_limits_pending:true,workflow_requirements_pending_business_approval:true}});setNewProduct({product_code:'',sub_product_code:''});await reload(item.id);}
-    catch(failure){setError(failure.message);}finally{setBusy(false);}
-  }
-  async function publish() {
-    setBusy(true);setError('');
-    try {await request('/product-versions/'+selected.id+'/publish',{},'POST');await reload(selected.id);}
-    catch(failure){setError(failure.message);}finally{setBusy(false);}
-  }
-  return <section className="product-setup-page">
-    <div className="page-heading"><div><span className="eyebrow">SUPER ADMIN Â· LOS CATALOG</span><h1>Product setup</h1><p>Configure product policy and form rules. Publishing creates the version used for new applications.</p></div></div>
-    <section className="panel product-setup-add"><h2>Add product / sub-product</h2><form className="product-add-form" onSubmit={addProduct}>
-      <label>Product code<input required pattern="[A-Z][A-Z0-9_]*" value={newProduct.product_code} onChange={e=>setNewProduct({...newProduct,product_code:e.target.value.toUpperCase().replace(/[^A-Z0-9_]/g,'')})} placeholder="E.G. LAP" /></label>
-      <label>Sub-product code<input required pattern="[A-Z][A-Z0-9_]*" value={newProduct.sub_product_code} onChange={e=>setNewProduct({...newProduct,sub_product_code:e.target.value.toUpperCase().replace(/[^A-Z0-9_]/g,'')})} placeholder="E.G. STANDARD" /></label>
-      <button className="accent" disabled={busy}>Create draft</button>
-    </form></section>
-    <div className="product-setup-layout"><nav className="panel product-version-list" aria-label="Product versions">{loading?<p className="empty">Loading productsâ€¦</p>:items.map(item=><button type="button" key={item.id} className={selected?.id===item.id?'selected':''} onClick={()=>choose(item)}><strong>{item.product_code} / {item.sub_product_code}</strong><span>Version {item.version} Â· {item.published_at?'Published':'Draft'}</span></button>)}</nav>
-      {selected&&form&&<form className="panel product-policy-form" onSubmit={saveDraft}>
-        <div className="section-title"><div><span className="eyebrow">{selected.product_code} / {selected.sub_product_code}</span><h2>Version {selected.version} policy and workflow</h2></div><span className={`status-pill ${selected.published_at?'':'status-draft'}`}>{selected.published_at?'Published':'Draft'}</span></div>
-        <p className="integration-note">Use business-approved numbers only. Draft versions do not appear in new application intake until published.</p>
-        <div className="form-grid product-limit-grid">
-          <label>Minimum amount (â‚¹)<input type="number" min="0.01" step="0.01" disabled={Boolean(selected.published_at)} value={form.min_amount} onChange={e=>setForm({...form,min_amount:e.target.value})} /></label>
-          <label>Maximum amount (â‚¹)<input type="number" min="0.01" step="0.01" disabled={Boolean(selected.published_at)} value={form.max_amount} onChange={e=>setForm({...form,max_amount:e.target.value})} /></label>
-          <label>Minimum tenure (months)<input type="number" min="1" step="1" disabled={Boolean(selected.published_at)} value={form.min_tenure_months} onChange={e=>setForm({...form,min_tenure_months:e.target.value})} /></label>
-          <label>Maximum tenure (months)<input type="number" min="1" step="1" disabled={Boolean(selected.published_at)} value={form.max_tenure_months} onChange={e=>setForm({...form,max_tenure_months:e.target.value})} /></label>
-          <label>Minimum rate (% p.a.)<input type="number" min="0" step="0.01" disabled={Boolean(selected.published_at)} value={form.min_rate_pa} onChange={e=>setForm({...form,min_rate_pa:e.target.value})} /></label>
-          <label>Maximum rate (% p.a.)<input type="number" min="0" step="0.01" disabled={Boolean(selected.published_at)} value={form.max_rate_pa} onChange={e=>setForm({...form,max_rate_pa:e.target.value})} /></label>
-          <label>Required sections<input disabled={Boolean(selected.published_at)} value={form.required_sections} onChange={e=>setForm({...form,required_sections:e.target.value})} placeholder="borrower, loan_details" /></label>
-          <label>Charge policy keys<input disabled={Boolean(selected.published_at)} value={form.charges_policy_keys} onChange={e=>setForm({...form,charges_policy_keys:e.target.value})} placeholder="processing_fee, documentation_charge" /></label>
-          <label className="field-wide">Required document categories<input disabled={Boolean(selected.published_at)} value={form.required_documents} onChange={e=>setForm({...form,required_documents:e.target.value})} placeholder="borrower_identity, borrower_pan" /></label>
-          <label className="field-wide">Dynamic form fields Â· JSON<textarea className="product-fields-json" spellCheck="false" disabled={Boolean(selected.published_at)} value={form.fields_json} onChange={e=>setForm({...form,fields_json:e.target.value})} /><small>Example: <code>{'[{"key":"property_type","label":"Property type","type":"select","options":["House","Shop"],"required":true}]'}</code></small></label>
-        </div>
-        {!selected.published_at&&<><label className="check-row"><input type="checkbox" checked={!form.policy_limits_pending} onChange={e=>setForm({...form,policy_limits_pending:!e.target.checked})} /> Business has approved these eligibility and pricing limits</label>
-          <label className="check-row"><input type="checkbox" checked={!form.workflow_requirements_pending_business_approval} onChange={e=>setForm({...form,workflow_requirements_pending_business_approval:!e.target.checked})} /> Business has approved required sections and documents</label>
-          <div className="button-row"><button className="accent" disabled={busy}>{busy?'Savingâ€¦':'Save draft'}</button><button type="button" className="secondary" disabled={busy} onClick={publish}>Publish approved version</button></div></>}
-        {selected.published_at&&<button type="button" className="accent" disabled={busy} onClick={cloneDraft}>Create next draft version</button>}
-      </form>}
-    </div>
-  </section>;
-}
-
-function WorkflowMaster({request,data,onSaved,setError,session}) {
-  const [draft,setDraft]=useState(data?.configuration||null);
-  const [selectedStage,setSelectedStage]=useState('Pre-Ops');
-  const [selectedWorkflowProduct,setSelectedWorkflowProduct]=useState('');
-  const [newMenuLabel,setNewMenuLabel]=useState('');
-  const [submenuDrafts,setSubmenuDrafts]=useState({});
-  const [saving,setSaving]=useState(false);
-  useEffect(()=>{if(data?.configuration)setDraft(data.configuration);},[data?.configuration]);
-  const productCodes=Object.keys(draft?.products||{}).sort();
-  useEffect(()=>{if(productCodes.length&&!productCodes.includes(selectedWorkflowProduct))setSelectedWorkflowProduct(productCodes[0]);},[productCodes.join('|'),selectedWorkflowProduct]);
-  const stages=(Array.isArray(draft?.stages)?draft.stages:[])
-    .filter(item=>item&&typeof item==='object')
-    .map((item,index)=>({
-      ...item,
-      sort_order:Number(item.sort_order)||index+1,
-      menus:Array.isArray(item.menus)?item.menus:[],
-      sub_stages:Array.isArray(item.sub_stages)?item.sub_stages:(Array.isArray(item.steps)?item.steps.map(step=>typeof step==='string'?step:step?.label).filter(Boolean):[]),
-      outcome_substages:item.outcome_substages&&typeof item.outcome_substages==='object'?item.outcome_substages:{}
-    }))
-    .sort((a,b)=>a.sort_order-b.sort_order);
-  const current=stages.find(item=>item.code===selectedStage)||stages[0];
-  const catalog=[...(data?.menu_catalog||[]),...(draft?.custom_menus||[]).filter(item=>!(data?.menu_catalog||[]).some(entry=>entry.code===item.code)).map(item=>({...item,screen_key:'Custom',custom:true}))];
-  const assigned=current?.menus||[];
-  function replaceStage(next) {setDraft(old=>({...old,stages:old.stages.map(item=>item.code===current?.code?next:item)}));}
-  function setNegativeListEnabled(enabled) {setDraft(old=>({...old,products:{...(old.products||{}),[selectedWorkflowProduct]:{...(old.products?.[selectedWorkflowProduct]||{}),negative_list_enabled:enabled}}}));}
-  function setCreditWorkspaceEnabled(enabled) {setDraft(old=>({...old,products:{...(old.products||{}),[selectedWorkflowProduct]:{...(old.products?.[selectedWorkflowProduct]||{}),credit_workspace:{...(old.products?.[selectedWorkflowProduct]?.credit_workspace||{}),enabled}}}}));}
-  function toggleMenu(entry,checked) {
-    if(!current)return;
-    let menus=assigned;
-    const existing=assigned.some(item=>item.code===entry.code);
-    if(checked&&existing) menus=assigned.map(item=>item.code===entry.code?{...item,active:true}:item);
-    else if(checked) {
-      const order=Math.max(0,...menus.map(item=>item.sort_order||0))+1;
-      menus=[...menus,{...entry,sort_order:order,active:true,submenus:(entry.submenus||[]).map((child,index)=>({...child,sort_order:index+1,active:true}))}];
-    } else menus=menus.filter(item=>item.code!==entry.code);
-    replaceStage({...current,menus});
-  }
-  function updateMenu(code,changes) {replaceStage({...current,menus:assigned.map(item=>item.code===code?{...item,...changes}:item)});}
-  function toggleSubmenu(menu,child,checked) {
-    const children=menu.submenus||[];
-    const next=checked?[...children,{...child,sort_order:Math.max(0,...children.map(item=>item.sort_order||0))+1,active:true}]:children.filter(item=>item.code!==child.code);
-    updateMenu(menu.code,{submenus:next});
-  }
-  function createCustomMenu(event) {
-    event.preventDefault();
-    const label=newMenuLabel.trim();
-    const slug=label.toLowerCase().replace(/[^a-z0-9]+/g,'_').replace(/^_|_$/g,'').slice(0,25);
-    if(!label||!slug){setError('Enter a menu name using English letters or numbers.');return;}
-    const code='custom_'+slug;
-    if([...(draft.custom_menus||[])].some(item=>item.code===code)){setError('A menu with this name already exists.');return;}
-    const entry={code,label,screen_key:'Custom',custom:true};
-    const menus=[...assigned,{...entry,sort_order:Math.max(0,...assigned.map(item=>item.sort_order||0))+1,active:true,submenus:[]}];
-    setDraft(old=>({...old,custom_menus:[...(old.custom_menus||[]),{code,label}],stages:old.stages.map(item=>item.code===current?.code?{...item,menus}:item)}));
-    setNewMenuLabel('');
-  }
-  function addCustomSubmenu(menu) {
-    const label=(submenuDrafts[menu.code]||'').trim();
-    const slug=label.toLowerCase().replace(/[^a-z0-9]+/g,'_').replace(/^_|_$/g,'').slice(0,15);
-    if(!slug){setError('Enter a sub-menu name using English letters or numbers.');return;}
-    if((menu.submenus||[]).some(child=>child.code===slug)){setError('This sub-menu already exists in this stage.');return;}
-    const children=[...(menu.submenus||[]),{code:slug,label,sort_order:(menu.submenus||[]).length+1,active:true,fields:[]}];
-    updateMenu(menu.code,{submenus:children});setSubmenuDrafts({...submenuDrafts,[menu.code]:''});
-  }
-  function updateCustomSubmenu(menu,code,changes) {
-    updateMenu(menu.code,{submenus:(menu.submenus||[]).map(child=>child.code===code?{...child,...changes}:child)});
-  }
-  function addCustomField(menu,submenu) {
-    const label=window.prompt('New field label');if(!label?.trim())return;
-    const slug=label.toLowerCase().replace(/[^a-z0-9]+/g,'_').replace(/^_|_$/g,'').slice(0,40);
-    if(!slug||(submenu.fields||[]).some(field=>field.key===slug)){setError('Enter a unique field label.');return;}
-    updateCustomSubmenu(menu,submenu.code,{fields:[...(submenu.fields||[]),{key:slug,label:label.trim(),type:'text',required:false}]});
-  }
-  async function save(event) {
-    event.preventDefault();setSaving(true);setError('');
-    try {const result=await request('/workflow-master',{configuration:draft},'PUT');onSaved({...data,pending_versions:[...(data?.pending_versions||[]),result.pending].filter(Boolean)});}
-    catch(failure){setError(failure.message);}finally{setSaving(false);}
-  }
-  async function decideWorkflowVersion(version, action) {
-    setSaving(true);setError('');
-    try {await request(`/workflow-master/versions/${version.id}/${action}`,{remarks:`${action==='approve'?'Approved':'Rejected'} workflow revision ${version.revision}`},'POST');onSaved(await request('/workflow-master'));}
-    catch(failure){setError(failure.message);}finally{setSaving(false);}
-  }
-  if(!draft)return <section className="panel workflow-master-empty"><h2>Workflow master unavailable</h2><p>Apply the LOS database migration, then reload this page.</p></section>;
-  return <section className="workflow-master-page">
-    <div className="page-heading"><div><span className="eyebrow">SUPER ADMIN Â· LOS WORKFLOW</span><h1>Workflow master</h1><p>Assign menus and sub-menus to every stage. These saved assignments control the application navigation.</p></div><span className="checklist-permission">Revision {data?.revision||1}</span></div>
-    <form onSubmit={save}>
-      <section className="panel workflow-product-screening"><div><span className="eyebrow">PRODUCT CONFIGURATION</span><h2>Credit workspace and screening</h2><p>Changes are saved as a pending workflow revision. A different Super Admin must approve them before they take effect. Negative-list setting applies to new screening runs.</p>{(data?.pending_versions||[]).length>0&&<span className="status-pill">Pending approval Â· not active</span>}</div>
-        <label>Product<select aria-label="Workflow product" value={selectedWorkflowProduct} onChange={event=>setSelectedWorkflowProduct(event.target.value)}>{productCodes.map(code=><option key={code} value={code}>{code}</option>)}</select></label>
-        {selectedWorkflowProduct&&<label className="check-row"><input type="checkbox" checked={(draft?.products?.[selectedWorkflowProduct]?.negative_list_enabled??true)===true} onChange={event=>setNegativeListEnabled(event.target.checked)} /> Negative-list check enabled</label>}
-        {selectedWorkflowProduct&&<label className="check-row"><input type="checkbox" checked={draft?.products?.[selectedWorkflowProduct]?.credit_workspace?.enabled===true} onChange={event=>setCreditWorkspaceEnabled(event.target.checked)} /> Credit workspace enabled for this product</label>}
-      </section>
-      {(data?.pending_versions||[]).length>0&&<section className="panel workflow-pending-approval"><h2>Workflow changes awaiting approval</h2>{data.pending_versions.map(version=><article key={version.id}><span>Revision {version.revision} Â· Maker {version.maker_id}</span>{session?.employee_id!==version.maker_id&&<button type="button" className="accent" disabled={saving} onClick={()=>decideWorkflowVersion(version,'approve')}>Approve</button>}<button type="button" className="secondary" disabled={saving||session?.employee_id===version.maker_id} onClick={()=>decideWorkflowVersion(version,'reject')}>Reject</button></article>)}</section>}
-      <div className="panel workflow-master-stage-list" role="tablist" aria-label="Workflow stages">
-        {stages.map(item=><button type="button" role="tab" aria-selected={(current?.code||selectedStage)===item.code} className={(current?.code||selectedStage)===item.code?'selected':''} key={item.code} onClick={()=>setSelectedStage(item.code)}><span>{item.label||item.code}</span><small>{(item.menus||[]).filter(menu=>menu?.active).length} menus</small></button>)}
-      </div>
-      {current&&<section className="panel workflow-master-editor">
-        <div className="section-title"><div><span className="eyebrow">MAIN STAGE Â· {current.code}</span><h2>{current.label} menu assignment</h2></div><span className="status-pill">{current.sub_stages.length} workflow steps</span></div>
-        <label className="workflow-stage-label">Stage display name<input maxLength="80" value={current.label} onChange={event=>replaceStage({...current,label:event.target.value})} /></label>
-        <div className="workflow-stage-steps"><strong>Workflow sub-stages</strong><label>Sub-stages Â· one per line<textarea rows="5" maxLength="2000" value={current.sub_stages.join('\n')} onChange={event=>replaceStage({...current,sub_stages:event.target.value.split('\n').map(value=>value.trim()).filter(Boolean)})} placeholder="KYC Verification&#10;Document Scrutiny&#10;Query Clearance" /></label><label>New application / incoming stage starts at<select value={current.entry_substage} onChange={event=>replaceStage({...current,entry_substage:event.target.value})}>{current.sub_stages.map(label=><option key={label} value={label}>{label}</option>)}</select></label>
-          {Object.entries(current.outcome_substages||{}).map(([outcome,value])=><label key={outcome}>{({declined:'Declined decision',rework:'Rework destination',completed:'Completed outcome'}[outcome]||outcome)}<select value={value} onChange={event=>replaceStage({...current,outcome_substages:{...current.outcome_substages,[outcome]:event.target.value}})}>{current.sub_stages.map(label=><option key={label} value={label}>{label}</option>)}</select></label>)}
-          <small>Sub-stage order and names drive the ribbon sub-menu, application register filters, uploads, and configured workflow transitions. Existing applications cannot be stranded by removing a sub-stage they use.</small></div>
-        <h3>Assign main menus</h3>
-        <div className="workflow-create-menu"><label>Create custom main menu<input maxLength="80" value={newMenuLabel} onChange={event=>setNewMenuLabel(event.target.value)} placeholder="Example: Property Valuation" /></label><button type="button" className="secondary" onClick={createCustomMenu}>Create and assign to {current.label}</button></div>
-        <div className="workflow-menu-catalog">{catalog.map(entry=>{
-          const menu=assigned.find(item=>item.code===entry.code);
-          return <article className={`workflow-menu-card ${menu?'assigned':''}`} key={entry.code}>
-            <label className="workflow-menu-toggle"><input type="checkbox" checked={Boolean(menu?.active)} disabled={entry.screen_key==='Stage'} onChange={event=>toggleMenu(entry,event.target.checked)} /><span><strong>{entry.label}</strong><small>{entry.screen_key==='Stage'?'Required workflow navigation':menu?'Assigned to '+current.label:'Available menu'}</small></span></label>
-            {menu&&<div className="workflow-menu-settings"><label>Menu label<input maxLength="80" value={menu.label} onChange={event=>updateMenu(menu.code,{label:event.target.value})} /></label><label>Display order<input type="number" min="1" value={menu.sort_order} onChange={event=>updateMenu(menu.code,{sort_order:Number(event.target.value)||1})} /></label>
-              {entry.custom&&<div className="workflow-submenu-settings"><strong>Custom sub-menus and fields</strong>
-                {(menu.submenus||[]).map(child=><div className="workflow-custom-submenu" key={child.code}>
-                  <div className="workflow-custom-submenu-head"><label>Sub-menu label<input maxLength="80" value={child.label} onChange={event=>updateCustomSubmenu(menu,child.code,{label:event.target.value})} /></label><button type="button" className="secondary" onClick={()=>updateMenu(menu.code,{submenus:menu.submenus.filter(item=>item.code!==child.code)})}>Remove</button></div>
-                  {(child.fields||[]).map(field=><div className="workflow-custom-field" key={field.key}><input aria-label="Field label" maxLength="100" value={field.label} onChange={event=>updateCustomSubmenu(menu,child.code,{fields:child.fields.map(item=>item.key===field.key?{...item,label:event.target.value}:item)})} /><select aria-label="Field type" value={field.type||'text'} onChange={event=>updateCustomSubmenu(menu,child.code,{fields:child.fields.map(item=>item.key===field.key?{...item,type:event.target.value}:item)})}><option value="text">Text</option><option value="number">Number</option><option value="date">Date</option><option value="textarea">Long text</option></select><label><input type="checkbox" checked={Boolean(field.required)} onChange={event=>updateCustomSubmenu(menu,child.code,{fields:child.fields.map(item=>item.key===field.key?{...item,required:event.target.checked}:item)})} /> Required</label><button type="button" className="secondary" onClick={()=>updateCustomSubmenu(menu,child.code,{fields:child.fields.filter(item=>item.key!==field.key)})}>Ã—</button></div>)}
-                  <button type="button" className="secondary" onClick={()=>addCustomField(menu,child)}>Add field</button>
-                </div>)}
-                <div className="workflow-create-menu"><label>Add sub-menu<input maxLength="80" value={submenuDrafts[menu.code]||''} onChange={event=>setSubmenuDrafts({...submenuDrafts,[menu.code]:event.target.value})} placeholder="Example: Valuation Report" /></label><button type="button" className="secondary" onClick={()=>addCustomSubmenu(menu)}>Add sub-menu</button></div>
-              </div>}
-              {entry.submenus?.length>0&&<div className="workflow-submenu-settings"><strong>{entry.label} sub-menus</strong>{entry.submenus.map(child=>{
-                const selected=(menu.submenus||[]).find(item=>item.code===child.code);
-                const required=['business','residence','address'].includes(child.code);
-                return <div className="workflow-submenu-row" key={child.code}><label className="workflow-menu-toggle"><input type="checkbox" checked={Boolean(selected?.active)} disabled={required} onChange={event=>toggleSubmenu(menu,child,event.target.checked)} /><span>{child.label}{required&&<small>Required</small>}</span></label>{selected&&<input aria-label={`${child.label} display label`} maxLength="80" value={selected.label} onChange={event=>updateMenu(menu.code,{submenus:menu.submenus.map(item=>item.code===child.code?{...item,label:event.target.value}:item)})} />}</div>;
-              })}</div>}
-            </div>}
-          </article>;
-        })}</div>
-        <div className="workflow-master-actions"><button className="accent" disabled={saving}>{saving?'Savingâ€¦':'Save workflow master'}</button></div>
-      </section>}
-    </form>
-  </section>;
-}
-
-function App() {
-  const [session, setSession] = useState(readEmployeeSession);
-  const [sidebarCollapsed,setSidebarCollapsed]=useState(()=>{
-    const user=readEmployeeSession()?.employee_code||'guest';
-    const initialQuery=new URLSearchParams(location.search); const initialCase=Boolean(initialQuery.get('application_lead')||initialQuery.get('case')||initialQuery.get('application'));
-    try { const saved=localStorage.getItem(`ayodhya-sidebar:${user}:${initialCase?'case':'workspace'}`); return saved==null?initialCase:saved==='true'; }
-    catch { return initialCase; }
-  });
-  const [mobileDrawerOpen,setMobileDrawerOpen]=useState(false);
-  const [globalSearch,setGlobalSearch]=useState('');
-  const [ribbonContext,setRibbonContext]=useState(null);
-  const [copiedApplicationId,setCopiedApplicationId]=useState(false);
-  const toggleSidebar=()=>setSidebarCollapsed(value=>{
-    const next=!value;
-    try { localStorage.setItem(`ayodhya-sidebar:${session?.employee_code||'guest'}:${isCaseDetailPage?'case':'workspace'}`,String(next)); } catch { /* storage can be disabled */ }
-    return next;
-  });
-  const [branch, setBranch] = useState(() => Number(new URLSearchParams(location.search).get('branch')) || session?.branches?.[0]);
-  const [cases, setCases] = useState([]);
-  const [applicationLeads,setApplicationLeads]=useState([]);
-  const [options, setOptions] = useState(null);
-  const [detail, setDetail] = useState(null);
-  const [history, setHistory] = useState([]);
-  const [sections, setSections] = useState({});
-  const [readinessResult,setReadinessResult]=useState(null);
-  const [readinessError,setReadinessError]=useState('');
-  const [documents, setDocuments] = useState([]);
-  const [documentPacks,setDocumentPacks]=useState([]);
-  const [insuranceStatus,setInsuranceStatus]=useState([]);
-  const [queries, setQueries] = useState([]);
-  const [sectionDraft, setSectionDraft] = useState({});
-  const [fieldErrors,setFieldErrors]=useState({});
-  const [selectedProduct, setSelectedProduct] = useState('');
-  const [documentStage, setDocumentStage] = useState('');
-  const [documentSubstage, setDocumentSubstage] = useState('');
-  const [error, setError] = useState('');
-  const [period, setPeriod] = useState('Select Period');
-  const [inspectedStage, inspectStage] = useState('');
-  const [stage, setStage] = useState('');
-  const [subStageFilter, setSubStageFilter] = useState('');
-  const [search, setSearch] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [page, setPage] = useState(()=>new URLSearchParams(location.search).has('application_lead')?'application_stage':'dashboard');
-  const [registerMetric,setRegisterMetric]=useState('');
-  const [adminScreen,setAdminScreen]=useState('Branches');
-  const [workflowData,setWorkflowData]=useState({configuration:null,menu_catalog:[],revision:0,can_edit:false});
-  const [testingToolsAvailable,setTestingToolsAvailable]=useState(false);
-  const [detailTab, setDetailTab] = useState('');
-  const [documentFilter, setDocumentFilter] = useState('ALL');
-  const [selectedDocumentId, setSelectedDocumentId] = useState(null);
-  const [documentChecklistWidth, setDocumentChecklistWidth] = useState(()=>{try{return Math.max(260,Math.min(520,Number(localStorage.getItem(`ayodhya-document-list-width:${readEmployeeSession()?.employee_code||'guest'}`))||320));}catch{return 320;}});
-  useEffect(()=>{try{setDocumentChecklistWidth(Math.max(260,Math.min(520,Number(localStorage.getItem(`ayodhya-document-list-width:${session?.employee_code||'guest'}`))||320)));}catch{setDocumentChecklistWidth(320);}},[session?.employee_code]);
-  const [psrSubTab, setPsrSubTab] = useState('business');
-  const [customSubTab, setCustomSubTab] = useState('');
-  const [selectedCustomMenu,setSelectedCustomMenu]=useState('');
-  const [viewedSubstage, setViewedSubstage] = useState('');
-  const [productFilter, setProductFilter] = useState('');
-  const [subProductFilter, setSubProductFilter] = useState('');
-  const [checklistItems, setChecklistItems] = useState([]);
-  const [checklistCanEdit, setChecklistCanEdit] = useState(false);
-  const [checklistLoading, setChecklistLoading] = useState(false);
-  const [checklistSaving, setChecklistSaving] = useState('');
-  const [sourcingEmployees,setSourcingEmployees]=useState([]);
-  const [sourcingChange,setSourcingChange]=useState({employee_id:'',reason:''});
-  const [sourcingNotice,setSourcingNotice]=useState('');
-  const [sourcingLoadError,setSourcingLoadError]=useState('');
-  const number = new URLSearchParams(location.search).get('case');
-  const base = '/branches/' + branch;
-  const canManageSourcing=Boolean(session?.access_admin||(session?.role_codes||[]).some(role=>['BM','ADMIN','SUPER_ADMIN'].includes(role)));
-  const creditAnalystOnly=isCreditAnalystOnly(session);
-  async function load() {
-    if (!session || !branch) return;
-    try {
-      if (number) {
-        const path = base + '/cases/' + encodeURIComponent(number);
-        const [record, movements] = await Promise.all([request(path), request(path + '/history')]);
-        const [savedSections, files, openQueries, stageHeader, staff, readiness] = await Promise.all([
-          request(path + '/sections').catch(()=>[]), request(path + '/documents').catch(()=>[]),
-          request(path + '/queries').catch(()=>[]),
-          request('/los/application/case-header?branch_id='+branch+'&application_number='+encodeURIComponent(number)).catch(()=>null),
-          canManageSourcing ? request('/los/application/branches/'+branch+'/sourcing-employees').catch(failure=>({items:[],error:failure.message})) : Promise.resolve({items:[]}),
-          request(path + '/readiness').then(response=>({response})).catch(failure=>({error:failure.message}))
-        ]);
-        setReadinessResult(readiness.response||null);
-        setReadinessError(readiness.error||readiness.response?.error||'');
-        const employeeItems=(staff.items||[]).map(item=>({...item,name:item.name||item.full_name,
-          emp_code:item.emp_code||item.employee_code,role:item.role||item.role_code}));
-        const creatorId=stageHeader?.created_by??record.user_id;
-        const createdByEmployee=employeeItems.find(item=>Number(item.id)===Number(creatorId));
-        const sourcedById=stageHeader?.sourcing_employee_id??record.sourced_by_user_id;
-        const sourcedByEmployee=employeeItems.find(item=>Number(item.id)===Number(sourcedById));
-        const enrichedRecord={...record,...(stageHeader||{}),
-          application_stage_case_id:stageHeader?.application_stage_case_id||null,
-          created_by:creatorId,
-          created_by_name:stageHeader?.created_by_name||createdByEmployee?.name||record.created_by_name||(creatorId?'Employee '+creatorId:null),
-          created_at:stageHeader?.created_at||record.created_at,
-          source:stageHeader?.source||record.source||record.product_fields?.source||'Not recorded',
-          source_name_code:stageHeader?.source_name_code||record.source_name_code||record.product_fields?.source_name_code||null,
-          sourcing_employee_id:sourcedById||null,
-          sourcing_employee_name_snapshot:stageHeader?.sourcing_employee_name_snapshot||sourcedByEmployee?.name||record.sourcing_employee_name_snapshot||null,
-          sourcing_employee_code_snapshot:stageHeader?.sourcing_employee_code_snapshot||sourcedByEmployee?.emp_code||record.sourcing_employee_code_snapshot||null,
-          sourcing_employee_role_snapshot:stageHeader?.sourcing_employee_role_snapshot||sourcedByEmployee?.role||record.sourcing_employee_role_snapshot||null};
-        setDetail(enrichedRecord);
-        if(canManageSourcing){
-          const activeStaff=employeeItems.filter(item=>Number(item.branch_id)===Number(branch)
-            &&['SM','BM'].includes(String(item.role||'').toUpperCase()));
-          setSourcingEmployees(activeStaff);
-          setSourcingLoadError(staff.error||'');
-        } else {setSourcingEmployees([]);setSourcingLoadError('');}
-        setHistory(movements);
-        setSections(Object.fromEntries(savedSections.map(item => [item.section_code, item])));
-        setDocuments(files);
-        setQueries(openQueries);
-      }
-      else {
-        if(creditAnalystOnly){
-          setCases([]);setApplicationLeads([]);
-          if(page==='register'){
-            try{const result=await request(`/los/credit/queue?branch_id=${branch}`);setCases((result.items||[]).filter(item=>item.assigned_to_me));}
-            catch{setCases([]);setError('Your assigned Credit cases could not be loaded. Return to Dashboard and retry.');}
-          }
-          return;
-        }
-        const canonicalCases=await request(base + '/cases');
-        const leads=[];
-        if(canReadApplicationLeadQueue(session)){
-          let currentPage=1,total=0;
-          do {
-            const result=await request(`/los/application/leads?branch_id=${branch}&page=${currentPage}&page_size=100`);
-            leads.push(...(result.items||[]));total=result.total||0;currentPage+=1;
-          } while(leads.length<total);
-        }
-        setCases(canonicalCases);
-        setApplicationLeads(leads);
-      }
-    } catch (failure) {setError(failure.message);}
-  }
-  useEffect(() => {
-    setOptions(null); setCases([]); setApplicationLeads([]); setDetail(null); setError('');setReadinessResult(null);setReadinessError('');
-    load();
-  }, [session, branch, page]);
-  useEffect(()=>{const expire=()=>{localStorage.removeItem('employee');setSession(null);setBranch(undefined);setPage('dashboard');setError('Your session expired. Sign in again.');};window.addEventListener('ayodhya-session-expired',expire);return()=>window.removeEventListener('ayodhya-session-expired',expire);},[]);
-  useEffect(()=>{
-    if(!session||!detail?.id)return;
-    let active=true;
-    Promise.all([
-      request('/documents/applications/'+detail.id+'/packs').catch(()=>({items:[]})),
-      request('/insurance/applications/'+detail.id+'/status').catch(()=>({items:[]})),
-    ]).then(([packs,insurance])=>{if(active){setDocumentPacks(packs.items||[]);setInsuranceStatus(insurance.items||[]);}});
-    return()=>{active=false;};
-  },[session,detail?.id]);
-  async function generateDocumentPack(){
-    if(!detail?.id)return;
-    setBusy(true);setError('');
-    try{
-      await request('/documents/applications/'+detail.id+'/packs/generate',{language:'EN',stage:'PRE_DISBURSAL'});
-      const packs=await request('/documents/applications/'+detail.id+'/packs');setDocumentPacks(packs.items||[]);
-    }catch(failure){setError(typeof failure.message==='string'?failure.message:JSON.stringify(failure.message));}
-    finally{setBusy(false);}
-  }
-  useEffect(() => {
-    if(!session)return;
-    let active=true;
-    request('/workflow-master').then(data=>{if(active)setWorkflowData(data);}).catch(failure=>{if(active)setError(failure.message);});
-    return()=>{active=false;};
-  },[session]);
-  useEffect(()=>{
-    if(!(session?.role_codes||[]).includes('SUPER_ADMIN')){setTestingToolsAvailable(false);return;}
-    let active=true;
-    request('/integration/mock-control').then(value=>{if(active)setTestingToolsAvailable(value?.available===true);})
-      .catch(()=>{if(active)setTestingToolsAvailable(false);});
-    return()=>{active=false;};
-  },[session]);
-  useEffect(() => {
-    if (page !== 'checklist' || !session) return;
-    setChecklistLoading(true);
-    request('/project-checklist').then(data=>{
-      setChecklistItems(data.items || []);
-      setChecklistCanEdit(Boolean(data.can_edit));
-    }).catch(failure=>setError(failure.message)).finally(()=>setChecklistLoading(false));
-  }, [page, session]);
-  async function saveChecklistItem(item, draft) {
-    setChecklistSaving(item.checklist_key); setError('');
-    try {
-      const updated = await request('/project-checklist/'+encodeURIComponent(item.checklist_key), draft, 'PATCH');
-      setChecklistItems(current=>current.map(row=>row.checklist_key===item.checklist_key?updated:row));
-    } catch (failure) {setError(failure.message);} finally {setChecklistSaving('');}
-  }
-  useEffect(() => {inspectStage('');setViewedSubstage('');setDetailTab('');setPsrSubTab('business');setCustomSubTab('');setSelectedCustomMenu('');}, [number]);
-
-  async function signIn(event) {
-    event.preventDefault(); setError(''); setBusy(true);
-    try {
-      const data = await request('/login', Object.fromEntries(new FormData(event.currentTarget)));
-      localStorage.setItem('employee', JSON.stringify(data));
-      setPage('dashboard');
-      setBranch(data.branches.includes(branch) ? branch : data.branches[0]); setSession(data);
-    } catch (failure) {setError(failure.message);} finally {setBusy(false);}
-  }
-  async function createCase(event) {
-    event.preventDefault(); setError(''); setBusy(true);
-    try {
-      const values = Object.fromEntries(new FormData(event.currentTarget));
-      const product_fields = {};
-      for (const [key, value] of Object.entries(values)) if (key.startsWith('field:') && value !== '') product_fields[key.slice(6)] = value;
-      const payload = {...values, customer_id: values.customer_id || null, product_version_id: Number(values.product_version_id),
-        amount: values.amount, tenure_months: Number(values.tenure_months), latitude: values.latitude || null,
-        longitude: values.longitude || null, product_fields};
-      delete payload['field:'];
-      for (const key of Object.keys(payload)) if (key.startsWith('field:')) delete payload[key];
-      await request(base + '/cases', payload);
-      setOptions(null); await load();
-    } catch (failure) {setError(failure.message);} finally {setBusy(false);}
-  }
-  async function submitCase() {
-    setError('');
-    if(!canSubmitFromReadiness){setError('Application readiness is unavailable or incomplete. Complete the listed requirements before submission.');return;}
-    const missing=salesReadiness.filter(item=>!item.done);
-    if(missing.length){
-      const item=missing[0];
-      if(item.tab==='Financial'){
-        const errors=financialFieldErrors(`${item.label} is required`);
-        if(Object.keys(errors).length){setFieldErrors(errors);setError('');setDetailTab('Financial');window.setTimeout(()=>document.getElementById(`field-${Object.keys(errors)[0]}`)?.focus(),100);return;}
-      }
-      setError(`Application readiness Â· ${item.tab} tab Â· ${item.label} is required`);goToReadinessItem(item);return;
-    }
-    try {await request(base + '/cases/' + encodeURIComponent(number) + '/submit', {}); await load();}
-    catch (failure) {
-      // Keep the server rule authoritative, but take the user to the exact
-      // employment field when a legacy or stale case still fails validation.
-      if (/Financial tab/i.test(failure.message)) {
-        const errors=financialFieldErrors(failure.message);
-        if(Object.keys(errors).length){setFieldErrors(errors);setError('');setDetailTab('Financial');window.setTimeout(()=>document.getElementById(`field-${Object.keys(errors)[0]}`)?.focus(),100);}
-        else {setError(failure.message);setDetailTab('Financial');}
-      } else setError(failure.message);
-    }
-  }
-  function goToReadinessItem(item) {
-    setDetailTab(item.tab);
-    if(item.field?.startsWith('field-')){
-      const key=item.field.slice(6);
-      setFieldErrors(current=>({...current,[key]:item.error||`${item.label} is required`}));
-    }
-    window.setTimeout(()=>{const target=item.field?document.getElementById(item.field):null;target?.focus();target?.scrollIntoView({behavior:'smooth',block:'center'});},80);
-  }
-  async function saveSourcingChange(event) {
-    event.preventDefault();setBusy(true);setError('');setSourcingNotice('');
-    try {
-      await request(base+'/cases/'+encodeURIComponent(number)+'/sourcing',{employee_id:Number(sourcingChange.employee_id),reason:sourcingChange.reason},'PUT');
-      setSourcingChange({employee_id:'',reason:''});setSourcingNotice('Sourcing officer assigned.');await load();
-    } catch(failure) {setError(failure.message);} finally {setBusy(false);}
-  }
-  const fallbackStages = ['Application','Pre-Ops','Credit','Pre-Sanction','Sanction','Post-Ops','QC','Disbursal'];
-  const fallbackSubstages = {
-    Application:['Lead Registration','Application Entry','Documents Upload','PSR Upload','Sales Submission'],
-    'Pre-Ops':['Document Scrutiny','KYC Verification','Screening (dedupe, bureau, CERSAI)','Query Clearance'],
-    Credit:['Credit Allocation','CAM (Credit Appraisal Memo)','Deviations','Recommendation','Credit Approval'],
-    'Pre-Sanction':['Conditions Review'],
-    Sanction:['Sanction Decision','Sanction Order + KFS','Customer Acceptance'],
-    'Post-Ops':['Agreement Generation','Agreement Verification','eSign','eNACH Mandate','Security Creation','Pre-disbursement Clearance'],
-    QC:['QC Checklist','Rework','QC Approval'],
-    Disbursal:['Bank Verification (penny-drop)','Disbursement Request','Disbursement Approval','Payout (UTR)']
-  };
-  const configuredStages=workflowData.configuration?.stages||[];
-  const stageDefinitions=configuredStages.length?configuredStages.map(withoutRetiredLoginFee).slice().sort((a,b)=>a.sort_order-b.sort_order):[];
-  const stages=stageDefinitions.length?stageDefinitions.filter(item=>item.active).map(item=>item.code):fallbackStages;
-  const stageSubstages=stageDefinitions.length?Object.fromEntries(stageDefinitions.map(item=>[item.code,item.sub_stages])):fallbackSubstages;
-  const stageLabels=Object.fromEntries(stageDefinitions.map(item=>[item.code,item.label]));
-  const openWorkflowStage = stageName => {
-    inspectStage(stageName);
-    setViewedSubstage(stageName === effectiveCaseStage ? currentCaseSubstage : stageDefinitions.find(item=>item.code===stageName)?.entry_substage || stageSubstages[stageName]?.[0] || '');
-    setDetailTab('Stage');
-  };
-  const review = {
-    Credit: ['CREDIT', 'credit-recommendation', 'Recommend for Pre-Sanction'],
-    'Pre-Sanction': ['PRESANCTION', 'conditions-review', 'Send for sanction decision'],
-    Sanction: ['SANCTION', 'sanction-decision', 'Record sanction decision']
-  }[detail?.stage];
-  const today = businessDate.format(new Date());
-  const lastMonth = new Date(today.slice(0, 7) + '-01T12:00:00Z');
-  lastMonth.setUTCMonth(lastMonth.getUTCMonth() - 1);
-  const periods = ['Select Period', 'Today', 'This month', 'Last month'];
-  function inPeriod(row, choice) {
-    if (!choice || choice === 'Select Period' || choice === 'All dates') return true;
-    if (!row.created_at) return false;
-    const date = new Date(row.created_at + (/Z$|[+-]\d{2}:\d{2}$/.test(row.created_at) ? '' : 'Z'));
-    if (Number.isNaN(date.getTime())) return false;
-    const day = businessDate.format(date);
-    if (choice === 'Today') return day === today;
-    return day.slice(0, 7) === (choice === 'This month' ? today : businessDate.format(lastMonth)).slice(0, 7);
-  }
-  const rawProductWorkflow=workflowData.configuration?.products?.[detail?.product_code]||{};
-  const productWorkflow={...rawProductWorkflow,stages:(rawProductWorkflow.stages||[]).map(withoutRetiredLoginFee)};
-  const rawCurrentSubstage=String(detail?.sub_stage||'').trim();
-  const currentCaseSubstage=isRetiredLoginFeeStep(detail?.sub_stage)||(!rawCurrentSubstage&&(detail?.stage||detail?.current_stage||detail?.stage_code||'Application')==='Application')
-    ?'Sales Submission':rawCurrentSubstage;
-  const caseWorkflowStages=(productWorkflow.stages?.length?productWorkflow.stages:stageDefinitions)
-    .filter(item=>item.active!==false).slice().sort((a,b)=>a.sort_order-b.sort_order);
-  const rawCaseStage=detail?.stage||detail?.current_stage||detail?.stage_code;
-  const matchingCaseStage=caseWorkflowStages.find(item=>(item.steps||[]).some(step=>
-      step.label===currentCaseSubstage||step.code===currentCaseSubstage)
-    ||(item.sub_stages||[]).some(step=>(typeof step==='string'?step:step?.label)===currentCaseSubstage));
-  const effectiveCaseStage=caseWorkflowStages.some(item=>item.code===rawCaseStage)
-    ? rawCaseStage
-    : matchingCaseStage?.code||caseWorkflowStages.find(item=>item.code?.toLowerCase()==='application')?.code
-      ||caseWorkflowStages[0]?.code||rawCaseStage||'Application';
-  const viewedStage = inspectedStage || effectiveCaseStage;
-  const stageHistory=history.filter(item=>item.from_stage===viewedStage||item.to_stage===viewedStage);
-  const currentStageConfig=(productWorkflow.stages||[]).find(item=>item.code===viewedStage)
-    || stageDefinitions.find(item=>item.code===viewedStage) || null;
-  const configuredStageMenus=getConfiguredStageMenus(currentStageConfig);
-  const stageMasterMenus=getConfiguredStageMenus(stageDefinitions.find(item=>item.code===viewedStage));
-  const employmentRequired=(detail?.configuration?.fields||[]).some(field=>field?.key==='employer_name'&&field.required);
-  const visibleStageMenus=[...configuredStageMenus];
-  if(!visibleStageMenus.some(menu=>menu.screen_key==='Financial')&&viewedStage==='Application'&&employmentRequired){
-    const financialMenu=stageMasterMenus.find(menu=>menu.screen_key==='Financial');
-    if(financialMenu)visibleStageMenus.push(financialMenu);
-  }
-  const selectedDetailMenu=visibleStageMenus.find(item=>item.screen_key==='Custom'
-    ? detailTab==='Custom'&&item.code===selectedCustomMenu
-    : item.screen_key===detailTab);
-  const visibleCustomSubmenus=selectedDetailMenu?.screen_key==='Custom'
-    ? getConfiguredMenuSubmenus(selectedDetailMenu) : [];
-  const activeCustomSubmenu=visibleCustomSubmenus.find(item=>item.code===customSubTab)||visibleCustomSubmenus[0]||null;
-  const selectedMenuSubmenu=selectedDetailMenu&&getConfiguredMenuSubmenus(selectedDetailMenu).find(item=>
-    selectedDetailMenu.screen_key==='PSR'?item.code===psrSubTab:selectedDetailMenu.screen_key==='Custom'?item.code===customSubTab:false);
-  const caseSectionActiveId=detailTab==='Query'&&!visibleStageMenus.some(menu=>menu.screen_key==='Query')?'case-query':selectedDetailMenu
-    ? selectedMenuSubmenu?`case-menu-${selectedDetailMenu.code}-${selectedMenuSubmenu.code}`:`case-menu-${selectedDetailMenu.code}`
-    : 'applications';
-  const caseSectionChildren=visibleStageMenus.flatMap(menu=>{
-    const screen=menu.screen_key;
-    const children=getConfiguredMenuSubmenus(menu);
-    const icon=menu.icon||({Borrower:'employees',Guarantor:'employees',PSR:'checklist',Bureau:'audit',
-      'Bank summary':'banks',Financial:'fees',Documents:'documents',Agreement:'documents',
-      Disbursal:'charges',QC:'checklist',TAT:'calendar',Stage:'workflow',Custom:'register'})[screen]||'register';
-    const selectMenu=submenu=>()=>{
-      const registeredScreen=resolveCaseScreen(screen);
-      if(!registeredScreen){setError(`Workflow tab â€œ${menu.label}â€ has no registered case screen.`);return;}
-      setDetailTab(registeredScreen);
-      setSelectedCustomMenu(screen==='Custom'?menu.code:'');
-      if(screen==='PSR'&&submenu)setPsrSubTab(submenu.code);
-      if(screen==='Custom'&&submenu)setCustomSubTab(submenu.code);
-    };
-    if(children.length) return children.map(submenu=>({
-      id:`case-menu-${menu.code}-${submenu.code}`,
-      label:`${menu.label} Â· ${submenu.label}`,
-      icon:submenu.icon||icon,
-      onSelect:selectMenu(submenu),
-    }));
-    return [{id:`case-menu-${menu.code}`,label:menu.label,icon,onSelect:selectMenu(null)}];
-  });
-  if(!visibleStageMenus.some(menu=>menu.screen_key==='Query')){
-    caseSectionChildren.push({id:'case-query',label:'Query',icon:'query',onSelect:()=>setDetailTab(resolveCaseScreen('Query'))});
-  }
-  useEffect(()=>{
-    if(!number||!detail||!visibleStageMenus.length)return;
-    const configured=visibleStageMenus.find(item=>item.screen_key==='Custom'
-      ?detailTab==='Custom'&&item.code===selectedCustomMenu
-      :item.screen_key===detailTab);
-    if(configured)return;
-    const first=visibleStageMenus[0];
-    const firstSubmenu=getConfiguredMenuSubmenus(first)[0];
-    const defaultScreen=defaultCaseDetailScreen(viewedStage,first?.screen_key);
-    setDetailTab(defaultScreen||first.screen_key);
-    setSelectedCustomMenu(first.screen_key==='Custom'?first.code:'');
-    if(firstSubmenu&&first.screen_key==='PSR')setPsrSubTab(firstSubmenu.code);
-    if(firstSubmenu&&first.screen_key==='Custom')setCustomSubTab(firstSubmenu.code);
-  },[number,detail?.product_code,viewedStage,detailTab,selectedCustomMenu,visibleStageMenus.length]);
-  const configuredSteps=(currentStageConfig?.steps||[]).filter(step=>!Array.isArray(step.applicable_products)||step.applicable_products.includes(detail?.product_code));
-  const stepDefinitions=configuredSteps.length
-    ? configuredSteps.slice().sort((a,b)=>a.sort_order-b.sort_order)
-    : (stageSubstages[viewedStage]||[]).map((label,index)=>({code:label.toLowerCase().replaceAll(/[^a-z0-9]+/g,'_').replace(/^_|_$/g,''),label,sort_order:index+1,owner_role:'OPS',mandatory:true,parallel:false}));
-  const currentStepIndex=stepDefinitions.findIndex(step=>step.label===detail?.sub_stage);
-  const stagePosition=stages.indexOf(viewedStage);
-  const currentStagePosition=stages.indexOf(detail?.stage);
-  const getStepStatus=(step,index)=>{
-    if(stagePosition<currentStagePosition)return 'Completed';
-    if(stagePosition>currentStagePosition)return 'Pending';
-    if(index<currentStepIndex)return 'Completed';
-    if(detail?.status==='Rework Required'&&index===currentStepIndex)return 'Rework';
-    if(queries.some(item=>item.status==='OPEN')&&index===currentStepIndex)return 'Query Raised';
-    if(index===currentStepIndex)return 'In Progress';
-    return 'Pending';
-  };
-  const selectWorkflowStep=step=>{
-    setViewedSubstage(step.label);setDetailTab(step.label==='PSR Upload'?'PSR':'Stage');
-    setDocumentStage(viewedStage);setDocumentSubstage(step.label);
-  };
-  const notificationItems=[
-    ...queries.filter(item=>item.status==='OPEN').map(item=>({key:'query-'+item.id,title:'Open query Â· '+item.subject,detail:'Assigned to '+item.assigned_role,time:item.created_at})),
-    ...documents.filter(item=>item.review_status==='REJECTED').map(item=>({key:'document-'+item.id,title:'Document rejected Â· '+item.file_name,detail:item.review_remarks||item.stage+' / '+item.sub_stage,time:item.reviewed_at||item.uploaded_at})),
-  ].sort((a,b)=>String(b.time||'').localeCompare(String(a.time||'')));
-  const applicationAudit=[
-    ...history.map(item=>({key:'movement-'+item.id,time:item.created_at,actor:'Employee '+item.actor_id,action:`Moved ${item.from_stage}${item.from_sub_stage?' / '+item.from_sub_stage:''} â†’ ${item.to_stage}${item.to_sub_stage?' / '+item.to_sub_stage:''}`,detail:item.remarks||`${item.from_status||''} â†’ ${item.to_status||''}`})),
-    ...Object.entries(sections).filter(([,item])=>item.updated_at).map(([code,item])=>({key:'section-'+code,time:item.updated_at,actor:'Employee '+item.updated_by,action:'Saved section Â· '+code.replaceAll('_',' '),detail:item.completion_status})),
-    ...documents.flatMap(item=>[{key:'upload-'+item.id,time:item.uploaded_at,actor:'Employee '+item.uploaded_by,action:'Uploaded Â· '+item.file_name,detail:item.stage+' / '+item.sub_stage},...(item.reviewed_at?[{key:'review-'+item.id,time:item.reviewed_at,actor:'Employee '+item.reviewed_by,action:'Document '+item.review_status.toLowerCase()+' Â· '+item.file_name,detail:item.review_remarks||item.category}]:[])]),
-  ].sort((a,b)=>String(b.time||'').localeCompare(String(a.time||'')));
-  const activeSubstage = viewedStage && detail
-    ? (isRetiredLoginFeeStep(viewedSubstage)?'Sales Submission':viewedSubstage) || (viewedStage === effectiveCaseStage ? currentCaseSubstage : stageSubstages[viewedStage]?.[0])
-    : '';
-  const isCurrentSubstage = Boolean(detail && viewedStage === effectiveCaseStage &&
-    activeSubstage?.toLowerCase() === currentCaseSubstage?.toLowerCase());
-  const canSubmitApplication = (session?.entry_branches?.includes(branch) ?? true) || session?.access_admin ||
-    (session?.role_codes||[]).some(role=>['ADMIN','SUPER_ADMIN'].includes(role));
-  const showSalesSubmissionAction = String(effectiveCaseStage||'').trim().toLowerCase()==='application' &&
-    String(activeSubstage||'').trim().toLowerCase()==='sales submission' && canSubmitApplication;
-  const readinessState=applicationReadinessState(readinessResult,readinessError);
-  const salesReadiness = readinessState.items;
-  const canSubmitFromReadiness=readinessState.canSubmit;
-  const summaryProductName=detail?.product_name||detail?.product_code||detail?.product_configuration?.product_name||detail?.product_fields?.product_name||'Not recorded';
-  const summaryAmount=detail?.requested_amount??detail?.amount??detail?.product_fields?.requested_amount;
-  const summaryTenure=detail?.tenure_months??detail?.product_fields?.tenure_months;
-  const matchingCases = cases.filter(row => (!productFilter || row.product_code === productFilter) &&
-    (!subProductFilter || row.sub_product_code === subProductFilter));
-  const canonicalNumbers=new Set(matchingCases.map(row=>row.application_number).filter(Boolean));
-  const unconvertedLeads=applicationLeads.filter(row=>
-    (!productFilter||row.product_code===productFilter)&&
-    (!subProductFilter||row.sub_product_code===subProductFilter)&&
-    !row.legacy_application_id&&
-    (!row.application_number||!canonicalNumbers.has(row.application_number))
-  ).map(row=>({...row,is_application_stage_lead:true,_registerKey:'lead-'+row.id,application_number:row.application_number||row.lead_number,sub_stage:row.step}));
-  const dashboardMatchingCases=[...matchingCases,...unconvertedLeads];
-  const matchesRegisterMetric=row=>{
-    if(!registerMetric||registerMetric==='Logins')return true;
-    if(registerMetric==='Submitted')return row.status!=='Draft';
-    if(registerMetric==='Disbursed')return row.stage==='Disbursal'||row.status==='Disbursed';
-    if(registerMetric==='Sanctioned')return row.stage==='Sanction'&&row.status==='Approved';
-    if(registerMetric==='Pre-Sanction / Post-Ops')return row.stage==='Pre-Sanction'||row.stage==='Post-Ops';
-    if(registerMetric==='Pre-Sanction Credit')return row.stage==='Pre-Sanction';
-    if(registerMetric==='Credit Approved')return row.stage==='Credit'&&row.status==='Approved';
-    if(registerMetric==='Rejected')return /reject|declin/i.test(String(row.status||''));
-    if(['Bureau Cleared','RTD','Insurance (Current Month)'].includes(registerMetric))return false;
-    return row.stage===registerMetric;
-  };
-  const visible = dashboardMatchingCases.filter(row => inPeriod(row, period)).filter(row => (!stage || row.stage === stage) &&
-    matchesRegisterMetric(row) &&
-    (!subStageFilter || row.sub_stage === subStageFilter) &&
-    [row.application_number, row.id, row.loan_number, row.customer_name, row.product_code, row.stage, row.sub_stage].some(value => String(value||'').toLowerCase().includes(search.trim().toLowerCase())));
-  const dashboardRows = dashboardMatchingCases.filter(row => inPeriod(row, period));
-  const stageCount = name => dashboardRows.filter(row => row.stage === name).length;
-  const dashboardMetric = (label,choice) => {
-    const rows=dashboardMatchingCases.filter(row=>inPeriod(row,choice));
-    if(label==='Logins') return rows.length;
-    if(label==='Bureau Cleared'||label==='RTD'||label==='Insurance (Current Month)') return 0;
-    if(label==='Submitted') return rows.filter(row=>row.status!=='Draft').length;
-    if(label==='Disbursed') return rows.filter(row=>row.stage==='Disbursal'||row.status==='Disbursed').length;
-    if(label==='Sanctioned') return rows.filter(row=>row.stage==='Sanction'&&row.status==='Approved').length;
-    if(label==='Pre-Sanction / Post-Ops') return rows.filter(row=>row.stage==='Pre-Sanction'||row.stage==='Post-Ops').length;
-    if(label==='Pre-Sanction Credit') return rows.filter(row=>row.stage==='Pre-Sanction').length;
-    if(label==='Credit Approved') return rows.filter(row=>row.stage==='Credit'&&row.status==='Approved').length;
-    if(label==='Rejected') return rows.filter(row=>/reject|declin/i.test(String(row.status||''))).length;
-    return rows.filter(row=>row.stage===label).length;
-  };
-  const dashboardGroups = [
-    [{label:'Logins'},{label:'Bureau Cleared'},{label:'Submitted'},{label:'Disbursed'}],
-    [{label:'Pre-Ops'},{label:'Credit'},{label:'Sanctioned'},{label:'RTD'},{label:'Pre-Sanction / Post-Ops'}],
-    [{label:'Pre-Sanction Credit'},{label:'Credit Approved'},{label:'QC'},{label:'Rejected'},{label:'Insurance (Current Month)'}],
-  ];
-  const openDashboardMetric=(label,choice)=>{
-    const target=stages.find(name=>name===label)||(['Pre-Sanction Credit'].includes(label)?'Pre-Sanction':'');
-    setPeriod(choice);setStage(target);setSubStageFilter('');setRegisterMetric(label);setSearch('');setPage('register');
-  };
-  const lastUpdated = row => formatDate(row.created_at);
-  const caseLink = row => '?branch=' + branch + '&case=' + encodeURIComponent(row.application_number);
-  const leadCaseLink = row => '?branch=' + branch + '&application_lead=' + encodeURIComponent(row.id);
-  const alert = error && <p className="alert" role="alert">{error}</p>;
-  const permissionSet=new Set(session?.permissions||[]);
-  const allowed=(permission,fallback=false)=>permissionSet.has('*')||permissionSet.has(permission)||Boolean(fallback);
-  const adminNavGroups=[
-    {title:'Workspace',items:[['Dashboard','dashboard',null,true],{label:'Application',icon:'application_stage',children:[['Application register','register',null,true],['Project checklist','checklist',null,true],['Lead registration','application_stage',null,true]]}]},
-    ...(session?.access_admin?[{title:'Organisation',items:[['Branches','organization','org.branch.read',session?.access_admin,'Branches'],['Employees','organization','org.employee.read',session?.access_admin,'Employees'],['Roles & Permissions','organization','org.role.read',session?.access_admin,'Roles & permissions']]}]:[]),
-    ...((session?.access_admin||session?.policy_admin)?[{title:'Products',items:[['Products','products','product.read',session?.access_admin||session?.policy_admin,'Products'],['Charges','products','charge.read',session?.access_admin||session?.policy_admin,'Charges'],['Documents','products','document.read',session?.access_admin||session?.policy_admin,'Documents'],['Policies','policies','policy.read',session?.policy_admin,'Policies'],['Loan number formats','loan_number_master','los.workflow.manage',session?.role_codes?.includes('SUPER_ADMIN'),'loan_number_master']]}]:[]),
-    ...(session?.access_admin?[{title:'Vendors & Partners',items:[['Vendors','support_master','masters.vendor.read',true,'vendors'],['Banks','support_master','masters.bank.read',true,'banks'],['Lenders','support_master','masters.lender.read',true,'lenders']]},
-      {title:'Geography',items:[['States','support_master','masters.geography.read',true,'states'],['Cities','support_master','masters.geography.read',true,'cities'],['Pincodes','support_master','masters.geography.read',true,'pincodes'],['Branch serviceability','support_master','masters.geography.read',true,'branch_serviceability']]},
-      {title:'Support',items:[['Reason Codes','support_master','masters.reason.read',true,'reason_codes'],['Notification Templates','support_master','notification.template.read',true,'notification_templates'],['Holiday Calendar','support_master','masters.calendar.read',true,'holidays'],['Weekly Offs','support_master','masters.calendar.read',true,'weekly_offs'],['Working Hours','support_master','masters.calendar.read',true,'working_hours']]},
-      {title:'Screening',items:[['Negative list','support_master','masters.screening.read',true,'negative_list']]},
-      {title:'Governance',items:[['Pending Approvals','audit','approval.read',session?.can_check_approvals,'approvals'],['Audit Log','audit','audit.read',session?.policy_admin||session?.can_check_approvals,'audit']]},
-      {title:'Settings',items:[['Settings','settings','settings.read',true,'settings'],['Employee access','access','org.employee.manage',true,'access'],['Workflow master','workflow','los.workflow.manage',true,'workflow'],['Bulk upload','organization','org.bulk.manage',true,'Excel import']]}]:[]),
-    ...(testingToolsAvailable&&session?.role_codes?.includes('SUPER_ADMIN')?[{title:'Developer tools',items:[['Developer tools','developer_tools',null,true,'developer_tools']]}]:[])
-  ].map(group=>({...group,items:group.items.filter(item=>Array.isArray(item)?(!item[2]||allowed(item[2],item[3])):item.children.some(([, ,permission,fallback])=>!permission||allowed(permission,fallback)))})).filter(group=>group.items.length);
-  const settingsGroups=adminNavGroups.filter(group=>group.title!=='Workspace'&&group.title!=='Screening');
-  const selectAdminPage=(target,screen)=>{if(screen)setAdminScreen(screen);setPage(target);setOptions(null);setStage('');setRegisterMetric('');setPeriod('All dates');setSearch('');};
-
-  const navRecord = row => Array.isArray(row)
-    ? {label:row[0],target:row[1],permission:row[2],fallback:row[3],screen:row[4]}
-    : row;
-  const navChild = row => {
-    const item=navRecord(row);
-    return {id:`${item.target}-${item.screen||item.label}`,label:item.label,icon:ADMIN_ITEM_ICONS[item.screen]||ADMIN_ITEM_ICONS[item.label]||item.target,
-      onSelect:()=>{selectAdminPage(item.target,item.screen);setProductFilter('');setSubProductFilter('');}};
-  };
-  const groupItems=(...titles)=>adminNavGroups.filter(group=>titles.includes(group.title)).flatMap(group=>group.items.map(navChild));
-  const workspaceApplication=(adminNavGroups.find(group=>group.title==='Workspace')?.items||[]).find(item=>!Array.isArray(item));
-  const workspaceApplicationChildren=(workspaceApplication?.children||[]).map(navChild);
-  const applicationStageSections=page==='application_stage'&&Array.isArray(ribbonContext?.sectionItems)
-    ? ribbonContext.sectionItems : [];
-  const globalNavItems=[
-    {id:'dashboard',label:'Dashboard',icon:'dashboard',onSelect:()=>selectAdminPage('dashboard')},
-    ...(!creditAnalystOnly?[{id:'leads',label:'Leads',icon:'leads',onSelect:()=>selectAdminPage('application_stage')}]:[]),
-    {id:'applications',label:'Applications',icon:'applications',children:applicationStageSections.length
-      ? [...applicationStageSections,{id:'application-stage-register',label:'Application register',icon:'register',onSelect:()=>selectAdminPage('register')}]
-      : number&&detail
-        ? [...caseSectionChildren,{id:'application-register',label:'Application register',icon:'register',onSelect:()=>{setPage('register');setDetailTab('');}}]
-      : workspaceApplicationChildren.filter(item=>item.id!=='application_stage')},
-    {id:'masters',label:'Masters',icon:'masters',children:groupItems('Organisation','Products','Vendors & Partners','Geography','Support','Screening')},
-    {id:'reports',label:'Reports',icon:'reports',onSelect:()=>selectAdminPage('register')},
-    {id:'governance',label:'Governance',icon:'governance',children:groupItems('Governance')},
-    {id:'settings',label:'Settings',icon:'settings',children:[{id:'settings_hub-settings_hub',label:'Settings home',icon:'settings',onSelect:()=>selectAdminPage('settings_hub')},...groupItems('Settings','Developer tools')]},
-  ];
-  const isCaseDetailPage=Boolean((number&&detail)||(page==='application_stage'&&ribbonContext?.stageChip));
-  useEffect(()=>{
-    try { const key=`ayodhya-sidebar:${session?.employee_code||'guest'}:${isCaseDetailPage?'case':'workspace'}`; const saved=localStorage.getItem(key); setSidebarCollapsed(saved==null?isCaseDetailPage:saved==='true'); }
-    catch { setSidebarCollapsed(isCaseDetailPage); }
-  },[session?.employee_code,isCaseDetailPage]);
-  // Applications holds the configured case screens (including Financial).
-  // Keep it visible in the case workspace so required fields remain reachable.
-  const visibleGlobalNavItems=globalNavItems;
-  const caseStageIndex=caseWorkflowStages.findIndex(item=>item.code===effectiveCaseStage);
-  const caseWorkflowItems=caseWorkflowStages.map((stageItem,index)=>{
-    const completed=index<caseStageIndex;
-    const current=index===caseStageIndex;
-    const locked=index>caseStageIndex;
-    const stepRows=(stageItem.steps||[]).filter(step=>!Array.isArray(step.applicable_products)||step.applicable_products.includes(detail?.product_code)).slice().sort((a,b)=>a.sort_order-b.sort_order);
-    return {id:`stage-${stageItem.code}`,label:stageItem.label||stageItem.code,icon:'stage',number:stageItem.sort_order||index+1,
-      status:completed?'completed':current?'current':'locked',
-      onToggle:()=>openWorkflowStage(stageItem.code),
-      children:stepRows.map(step=>{
-        const status=completed?'Completed':locked?'Pending':detail?.step_state?.[step.label]||
-          (step.label===currentCaseSubstage?'In Progress':'Pending');
-        const targetTab=stageItem.code==='Credit'?'Stage':({'Application Entry':'Borrower','Documents Upload':'Documents','PSR Upload':'PSR','Sales Submission':'Stage'})[step.label]||'Stage';
-        return {id:`step-${stageItem.code}-${step.code||stepIndex}`,label:step.label,status,locked,
-          active:current&&step.label===activeSubstage,
-          onSelect:()=>{if(locked)return;setViewedSubstage(step.label);inspectStage(stageItem.code);setDetailTab(targetTab);setDocumentStage(stageItem.code);setDocumentSubstage(step.label);}};
-      })};
-  });
-  caseWorkflowItems.push({id:'application-history',label:'Application history',icon:'history',active:detailTab==='History',onSelect:()=>setDetailTab('History')});
-  const activeGlobalNavId=page==='dashboard'?'dashboard':page==='application_stage'?(ribbonContext?.activeSectionId||'leads'):number&&detail?caseSectionActiveId:page==='register'?'register-register':page==='checklist'?'checklist-checklist':
-    ['products','policies','organization','support_master','loan_number_master'].includes(page)?'masters':page==='audit'?'governance':
-    page==='settings_hub'?'settings_hub-settings_hub':['settings','access','workflow','developer_tools'].includes(page)?'settings':null;
-  const globalTitle=page==='application_stage'&&ribbonContext?.title?ribbonContext.title:number&&detail
-    ?`Applications  â€º  ${detail.application_number||number}  â€º  ${activeSubstage||detail.sub_stage||'Application details'}`
-    :({dashboard:'Dashboard',register:'Applications',application_stage:'Leads',checklist:'Project checklist',settings_hub:'Settings',settings:'Settings',workflow:'Settings â€º Workflow master',developer_tools:'Settings â€º Developer tools',products:'Masters â€º Products',loan_number_master:'Masters â€º Loan number formats',policies:'Masters â€º Policies',organization:`Masters â€º ${adminScreen}`,support_master:`Masters â€º ${adminScreen==='negative_list'?'Screening':adminScreen}`,access:'Settings â€º Employee access',audit:`Governance â€º ${adminScreen}`})[page]||'Ayodhya Finance';
-
-  const goGlobalSearch=event=>{
-    event?.preventDefault?.();
-    if(!globalSearch.trim())return;
-    setSearch(globalSearch.trim());setPage('register');setRegisterMetric('');setStage('');
-  };
-
-  async function signOut() {
-    try {
-      await request('/logout', {});
-      localStorage.removeItem('employee');
-      setSession(null);
-      setBranch(undefined);
-    } catch (failure) {setError(failure.message);}
-  }
-
-  async function openEntry() {
-    setError('');
-    try {const data=await request(base + '/entry-options'); setOptions(data); setSelectedProduct(String(data.products[0]?.id || ''));}
-    catch (failure) {setError(failure.message);}
-  }
-
-  async function saveSection(event, code) {
-    event.preventDefault(); setError('');
-    const payload = Object.fromEntries(new FormData(event.currentTarget));
-    const completion_status=event.nativeEvent.submitter?.value||'COMPLETE';
-    if(code==='bureau'){
-      const errors=validateBureauSection(payload,completion_status);
-      setFieldErrors(errors);
-      if(Object.keys(errors).length){
-        window.setTimeout(()=>document.getElementById(`field-${Object.keys(errors)[0]}`)?.focus(),80);
-        return;
-      }
-    }
-    if(code==='employment_income'){
-      setFieldErrors({});
-      if(completion_status==='COMPLETE'){
-        const missing=REQUIRED_EMPLOYMENT_FIELDS.filter(key=>!String(payload[key]??'').trim());
-        if(missing.length){
-          const errors=Object.fromEntries(missing.map(key=>[key,`${EMPLOYMENT_FIELD_LABELS[key].label} is required.`]));
-          setFieldErrors(errors);
-          window.setTimeout(()=>document.getElementById(`field-${missing[0]}`)?.focus(),100);
-          return;
-        }
-      }
-    }
-    setBusy(true);
-    try {
-      await request(base + '/cases/' + encodeURIComponent(number) + '/sections/' + code,
-        {payload, completion_status}, 'PUT');
-      await load(); setSectionDraft({});
-    } catch (failure) {
-      const errors=code==='employment_income'?financialFieldErrors(failure.message):{};
-      if(Object.keys(errors).length){setFieldErrors(errors);window.setTimeout(()=>document.getElementById(`field-${Object.keys(errors)[0]}`)?.focus(),100);}
-      else setError(failure.message);
-    } finally {setBusy(false);}
-  }
-
-  async function uploadEvidence(event) {
-    event.preventDefault(); setBusy(true); setError('');
-    const form = event.currentTarget;
-    const data = new FormData(form);
-    try {
-      const response = await fetch('/api' + base + '/cases/' + encodeURIComponent(number) + '/documents', {method:'POST', body:data});
-      const result = await response.json().catch(()=>null);
-      if (!response.ok) throw new Error(result?.detail || 'Document upload failed.');
-      form.reset(); setDocumentSubstage(''); await load();
-    } catch (failure) {setError(failure.message);} finally {setBusy(false);}
-  }
-
-  async function reviewEvidence(id, review_status) {
-    setBusy(true); setError('');
-    let reason_code, remarks;
-    if(review_status==='REJECTED'){
-      reason_code=window.prompt('Enter active document rejection reason code from Masters');
-      if(!reason_code)return;
-      remarks=window.prompt('Explain why this document needs re-upload');
-      if(!remarks)return;
-    }
-    try {await request(base + '/cases/' + encodeURIComponent(number) + '/documents/' + id,
-      {review_status, reason_code, remarks: remarks || 'Verified in LOS'}, 'PATCH'); await load();}
-    catch (failure) {setError(failure.message);} finally {setBusy(false);}
-  }
-
-  async function workflowAction(action, values) {
-    setBusy(true); setError('');
-    try {await request(base + '/cases/' + encodeURIComponent(number) + '/workflow-action?action=' + action, values); await load();}
-    catch (failure) {setError(failure.message);} finally {setBusy(false);}
-  }
-  function openWorkspacePage(target) {
-    const params=new URLSearchParams();if(branch)params.set('branch',String(branch));
-    window.history.replaceState({},'',location.pathname+(params.size?'?'+params.toString():''));
-    setPage(target);
-  }
-
-  const sectionDefinitions = {
-    Borrower: ['borrower', [
-      ['full_name','Borrower full name','text'],['mobile','Mobile number','tel'],['email','Email address','email'],['customer_type','Customer type','select',['INDIVIDUAL','BUSINESS']],
-      ['date_of_birth','Date of birth / incorporation','date'],['pan_number','PAN','text'],['aadhaar_last_four','Aadhaar last 4 digits','text'],['occupation','Occupation / business activity','text']]],
-    Financial: ['employment_income', [
-      ['employer_name','Employer name','text'],['employer_type','Employer type','text'],['designation','Designation','text'],
-      ['employment_since','Employed since','date'],['employee_id','Employee ID','text'],
-      ['employment_type','Employment type','select',detail?.product_configuration?.fields?.find(field=>field.key==='employment_type')?.options||detail?.configuration?.fields?.find(field=>field.key==='employment_type')?.options||['Salaried']],
-      ['gross_salary','Gross monthly salary (â‚¹)','number'],['net_salary','Net salary (â‚¹)','number'],['other_income','Other monthly income (â‚¹)','number'],
-      ['monthly_obligations','Existing monthly obligations (â‚¹)','number'],['salary_bank_name','Salary bank account bank name','text'],
-      ['salary_account','Salary bank account available','select',['Yes','No']]]],
-    'Loan details': ['loan_details', [['purpose','Loan purpose','text'],['requested_amount','Requested amount (â‚¹)','number'],['tenure_months','Tenure (months)','number'],['repayment_frequency','Repayment frequency','select',['Monthly','Quarterly','Bullet']],['existing_obligations','Existing monthly obligations (â‚¹)','number']]],
-    Guarantor: ['guarantor', [['full_name','Guarantor full name','text'],['mobile','Mobile number','tel'],['relationship','Relationship to borrower','text'],['pan_number','PAN','text'],['address','Address','textarea']]],
-    'PSR Business': ['psr_business', [['business_name','Name of the business','text'],['business_type','Type of business','text'],['business_address','Address of business','text'],['address_proof_type','Proof submitted for business address','text'],['additional_proof_details','Other proof submitted','text'],['business_start_date','Business start date','date'],['current_premises','Current premises','text'],['premises_since','Current premises since','date'],['business_category','Business category','text'],['products_sold','Type of products sold','text'],['shop_area_sqft','Size of shop (sq ft)','number'],['employees','No. of employees','number'],['has_nameboard','Does the shop have a nameboard?','select',['Yes','No']],['stock_value','Value of stock seen (â‚¹)','number'],['daily_sales','Daily sales amount (â‚¹)','number'],['profit_margin','Profit margin (%)','number'],['approach_road','Details of approach road','text'],['distance_from_branch','Distance from branch (km)','number']]],
-    'PSR Residence': ['psr_residence', [['residence_address','Address of residence','text'],['residence_proof_type','Proof submitted for residence address','text'],['residence_type','Current premises','select',['Owned','Rented','Family owned','Other']],['residing_since','Current premises since','date'],['family_members','No. of family members','number'],['household_income','Household monthly income (â‚¹)','number'],['reference_name','Neighbour / reference name','text'],['reference_contact','Reference contact number','tel'],['distance_from_branch','Distance from branch (km)','number'],['observations','Field officer observations','textarea']]],
-    'PSR Address': ['psr_address', [['address_type','Address type','select',['Business','Residence','Property']],['address','Full address','textarea'],['city','City / town','text'],['district','District','text'],['state','State','text'],['pincode','PIN code','text'],['latitude','Latitude','number'],['longitude','Longitude','number'],['visit_notes','Visit notes','textarea']]],
-    'Bank summary': ['bank_summary', [['provider_status','Provider status','text'],['statement_period','Statement period','text'],['average_balance_3m','Average balance Â· 3 months (â‚¹)','number'],['average_balance_6m','Average balance Â· 6 months (â‚¹)','number'],['average_balance_12m','Average balance Â· 12 months (â‚¹)','number'],['obligations','Detected monthly obligations (â‚¹)','number'],['analyst_notes','Analyst notes','textarea']]],
-    Bureau: ['bureau', [['provider_status','Provider status','text'],['bureau_reference','Bureau reference','text'],['score','CIBIL score','number'],['report_date','Report date','date'],['active_loans','Active loan count','number'],['overdue_amount','Overdue amount (â‚¹)','number'],['analyst_notes','Analyst notes','textarea']]],
-    Deviation: ['deviation', [['deviation_type','Deviation type','text'],['requested_exception','Requested exception','text'],['policy_reference','Policy reference','text'],['justification','Business justification','textarea'],['decision','Decision','select',['Pending','Approved','Declined']],['decision_remarks','Decision remarks','textarea']]],
-    Agreement: ['agreement', [['sanction_terms_verified','Sanction terms verified','select',['Yes','No']],['kfs_verified','KFS verified','select',['Yes','No']],['consent_recorded','Customer consent recorded','select',['Yes','No']],['esign_reference','eSign reference / manual evidence','text'],['checklist_remarks','Checklist remarks','textarea']]],
-    Disbursement: ['disbursement', [['beneficiary_name','Beneficiary name','text'],['bank_account_last_four','Beneficiary account last 4 digits','text'],['ifsc','IFSC','text'],['payment_mode','Payment mode','select',['NEFT','RTGS','IMPS','Other']],['maker_remarks','Maker remarks','textarea']]],
-    QC: ['qc', [['identity_verified','Identity documents checked','select',['Yes','No']],['loan_documents_verified','Loan documents checked','select',['Yes','No']],['disbursement_verified','Disbursement evidence checked','select',['Yes','No']],['review_remarks','QC review remarks','textarea']]],
-  };
-  sectionDefinitions['Product details'] = ['product_details', (detail?.product_configuration?.fields || detail?.configuration?.fields || []).map(field=>[field.key,field.label,field.type,field.options])];
-  const psrFormTab = ({business:'PSR Business',residence:'PSR Residence',address:'PSR Address'})[psrSubTab];
-  const detailTabSection = detailTab === 'PSR' && psrFormTab ? psrFormTab :
-    ({'Borrower':'Borrower','Guarantor':'Guarantor','Bureau':'Bureau','Bank summary':'Bank summary','Deviation':'Deviation','Agreement':'Agreement','Disbursal':'Disbursal','QC':'QC'}[detailTab]
-      || (viewedStage === 'Application' && (!detailTab||detailTab==='Borrower') && !selectedDetailMenu ? 'Borrower' : null));
-  const productFormConfig = options?.products?.find(item=>String(item.id)===String(selectedProduct))?.configuration || {};
-  const activeDocumentStage = documentStage || (detailTab === 'PSR' ? 'PSR' : detailTab === 'Guarantor' ? 'Guarantor' : detailTab === 'Stage' ? viewedStage : detail?.stage || 'Application');
-  const documentSubstages = detailTab==='Evidence' ? ['Query'] : activeDocumentStage === 'PSR' ? ['PSR Business','PSR Residence','PSR Address'] : activeDocumentStage === 'Guarantor' ? ['Guarantor'] : stageSubstages[activeDocumentStage] || [];
-  const documentCategoryOptions = buildDocumentCategoryOptions({
-    requiredDocuments:detail?.product_configuration?.required_documents||detail?.configuration?.required_documents||[],
-    documentChecklist:detail?.document_checklist||[],
-  });
-  const documentCategoryDefault = defaultDocumentCategory({stage:activeDocumentStage,psrSubTab,detailTab,options:documentCategoryOptions});
-  const visibleEvidence = detailTab === 'PSR'
-    ? documents.filter(file=>file.stage==='PSR')
-    : detailTab === 'Stage'
-      ? documents.filter(file=>file.stage===viewedStage&&file.sub_stage?.toLowerCase()===activeSubstage?.toLowerCase())
-      : detailTab === 'Evidence'
-        ? documents.filter(file=>file.stage===activeDocumentStage&&file.sub_stage?.toLowerCase()==='query')
-        : detailTab === 'Documents' && documentFilter === 'REJECTED'
-          ? documents.filter(file=>file.review_status==='REJECTED')
-          : documents;
-  const previewDocument=visibleEvidence.find(file=>String(file.id)===String(selectedDocumentId))||visibleEvidence[0]||null;
-
-  if (!session) return <main className="login-layout">
-    <div className="login-masthead">
-      <img src={logo} className="auth-logo" alt="Ayodhya Finance" />
-      <h1>Employee workspace</h1>
-    </div>
-    <section className="login-content">
-      <form className="login-form" onSubmit={signIn}>
-        <h2>Employee sign in</h2>
-        {alert}
-        <label>Mobile number, email or employee code<input name="identifier" required autoComplete="username" placeholder="Enter your sign-in ID" /></label>
-        <label>Password<input name="password" type="password" required autoComplete="current-password" placeholder="Enter your password" /></label>
-        <button className="accent" disabled={busy}>{busy ? 'Signing inâ€¦' : 'Sign in'}</button>
-      </form>
-    </section>
-  </main>;
-
-  return <>
-    <header className="topbar app-ribbon">
-      <button className="ribbon-hamburger" type="button" aria-label="Open navigation" onClick={()=>setMobileDrawerOpen(true)}><SidebarIcon name="nav"/></button>
-      <a href={location.pathname} className="wordmark"><img src={logo} alt="Ayodhya Finance" /><span>Ayodhya Finance</span></a>
-      <div className="ribbon-breadcrumb" aria-label="Page breadcrumb"><span>{globalTitle}</span>{(number&&detail||ribbonContext?.stageChip)&&<small>{ribbonContext?.stageChip||(stageLabels[effectiveCaseStage]||effectiveCaseStage)+' Â· '+(activeSubstage||detail.sub_stage||'Current step')}</small>}</div>
-      <div className="top-tools">
-        <form className="ribbon-search" role="search" onSubmit={goGlobalSearch}><SidebarIcon name="search" size={16}/><input aria-label="Search workspace" placeholder="Search applications" value={globalSearch} onChange={event=>setGlobalSearch(event.target.value)}/></form>
-        {(page==='dashboard'||page==='register')&&(session?.entry_branches?.includes(branch)??true)&&<button className="ribbon-create-button" type="button" onClick={openEntry}>+ New</button>}
-        {!number && branch && <label className="branch-switch">Branch<select aria-label="Branch" value={branch} onChange={event => setBranch(Number(event.target.value))}>{session?.branches.map(id => <option key={id} value={id}>Branch {id}</option>)}</select></label>}
-        <details className="ribbon-notifications"><summary aria-label="Notifications" title="Notifications"><SidebarIcon name="notifications" size={18}/>{notificationItems.length>0&&<small>{notificationItems.length}</small>}</summary><div className="ribbon-notification-list">{notificationItems.length?notificationItems.slice(0,5).map(item=><div key={item.key}><strong>{item.title}</strong><span>{item.detail}</span></div>):<span>No new notifications</span>}</div></details>
-        <details className="profile-menu"><summary><span className="avatar" aria-hidden="true">{session?.employee_code?.slice(0, 2)||'AF'}</span><span className="profile-label">{session?.full_name||'Profile'}</span></summary>
-          <div className="profile-popover"><strong>{session?.full_name||session?.employee_code}</strong><small>{(session?.role_codes||[]).join(', ')||'Employee'}</small><small>Branch Â· {branch||session?.branches?.[0]||'â€”'}</small><button onClick={signOut}>Sign out</button></div>
-        </details>
-      </div>
-    </header>
-    <div className={`branch-layout app-shell${sidebarCollapsed?' admin-sidebar-collapsed':''}`}>
-    {mobileDrawerOpen&&<button type="button" className="drawer-backdrop" aria-label="Close navigation" onClick={()=>setMobileDrawerOpen(false)}/>}
-    <aside className={`branch-sidebar admin-sidebar app-sidebar${mobileDrawerOpen?' drawer-open':''}`}><AccordionSidebar items={visibleGlobalNavItems} collapsed={sidebarCollapsed&&!mobileDrawerOpen} activeId={activeGlobalNavId} permissions={session?.permissions||[]} ariaLabel="Main navigation" onToggleCollapsed={toggleSidebar} mobileOpen={mobileDrawerOpen} onCloseMobile={()=>setMobileDrawerOpen(false)}/></aside>
-    <main className="workspace">
-      {alert}
-      {page === 'settings_hub' ? <SettingsHub groups={settingsGroups} onSelect={(target,screen)=>{selectAdminPage(target,screen);setProductFilter('');setSubProductFilter('');}} /> : page === 'developer_tools' && session?.role_codes?.includes('SUPER_ADMIN') && testingToolsAvailable ? <DeveloperTools request={request} session={session} /> : page === 'loan_number_master' && session?.role_codes?.includes('SUPER_ADMIN') ? <LoanNumberMaster request={request} session={session} /> : page === 'audit' && (session?.policy_admin||session?.can_check_approvals) ? <AuditApprovals request={request} mode={adminScreen==='approvals'?'approvals':'audit'} session={session} /> : page === 'support_master' && session?.access_admin && adminScreen==='negative_list' ? <ScreeningMaster request={request} session={session} /> : page === 'support_master' && session?.access_admin ? <MasterAdmin key={adminScreen} request={request} session={session} branch={branch} screen={adminScreen} /> : page === 'settings' && session?.access_admin ? <section className="admin-settings-page"><div className="page-heading"><div><span className="eyebrow">ADMINISTRATION</span><h1>Settings</h1><p>Session and workspace access information.</p></div></div><section className="panel admin-settings-card"><dl><div><dt>Employee</dt><dd>{session?.full_name} Â· {session?.employee_code}</dd></div><div><dt>Roles</dt><dd>{(session?.role_codes||[]).join(', ')||'â€”'}</dd></div><div><dt>Granted permissions</dt><dd>{(session?.permissions||[]).length} permission entries</dd></div><div><dt>Accessible branches</dt><dd>{session?.branches.map(id=>`Branch ${id}`).join(', ')||'â€”'}</dd></div></dl><button className="secondary" onClick={signOut}>Sign out</button></section></section> : page === 'checklist' ? <ProjectChecklist items={checklistItems} canEdit={checklistCanEdit} loading={checklistLoading} savingKey={checklistSaving} onSave={saveChecklistItem} /> : page === 'workflow' && session?.access_admin ? <WorkflowMaster request={request} data={workflowData} onSaved={setWorkflowData} setError={setError} session={session} /> : page === 'products' && (session?.access_admin||session?.policy_admin) ? <ProductMasters request={request} session={session} initialTab={adminScreen} /> : page === 'organization' && session?.access_admin ? <OrgMasters request={request} initialTab={adminScreen} /> : page === 'access' && session?.access_admin ? <EmployeeAccess key={branch} branch={branch} request={request} /> : page === 'policies' && session?.policy_admin ? <PolicyMaster request={request} session={session} /> : page === 'application_stage' ? <ApplicationStage request={request} branch={branch} session={session} onBranchChange={setBranch} onRibbonContext={setRibbonContext} initialLeadId={Number(new URLSearchParams(location.search).get('application_lead'))||null} /> : !branch ? <p>No branch assigned.</p> : number ? detail && <>
-        <section className="case-summary-strip" aria-label="Application summary">
-          <button type="button" className="case-id-chip" title="Copy application number" onClick={async()=>{try{await navigator.clipboard.writeText(detail.application_number||number);setCopiedApplicationId(true);setTimeout(()=>setCopiedApplicationId(false),1400);}catch{setCopiedApplicationId(false);}}}>
-            <span>Application ID</span><strong title={detail.application_number||number}>{detail.application_number||number}</strong><small>{copiedApplicationId?'Copied':'Copy'}</small>
-          </button>
-          {detail.loan_number&&<div className="case-summary-item loan-number-summary"><span>{detail.loan_number_status==='VOID'?'Loan number Â· VOID':'Loan number'}</span><strong title={detail.loan_number}>{detail.loan_number}</strong></div>}
-          <div className="case-summary-item"><span>Branch</span><strong title={detail.branch_name||detail.branch_name_snapshot||`Branch ${detail.branch_id||branch}`}>{detail.branch_name||detail.branch_name_snapshot||`Branch ${detail.branch_id||branch}`}</strong></div>
-          <div className="case-summary-item"><span>SM / BM</span><strong title={detail.sourcing_employee_name_snapshot||detail.sourced_by_name||detail.sourced_by_user_name||'â€”'}>{detail.sourcing_employee_name_snapshot||detail.sourced_by_name||detail.sourced_by_user_name||'â€”'}{(detail.sourcing_employee_role_snapshot||detail.sourced_by_role)?` Â· ${detail.sourcing_employee_role_snapshot||detail.sourced_by_role}`:''}</strong></div>
-          <div className="case-summary-item product-summary"><span>Product</span><strong title={`${displayName(summaryProductName)} Â· ${displayName(detail.sub_product_name||detail.sub_product_code||'Standard')}`}>{displayName(summaryProductName)} Â· {displayName(detail.sub_product_name||detail.sub_product_code||'Standard')}</strong></div>
-          <div className="case-summary-item"><span>Amount</span><strong title={formatIndianAmount(summaryAmount)}>{formatIndianAmount(summaryAmount)}</strong></div>
-          <div className="case-summary-item"><span>Tenure</span><strong title={`${summaryTenure??'Not recorded'} months`}>{summaryTenure??'Not recorded'} months</strong></div>
-          <div className="case-summary-item case-stage-value"><span>Stage / Status</span><strong title={`${stageLabels[effectiveCaseStage]||effectiveCaseStage} Â· ${detail.status}`}><i className="case-stage-chip">{stageLabels[effectiveCaseStage]||effectiveCaseStage}</i><i className={`case-status-chip status-${String(detail.status||'').toLowerCase().replaceAll(/[^a-z0-9]+/g,'-')}`}>{detail.status}</i></strong></div>
-          <details className="case-more-details"><summary aria-label="More application details" title="More details"><SidebarIcon name="nav" size={15}/></summary><div className="case-more-details-popover"><span>Source <strong>{detail.source||'Not recorded'}</strong></span><span>Source name / code <strong>{detail.source_name_code||'â€”'}</strong></span><span>Created by <strong>{detail.created_by_name||detail.created_by||'â€”'}</strong></span><span>Created on <strong>{formatDate(detail.created_at)}</strong></span>
-            {canManageSourcing&&<section className="application-sourcing-change">
-              <strong>{detail.sourcing_employee_name_snapshot?'Change sourcing officer Â· SM / BM':'Assign sourcing officer Â· SM / BM'}</strong>
-              {detail.sourcing_employee_name_snapshot&&<small>Current officer: {detail.sourcing_employee_name_snapshot} Â· {detail.sourcing_employee_role_snapshot||'SM/BM'}</small>}
-              <form className="form-grid" onSubmit={saveSourcingChange}>
-                <label>Active SM / BM<select required value={sourcingChange.employee_id} onChange={event=>setSourcingChange({...sourcingChange,employee_id:event.target.value})}><option value="">Choose officer</option>{sourcingEmployees.map(item=><option key={item.id} value={item.id}>{item.name} Â· {item.emp_code} Â· {item.role}</option>)}</select></label>
-                {sourcingLoadError?<small className="sourcing-load-error" role="alert">{sourcingLoadError}</small>:!sourcingEmployees.length&&<div className="sourcing-empty-state"><small>No active SM / BM is assigned to this branch. Add one in Employee Access first.</small><button type="button" className="secondary" onClick={()=>selectAdminPage('access')}>Open Employee Access</button></div>}
-                <label>Reason<input required minLength="3" maxLength="500" value={sourcingChange.reason} onChange={event=>setSourcingChange({...sourcingChange,reason:event.target.value})}/></label>
-                <button className="accent" disabled={busy||!sourcingEmployees.length}>Save assignment</button>
-                {sourcingNotice&&<small role="status">{sourcingNotice}</small>}
-              </form>
-            </section>}
-          </div></details>
-        </section>
-        <div className="application-detail-layout">
-          <aside className="application-detail-menu">
-            <CaseStageNavigation items={caseWorkflowItems} activeId={detailTab==='History'?'application-history':detailTab==='Evidence'?`query-${viewedStage}`:`step-${viewedStage}-${stepDefinitions.find(step=>step.label===activeSubstage)?.code||''}`} permissions={session?.permissions||[]} employeeKey={session?.employee_code||'guest'}/>
-          </aside>
-          <div className="application-detail-content">
-          <div className="application-content">
-        {detail.fee_breakup && (detail.fee_breakup_locked || detailTab==='Financial' || detailTab==='Agreement' || detailTab==='Disbursal' || (detailTab==='Stage' && ['Sanction','Disbursal'].includes(viewedStage))) && <details className="panel fee-breakup-panel" open={detailTab==='Financial' || (detailTab==='Stage' && ['Sanction','Disbursal'].includes(viewedStage))}>
-          <summary><strong>Fee breakup {detail.fee_breakup_locked?'Â· Accepted at sanction':'Â· Current estimate'}</strong><span>Gross {formatIndianAmount(detail.fee_breakup.gross_sanctioned_amount||detail.requested_amount)} Â· Net disbursal {formatIndianAmount(detail.fee_breakup.net_disbursal)}</span></summary>
-          <div className="table-scroll"><table><thead><tr><th>Charge</th><th>Base</th><th>GST</th><th>Total</th></tr></thead><tbody>{(detail.fee_breakup.charges||[]).map((fee,index)=><tr key={`${fee.charge_code}-${index}`}><td>{displayName(fee.name||fee.charge_code)}</td><td>{formatIndianAmount(fee.base)}</td><td>{formatIndianAmount(fee.gst)}</td><td>{formatIndianAmount(fee.total)}</td></tr>)}</tbody><tfoot><tr><th>Total fees</th><td></td><td>{formatIndianAmount((detail.fee_breakup.charges||[]).reduce((sum,item)=>sum+Number(item.gst||0),0))}</td><th>{formatIndianAmount(detail.fee_breakup.total_fees||detail.fee_breakup.total_charges)}</th></tr></tfoot></table></div>
-          <p className="muted-copy">EMI and interest are calculated on the sanctioned amount. APR on net disbursal: {detail.fee_breakup.apr_pct==null?'â€”':`${detail.fee_breakup.apr_pct}%`}</p>
-        </details>}
-        {detail.fee_breakup_locked && ['Post-Ops','QC','Disbursal'].includes(detail.stage) && session?.review_roles?.some(([id,role])=>id===branch&&role==='SANCTION') && <details className="panel fee-breakup-change">
-          <summary>Request a fee-breakup change Â· Maker-checker required</summary>
-          <form className="form-grid" onSubmit={async event=>{event.preventDefault();const form=new FormData(event.currentTarget);let actuals={};try{actuals=JSON.parse(String(form.get('actuals')||'{}'));}catch{setError('Actual charge amounts must be valid JSON.');return;}setBusy(true);setError('');try{const result=await request(base+'/cases/'+encodeURIComponent(number)+'/sanction-fee-breakup-change',{selected_options:String(form.get('selected_options')||'').split(',').map(item=>item.trim()).filter(Boolean),actuals,reason:String(form.get('reason')||'')});setNotice('Fee-breakup change sent for maker-checker approval Â· '+(result.request_id||result.id||'pending'));event.currentTarget.reset();}catch(failure){setError(failure.message);}finally{setBusy(false);}}}>
-            <label>Selected optional charge codes, comma separated<input name="selected_options" placeholder="INSURANCE_PREMIUM"/></label><label>Actual charge amounts as JSON<textarea name="actuals" rows="2" defaultValue="{}"/></label><label>Reason<textarea name="reason" minLength="3" maxLength="500" required/></label><button className="accent" disabled={busy}>Submit for approval</button>
-          </form>
-        </details>}
-        {detailTab==='Stage'&&['Sanction','Post-Ops'].includes(viewedStage)&&<DocumentPackPanel documentPacks={documentPacks} insuranceStatus={insuranceStatus} busy={busy} onGenerate={generateDocumentPack} canGenerate={viewedStage==='Sanction'}/>}
-        {detailTab === 'Stage' && (['Credit','Pre-Sanction'].includes(viewedStage)
-          ? <CreditWorkspace request={request} applicationId={detail.id} stage={viewedStage}
-              step={activeSubstage} session={session} onUpdated={load}
-              onNavigateStep={nextStep=>{setViewedSubstage(nextStep);inspectStage('Credit');setDetailTab('Stage');}} />
-          : viewedStage==='Pre-Ops'
-            ? <PreOpsWorkspace request={request} base={base} number={number} branch={branch} detail={detail} step={activeSubstage} session={session} onUpdated={load}/>
-          : ['Sanction','Post-Ops','QC','Disbursal'].includes(viewedStage)
-            ? <PostSanctionWorkspace request={request} applicationId={detail.id} stage={viewedStage}
-                step={activeSubstage} session={session} onUpdated={load} />
-          : <><section className="panel workflow">
-          <div className="section-title"><div><span className="eyebrow">{stageLabels[viewedStage]||viewedStage}</span><h2>{activeSubstage}</h2></div><span className="status-pill">{isCurrentSubstage ? detail.status : viewedStage===detail.stage?'Not reached':stageHistory.length + ' updates'}</span></div>
-          {!isCurrentSubstage && <p className="muted-copy">{viewedStage!==detail.stage&&stageHistory.length ? 'Movement recorded for this stage.' : 'No activity recorded for this sub-stage yet.'}</p>}
-          {showSalesSubmissionAction && <>
-            <section className="sales-readiness" aria-labelledby="sales-readiness-title">
-              <div className="section-title"><div><span className="eyebrow">BEFORE SUBMISSION</span><h3 id="sales-readiness-title">Application readiness</h3></div><span className="status-pill">{readinessState.error?'Unavailable':`${readinessState.completed} / ${readinessState.required} complete`}</span></div>
-              {readinessState.error&&<p className="field-error" role="alert">Readiness could not be confirmed. Submission is disabled. {readinessState.error}</p>}
-              <ul>{salesReadiness.map(item=><li key={item.rule_code} className={item.done?'readiness-done':'readiness-missing'}>
-                <span>{item.done?'Done':'Missing'} Â· {item.tab} Â· {item.label}</span>{!item.done&&<button type="button" className="text-button" onClick={()=>goToReadinessItem(item)}>Go to</button>}
-              </li>)}</ul>
-            </section>
-            <button className="accent" onClick={submitCase} disabled={busy||!canSubmitFromReadiness}>Submit to Pre-Ops <span aria-hidden="true">â†’</span></button>
-          </>}
-        </section>
-        {isCurrentSubstage && detail.stage === 'Sanction' && detail.status === 'Awaiting Decision' && session?.review_roles?.some(([id,role]) => id === branch && role === 'SANCTION') &&
-          <form className="panel entry" onSubmit={async event => {
-            event.preventDefault();
-            const payload = Object.fromEntries(new FormData(event.currentTarget));
-            setBusy(true); setError('');
-            try { await request(base + '/cases/' + encodeURIComponent(number) + '/sanction-decision', payload); await load(); }
-            catch (failure) {setError(failure.message);}
-            finally {setBusy(false);}
-          }}>
-            <h2>Sanction decision</h2>
-            <label>Decision<select id="approval-decision" name="decision"><option value="APPROVE">Approve</option><option value="DECLINE">Decline</option></select></label>
-            <div className="form-grid">
-              <label>Sanctioned amount<input name="sanctioned_amount" type="number" min="1" step="0.01" /></label>
-              <label>Annual interest rate (%)<input name="annual_interest_rate" type="number" min="0.0001" max="100" step="0.0001" /></label>
-              <label>Tenure (months)<input name="tenure_months" type="number" min="1" max="600" /></label>
-            </div>
-            <label>Decision remarks<textarea name="remarks" maxLength={500} required /></label>
-            <button className="accent" disabled={busy}>Save decision</button>
-          </form>}
-        {review && isCurrentSubstage && session?.review_roles?.some(([id,role]) => id === branch && role === review[0]) &&
-          <form className="panel entry" onSubmit={async event => {
-            event.preventDefault();
-            const payload = Object.fromEntries(new FormData(event.currentTarget));
-            setBusy(true); setError('');
-            try {
-              await request(base + '/cases/' + encodeURIComponent(number) + '/reviews/' + review[1], payload);
-              inspectStage(''); await load();
-            } catch (failure) {setError(failure.message);}
-            finally {setBusy(false);}
-          }}>
-            <label>Review remarks<textarea name="remarks" maxLength={500} required /></label>
-            <button className="accent" disabled={busy}>{review[2]}</button>
-          </form>}
-        {isCurrentSubstage && detail.stage === 'Post-Ops' && session?.stage_roles?.some(([id,role]) => id === branch && role === 'POSTOPS') && <form className="panel entry" onSubmit={event=>{event.preventDefault();const values=Object.fromEntries(new FormData(event.currentTarget));values.confirmed=values.confirmed==='on';workflowAction('postops_complete', values);}}>
-          <h2>Post-Ops clearance</h2><p className="muted-copy">Agreement, KFS and consent evidence must be uploaded and verified. Confirm eSign or attach approved manual signing proof.</p>
-          <label>Clearance remarks<textarea name="remarks" minLength="2" maxLength="500" required /></label>
-          <label className="check-row"><input type="checkbox" name="confirmed" required /> Customer eSign / approved manual signing evidence verified</label>
-          <button className="accent" disabled={busy}>Complete Post-Ops</button>
-        </form>}
-        {isCurrentSubstage && detail.stage === 'Disbursal' && detail.status === 'Ready for Disbursement' && session?.stage_roles?.some(([id,role]) => id === branch && role === 'DISBURSEMENT') && <form className="panel entry" onSubmit={event=>{event.preventDefault();workflowAction('disburse',Object.fromEntries(new FormData(event.currentTarget)));}}>
-          <h2>Disbursement request and payout</h2><div className="form-grid"><label>Net payout amount (â‚¹)<input id="payout-amount" name="amount" type="number" min="0.01" max={detail.fee_breakup?.net_disbursal} step="0.01" defaultValue={detail.fee_breakup?.net_disbursal||''} readOnly required /></label><label>Bank transaction reference<input id="payout-reference" name="reference" maxLength="100" required /></label></div>
-          <label>Disbursement remarks<textarea name="remarks" minLength="2" maxLength="500" required /></label><button className="accent" disabled={busy}>Submit payout for approval</button>
-        </form>}
-        {isCurrentSubstage && detail.stage === 'QC' && detail.status === 'Pending QC' && session?.stage_roles?.some(([id,role]) => id === branch && role === 'QC') && <div className="panel entry"><h2>Quality check</h2><div className="form-grid"><label>QC remarks<textarea id="qc-remarks" minLength="2" maxLength="500" defaultValue="" /></label><label>Failed Post-Ops step<select id="qc-failed-step" defaultValue={(productWorkflow.stages?.find(stage=>stage.code==='Post-Ops')?.steps||[])[0]?.label||''}>{(productWorkflow.stages?.find(stage=>stage.code==='Post-Ops')?.steps||[]).map(step=><option key={step.code} value={step.label}>{step.label}</option>)}</select></label></div><div className="button-row"><button className="accent" disabled={busy} onClick={()=>workflowAction('qc_complete',{remarks:document.getElementById('qc-remarks')?.value||''})}>Pass QC Â· Continue to Disbursal</button><button className="secondary" disabled={busy} onClick={()=>workflowAction('qc_rework',{remarks:document.getElementById('qc-remarks')?.value||'',failed_postops_step:document.getElementById('qc-failed-step')?.value||''})}>Return failed Post-Ops step for rework</button></div></div>}
-        </>)}
-        {detailTab === 'History' && <section className="panel register">
-          <div className="register-head"><h2>Application history</h2></div>
-          {history.length ? <div className="table-scroll"><table>
-            <thead><tr><th>From stage / sub-stage</th><th>To stage / sub-stage</th><th>Status</th><th>Remarks</th><th>Employee ID</th><th>Time in stage</th></tr></thead>
-            <tbody>{history.map(item => <tr key={item.id}><td>{item.from_stage}{item.from_sub_stage?` Â· ${item.from_sub_stage}`:''}<small>{item.from_status||''}</small></td><td>{item.to_stage}{item.to_sub_stage?` Â· ${item.to_sub_stage}`:''}<small>{item.to_status||''}</small></td><td>{item.from_status||'â€”'} â†’ {item.to_status||'â€”'}</td><td>{item.remarks || 'â€”'}</td><td>{item.actor_id}</td><td>{item.elapsed_seconds} s</td></tr>)}</tbody>
-          </table></div> : <p className="empty">No stage movements recorded yet.</p>}
-        </section>}
-        {detailTabSection && (() => {
-          const [code, fields] = sectionDefinitions[detailTabSection];
-          const saved = sections[code]?.payload || {};
-          return <section className="panel entry">
-            <div className="section-title"><div><span className="eyebrow">APPLICATION DETAILS</span><h2>{detailTabSection}</h2></div><span className="status-pill">{sections[code]?.completion_status || 'Not entered'}</span></div>
-            {(detailTab === 'Bureau' || detailTab === 'Bank summary') && <p className="integration-note">{detailTab === 'Bureau' ? 'CIBIL provider API is not connected yet. Values below are manual underwriting notes and are not a bureau response.' : 'Bank statement analysis API is not connected yet. Values below are manual underwriting notes and are not an automated account summary.'}</p>}
-            {detailTab==='Borrower' && <p className="muted-copy">{detail.customer_name} Â· {detail.customer_mobile || 'Mobile not recorded'} Â· {detail.customer_email || 'Email not recorded'}</p>}
-            <form className={`form-grid section-fields ${detailTab==='PSR'?'psr-fields':''}`} noValidate={code==='bureau'} onSubmit={event=>saveSection(event,code)}>
-              {fields.map(([key,label,type,choices])=>{
-                const initial = code==='product_details' ? detail.product_fields?.[key] : key==='full_name'&&code==='borrower' ? detail.customer_name : key==='mobile'&&code==='borrower' ? detail.customer_mobile : key==='email'&&code==='borrower' ? detail.customer_email : key==='customer_type'&&code==='borrower' ? detail.customer_type : key==='requested_amount' ? detail.requested_amount : key==='tenure_months' ? detail.tenure_months : '';
-                const value = sectionDraft[key] ?? saved[key] ?? initial ?? '';
-                const bureauBounds=code==='bureau'?({score:{min:300,max:900,step:1},active_loans:{min:0,max:50,step:1},overdue_amount:{min:0,step:'0.01'},report_date:{max:new Date(Date.now()-new Date().getTimezoneOffset()*60000).toISOString().slice(0,10)}}[key]||{}):{};
-                const clearError=()=>setFieldErrors(current=>{const next={...current};delete next[key];return next;});
-                const changeValue=next=>{setSectionDraft({...sectionDraft,[key]:next});clearError();};
-                return <label className={type==='textarea'?'field-wide':''} key={key}>{label}{type==='textarea' ? <textarea id={'field-'+key} name={key} value={value} minLength={code==='bureau'&&key==='analyst_notes'?10:undefined} aria-invalid={Boolean(fieldErrors[key])} onChange={event=>changeValue(event.target.value)} /> : type==='select' ? <select id={'field-'+key} name={key} value={value} aria-invalid={Boolean(fieldErrors[key])} onChange={event=>changeValue(event.target.value)}><option value="">Choose</option>{choices.map(choice=><option key={choice}>{choice}</option>)}</select> : <input id={'field-'+key} name={key} type={type} value={value} {...(type==='number'?{step:'any'}:{})} {...bureauBounds} aria-invalid={Boolean(fieldErrors[key])} onChange={event=>changeValue(event.target.value)} />}{fieldErrors[key]&&<small className="field-error" role="alert">{fieldErrors[key]}</small>}</label>;
-              })}
-              <div className="form-actions"><button type="submit" value="DRAFT" disabled={busy}>Save draft</button><button className="accent" type="submit" value="COMPLETE" disabled={busy}>Complete {detailTabSection}</button></div>
-            </form>
-          </section>;
-        })()}
-        {detailTab === 'Custom' && selectedDetailMenu && activeCustomSubmenu && (()=>{
-          const code=`custom_${selectedDetailMenu.code.slice(7)}_${activeCustomSubmenu.code}`;
-          const saved=sections[code]?.payload||{};
-          const fields=activeCustomSubmenu.fields||[];
-          return <section className="panel entry"><div className="section-title"><div><span className="eyebrow">{stageLabels[viewedStage]||viewedStage} Â· CUSTOM WORKFLOW</span><h2>{selectedDetailMenu.label} / {activeCustomSubmenu.label}</h2></div><span className="status-pill">{sections[code]?.completion_status||'Not entered'}</span></div>{viewedStage!==detail.stage&&<p className="integration-note">Read-only view: custom workflow data can be entered in the applicationâ€™s current stage.</p>}{!fields.length&&<p className="muted-copy">No fields configured. Super Admin can add fields in Workflow master.</p>}<form className="form-grid section-fields" onSubmit={event=>saveSection(event,code)}>{fields.map(field=>{const value=sectionDraft[field.key]??saved[field.key]??'';return <label className={field.type==='textarea'?'field-wide':''} key={field.key}>{field.label}{field.type==='textarea'?<textarea name={field.key} required={field.required} disabled={viewedStage!==detail.stage} value={value} onChange={event=>setSectionDraft({...sectionDraft,[field.key]:event.target.value})}/>:<input name={field.key} type={field.type||'text'} required={field.required} disabled={viewedStage!==detail.stage} value={value} onChange={event=>setSectionDraft({...sectionDraft,[field.key]:event.target.value})}/>}</label>})}{fields.length>0&&<button className="accent" disabled={busy||viewedStage!==detail.stage}>Save {activeCustomSubmenu.label}</button>}</form></section>;
-        })()}
-        {detailTab === 'Financial' && (() => {
-          const employmentCode='employment_income';const employmentFields=sectionDefinitions.Financial[1];
-          const employmentSaved=sections[employmentCode]?.payload||{};const product=detail.product_fields||{};
-          const productAlias={employment_since:'employment_start_date',gross_salary:'gross_monthly_salary',net_salary:'net_monthly_salary',salary_bank_name:'salary_account_bank'};
-          const loanFields=sectionDefinitions['Loan details'][1];const loanSaved=sections.loan_details?.payload||{};
-          return <>
-            <section className="panel entry">
-              <div className="section-title"><div><span className="eyebrow">APPLICATION DETAILS Â· FINANCIAL</span><h2>Employment &amp; Income</h2></div><span className="status-pill">{sections[employmentCode]?.completion_status||'Not entered'}</span></div>
-              <p className="muted-copy">Enter the borrowerâ€™s employer and income details here. â€œEmployer nameâ€ is employment information; it is separate from the sourcing SM / BM shown in the case header.</p>
-              <form className="form-grid section-fields" noValidate onSubmit={event=>saveSection(event,employmentCode)}>
-                {employmentFields.map(([key,label,type,choices])=>{
-                  const initial=employmentSaved[key]??product[productAlias[key]||key]??(key==='employment_type'&&product.employment_type?'Salaried':'');
-                  const value=sectionDraft[key]??initial??'';const fieldId='field-'+key;const fieldError=fieldErrors[key];
-                  const mandatory=REQUIRED_EMPLOYMENT_FIELDS.includes(key);
-                  const clearFieldError=()=>setFieldErrors(current=>{const next={...current};delete next[key];return next;});
-                  return <label className={fieldError?'field-has-error':''} key={key} htmlFor={fieldId}>{label}{type==='select'?<select id={fieldId} name={key} required={mandatory} aria-invalid={Boolean(fieldError)} aria-describedby={fieldError?`${fieldId}-error`:undefined} value={value} onChange={event=>{setSectionDraft({...sectionDraft,[key]:event.target.value});clearFieldError();}}><option value="">Choose</option>{(choices||[]).map(choice=><option key={choice} value={choice}>{choice}</option>)}</select>:<input id={fieldId} name={key} type={type} required={mandatory} aria-invalid={Boolean(fieldError)} aria-describedby={fieldError?`${fieldId}-error`:undefined} min={type==='number'?'0':undefined} step={type==='number'?'any':undefined} value={value} onChange={event=>{setSectionDraft({...sectionDraft,[key]:event.target.value});clearFieldError();}}/>}{fieldError&&<small id={`${fieldId}-error`} className="field-error" role="alert">{fieldError}</small>}</label>;
-                })}
-                <div className="form-actions"><button type="submit" value="DRAFT" disabled={busy}>Save draft</button><button className="accent" type="submit" value="COMPLETE" disabled={busy}>Complete Employment &amp; Income</button></div>
-              </form>
-            </section>
-            <section className="panel entry">
-              <div className="section-title"><div><span className="eyebrow">APPLICATION DETAILS Â· FINANCIAL</span><h2>Loan details</h2></div><span className="status-pill">{sections.loan_details?.completion_status||'Not entered'}</span></div>
-              <form className="form-grid section-fields" onSubmit={event=>saveSection(event,'loan_details')}>
-                {loanFields.map(([key,label,type,choices])=>{const value=sectionDraft[key]??loanSaved[key]??(key==='requested_amount'?detail.requested_amount:key==='tenure_months'?detail.tenure_months:'');return <label key={key}>{label}{type==='select'?<select name={key} value={value} onChange={event=>setSectionDraft({...sectionDraft,[key]:event.target.value})}><option value="">Choose</option>{choices.map(choice=><option key={choice}>{choice}</option>)}</select>:<input name={key} type={type} min={type==='number'?'0':undefined} step={type==='number'?'any':undefined} value={value} onChange={event=>setSectionDraft({...sectionDraft,[key]:event.target.value})}/>}</label>})}
-                <div className="form-actions"><button type="submit" value="DRAFT" disabled={busy}>Save draft</button><button className="accent" type="submit" value="COMPLETE" disabled={busy}>Complete Loan details</button></div>
-              </form>
-            </section>
-          </>;
-        })()}
-        {detailTab === 'Query' && <section className="panel entry"><div className="section-title"><div><span className="eyebrow">APPLICATION CLARIFICATIONS</span><h2>Internal queries</h2></div></div>
-          <form className="form-grid" onSubmit={async event=>{event.preventDefault();const form=event.currentTarget;const raw=Object.fromEntries(new FormData(form));const payload={...raw,linked_document_id:raw.linked_document_id?Number(raw.linked_document_id):null,due_at:raw.due_at?new Date(raw.due_at).toISOString():null,linked_field:raw.linked_field||null};setBusy(true);setError('');try{await request(base+'/cases/'+encodeURIComponent(number)+'/queries',payload);form.reset();await load();}catch(failure){setError(failure.message);}finally{setBusy(false);}}}>
-            <label>Subject<input name="subject" minLength="2" maxLength="160" required /></label><label>Assign to role<select name="assigned_role"><option>SM</option><option>BM</option><option>PREOPS</option><option>CREDIT</option><option>PRESANCTION</option><option>SANCTION</option><option>POSTOPS</option><option>DISBURSEMENT</option><option>QC</option></select></label><label>Linked field<input name="linked_field" placeholder="field-employer_name" /></label><label>Linked document<select name="linked_document_id"><option value="">None</option>{documents.map(file=><option key={file.id} value={file.id}>{file.category} Â· {file.file_name}</option>)}</select></label><label>Due date<input name="due_at" type="datetime-local" required /></label><label className="field-wide">Query<textarea name="query_text" minLength="2" maxLength="2000" required /></label><button className="accent" disabled={busy}>Raise query</button>
-          </form><div className="table-scroll"><table><thead><tr><th>Subject</th><th>Linked item</th><th>Assigned role</th><th>Due</th><th>Status</th><th>Response</th><th>Action</th></tr></thead><tbody>{queries.map(item=><tr key={item.id}><td>{item.subject}</td><td>{item.linked_field||item.linked_document_id||'â€”'}</td><td>{item.assigned_role}</td><td>{formatDate(item.due_at)}</td><td>{item.status}</td><td>{item.response_text||'â€”'}</td><td>{['OPEN','REOPENED'].includes(item.status)&&session?.entry_branches?.includes(branch)&&<button type="button" onClick={async()=>{const response_text=window.prompt('Enter query response');if(!response_text)return;try{await request(base+'/cases/'+encodeURIComponent(number)+'/queries/'+item.id+'/respond',{response_text});await load();}catch(failure){setError(failure.message);}}}>Respond</button>}{item.status==='RESPONDED'&&session?.preops_branches?.includes(branch)&&<button type="button" onClick={async()=>{try{await request(base+'/cases/'+encodeURIComponent(number)+'/queries/'+item.id+'/clear',{});await load();}catch(failure){setError(failure.message);}}}>Clear</button>}{['RESPONDED','CLEARED'].includes(item.status)&&session?.preops_branches?.includes(branch)&&<button type="button" onClick={async()=>{try{await request(base+'/cases/'+encodeURIComponent(number)+'/queries/'+item.id+'/reopen',{});await load();}catch(failure){setError(failure.message);}}}>Reopen</button>}</td></tr>)}</tbody></table></div>
-        </section>}
-        {detailTab === 'Rejected Docs' && <section className="panel register"><div className="section-title"><div><span className="eyebrow">DOCUMENT REVIEW</span><h2>Rejected documents</h2></div></div><div className="table-scroll"><table><thead><tr><th>File</th><th>Stage / sub-stage</th><th>Category</th><th>Reviewer note</th><th>Updated</th></tr></thead><tbody>{documents.filter(file=>file.review_status==='REJECTED').map(file=><tr key={file.id}><td>{file.file_name}</td><td>{file.stage} / {file.sub_stage}</td><td>{file.category}</td><td>{file.review_remarks||'Please upload a replacement.'}</td><td>{formatDate(file.reviewed_at)}</td></tr>)}</tbody></table></div>{!documents.some(file=>file.review_status==='REJECTED')&&<p className="empty">No rejected documents for this application.</p>}</section>}
-        {detailTab === 'TAT' && <section className="panel register"><div className="section-title"><div><span className="eyebrow">TURNAROUND TIME</span><h2>Stage movement and TAT</h2></div></div><div className="table-scroll"><table><thead><tr><th>From stage</th><th>To stage</th><th>Elapsed</th><th>Actor ID</th><th>Remarks</th><th>Moved at</th></tr></thead><tbody>{history.map(item=><tr key={item.id}><td>{item.from_stage}</td><td>{item.to_stage}</td><td>{Math.floor(item.elapsed_seconds/86400)}d {Math.floor(item.elapsed_seconds%86400/3600)}h {Math.floor(item.elapsed_seconds%3600/60)}m</td><td>{item.actor_id}</td><td>{item.remarks||'â€”'}</td><td>{formatDate(item.created_at)}</td></tr>)}</tbody></table></div>{!history.length&&<p className="empty">TAT starts when the application moves from its current draft.</p>}</section>}
-        {detailTab === 'PSR' && psrSubTab === 'log' && <section className="panel register"><div className="section-title"><div><span className="eyebrow">PSR VISIT HISTORY</span><h2>PSR log</h2></div></div><div className="table-scroll"><table><thead><tr><th>Sub-stage</th><th>File</th><th>Category</th><th>Uploaded at</th><th>Review status</th><th>Remarks</th></tr></thead><tbody>{documents.filter(file=>file.stage==='PSR').map(file=><tr key={file.id}><td>{file.sub_stage}</td><td>{file.file_name}</td><td>{file.category}</td><td>{formatDate(file.uploaded_at)}</td><td>{file.review_status}</td><td>{file.review_remarks||'â€”'}</td></tr>)}</tbody></table></div>{!documents.some(file=>file.stage==='PSR')&&<p className="empty">No PSR photos or documents have been logged yet.</p>}</section>}
-        {(detailTab === 'Evidence' || detailTab === 'Documents' || detailTab === 'PSR' && psrSubTab === 'images') && <section className="panel register evidence-panel"><div className="section-title"><div><span className="eyebrow">{detailTab==='Evidence'?'QUERY':'DOCUMENTS & PHOTOS'}</span><h2>{detailTab==='Evidence'?'Query Â· Application evidence':detailTab==='PSR'?'PSR images':detailTab==='Documents'?'Application documents':'Application evidence'}</h2></div><div className="button-row"><span className="status-pill">{visibleEvidence.length} files</span>{detailTab==='Documents'&&<label className="document-filter">Document filter<select value={documentFilter} onChange={event=>setDocumentFilter(event.target.value)}><option value="ALL">All documents</option><option value="REJECTED">Rejected Docs</option></select></label>}</div></div>
-          <form className="form-grid evidence-upload" onSubmit={uploadEvidence}>
-            {detailTab==='PSR' ? <><input type="hidden" name="stage" value="PSR" /><input type="hidden" name="sub_stage" value={psrFormTab} /></> : <>
-              <label>Workflow stage<select name="stage" value={activeDocumentStage} onChange={event=>{setDocumentStage(event.target.value);setDocumentSubstage('');}}><option>PSR</option>{stages.map(value=><option key={value}>{value}</option>)}<option>Guarantor</option></select></label>
-              <label>Sub-stage<select name="sub_stage" value={documentSubstage || (activeDocumentStage===detail.stage?detail.sub_stage:documentSubstages[0])} onChange={event=>setDocumentSubstage(event.target.value)}>{documentSubstages.map(value=><option key={value}>{value}</option>)}</select></label>
-            </>}
-            <label>Document category<select id="document-category" name="category" defaultValue={documentCategoryDefault} required>
-              {!documentCategoryDefault&&<option value="">Choose document category</option>}
-              {documentCategoryOptions.some(option=>option.required)&&<optgroup label="Required for this product">{documentCategoryOptions.filter(option=>option.required).map(option=><option key={option.code} value={option.code}>{option.label}</option>)}</optgroup>}
-              <optgroup label="Other document categories">{documentCategoryOptions.filter(option=>!option.required).map(option=><option key={option.code} value={option.code}>{option.label}</option>)}</optgroup>
-            </select></label>
-            <label>Choose image or PDF<input type="file" name="file" accept="application/pdf,image/jpeg,image/png,image/webp" required /></label><button className="accent" disabled={busy}>Upload evidence</button>
-          </form>
-          {detailTab==='Documents'&&<div className="document-workspace" style={{'--document-list-width':`${documentChecklistWidth}px`}}>
-            <div className="document-checklist"><div className="document-checklist-head"><strong>Document checklist</strong><span>{visibleEvidence.length} files</span></div>{visibleEvidence.map(file=>{const url='/api'+base+'/cases/'+encodeURIComponent(number)+'/documents/'+file.id+'/download';const selected=String(previewDocument?.id)===String(file.id);return <article key={file.id} className={`document-checklist-row ${selected?'selected':''}`}>
-              <button type="button" className="document-checklist-select" onClick={()=>setSelectedDocumentId(file.id)} title={file.file_name} aria-label={`Preview ${file.file_name}`}><span className="document-checkmark">{file.review_status==='VERIFIED'?'âœ“':'â€¢'}</span><span className="document-checklist-name">{file.file_name}<small>{file.stage} Â· {file.sub_stage} Â· {file.category?.replaceAll('_',' ')}</small></span><span className="document-review-state">{displayName(file.review_status||'PENDING')}</span></button>
-              <div className="document-checklist-actions"><a href={url} target="_blank" rel="noopener" aria-label={`Open ${file.file_name} in new tab`}>Open</a>{file.review_status==='PENDING'&&<><button type="button" className="document-verify-action" disabled={busy} onClick={()=>reviewEvidence(file.id,'VERIFIED')}>Verify</button><button type="button" className="document-reject-action" disabled={busy} onClick={()=>reviewEvidence(file.id,'REJECTED')}>Reject</button></>}</div>
-            </article>})}{!visibleEvidence.length&&<p className="empty">No documents are available for this application.</p>}</div>
-            <button type="button" className="document-splitter" aria-label="Resize document checklist" title="Drag to resize" onPointerDown={event=>event.currentTarget.setPointerCapture(event.pointerId)} onPointerMove={event=>{if(event.buttons!==1)return;const bounds=event.currentTarget.parentElement.getBoundingClientRect();const width=Math.max(260,Math.min(520,event.clientX-bounds.left));setDocumentChecklistWidth(width);try{localStorage.setItem(`ayodhya-document-list-width:${session?.employee_code||'guest'}`,String(width));}catch{}}}/>
-            <div className="document-preview" aria-label="Document preview">{previewDocument?(()=>{const url='/api'+base+'/cases/'+encodeURIComponent(number)+'/documents/'+previewDocument.id+'/download';return <>{previewDocument.mime_type?.startsWith('image/')?<img src={url} alt={previewDocument.file_name} />:previewDocument.mime_type==='application/pdf'||previewDocument.file_name?.toLowerCase().endsWith('.pdf')?<iframe src={url} title={`Preview ${previewDocument.file_name}`} />:<div className="document-preview-empty"><strong>{previewDocument.file_name}</strong><p>Preview is unavailable for this file type.</p><a href={url} target="_blank" rel="noopener">Open document</a></div>}</>;})():<div className="document-preview-empty">Select a document to preview it.</div>}</div>
-          </div>}
-          {detailTab!=='Documents'&&<div className="table-scroll"><table><thead><tr><th>File / preview</th><th>Stage</th><th>Sub-stage</th><th>Category</th><th>Size</th><th>Review</th><th>Actions</th></tr></thead><tbody>{visibleEvidence.map(file=>{const url='/api'+base+'/cases/'+encodeURIComponent(number)+'/documents/'+file.id+'/download';return <tr key={file.id}><td>{file.mime_type?.startsWith('image/')&&<img className="evidence-thumb" src={url} alt={file.category.replaceAll('_',' ')} loading="lazy" />}<span>{file.file_name}</span></td><td>{file.stage}</td><td>{file.sub_stage}</td><td>{file.category}</td><td>{Math.ceil(file.size_bytes/1024)} KB</td><td>{file.review_status}</td><td><a href={url} target="_blank" rel="noopener">Open</a> {file.review_status==='PENDING'&&<><button type="button" onClick={()=>reviewEvidence(file.id,'VERIFIED')}>Verify</button><button type="button" onClick={()=>reviewEvidence(file.id,'REJECTED')}>Reject</button></>}</td></tr>})}</tbody></table></div>}
-        </section>}
-          </div>
-        </div>
-        </div>
-      </> : <>
-        <div className="page-heading"><div><span className="eyebrow">BRANCH {branch} Â· LOS WORKSPACE</span><h1>{creditAnalystOnly&&page==='dashboard'?'My Credit cases':page === 'register' ? 'Application register' : 'Loan origination'}</h1></div>{!creditAnalystOnly&&(session?.entry_branches?.includes(branch) ?? true) && <button className="accent" onClick={openEntry}><span aria-hidden="true">ï¼‹</span> Create application</button>}</div>
-        {page === 'dashboard' && (creditAnalystOnly
-          ? <div className="reference-dashboard"><CreditMyCases request={request} branch={branch} /></div>
-          : <div className="reference-dashboard">
-          <section className="dashboard-toolbar" aria-label="Dashboard filters">
-            <div className="dashboard-filters">
-              <label className="period-filter"><span className="sr-only">Date period</span><select aria-label="Date period" value={period} onChange={event=>{setPeriod(event.target.value);setStage('');}}>{periods.map(value=><option key={value}>{value}</option>)}</select></label>
-              <label>Branch<select aria-label="Branch" value={branch} onChange={event=>setBranch(Number(event.target.value))}>{session?.branches.map(id=><option key={id} value={id}>Branch {id}</option>)}</select></label>
-              <label>Product<select aria-label="Product" value={productFilter} onChange={event=>{setProductFilter(event.target.value);setStage('');}}><option value="">All Products</option>{[...new Set(dashboardMatchingCases.map(row=>row.product_code))].sort().map(value=><option key={value}>{value}</option>)}</select></label>
-              <label>Sub product<select aria-label="Sub product" value={subProductFilter} onChange={event=>{setSubProductFilter(event.target.value);setStage('');}}><option value="">Select Sub Product</option>{[...new Set(dashboardMatchingCases.filter(row=>!productFilter||row.product_code===productFilter).map(row=>row.sub_product_code))].sort().map(value=><option key={value}>{value}</option>)}</select></label>
-              <button className="accent" type="button" onClick={()=>setSearch('')}>Go</button>
-            </div>
-          </section>
-          <section className="dashboard-stat-grid" aria-label="Application status metrics">
-            {dashboardGroups.map((group,index)=><div className={'dashboard-stat-row row-'+group.length} key={index}>{group.map((card,cardIndex)=><article className="dashboard-stat" key={card.label}>
-              <span className="dashboard-stat-icon" aria-hidden="true">{['â—‰','â—Œ','â–£','â‚¹','âŒ‚','â–¤','âœ“','â†—','âŒ•','â–§','â™§','â—·','Ã—','â—‰'][index===0?cardIndex:index===1?4+cardIndex:9+cardIndex]}</span><span className="dashboard-stat-title">{card.label}</span>
-              {['Today','This month','Last month'].map(choice=><button type="button" className="dashboard-stat-count" key={choice} onClick={()=>openDashboardMetric(card.label,choice)}><span>{choice==='This month'?'Current Month':choice==='Last month'?'Last Month':'Today'}</span><strong>{dashboardMetric(card.label,choice)}</strong></button>)}
-            </article>)}</div>)}
-          </section>
-          <section className="dashboard-chart-grid" aria-label="Portfolio analytics">
-            <article className="dashboard-widget"><h2>â™§&nbsp; Current Performance</h2><div className="chart-switch"><button>Graph</button><button>Data</button></div><div className="bar-chart">{stages.slice(0,5).map((label,index)=><div key={label}><span style={{height:(stageCount(label)?Math.max(8,stageCount(label)*24):4)+'px'}}/><small>{label}</small></div>)}</div></article>
-            <article className="dashboard-widget"><h2>â™§&nbsp; Bureau Cleared</h2><div className="chart-switch"><button>Graph</button><button>Data</button></div><div className="empty-chart"><span>No bureau data available</span></div></article>
-            <article className="dashboard-widget"><h2>â™§&nbsp; Lending Partners</h2><div className="chart-switch"><button>Graph</button><button>Data</button></div><div className="empty-chart"><span>No partner data available</span></div></article>
-          </section>
-          <section className="dashboard-wide-widget"><h2>â–¤&nbsp; Cluster Performance</h2><div className="cluster-toolbar"><span>Branch {branch}</span><span>Current month</span><span>Last month</span></div><div className="cluster-summary"><strong>Branch total</strong><span>{dashboardRows.length} applications</span><span>â€”</span><span>â€”</span></div></section>
-          <section className="dashboard-lower-grid">
-            <article className="dashboard-table-widget"><h2>â–¤&nbsp; Approval Requests</h2><div className="table-scroll"><table><thead><tr><th>App ID</th><th>Loan Amount</th><th>Requested By</th><th>Requested Date</th><th>Requested To</th><th>Status</th></tr></thead><tbody>{dashboardRows.filter(row=>row.status!=='Draft'&&!row.is_application_stage_lead).slice(0,6).map(row=><tr key={row.id}><td><a href={caseLink(row)} target="_blank" rel="noopener">{row.application_number}</a></td><td>{formatIndianAmount(row.requested_amount)}</td><td>Employee {row.user_id}</td><td>{lastUpdated(row)}</td><td>{row.stage}</td><td>{row.status}</td></tr>)}</tbody></table></div>{!dashboardRows.some(row=>row.status!=='Draft'&&!row.is_application_stage_lead)&&<p className="empty">No approval requests</p>}</article>
-            <article className="dashboard-table-widget"><h2>â–¤&nbsp; Queries</h2><div className="table-scroll"><table><thead><tr><th>Query ID</th><th>Application</th><th>Raised By</th><th>Query</th><th>Raised At</th></tr></thead><tbody><tr><td colSpan="5" className="no-query">No query records available</td></tr></tbody></table></div></article>
-          </section>
-        </div>)}
-        {options && <form className="panel entry" onSubmit={createCase}><div className="register-head"><div><h2>New LOS application</h2><small>Borrower, sourcing and loan request are captured together in this application.</small></div><button type="button" onClick={() => setOptions(null)}>Cancel</button></div>
-          <h3>Borrower details</h3><div className="form-grid">
-            <label>Full name<input name="borrower_name" minLength="2" maxLength="200" required /></label>
-            <label>Mobile number<input name="borrower_mobile" type="tel" maxLength="24" /></label>
-            <label>Email address<input name="borrower_email" type="email" maxLength="254" /></label>
-            <label>Borrower type<select name="customer_type"><option value="INDIVIDUAL">Individual</option><option value="BUSINESS">Business</option></select></label>
-          </div><h3>Loan request</h3><div className="form-grid">
-            <label>Product / sub-product<select name="product_version_id" value={selectedProduct} onChange={event=>setSelectedProduct(event.target.value)} required>{options.products.map(item => <option value={item.id} key={item.id}>{item.product_code} / {item.sub_product_code}</option>)}</select></label>
-            <label>Amount requested (â‚¹)<input type="number" name="amount" min={productFormConfig.min_amount||1} max={productFormConfig.max_amount} step="0.01" required /></label>
-            <label>Tenure (months)<input type="number" name="tenure_months" min="1" max={productFormConfig.max_tenure_months} required /></label>
-            <label>Purpose<input name="purpose" maxLength="255" /></label>
-            <label>Visit latitude<input type="number" name="latitude" min="-90" max="90" step="0.000001" /></label>
-            <label>Visit longitude<input type="number" name="longitude" min="-180" max="180" step="0.000001" /></label>
-            {(productFormConfig.fields||[]).map(field=><label key={field.key}>{field.label}{field.type==='select'?<select name={'field:'+field.key}><option value="">Choose</option>{field.options.map(option=><option key={option}>{option}</option>)}</select>:<input name={'field:'+field.key} type={field.type==='number'?'number':'text'} />}</label>)}
-          </div>
-          <button className="accent" disabled={busy}>{busy ? 'Savingâ€¦' : 'Save draft'}</button>
-        </form>}
-        {page === 'register' && <section id="register" className="panel register">
-          <div className="register-head"><div><h2>{registerMetric ? registerMetric + ' applications' : stage ? stage + ' applications' : 'Application register'}</h2><small>{period} Â· {visible.length} records</small></div><input className="search" type="search" aria-label="Search applications" placeholder="Search applications" value={search} onChange={event => setSearch(event.target.value)} /></div>
-          <nav className="register-stage-filters" aria-label="Filter by stage"><button className={!stage?'selected':''} onClick={()=>{setStage('');setRegisterMetric('');setSubStageFilter('');}}>All <small>{dashboardMatchingCases.filter(row=>inPeriod(row,period)).length}</small></button>{stages.map(name=><button key={name} className={stage===name?'selected':''} onClick={()=>{setStage(name);setRegisterMetric('');setSubStageFilter('');}}>{name}<small>{dashboardMatchingCases.filter(row=>inPeriod(row,period)&&row.stage===name).length}</small></button>)}</nav>
-          {stage && <nav className="register-substage-filters" aria-label={`${stage} sub-stage filter`}>{(stageSubstages[stage]||[]).map(name=><button key={name} className={subStageFilter===name?'selected':''} onClick={()=>setSubStageFilter(subStageFilter===name?'':name)}>{name}<small>{dashboardMatchingCases.filter(row=>inPeriod(row,period)&&row.stage===stage&&String(row.sub_stage||'').toLowerCase()===name.toLowerCase()).length}</small></button>)}</nav>}
-          <div className="table-scroll"><table><thead><tr><th>Application ID</th><th>Loan number</th><th>Customer</th><th>Product</th><th>Stage</th><th>Sub-stage</th><th>Requested amount</th><th>Created</th><th>Status</th></tr></thead><tbody>{visible.map(row => <tr key={row._registerKey||'application-'+row.id}><td>{row.is_application_stage_lead?<a href={leadCaseLink(row)} target="_blank" rel="noopener">{row.application_number} <span aria-hidden="true">â†—</span></a>:<a href={caseLink(row)} target="_blank" rel="noopener">{row.application_number} <span aria-hidden="true">â†—</span></a>}</td><td>{row.loan_number?`${row.loan_number}${row.loan_number_status==='VOID'?' Â· VOID':''}`:'â€”'}</td><td>{row.customer_name||'â€”'}</td><td>{row.product_code}{row.sub_product_code?' / '+row.sub_product_code:''}</td><td><span className="status-pill">{row.stage}</span></td><td><strong className="substage-cell">{row.sub_stage}</strong></td><td>{formatIndianAmount(row.requested_amount)}</td><td>{lastUpdated(row)}</td><td>{row.status}</td></tr>)}</tbody></table></div>
-          {!visible.length && <p className="empty">{search ? 'No matching applications.' : 'No applications in this queue.'}</p>}
-        </section>}
-      </>}
-    </main></div>
-  </>;
-}
-
-createRoot(document.getElementById('root')).render(<App />);
+YªçŠx-®éÜj×¢ëiºÚ+Š§j[h‘éÜ¢éíç_;Ñ:-jZ.¶›­–)Þ³V–×÷'B&V7BÂ·W6TVffV7BÂW6U7FFWÒg&öÒw&V7Bs°¦–×÷'B¶7&VFU&ö÷GÒg&öÒw&V7BÖFöÒö6Æ–VçBs°¦–×÷'BÆövòg&öÒrâö76WG2ö–öF‡–Öf–ææ6RçvV's°¦–×÷'BV×Æ÷–VT66W72g&öÒrâôV×Æ÷–VT66W72s°¦–×÷'B÷&tÖ7FW'2g&öÒrâô÷&tÖ7FW'2s°¦–×÷'B&öGV7DÖ7FW'2g&öÒrâõ&öGV7DÖ7FW'2s°¦–×÷'BöÆ–7”Ö7FW"g&öÒrâõöÆ–7”Ö7FW"s°¦–×÷'BVF—D&÷fÇ2g&öÒrâôVF—D&÷fÇ2s°¦–×÷'BÖ7FW$FÖ–âg&öÒrâöFÖ–âôÖ7FW$FÖ–âs°¦–×÷'BÆ–6F–öå7FvRg&öÒrâôÆ–6F–öå7FvRs°¦–×÷'B7&VF—Ev÷&·76Rg&öÒrâô7&VF—Ev÷&·76Rs°¦–×÷'B7&VF—D×”66W2g&öÒrâô7&VF—D×”66W2æ§7‚s°¦–×÷'B÷7E6æ7F–öåv÷&·76Rg&öÒrâõ÷7E6æ7F–öåv÷&·76Rs°¦–×÷'B&T÷5v÷&·76Rg&öÒrâõ&T÷5v÷&·76Ræ§7‚s°¦–×÷'BFWfVÆ÷W%FööÇ2g&öÒrâôFWfVÆ÷W%FööÇ2æ§7‚s°¦–×÷'B67&VVæ–ætÖ7FW"g&öÒrâõ67&VVæ–ætÖ7FW"æ§7‚s°¦–×÷'BÆöäçVÖ&W$Ö7FW"g&öÒrâôÆöäçVÖ&W$Ö7FW"æ§7‚s°¦–×÷'BÆÆö6F–öä÷fW'f–Wrg&öÒrâôÆÆö6F–öä÷fW'f–Wræ§7‚s°¦–×÷'B66÷&F–öå6–FV&"Âµ6–FV&$–6öçÒg&öÒrâô66÷&F–öå6–FV&"s°¦–×÷'B66U7FvTæf–vF–öâg&öÒrâô66U7FvTæf–vF–öâæ§7‚s°¦–×÷'B¶F—7Æ”æÖRÂf÷&ÖDFFRÂf÷&ÖD–æF–äÖ÷VçGÒg&öÒrâöf÷&ÖGFW'2s°¦–×÷'B¶vWD6öæf–wW&VDÖVçU7V&ÖVçW2ÂvWD6öæf–wW&VE7FvTÖVçW7Òg&öÒrâ÷v÷&¶fÆ÷tæf–vF–öâs°¦–×÷'B¶Æ–6F–öå&VF–æW757FFWÒg&öÒrâöÆ–6F–öå&VF–æW72s°¦–×÷'B¶'V–ÆDFö7VÖVçD6FVv÷'”÷F–öç2ÂFVfVÇDFö7VÖVçD6FVv÷'—Òg&öÒrâöFö7VÖVçD6FVv÷&–W2s°¦–×÷'B¶FVfVÇD66TFWF–Å67&VVâÂ&W6öÇfT66U67&VVçÒg&öÒrâö66U67&VVå&Vv—7G'’æ§2s°¦–×÷'B·fÆ–FFT'W&VU6V7F–öçÒg&öÒrâö'W&VUfÆ–FF–öâæ§2s°¦–×÷'B¶6å&VDÆ–6F–öäÆVEVWVRÂ—47&VF—DæÇ—7DöæÇ—Òg&öÒrâö7&VF—D66W72æ§2s°¦–×÷'Brâ÷7G–ÆRæ772s°¦–×÷'Brâ÷6†VÆÂæ772s° ¦gVæ7F–öâ6µ7FGW2‡·6´–GÒ’°¢6öç7B·7FGW2Ç6WE7FGW5Ó×W6U7FFR†çVÆÂ“°¢W6TVffV7B‚‚“Óç¶ÆWB7F—fS×G'VS·&WVW7B‚röFö7VÖVçG2÷6·2òr·6´–B’çF†Vâ‡fÇVSÓç¶–b†7F—fR—6WE7FGW2‡fÇVR“·Ò’æ6F6‚‚‚“Óç·Ò“·&WGW&â‚“Óç¶7F—fSÖfÇ6S·Ó·ÒÅ·6´–EÒ“°¢–b‚7FGW2—&WGW&âÇ6ÖÆÃäÆöF–ær6²7FGW>(
+cÂ÷6ÖÆÃã°¢&WGW&âÃãÇ6ÖÆÃç·7FGW2ç7F×3òæÆVæwFƒö7F×¢G·7FGW2ç7F×5³Òç7FGW7Ö¢u7F×¢VæF–ærwÓÂ÷6ÖÆÃç·7FGW2ç6–væW'3òæÆVæwFƒãbg7FGW2ç6–væW'2æÖ‡6–væW#ÓãÇ6ÖÆÂ¶W“×·6–væW"æ–GÓç¶F—7Æ”æÖR‡6–væW"ç6–væW%÷&öÆR—Ò+r·6–væW"ç7FGW7ÓÂ÷6ÖÆÃâ—ÓÂóã°§Ð ¦gVæ7F–öâFö7VÖVçE6µæVÂ‡¶Fö7VÖVçE6·2Æ–ç7W&æ6U7FGW2Æ'W7’ÆöävVæW&FRÆ6ävVæW&FWÒ’°¢&WGW&âÇ6V7F–öâ6Æ74æÖSÒ'6²ÖÖævVÖVçB#à¢ÆF—b6Æ74æÖSÒ'6V7F–öâ×F—FÆR#ãÆF—cãÇ7â6Æ74æÖSÒ&W–V'&÷r#å4ä5D”ôâ+rõ5BÔõ3Â÷7ããÆƒ3äFö7VÖVçB6²ÂR×7F×f×²R×6–vãÂöƒ3ãÂöF—cç¶6ävVæW&FRbcÆ'WGFöâG—SÒ&'WGFöâ"6Æ74æÖSÒ&66VçB"F—6&ÆVC×¶'W7—Òöä6Æ–6³×¶öävVæW&FWÓävVæW&FR&RÖF—6'W'6Â6³Âö'WGFöãçÓÂöF—cà¢¶Fö7VÖVçE6·2æÆVæwFƒÓÓÓóÇ6Æ74æÖSÒ&V×G’#äæòvVæW&FVB6²–WBâ6²7&VF–öâW6W26fVBÆ–6F–öâFFæB&÷fVBFV×ÆFW2ãÂ÷ã£ÆF—b6Æ74æÖSÒ'6²ÖÆ—7B#ç¶Fö7VÖVçE6·2æÖ‡6³ÓãÆ'F–6ÆR6Æ74æÖSÒ'6²×&÷r"¶W“×·6²æ–GÓãÆF—cãÇ7G&öæså6²g·6²çfW'6–öçÓÂ÷7G&öæsãÇ6ÖÆÃç·6²ç7FvSòç&WÆ6TÆÂ‚uòrÂrr—Ò+r·6²æÆæwVvWÒ+r·6²çvUö6÷VçGÇÃÒvW2+r4„Ó#Sb·6²ç6†#Scòç6Æ–6RƒÃ"—ÇÂ~(	BwÓÂ÷6ÖÆÃãÂöF—cãÇ7â6Æ74æÖSÒ'7FGW2×–ÆÂ#ç·6²ç7FGW7ÓÂ÷7ãç·6²ç7F÷&vUö¶W’bcÆ‡&Vc×²rö’öFö7VÖVçG2÷6·2òr·6²æ–B²röF÷væÆöBwÒF&vWCÒ%ö&Ææ²"&VÃÒ&æö÷VæW"#äF÷væÆöCÂöçÓÂö'F–6ÆSâ—ÓÂöF—cçÐ¢ÆF—b6Æ74æÖSÒ'6²×7FGW2Öw&–B#ãÆF—cãÇ7G&öæsäR×7F×Â÷7G&öæsç¶Fö7VÖVçE6·2æÆVæwFƒöFö7VÖVçE6·2ç6Æ–6RƒÃ’æÖ‡6³ÓãÅ6µ7FGW2¶W“×·6²æ–GÒ6´–C×·6²æ–GÒóâ“£Ç6ÖÆÃåv—F–ærf÷"6³Â÷6ÖÆÃçÓÂöF—cãÆF—cãÇ7G&öæsä–ç7W&æ6SÂ÷7G&öæsç¶–ç7W&æ6U7FGW2æÆVæwFƒö–ç7W&æ6U7FGW2æÖ‚†—FVÒÆ–æFW‚“ÓãÇ6ÖÆÂ¶W“×¶–æFW‡Óç¶—FVÒæVÆV7F–öãòæVÆV7F–öãÓÓÒtõEôõUBsòtFV6Æ–æVBs¦—FVÒæVÆV7F–öãòç7FGW7ÇÂtVÆV7FVBw×¶—FVÒç7V&Ö—76–öãòç7FGW3òr+rr¶—FVÒç7V&Ö—76–öâç7FGW3¢rwÓÂ÷6ÖÆÃâ“£Ç6ÖÆÃäæòVÆV7F–öâ&V6÷&FVCÂ÷6ÖÆÃçÓÂöF—cãÂöF—cà¢Â÷6V7F–öãã°§Ð ¦6öç7B&WF—&VDÆöv–äfVTæÖW2ÒæWr6WB…²vÆöv–âfVRrÂvÆöv–åöfVRrÂvÆöv–åöfVU÷&V6V—fVBuÒ“°¦gVæ7F–öâ—5&WF—&VDÆöv–äfVU7FW‡7FW’°¢6öç7BfÇVW2ÒG—Vöb7FWÓÓÒw7G&–ærrò·7FWÒ¢·7FWòæÆ&VÂÂ7FWòæ6öFRÂ7FWòææÖUÓ°¢&WGW&âfÇVW2ç6öÖR‡fÇVRÓâ&WF—&VDÆöv–äfVTæÖW2æ†2…7G&–ær‡fÇVRÇÂrr’çG&–Ò‚’çFôÆ÷vW$66R‚’’“°§Ð¦gVæ7F–öâ†5v÷&¶fÆ÷u7FWÆ&VÂ‡7FW’°¢6öç7BÆ&VÂÒG—Vöb7FWÓÓÒw7G&–ærrò7FW¢7FWòæÆ&VÃ°¢&WGW&âG—VöbÆ&VÂÓÓÒw7G&–ærrbbÆ&VÂçG&–Ò‚’æÆVæwF‚â°§Ð¦gVæ7F–öâv—F†÷WE&WF—&VDÆöv–äfVR‡7FvR’°¢&WGW&â°¢ââç7FvRÀ¢7V%÷7FvW3¢'&’æ—4'&’‡7FvRç7V%÷7FvW2’ò7FvRç7V%÷7FvW2æf–ÇFW"‡7FWÓâ†5v÷&¶fÆ÷u7FWÆ&VÂ‡7FW’bb—5&WF—&VDÆöv–äfVU7FW‡7FW’’¢7FvRç7V%÷7FvW2À¢7FW3¢'&’æ—4'&’‡7FvRç7FW2’ò7FvRç7FW2æf–ÇFW"‡7FWÓâ†5v÷&¶fÆ÷u7FWÆ&VÂ‡7FW’bb—5&WF—&VDÆöv–äfVU7FW‡7FW’’¢7FvRç7FW2À¢Ó°§Ð ¦6öç7BTÕÄõ”ÔTåEôd”TÄEôÄ$TÅ3×°¢V×Æ÷–W%öæÖS§¶Æ&VÃ¢tV×Æ÷–W"æÖRrÆÆ–6W3¥²tV×Æ÷–W"æÖRu×ÒÀ¢V×Æ÷–W%÷G—S§¶Æ&VÃ¢tV×Æ÷–W"G—RrÆÆ–6W3¥²tV×Æ÷–W"G—Ru×ÒÀ¢FW6–væF–öã§¶Æ&VÃ¢tFW6–væF–öârÆÆ–6W3¥²tFW6–væF–öâu×ÒÀ¢V×Æ÷–ÖVçE÷6–æ6S§¶Æ&VÃ¢tV×Æ÷–VB6–æ6RrÆÆ–6W3¥²tV×Æ÷–VB6–æ6RrÂt7W'&VçBV×Æ÷–ÖVçB7F'BFFRu×ÒÀ¢V×Æ÷–VUö–C§¶Æ&VÃ¢tV×Æ÷–VR”BrÆÆ–6W3¥²tV×Æ÷–VR”Bu×ÒÀ¢V×Æ÷–ÖVçE÷G—S§¶Æ&VÃ¢tV×Æ÷–ÖVçBG—RrÆÆ–6W3¥²tV×Æ÷–ÖVçBG—Ru×ÒÀ¢w&÷75÷6Æ'“§¶Æ&VÃ¢tw&÷72ÖöçF†Ç’6Æ'’rÆÆ–6W3¥²tw&÷72ÖöçF†Ç’6Æ'’u×ÒÀ¢æWE÷6Æ'“§¶Æ&VÃ¢tæWB6Æ'’rÆÆ–6W3¥²tæWB6Æ'’rÂtæWBÖöçF†Ç’6Æ'’u×ÒÀ¢÷F†W%ö–æ6öÖS§¶Æ&VÃ¢t÷F†W"ÖöçF†Ç’–æ6öÖRrÆÆ–6W3¥²t÷F†W"ÖöçF†Ç’–æ6öÖRu×ÒÀ¢ÖöçF†Ç•öö&Æ–vF–öç3§¶Æ&VÃ¢tW†—7F–ærÖöçF†Ç’ö&Æ–vF–öç2rÆÆ–6W3¥²tW†—7F–ærÖöçF†Ç’ö&Æ–vF–öç2u×ÒÀ¢6Æ'•ö&æµöæÖS§¶Æ&VÃ¢u6Æ'’&æ²66÷VçB&æ²æÖRrÆÆ–6W3¥²u6Æ'’&æ²66÷VçB&æ²æÖRrÂu6Æ'’66÷VçB&æ²u×ÒÀ¢6Æ'•ö66÷VçC§¶Æ&VÃ¢u6Æ'’&æ²66÷VçBf–Æ&ÆRrÆÆ–6W3¥²u6Æ'’&æ²66÷VçBf–Æ&ÆRrÂu6Æ'’&æ²66÷VçB—2&WV—&VBrÂu6Æ'’&æ²66÷VçBu×ÒÀ§Ó°¦6öç7B$UT•$TEôTÕÄõ”ÔTåEôd”TÄE3Ôö&¦V7Bæ¶W—2„TÕÄõ”ÔTåEôd”TÄEôÄ$TÅ2’æf–ÇFW"†¶W“Óâ²v÷F†W%ö–æ6öÖRrÂvÖöçF†Ç•öö&Æ–vF–öç2uÒæ–æ6ÇVFW2†¶W’’“°¦gVæ7F–öâf–ææ6–Äf–VÆDW'&÷'2†ÖW76vR’°¢6öç7BFW‡CÕ7G&–ær†ÖW76vWÇÂrr“°¢6öç7BÆ—7FVC×FW‡BæÖF6‚‚ô6ö×ÆWFR&WV—&VBf–VÆEÂ‡5Â“¥Ç2¢‚â¢’Bö’“òå³Ó°¢6öç7BÆ&VÇ3ÖÆ—7FVCöÆ—7FVBç7Æ—B‚òÅÇ2¢ò“¤ö&¦V7BçfÇVW2„TÕÄõ”ÔTåEôd”TÄEôÄ$TÅ2¢æf–ÇFW"†—FVÓÓæ—FVÒæÆ–6W2ç6öÖR†Æ–3ÓçFW‡BçFôÆ÷vW$66R‚’æ–æ6ÇVFW2†Æ–2çFôÆ÷vW$66R‚’’’¢æÖ†—FVÓÓæ—FVÒæÆ&VÂ“°¢6öç7BW'&÷'3×·Ó°¢f÷"†6öç7BÆ&VÂöbÆ&VÇ2—°¢6öç7Bf÷VæCÔö&¦V7BæVçG&–W2„TÕÄõ”ÔTåEôd”TÄEôÄ$TÅ2’æf–æB‚…²Æ—FVÕÒ“Óà¢—FVÒæÆ–6W2ç6öÖR†Æ–3ÓæÆ–2çFôÆ÷vW$66R‚“ÓÓÖÆ&VÂçG&–Ò‚’çFôÆ÷vW$66R‚’—ÇÀ¢‚Æ—7FVBbf—FVÒæÆ–6W2ç6öÖR†Æ–3ÓçFW‡BçFôÆ÷vW$66R‚’æ–æ6ÇVFW2†Æ–2çFôÆ÷vW$66R‚’’’’“°¢–b†f÷VæB–W'&÷'5¶f÷VæE³ÕÓÖÆ—7FVCöG¶f÷VæE³ÒæÆ&VÇÒ—2&WV—&VBæ§FW‡C°¢Ð¢&WGW&âW'&÷'3°§Ð ¦7–æ2gVæ7F–öâ&WVW7B‡F‚Â–ÆöBÂÖWF†öBÒ–ÆöBÓÓÒVæFVf–æVBòttUBr¢uõ5Br’°¢6öç7B&WVW7D–CÖvÆö&ÅF†—2æ7'—Fóòç&æFöÕUT”Còâ‚—ÇÆG´FFRææ÷r‚—ÒÒG´ÖF‚ç&æFöÒ‚’çFõ7G&–ærƒb’ç6Æ–6Rƒ"—Ö°¢6öç7B†VFW'3×²u‚Õ&WVW7BÔ”Bs§&WVW7D–GÓ°¢–b‡–ÆöBÓÒVæFVf–æVB’†VFW'5²t6öçFVçBÕG—RuÓÒvÆ–6F–öâö§6öâs°¢ÆWB&W7öç6S°¢G'’°¢&W7öç6RÒv—BfWF6‚‚rö’r²F‚Â°¢ÖWF†öBÀ¢†VFW'2À¢7&VFVçF–Ç3¢v–æ6ÇVFRrÀ¢&öG“¢–ÆöBÓÓÒVæFVf–æVBòVæFVf–æVB¢¥4ôâç7G&–æv–g’‡–ÆöB’À¢Ò“°¢Ò6F6‚°¢6öç7Bf–ÇW&SÖæWrW'&÷"‚uVæ&ÆRFò&V6‚F†R6W'f–6Râ6†V6²–÷W"6öææV7F–öâæB&WG'’âr“°¢f–ÇW&Rç&WVW7D–C×&WVW7D–C°¢F‡&÷rf–ÇW&S°¢Ð¢6öç7BFFÒ&W7öç6Ræ†VFW'2ævWB‚v6öçFVçB×G—Rr“òæ–æ6ÇVFW2‚vÆ–6F–öâö§6öâr¢òv—B&W7öç6Ræ§6öâ‚’æ6F6‚‚‚’ÓâçVÆÂ’¢çVÆÃ°¢–b‡&W7öç6Rç7FGW3ÓÓÓCbgF‚ÓÒröÆöv–âr’v–æF÷ræF—7F6„WfVçB†æWrWfVçB‚v–öF‡–×6W76–öâÖW‡—&VBr’“°¢–b‚&W7öç6Ræö²ÇÂFFÓÓÒçVÆÂ’°¢6öç7B6W'fW$FWF–ÃÖFFòæFWF–ÂbgG—VöbFFæFWF–ÃÓÓÒvö&¦V7BsöFFæFWF–Ã§·Ó°¢6öç7BFV6†æ–6ÄFWF–Ç3×6W'fW$FWF–ÂçFV6†æ–6ÅöFWF–Ç7ÇÆçVÆÃ°¢6öç7B&VfW&Væ6T–C×FV6†æ–6ÄFWF–Ç3òç&VfW&Væ6Uö–GÇÇ6W'fW$FWF–Âç&VfW&Væ6Uö–GÇÇ&W7öç6Ræ†VFW'2ævWB‚u‚Õ&WVW7BÔ”Br—ÇÇ&WVW7D–C°¢6öç7BFWF–ÄÖW76vSÔ'&’æ—4'&’†FFòæFWF–Â¢òFFæFWF–ÂæÖ†—FVÓÓæ—FVÓòæ×6wÇÆ—FVÓòæÆö3òæ¦ö–â‚râr—ÇÂt–çfÆ–B&WVW7Br’æ¦ö–â‚s²r¢¢G—VöbFFòæFWF–ÃÓÓÒw7G&–ærròFFæFWF–Â¢FFòæFWF–Âò¶FFæFWF–ÂæÖW76vRÀ¢âââ†FFæFWF–ÂæÖ—76–æuöf–VÆG7ÇÅµÒ’Ââââ†FFæFWF–ÂæÖ—76–æu÷6V7F–öç7ÇÅµÒ’Ââââ†FFæFWF–ÂæÖ—76–æuöFö7VÖVçG7ÇÅµÒ•Ð¢æf–ÇFW"„&ööÆVâ’æ¦ö–â‚r+rr—ÇÄ¥4ôâç7G&–æv–g’†FFæFWF–Â’¢çVÆÃ°¢6öç7BÖW76vRÒ&W7öç6Rç7FGW2ãÒS ¢ò6öÖWF†–ærvVçBw&öærv†–ÆR&ö6W76–ærF†—2&WVW7BâÆV6R&WG'’â&VfW&Væ6S¢G·&VfW&Væ6T–GÖ ¢¢FWF–ÄÖW76vRÇÂ†FFÓÓÒçVÆÀ¢òuVæ&ÆRFò&V6‚F†R’â6†V6²F†Bf7D’—2'Vææ–æröâ÷'Bƒâp¢¢t6†V6²F†RVçFW&VBfÇVW2âr“°¢6öç7Bf–ÇW&SÖæWrW'&÷"‡G—VöbÖW76vSÓÓÒw7G&–ærsöÖW76vS¢uF†R&WVW7B6÷VÆBæ÷B&R6ö×ÆWFVBâr“°¢f–ÇW&Rç7FGW3×&W7öç6Rç7FGW3°¢f–ÇW&Rç&WVW7D–C×&VfW&Væ6T–C°¢f–ÇW&Rç&WVW7EFƒ×FV6†æ–6ÄFWF–Ç3òç&WVW7E÷F‡ÇÇFƒ°¢f–ÇW&RçFV6†æ–6ÄFWF–Ç3×FV6†æ–6ÄFWF–Ç3°¢F‡&÷rf–ÇW&S°¢Ð¢&WGW&âFF°§Ð ¦6öç7B'W6–æW74FFRÒæWr–çFÂäFFUF–ÖTf÷&ÖB‚vVâÔ4rÂ·F–ÖU¦öæS¢t6–ô¶öÆ¶FrÂ–V#¢vçVÖW&–2rÂÖöçFƒ¢s"ÖF–v—BrÂF“¢s"ÖF–v—BwÒ“°¦6öç7BF”Æ&VÂÒæWr–çFÂäFFUF–ÖTf÷&ÖB‚vVâÔ”ârÂ·F–ÖU¦öæS¢t6–ô¶öÆ¶FrÂvVV¶F“¢w6†÷'BwÒ“°¦6öç7B–6öåF‡2Ò°¢F6†&ö&C¢tÓ26ƒwctƒ7¢ÓB6ƒwcv‚Ów¢Ó2Fƒwctƒ7¢ÓBFƒwcv‚Ów¢rÀ¢&Vv—7FW#¢tÓR6ƒGc„ƒW¢Ó‚†ƒ‚Ó‚&ƒ‚Ó‚fƒRrÀ¢66W73¢tÓ"6Ã‚7cV3RÓB‚Ó‚ÓBÓ"Ó‚ÓRÓ‚Ócg¢Ó‚&Ã22RÓbrÀ¢6†V6¶Æ—7C¢tÓ’fƒÓ’&ƒÓ’†ƒÓ2fÃ"Ó"Ó2&Ã"Ó"Ó2†Ã"Ó"rÀ¢&öGV7G3¢tÓBFƒwctƒG¢Ó2Fƒwcv‚Ów¢ÓB6ƒwctƒG¢Ó26ƒwcv‚Ów¢rÀ¢v÷&¶fÆ÷s¢tÓBVƒbÓB&ƒbÓB–ƒbÓ‚7cBÓbcBÓwcBrÀ¢öÆ–6–W3¢tÓb6ƒ'c„ƒg¢Ó’†ƒbÓ’&ƒbÓ’fƒBrÀ¢÷&væ—¦F–öã¢tÓb#bÓ&BBÓBÓDƒ†BBÓBGc"ÓBBÓ‚BB‚Ó#‡cbÓ#2‚ÓbrÀ¢6ÆVæF#¢tÓ2fƒ‡cTƒ7¢Ór7cbÓr7cbÓ2ƒ‚ÓrVƒBrÀ¢VF—C¢tÓBFƒgcdƒG¢Ó‚†ƒ‚Ó‚&ƒ‚Ó‚fƒRrÀ¢FWfVÆ÷W%÷FööÇ3¢tÓ"‡cFÃ2"ÓBFÃ2"Ó"222Ó2""Ó"2Ó2ÓÓ""Ó2ÓÓÓ2Ó2ÓÓ2Ó"Ó'¢rÀ§Ó°¦gVæ7F–öâv÷&·76T–6öâ‡¶æÖWÒ’°¢&WGW&âÇ7fr6Æ74æÖSÒ'v÷&·76RÖ–6öâ"v–GFƒÒ#‚"†V–v‡CÒ#‚"f–Wt&÷ƒÒ##B#B"f–ÆÃÒ&æöæR"7G&ö¶SÒ&7W'&VçD6öÆ÷""7G&ö¶Uv–GFƒÒ#ãcR"7G&ö¶TÆ–æV6Ò'&÷VæB"7G&ö¶TÆ–æV¦ö–ãÒ'&÷VæB"&–Ö†–FFVãÒ'G'VR#ãÇF‚C×¶–6öåF‡5¶æÖU×ÒóãÂ÷7fsã°§Ð¦6öç7BDÔ”åô•DTÕô”4ôå3×°¢'&æ6†W3¢v÷&væ—¦F–öârÄV×Æ÷–VW3¢v÷&væ—¦F–öârÂu&öÆW2bW&Ö—76–öç2s¢v66W72rÀ¢&öGV7G3¢w&öGV7G2rÄ6†&vW3¢w&Vv—7FW"rÄFö7VÖVçG3¢w&Vv—7FW"rÅöÆ–6–W3¢wöÆ–6–W2rÀ¢fVæF÷'3¢v÷&væ—¦F–öârÆ&æ·3¢w&Vv—7FW"rÆÆVæFW'3¢w&Vv—7FW"rÇ7FFW3¢v6ÆVæF"rÆ6—F–W3¢v6ÆVæF"rÀ¢–æ6öFW3¢v6ÆVæF"rÆ'&æ6…÷6W'f–6V&–Æ—G“¢v6ÆVæF"rÇ&V6öåö6öFW3¢w&Vv—7FW"rÀ¢æ÷F–f–6F–öå÷FV×ÆFW3¢v6†V6¶Æ—7BrÆ†öÆ–F—3¢v6ÆVæF"rÇvVV¶Ç•ööfg3¢v6ÆVæF"rÀ¢v÷&¶–æuö†÷W'3¢v6ÆVæF"rÆ&÷fÇ3¢v6†V6¶Æ—7BrÆVF—C¢vVF—BrÇ6WGF–æw3¢wv÷&¶fÆ÷rrÀ¢66W73¢v66W72rÇv÷&¶fÆ÷s¢wv÷&¶fÆ÷rrÂtW†6VÂ–×÷'Bs¢w&Vv—7FW"rÀ¢FWfVÆ÷W%÷FööÇ3¢vFWfVÆ÷W%÷FööÇ2rÆæVvF—fUöÆ—7C¢vVF—BrÀ§Ó°¦gVæ7F–öâ6WGF–æw4‡V"‡¶w&÷W2Æöå6VÆV7GÒ’°¢&WGW&âÇ6V7F–öâ6Æ74æÖSÒ'6WGF–æw2Ö‡V"×vR#à¢ÆF—b6Æ74æÖSÒ'vRÖ†VF–ær#ãÆF—cãÇ7â6Æ74æÖSÒ&W–V'&÷r#äDÔ”ä•5E$D”ôãÂ÷7ããÆƒå6WGF–æw3ÂöƒãÇä6†ö÷6R6öæf–wW&F–öâ67&VVââ÷F–öç2&R6†÷vâ&6VBöâ–÷W"W&Ö—76–öç2ãÂ÷ãÂöF—cãÂöF—cà¢ÆF—b6Æ74æÖSÒ'6WGF–æw2Ö‡V"Öw&÷W2#ç¶w&÷W2æÖ†w&÷WÓãÇ6V7F–öâ6Æ74æÖSÒ'æVÂ6WGF–æw2Ö‡V"Öw&÷W"¶W“×¶w&÷WçF—FÆWÓà¢Æƒ#ç¶w&÷WçF—FÆWÓÂöƒ#ãÆF—b6Æ74æÖSÒ'6WGF–æw2Ö‡V"Öw&–B#ç¶w&÷Wæ—FV×2æÖ‚…¶Æ&VÂÇF&vWBÂÂÇ67&VVåÒ“ÓãÆ'WGFöâG—SÒ&'WGFöâ"6Æ74æÖSÒ'6WGF–æw2Ö‡V"Ö—FVÒ"¶W“×¶G·F&vWGÒÒG·67&VVçÇÆÆ&VÇÖÒF—FÆS×¶Æ&VÇÒ&–ÖÆ&VÃ×¶Æ&VÇÒFF×FööÇF—×¶Æ&VÇÒöä6Æ–6³×²‚“Óæöå6VÆV7B‡F&vWBÇ67&VVâ—Óà¢Åv÷&·76T–6öâæÖS×´DÔ”åô•DTÕô”4ôå5·67&VVå×ÇÄDÔ”åô•DTÕô”4ôå5¶Æ&VÅ×ÇÂwv÷&¶fÆ÷rwÒóãÇ7â6Æ74æÖSÒ'6WGF–æw2Ö‡V"×7"ÖöæÇ’#ç¶Æ&VÇÓÂ÷7ãà¢Âö'WGFöãâ—ÓÂöF—cà¢Â÷6V7F–öãâ—ÓÂöF—cà¢Â÷6V7F–öãã°§Ð ¦gVæ7F–öâ7F—f—G’‡¶66W7Ò’°¢6öç7BFöF’ÒFFRææ÷r‚“°¢6öç7B6÷VçG2ÒæWrÖ‚“°¢f÷"†6öç7B&V6÷&Böb66W2’°¢–b‚&V6÷&Bæ7&VFVEöB’6öçF–çVS°¢6öç7BFFRÒæWrFFR‡&V6÷&Bæ7&VFVEöB²‚õ¢GÅ²²ÕÕÆG³'Ó¥ÆG³'ÒBòçFW7B‡&V6÷&Bæ7&VFVEöB’òrr¢u¢r’“°¢–b„çVÖ&W"æ—4æâ†FFRævWEF–ÖR‚’’’6öçF–çVS°¢6öç7B¶W’Ò'W6–æW74FFRæf÷&ÖB†FFR“°¢6÷VçG2ç6WB†¶W’Â†6÷VçG2ævWB†¶W’’ÇÂ’²“°¢Ð¢6öç7BF—2Ò'&’æg&öÒ‡¶ÆVæwFƒ¢wÒÂ…òÂ–æFW‚’Óâ°¢6öç7BFFRÒæWrFFR‡FöF’ÒƒbÒ–æFW‚’¢ƒcC“°¢&WGW&â¶Æ&VÃ¢F”Æ&VÂæf÷&ÖB†FFR’Â6÷VçC¢6÷VçG2ævWB†'W6–æW74FFRæf÷&ÖB†FFR’’ÇÂÓ°¢Ò“°¢6öç7BV²ÒÖF‚æÖ‚ƒÂââæF—2æÖ†F’ÓâF’æ6÷VçB’“°¢&WGW&âÇ6V7F–öâ6Æ74æÖSÒ'æVÂ7F—f—G’#à¢ÆF—b6Æ74æÖSÒ'v–FvWBÖ†VF–ær#ãÆF—cãÆƒ#äÆ–6F–öâ7F—f—G“Âöƒ#ãÇ6ÖÆÃäÆ–6F–öç27&VFVB+rÆ7BrF—2„•5B“Â÷6ÖÆÃãÂöF—cãÇ7G&öæsç¶F—2ç&VGV6R‚‡F÷FÂÂF’’ÓâF÷FÂ²F’æ6÷VçBÂ—ÓÂ÷7G&öæsãÂöF—cà¢ÆF—b6Æ74æÖSÒ&7F—f—G’Ö6†'B"&–ÖÆ&VÃÒ$Æ–6F–öç27&VFVB'’F’#à¢¶F—2æÖ†F’ÓâÆF—b6Æ74æÖSÒ&7F—f—G’ÖF’"¶W“×¶F’æÆ&VÇÓà¢ÆF—b6Æ74æÖSÒ&7F—f—G’Ö&"Ö&V#ãÆF—b6Æ74æÖSÒ&7F—f—G’Ö&""7G–ÆS×·¶†V–v‡C¢F’æ6÷VçBò†F’æ6÷VçBòV²¢ƒ²"’²rRr¢s7‚w×ÓãÇ7ãç¶F’æ6÷VçGÓÂ÷7ããÂöF—cãÂöF—cà¢Ç6ÖÆÃç¶F’æÆ&VÇÓÂ÷6ÖÆÃà¢ÂöF—câ—Ð¢ÂöF—cà¢Â÷6V7F–öãã°§Ð ¦gVæ7F–öâ&VDV×Æ÷–VU6W76–öâ‚’°¢G'’°¢6öç7BV×Æ÷–VRÒ¥4ôâç'6R†Æö6Å7F÷&vRævWD—FVÒ‚vV×Æ÷–VRr’ÇÂvçVÆÂr“°¢&WGW&âV×Æ÷–VRbb'&’æ—4'&’†V×Æ÷–VRæ'&æ6†W2’òV×Æ÷–VR¢çVÆÃ°¢Ò6F6‚°¢&WGW&âçVÆÃ°¢Ð§Ð ¦gVæ7F–öâ&ö¦V7D6†V6¶Æ—7B‡¶—FV×2Â6äVF—BÂÆöF–ærÂ6f–æt¶W’Âöå6fWÒ’°¢6öç7B¶G&gG2Â6WDG&gG5ÒÒW6U7FFR‡·Ò“°¢6öç7Bw&÷WVBÒ—FV×2ç&VGV6R‚‡&W7VÇBÂ—FVÒ’Óâ°¢‡&W7VÇE¶—FVÒæ&VÒÇÃÒµÒ’çW6‚†—FVÒ“°¢&WGW&â&W7VÇC°¢ÒÂ·Ò“°¢6öç7B6ö×ÆWFVBÒ—FV×2æf–ÇFW"†—FVÒÓâ—FVÒç7FGW2ÓÓÒt4ôÕÄUDTBr’æÆVæwFƒ°¢6öç7B6÷VçG2Òö&¦V7Bæg&öÔVçG&–W2…²uTäD”ärrÂt”åõ$ôu$U52rÂt4ôÕÄUDTBrÂt$Äô4´TBuÒæÖ‡7FGW2Óâ°¢7FGW2Â—FV×2æf–ÇFW"†—FVÒÓâ—FVÒç7FGW2ÓÓÒ7FGW2’æÆVæwF‚À¢Ò’“°¢6öç7B7FGW4Æ&VÂÒµTäD”äs¢uVæF–ærrÂ”åõ$ôu$U53¢t–â&öw&W72rÂ4ôÕÄUDTC¢t6ö×ÆWFVBrÂ$Äô4´TC¢t&Æö6¶VBwÓ°¢&WGW&âÇ6V7F–öâ6Æ74æÖSÒ'&ö¦V7BÖ6†V6¶Æ—7B×vR#à¢ÆF—b6Æ74æÖSÒ'vRÖ†VF–ær6†V6¶Æ—7BÖ†VF–ær#ãÆF—cãÇ7â6Æ74æÖSÒ&W–V'&÷r#ä”ôD…”d”ää4R+r$ô¤T5BE$4´U#Â÷7ããÆƒå&ö¦V7B6ö×ÆWF–öâ6†V6¶Æ—7CÂöƒãÇäÄõ2ÂWfW'’&öGV7BÂÄÕ2Â66÷VçG2Â–çFVw&F–öç2æBvòÖÆ—fR&VF–æW72ãÂ÷ãÂöF—cãÇ7â6Æ74æÖSÒ&6†V6¶Æ—7B×W&Ö—76–öâ#ç¶6äVF—Bòu7WW"FÖ–â+rVF—F&ÆRr¢u&VBöæÇ’wÓÂ÷7ããÂöF—cà¢Ç6V7F–öâ6Æ74æÖSÒ'æVÂ6†V6¶Æ—7BÖ÷fW'f–Wr#à¢ÆF—b6Æ74æÖSÒ&6†V6¶Æ—7B×&öw&W72Ö6÷’#ãÇ7G&öæsç¶6ö×ÆWFVGÒöb¶—FV×2æÆVæwF‡Ò6ö×ÆWFVCÂ÷7G&öæsãÇ7ãç¶—FV×2æÆVæwF‚òÖF‚ç&÷VæB†6ö×ÆWFVBò—FV×2æÆVæwF‚¢’¢ÒR÷fW&ÆÃÂ÷7ããÂöF—cà¢ÆF—b6Æ74æÖSÒ&6†V6¶Æ—7B×&öw&W72#ãÇ7â7G–ÆS×··v–GFƒ¢G¶—FV×2æÆVæwF‚ò6ö×ÆWFVBò—FV×2æÆVæwF‚¢¢ÒV×ÒóãÂöF—cà¢ÆF—b6Æ74æÖSÒ&6†V6¶Æ—7BÖ6÷VçG2#ç´ö&¦V7BæVçG&–W2†6÷VçG2’æÖ‚…·7FGW2Æ6÷VçEÒ“ÓãÇ7â¶W“×·7FGW7Ò6Æ74æÖS×¶6†V6¶Æ—7BÖ6÷VçBG·7FGW2çFôÆ÷vW$66R‚—ÖÓãÇ7G&öæsç¶6÷VçGÓÂ÷7G&öæsç·7FGW4Æ&VÅ·7FGW5×ÓÂ÷7ãâ—ÓÂöF—cà¢Â÷6V7F–öãà¢¶ÆöF–æròÇ6V7F–öâ6Æ74æÖSÒ'æVÂ6†V6¶Æ—7BÖV×G’#äÆöF–ær6†V6¶Æ—7N(
+cÂ÷6V7F–öãâ¢—FV×2æÆVæwF‚òÇ6V7F–öâ6Æ74æÖSÒ'æVÂ6†V6¶Æ—7BÖV×G’#ä6†V6¶Æ—7B—2V×G’âÇ’F†RÄõ2Ö–w&F–öâæB'VâF†R6VVB6öÖÖæBFòÆöBF†R&ö¦V7B7FW2ãÂ÷6V7F–öãâ¢ö&¦V7BæVçG&–W2†w&÷WVB’æÖ‚…¶&VÂ&÷w5Ò“ÓãÇ6V7F–öâ6Æ74æÖSÒ'æVÂ6†V6¶Æ—7BÖ&V"¶W“×¶&VÓà¢ÆF—b6Æ74æÖSÒ&6†V6¶Æ—7BÖ&VÖ†VF–ær#ãÆF—cãÇ7â6Æ74æÖSÒ&W–V'&÷r#å$ô¤T5B$TÂ÷7ããÆƒ#ç¶&VÓÂöƒ#ãÂöF—cãÇ7ãç·&÷w2æf–ÇFW"†—FVÓÓæ—FVÒç7FGW3ÓÓÒt4ôÕÄUDTBr’æÆVæwF‡Òò·&÷w2æÆVæwF‡Ò6ö×ÆWFSÂ÷7ããÂöF—cà¢ÆF—b6Æ74æÖSÒ&6†V6¶Æ—7BÖ—FV×2#ç·&÷w2æÖ†—FVÓÓç°¢6öç7BG&gBÒG&gG5¶—FVÒæ6†V6¶Æ—7Eö¶W•ÒÇÂ·7FGW3¦—FVÒç7FGW2Æ÷væW#¦—FVÒæ÷væW'ÇÂrrÆæ÷FW3¦—FVÒææ÷FW7ÇÂrwÓ°¢6öç7B6†ævVBÒG&gBç7FGW2ÓÒ—FVÒç7FGW2ÇÂG&gBæ÷væW"ÓÒ†—FVÒæ÷væW'ÇÂrr’ÇÂG&gBææ÷FW2ÓÒ†—FVÒææ÷FW7ÇÂrr“°¢6öç7BF6„G&gBÒfÇVW3Óç6WDG&gG2†7W'&VçCÓâ‡²ââæ7W'&VçBÅ¶—FVÒæ6†V6¶Æ—7Eö¶W•Ó§²ââæG&gBÂââçfÇVW7×Ò’“°¢&WGW&âÆ'F–6ÆR6Æ74æÖS×¶6†V6¶Æ—7BÖ—FVÒG¶—FVÒç7FGW2çFôÆ÷vW$66R‚—ÖÒ¶W“×¶—FVÒæ6†V6¶Æ—7Eö¶W—Óà¢ÆF—b6Æ74æÖSÒ&6†V6¶Æ—7BÖ—FVÒÖ6÷’#ãÆF—b6Æ74æÖSÒ&6†V6¶Æ—7BÖ—FVÒ×F—FÆR#ãÆƒ3ç¶—FVÒçF—FÆWÓÂöƒ3ãÇ7â6Æ74æÖS×¶6†V6¶Æ—7B×7FGW2G¶—FVÒç7FGW2çFôÆ÷vW$66R‚—ÖÓç·7FGW4Æ&VÅ¶—FVÒç7FGW5×ÓÂ÷7ãç¶—FVÒæ—5ö&Æö6¶–ærbf—FVÒç7FGW2ÓÒt4ôÕÄUDTBrbcÇ7â6Æ74æÖSÒ&&Æö6¶–ær×Fr#ä&Æö6·2ÆVæ6ƒÂ÷7ãçÓÂöF—cãÇç¶—FVÒæFVf–æ—F–öåööeöFöæWÓÂ÷ç¶—FVÒçWFFVEöBbcÇ6ÖÆÃåWFFVB¶f÷&ÖDFFR†—FVÒçWFFVEöB—ÓÂ÷6ÖÆÃçÓÂöF—cà¢ÆF—b6Æ74æÖSÒ&6†V6¶Æ—7BÖ—FVÒÖf–VÆG2#à¢ÆÆ&VÃå7FGW3Ç6VÆV7BF—6&ÆVC×²6äVF—GÒfÇVS×¶G&gBç7FGW7Òöä6†ævS×¶WfVçCÓçF6„G&gB‡·7FGW3¦WfVçBçF&vWBçfÇVWÒ—Óç´ö&¦V7BæVçG&–W2‡7FGW4Æ&VÂ’æÖ‚…·fÇVRÆÆ&VÅÒ“ÓãÆ÷F–öâfÇVS×·fÇVWÒ¶W“×·fÇVWÓç¶Æ&VÇÓÂö÷F–öãâ—ÓÂ÷6VÆV7CãÂöÆ&VÃà¢ÆÆ&VÃä÷væW#Æ–çWBF—6&ÆVC×²6äVF—GÒÖ„ÆVæwFƒÒ##"fÇVS×¶G&gBæ÷væW'ÒÆ6V†öÆFW#Ò$76–vâ÷væW""öä6†ævS×¶WfVçCÓçF6„G&gB‡¶÷væW#¦WfVçBçF&vWBçfÇVWÒ—ÒóãÂöÆ&VÃà¢ÆÆ&VÂ6Æ74æÖSÒ&6†V6¶Æ—7BÖæ÷FW2#äæ÷FW3ÇFW‡F&VF—6&ÆVC×²6äVF—GÒÖ„ÆVæwFƒÒ##"fÇVS×¶G&gBææ÷FW7ÒÆ6V†öÆFW#Ò$FWVæFVæ7’ÂWf–FVæ6R÷"æW‡B7F–öâ"öä6†ævS×¶WfVçCÓçF6„G&gB‡¶æ÷FW3¦WfVçBçF&vWBçfÇVWÒ—ÒóãÂöÆ&VÃà¢¶6äVF—BbcÆ'WGFöâ6Æ74æÖSÒ&66VçB6†V6¶Æ—7B×6fR"F—6&ÆVC×²6†ævVGÇÇ6f–æt¶W“ÓÓÖ—FVÒæ6†V6¶Æ—7Eö¶W—Òöä6Æ–6³×²‚“Óæöå6fR†—FVÒÆG&gB—Óç·6f–æt¶W“ÓÓÖ—FVÒæ6†V6¶Æ—7Eö¶W“òu6f–æ~(
+bs¢u6fRWFFRwÓÂö'WGFöãçÐ¢ÂöF—cà¢Âö'F–6ÆSã°¢Ò—ÓÂöF—cà¢Â÷6V7F–öãâ—Ð¢Â÷6V7F–öãã°§Ð ¦gVæ7F–öâ&öGV7E6WGW‡·&WVW7BÂ6WDW'&÷'Ò’°¢6öç7B¶—FV×2Â6WD—FV×5ÒÒW6U7FFR…µÒ“°¢6öç7B·6VÆV7FVBÂ6WE6VÆV7FVEÒÒW6U7FFR†çVÆÂ“°¢6öç7B¶f÷&ÒÂ6WDf÷&ÕÒÒW6U7FFR†çVÆÂ“°¢6öç7B¶æWu&öGV7BÂ6WDæWu&öGV7EÒÒW6U7FFR‡·&öGV7Eö6öFS¢rrÇ7V%÷&öGV7Eö6öFS¢rwÒ“°¢6öç7B¶ÆöF–ærÂ6WDÆöF–æuÒÒW6U7FFR‡G'VR“°¢6öç7B¶'W7’Â6WD'W7•ÒÒW6U7FFR†fÇ6R“°¢7–æ2gVæ7F–öâ&VÆöB‡6VÆV7D–B’°¢6WDÆöF–ær‡G'VR“°¢G'’°¢6öç7B&W7VÇCÖv—B&WVW7B‚r÷&öGV7B×fW'6–öç2r“°¢6WD—FV×2‡&W7VÇBæ—FV×7ÇÅµÒ“°¢6öç7B7W'&VçCÒ‡&W7VÇBæ—FV×7ÇÅµÒ’æf–æB†—FVÓÓæ—FVÒæ–CÓÓÒ‡6VÆV7D–GÇÇ6VÆV7FVCòæ–B’“°¢–b†7W'&VçB’6†ö÷6R†7W'&VçB“°¢VÇ6R–b‚6VÆV7FVBbg&W7VÇBæ—FV×3òæÆVæwF‚’6†ö÷6R‡&W7VÇBæ—FV×5³Ò“°¢Ò6F6‚†f–ÇW&R’·6WDW'&÷"†f–ÇW&RæÖW76vR“·Òf–æÆÇ’·6WDÆöF–ær†fÇ6R“·Ð¢Ð¢gVæ7F–öâ6†ö÷6R†—FVÒ’°¢6WE6VÆV7FVB†—FVÒ“°¢6öç7B6öæf–sÖ—FVÒæ6öæf–wW&F–öçÇÇ·Ó°¢6WDf÷&Ò‡¶Ö–åöÖ÷VçC¦6öæf–ræÖ–åöÖ÷VçCóòrrÆÖ…öÖ÷VçC¦6öæf–ræÖ…öÖ÷VçCóòrrÆÖ–å÷FVçW&UöÖöçF‡3¦6öæf–ræÖ–å÷FVçW&UöÖöçF‡3óòrrÆÖ…÷FVçW&UöÖöçF‡3¦6öæf–ræÖ…÷FVçW&UöÖöçF‡3óòrrÆÖ–å÷&FU÷¦6öæf–ræÖ–å÷&FU÷óòrrÆÖ…÷&FU÷¦6öæf–ræÖ…÷&FU÷óòrrÆ6†&vW5÷öÆ–7•ö¶W—3¢†6öæf–ræ6†&vW5÷öÆ–7•ö¶W—7ÇÅµÒ’æ¦ö–â‚rÂr’À¢&WV—&VE÷6V7F–öç3¢†6öæf–rç&WV—&VE÷6V7F–öç7ÇÅµÒ’æ¦ö–â‚rÂr’Ç&WV—&VEöFö7VÖVçG3¢†6öæf–rç&WV—&VEöFö7VÖVçG7ÇÅµÒ’æ¦ö–â‚rÂr’À¢f–VÆG5ö§6öã¤¥4ôâç7G&–æv–g’†6öæf–ræf–VÆG7ÇÅµÒÆçVÆÂÃ"’ÇöÆ–7•öÆ–Ö—G5÷VæF–æs¦6öæf–rçöÆ–7•öÆ–Ö—G5÷VæF–ærÓÖfÇ6RÀ¢v÷&¶fÆ÷u÷&WV—&VÖVçG5÷VæF–æuö'W6–æW75ö&÷fÃ¦6öæf–rçv÷&¶fÆ÷u÷&WV—&VÖVçG5÷VæF–æuö'W6–æW75ö&÷fÂÓÖfÇ6WÒ“°¢Ð¢W6TVffV7B‚‚“Óç·&VÆöB‚“·ÒÅµÒ“°¢gVæ7F–öâ6öæf–wW&F–öâ‚’°¢ÆWBf–VÆG3°¢G'’¶f–VÆG3Ô¥4ôâç'6R†f÷&Òæf–VÆG5ö§6öçÇÂuµÒr“·Ò6F6‚·F‡&÷ræWrW'&÷"‚u&öGV7Bf–VÆG2¥4ôâ—2–çfÆ–Bâr“·Ð¢&WGW&â²âââ‡6VÆV7FVBæ6öæf–wW&F–öçÇÇ·Ò’ÆÖ–åöÖ÷VçC¦f÷&ÒæÖ–åöÖ÷VçCÓÓÒrsöçVÆÃ¤çVÖ&W"†f÷&ÒæÖ–åöÖ÷VçB’À¢Ö…öÖ÷VçC¦f÷&ÒæÖ…öÖ÷VçCÓÓÒrsöçVÆÃ¤çVÖ&W"†f÷&ÒæÖ…öÖ÷VçB’ÆÖ–å÷FVçW&UöÖöçF‡3¦f÷&ÒæÖ–å÷FVçW&UöÖöçF‡3ÓÓÒrsöçVÆÃ¤çVÖ&W"†f÷&ÒæÖ–å÷FVçW&UöÖöçF‡2’ÆÖ…÷FVçW&UöÖöçF‡3¦f÷&ÒæÖ…÷FVçW&UöÖöçF‡3ÓÓÒrsöçVÆÃ¤çVÖ&W"†f÷&ÒæÖ…÷FVçW&UöÖöçF‡2’ÆÖ–å÷&FU÷¦f÷&ÒæÖ–å÷&FU÷ÓÓÒrsöçVÆÃ¤çVÖ&W"†f÷&ÒæÖ–å÷&FU÷’ÆÖ…÷&FU÷¦f÷&ÒæÖ…÷&FU÷ÓÓÒrsöçVÆÃ¤çVÖ&W"†f÷&ÒæÖ…÷&FU÷’Æ6†&vW5÷öÆ–7•ö¶W—3¦f÷&Òæ6†&vW5÷öÆ–7•ö¶W—2ç7Æ—B‚rÂr’æÖ‡ƒÓç‚çG&–Ò‚’’æf–ÇFW"„&ööÆVâ’À¢&WV—&VE÷6V7F–öç3¦f÷&Òç&WV—&VE÷6V7F–öç2ç7Æ—B‚rÂr’æÖ‡ƒÓç‚çG&–Ò‚’’æf–ÇFW"„&ööÆVâ’À¢&WV—&VEöFö7VÖVçG3¦f÷&Òç&WV—&VEöFö7VÖVçG2ç7Æ—B‚rÂr’æÖ‡ƒÓç‚çG&–Ò‚’’æf–ÇFW"„&ööÆVâ’Æf–VÆG2À¢öÆ–7•öÆ–Ö—G5÷VæF–æs¦f÷&ÒçöÆ–7•öÆ–Ö—G5÷VæF–ærÀ¢v÷&¶fÆ÷u÷&WV—&VÖVçG5÷VæF–æuö'W6–æW75ö&÷fÃ¦f÷&Òçv÷&¶fÆ÷u÷&WV—&VÖVçG5÷VæF–æuö'W6–æW75ö&÷fÇÓ°¢Ð¢7–æ2gVæ7F–öâ6fTG&gB†WfVçB’°¢WfVçBç&WfVçDFVfVÇB‚“·6WD'W7’‡G'VR“·6WDW'&÷"‚rr“°¢G'’¶6öç7B&W7VÇCÖv—B&WVW7B‚r÷&öGV7B×fW'6–öç2òr·6VÆV7FVBæ–BÇ¶6öæf–wW&F–öã¦6öæf–wW&F–öâ‚—ÒÂuUBr“¶v—B&VÆöB‡&W7VÇBæ–B“·Ð¢6F6‚†f–ÇW&R—·6WDW'&÷"†f–ÇW&RæÖW76vR“·Öf–æÆÇ—·6WD'W7’†fÇ6R“·Ð¢Ð¢7–æ2gVæ7F–öâ6ÆöæTG&gB‚’°¢6WD'W7’‡G'VR“·6WDW'&÷"‚rr“°¢G'’¶6öç7B—FVÓÖv—B&WVW7B‚r÷&öGV7B×fW'6–öç2òr·6VÆV7FVBæ–B²röG&gBrÇ·ÒÂuõ5Br“¶v—B&VÆöB†—FVÒæ–B“·Ð¢6F6‚†f–ÇW&R—·6WDW'&÷"†f–ÇW&RæÖW76vR“·Öf–æÆÇ—·6WD'W7’†fÇ6R“·Ð¢Ð¢7–æ2gVæ7F–öâFE&öGV7B†WfVçB’°¢WfVçBç&WfVçDFVfVÇB‚“·6WD'W7’‡G'VR“·6WDW'&÷"‚rr“°¢G'’¶6öç7B—FVÓÖv—B&WVW7B‚r÷&öGV7B×fW'6–öç2rÇ²ââææWu&öGV7BÆ6öæf–wW&F–öã§¶f–VÆG3¥µÒÇ&WV—&VE÷6V7F–öç3¥µÒÇ&WV—&VEöFö7VÖVçG3¥µÒÇöÆ–7•öÆ–Ö—G5÷VæF–æs§G'VRÇv÷&¶fÆ÷u÷&WV—&VÖVçG5÷VæF–æuö'W6–æW75ö&÷fÃ§G'VW×Ò“·6WDæWu&öGV7B‡·&öGV7Eö6öFS¢rrÇ7V%÷&öGV7Eö6öFS¢rwÒ“¶v—B&VÆöB†—FVÒæ–B“·Ð¢6F6‚†f–ÇW&R—·6WDW'&÷"†f–ÇW&RæÖW76vR“·Öf–æÆÇ—·6WD'W7’†fÇ6R“·Ð¢Ð¢7–æ2gVæ7F–öâV&Æ—6‚‚’°¢6WD'W7’‡G'VR“·6WDW'&÷"‚rr“°¢G'’¶v—B&WVW7B‚r÷&öGV7B×fW'6–öç2òr·6VÆV7FVBæ–B²r÷V&Æ—6‚rÇ·ÒÂuõ5Br“¶v—B&VÆöB‡6VÆV7FVBæ–B“·Ð¢6F6‚†f–ÇW&R—·6WDW'&÷"†f–ÇW&RæÖW76vR“·Öf–æÆÇ—·6WD'W7’†fÇ6R“·Ð¢Ð¢&WGW&âÇ6V7F–öâ6Æ74æÖSÒ'&öGV7B×6WGW×vR#à¢ÆF—b6Æ74æÖSÒ'vRÖ†VF–ær#ãÆF—cãÇ7â6Æ74æÖSÒ&W–V'&÷r#å5UU"DÔ”â+rÄõ24DÄôsÂ÷7ããÆƒå&öGV7B6WGWÂöƒãÇä6öæf–wW&R&öGV7BöÆ–7’æBf÷&Ò'VÆW2âV&Æ—6†–ær7&VFW2F†RfW'6–öâW6VBf÷"æWrÆ–6F–öç2ãÂ÷ãÂöF—cãÂöF—cà¢Ç6V7F–öâ6Æ74æÖSÒ'æVÂ&öGV7B×6WGWÖFB#ãÆƒ#äFB&öGV7Bò7V"×&öGV7CÂöƒ#ãÆf÷&Ò6Æ74æÖSÒ'&öGV7BÖFBÖf÷&Ò"öå7V&Ö—C×¶FE&öGV7GÓà¢ÆÆ&VÃå&öGV7B6öFSÆ–çWB&WV—&VBGFW&ãÒ%´Õ¥Õ´Õ£Ó•õÒ¢"fÇVS×¶æWu&öGV7Bç&öGV7Eö6öFWÒöä6†ævS×¶SÓç6WDæWu&öGV7B‡²ââææWu&öGV7BÇ&öGV7Eö6öFS¦RçF&vWBçfÇVRçFõWW$66R‚’ç&WÆ6R‚õµäÕ£Ó•õÒörÂrr—Ò—ÒÆ6V†öÆFW#Ò$RärâÄ"óãÂöÆ&VÃà¢ÆÆ&VÃå7V"×&öGV7B6öFSÆ–çWB&WV—&VBGFW&ãÒ%´Õ¥Õ´Õ£Ó•õÒ¢"fÇVS×¶æWu&öGV7Bç7V%÷&öGV7Eö6öFWÒöä6†ævS×¶SÓç6WDæWu&öGV7B‡²ââææWu&öGV7BÇ7V%÷&öGV7Eö6öFS¦RçF&vWBçfÇVRçFõWW$66R‚’ç&WÆ6R‚õµäÕ£Ó•õÒörÂrr—Ò—ÒÆ6V†öÆFW#Ò$Rärâ5DäD$B"óãÂöÆ&VÃà¢Æ'WGFöâ6Æ74æÖSÒ&66VçB"F—6&ÆVC×¶'W7—Óä7&VFRG&gCÂö'WGFöãà¢Âöf÷&ÓãÂ÷6V7F–öãà¢ÆF—b6Æ74æÖSÒ'&öGV7B×6WGWÖÆ–÷WB#ãÆæb6Æ74æÖSÒ'æVÂ&öGV7B×fW'6–öâÖÆ—7B"&–ÖÆ&VÃÒ%&öGV7BfW'6–öç2#ç¶ÆöF–æsóÇ6Æ74æÖSÒ&V×G’#äÆöF–ær&öGV7G>(
+cÂ÷ã¦—FV×2æÖ†—FVÓÓãÆ'WGFöâG—SÒ&'WGFöâ"¶W“×¶—FVÒæ–GÒ6Æ74æÖS×·6VÆV7FVCòæ–CÓÓÖ—FVÒæ–Còw6VÆV7FVBs¢rwÒöä6Æ–6³×²‚“Óæ6†ö÷6R†—FVÒ—ÓãÇ7G&öæsç¶—FVÒç&öGV7Eö6öFWÒò¶—FVÒç7V%÷&öGV7Eö6öFWÓÂ÷7G&öæsãÇ7ãåfW'6–öâ¶—FVÒçfW'6–öçÒ+r¶—FVÒçV&Æ—6†VEöCòuV&Æ—6†VBs¢tG&gBwÓÂ÷7ããÂö'WGFöãâ—ÓÂöæcà¢·6VÆV7FVBbff÷&ÒbcÆf÷&Ò6Æ74æÖSÒ'æVÂ&öGV7B×öÆ–7’Öf÷&Ò"öå7V&Ö—C×·6fTG&gGÓà¢ÆF—b6Æ74æÖSÒ'6V7F–öâ×F—FÆR#ãÆF—cãÇ7â6Æ74æÖSÒ&W–V'&÷r#ç·6VÆV7FVBç&öGV7Eö6öFWÒò·6VÆV7FVBç7V%÷&öGV7Eö6öFWÓÂ÷7ããÆƒ#åfW'6–öâ·6VÆV7FVBçfW'6–öçÒöÆ–7’æBv÷&¶fÆ÷sÂöƒ#ãÂöF—cãÇ7â6Æ74æÖS×¶7FGW2×–ÆÂG·6VÆV7FVBçV&Æ—6†VEöCòrs¢w7FGW2ÖG&gBwÖÓç·6VÆV7FVBçV&Æ—6†VEöCòuV&Æ—6†VBs¢tG&gBwÓÂ÷7ããÂöF—cà¢Ç6Æ74æÖSÒ&–çFVw&F–öâÖæ÷FR#åW6R'W6–æW72Ö&÷fVBçVÖ&W'2öæÇ’âG&gBfW'6–öç2Fòæ÷BV"–âæWrÆ–6F–öâ–çF¶RVçF–ÂV&Æ—6†VBãÂ÷à¢ÆF—b6Æ74æÖSÒ&f÷&ÒÖw&–B&öGV7BÖÆ–Ö—BÖw&–B#à¢ÆÆ&VÃäÖ–æ–×VÒÖ÷VçBŽ(+’“Æ–çWBG—SÒ&çVÖ&W""Ö–ãÒ#ã"7FWÒ#ã"F—6&ÆVC×´&ööÆVâ‡6VÆV7FVBçV&Æ—6†VEöB—ÒfÇVS×¶f÷&ÒæÖ–åöÖ÷VçGÒöä6†ævS×¶SÓç6WDf÷&Ò‡²ââæf÷&ÒÆÖ–åöÖ÷VçC¦RçF&vWBçfÇVWÒ—ÒóãÂöÆ&VÃà¢ÆÆ&VÃäÖ†–×VÒÖ÷VçBŽ(+’“Æ–çWBG—SÒ&çVÖ&W""Ö–ãÒ#ã"7FWÒ#ã"F—6&ÆVC×´&ööÆVâ‡6VÆV7FVBçV&Æ—6†VEöB—ÒfÇVS×¶f÷&ÒæÖ…öÖ÷VçGÒöä6†ævS×¶SÓç6WDf÷&Ò‡²ââæf÷&ÒÆÖ…öÖ÷VçC¦RçF&vWBçfÇVWÒ—ÒóãÂöÆ&VÃà¢ÆÆ&VÃäÖ–æ–×VÒFVçW&R†ÖöçF‡2“Æ–çWBG—SÒ&çVÖ&W""Ö–ãÒ#"7FWÒ#"F—6&ÆVC×´&ööÆVâ‡6VÆV7FVBçV&Æ—6†VEöB—ÒfÇVS×¶f÷&ÒæÖ–å÷FVçW&UöÖöçF‡7Òöä6†ævS×¶SÓç6WDf÷&Ò‡²ââæf÷&ÒÆÖ–å÷FVçW&UöÖöçF‡3¦RçF&vWBçfÇVWÒ—ÒóãÂöÆ&VÃà¢ÆÆ&VÃäÖ†–×VÒFVçW&R†ÖöçF‡2“Æ–çWBG—SÒ&çVÖ&W""Ö–ãÒ#"7FWÒ#"F—6&ÆVC×´&ööÆVâ‡6VÆV7FVBçV&Æ—6†VEöB—ÒfÇVS×¶f÷&ÒæÖ…÷FVçW&UöÖöçF‡7Òöä6†ævS×¶SÓç6WDf÷&Ò‡²ââæf÷&ÒÆÖ…÷FVçW&UöÖöçF‡3¦RçF&vWBçfÇVWÒ—ÒóãÂöÆ&VÃà¢ÆÆ&VÃäÖ–æ–×VÒ&FR‚Ræâ“Æ–çWBG—SÒ&çVÖ&W""Ö–ãÒ#"7FWÒ#ã"F—6&ÆVC×´&ööÆVâ‡6VÆV7FVBçV&Æ—6†VEöB—ÒfÇVS×¶f÷&ÒæÖ–å÷&FU÷Òöä6†ævS×¶SÓç6WDf÷&Ò‡²ââæf÷&ÒÆÖ–å÷&FU÷¦RçF&vWBçfÇVWÒ—ÒóãÂöÆ&VÃà¢ÆÆ&VÃäÖ†–×VÒ&FR‚Ræâ“Æ–çWBG—SÒ&çVÖ&W""Ö–ãÒ#"7FWÒ#ã"F—6&ÆVC×´&ööÆVâ‡6VÆV7FVBçV&Æ—6†VEöB—ÒfÇVS×¶f÷&ÒæÖ…÷&FU÷Òöä6†ævS×¶SÓç6WDf÷&Ò‡²ââæf÷&ÒÆÖ…÷&FU÷¦RçF&vWBçfÇVWÒ—ÒóãÂöÆ&VÃà¢ÆÆ&VÃå&WV—&VB6V7F–öç3Æ–çWBF—6&ÆVC×´&ööÆVâ‡6VÆV7FVBçV&Æ—6†VEöB—ÒfÇVS×¶f÷&Òç&WV—&VE÷6V7F–öç7Òöä6†ævS×¶SÓç6WDf÷&Ò‡²ââæf÷&ÒÇ&WV—&VE÷6V7F–öç3¦RçF&vWBçfÇVWÒ—ÒÆ6V†öÆFW#Ò&&÷'&÷vW"ÂÆöåöFWF–Ç2"óãÂöÆ&VÃà¢ÆÆ&VÃä6†&vRöÆ–7’¶W—3Æ–çWBF—6&ÆVC×´&ööÆVâ‡6VÆV7FVBçV&Æ—6†VEöB—ÒfÇVS×¶f÷&Òæ6†&vW5÷öÆ–7•ö¶W—7Òöä6†ævS×¶SÓç6WDf÷&Ò‡²ââæf÷&ÒÆ6†&vW5÷öÆ–7•ö¶W—3¦RçF&vWBçfÇVWÒ—ÒÆ6V†öÆFW#Ò'&ö6W76–æuöfVRÂFö7VÖVçFF–öåö6†&vR"óãÂöÆ&VÃà¢ÆÆ&VÂ6Æ74æÖSÒ&f–VÆB×v–FR#å&WV—&VBFö7VÖVçB6FVv÷&–W3Æ–çWBF—6&ÆVC×´&ööÆVâ‡6VÆV7FVBçV&Æ—6†VEöB—ÒfÇVS×¶f÷&Òç&WV—&VEöFö7VÖVçG7Òöä6†ævS×¶SÓç6WDf÷&Ò‡²ââæf÷&ÒÇ&WV—&VEöFö7VÖVçG3¦RçF&vWBçfÇVWÒ—ÒÆ6V†öÆFW#Ò&&÷'&÷vW%ö–FVçF—G’Â&÷'&÷vW%÷â"óãÂöÆ&VÃà¢ÆÆ&VÂ6Æ74æÖSÒ&f–VÆB×v–FR#äG–æÖ–2f÷&Òf–VÆG2+r¥4ôãÇFW‡F&V6Æ74æÖSÒ'&öGV7BÖf–VÆG2Ö§6öâ"7VÆÄ6†V6³Ò&fÇ6R"F—6&ÆVC×´&ööÆVâ‡6VÆV7FVBçV&Æ—6†VEöB—ÒfÇVS×¶f÷&Òæf–VÆG5ö§6öçÒöä6†ævS×¶SÓç6WDf÷&Ò‡²ââæf÷&ÒÆf–VÆG5ö§6öã¦RçF&vWBçfÇVWÒ—ÒóãÇ6ÖÆÃäW†×ÆS¢Æ6öFSç²u·²&¶W’#¢'&÷W'G•÷G—R"Â&Æ&VÂ#¢%&÷W'G’G—R"Â'G—R#¢'6VÆV7B"Â&÷F–öç2#¥²$†÷W6R"Â%6†÷%ÒÂ'&WV—&VB#§G'VWÕÒwÓÂö6öFSãÂ÷6ÖÆÃãÂöÆ&VÃà¢ÂöF—cà¢²6VÆV7FVBçV&Æ—6†VEöBbcÃãÆÆ&VÂ6Æ74æÖSÒ&6†V6²×&÷r#ãÆ–çWBG—SÒ&6†V6¶&÷‚"6†V6¶VC×²f÷&ÒçöÆ–7•öÆ–Ö—G5÷VæF–æwÒöä6†ævS×¶SÓç6WDf÷&Ò‡²ââæf÷&ÒÇöÆ–7•öÆ–Ö—G5÷VæF–æs¢RçF&vWBæ6†V6¶VGÒ—Òóâ'W6–æW72†2&÷fVBF†W6RVÆ–v–&–Æ—G’æB&–6–ærÆ–Ö—G3ÂöÆ&VÃà¢ÆÆ&VÂ6Æ74æÖSÒ&6†V6²×&÷r#ãÆ–çWBG—SÒ&6†V6¶&÷‚"6†V6¶VC×²f÷&Òçv÷&¶fÆ÷u÷&WV—&VÖVçG5÷VæF–æuö'W6–æW75ö&÷fÇÒöä6†ævS×¶SÓç6WDf÷&Ò‡²ââæf÷&ÒÇv÷&¶fÆ÷u÷&WV—&VÖVçG5÷VæF–æuö'W6–æW75ö&÷fÃ¢RçF&vWBæ6†V6¶VGÒ—Òóâ'W6–æW72†2&÷fVB&WV—&VB6V7F–öç2æBFö7VÖVçG3ÂöÆ&VÃà¢ÆF—b6Æ74æÖSÒ&'WGFöâ×&÷r#ãÆ'WGFöâ6Æ74æÖSÒ&66VçB"F—6&ÆVC×¶'W7—Óç¶'W7“òu6f–æ~(
+bs¢u6fRG&gBwÓÂö'WGFöããÆ'WGFöâG—SÒ&'WGFöâ"6Æ74æÖSÒ'6V6öæF'’"F—6&ÆVC×¶'W7—Òöä6Æ–6³×·V&Æ—6‡ÓåV&Æ—6‚&÷fVBfW'6–öãÂö'WGFöããÂöF—cãÂóçÐ¢·6VÆV7FVBçV&Æ—6†VEöBbcÆ'WGFöâG—SÒ&'WGFöâ"6Æ74æÖSÒ&66VçB"F—6&ÆVC×¶'W7—Òöä6Æ–6³×¶6ÆöæTG&gGÓä7&VFRæW‡BG&gBfW'6–öãÂö'WGFöãçÐ¢Âöf÷&ÓçÐ¢ÂöF—cà¢Â÷6V7F–öãã°§Ð ¦gVæ7F–öâv÷&¶fÆ÷tÖ7FW"‡·&WVW7BÆFFÆöå6fVBÇ6WDW'&÷"Ç6W76–öçÒ’°¢6öç7B¶G&gBÇ6WDG&gEÓ×W6U7FFR†FFòæ6öæf–wW&F–öçÇÆçVÆÂ“°¢6öç7B·6VÆV7FVE7FvRÇ6WE6VÆV7FVE7FvUÓ×W6U7FFR‚u&RÔ÷2r“°¢6öç7B·6VÆV7FVEv÷&¶fÆ÷u&öGV7BÇ6WE6VÆV7FVEv÷&¶fÆ÷u&öGV7EÓ×W6U7FFR‚rr“°¢6öç7B¶æWtÖVçTÆ&VÂÇ6WDæWtÖVçTÆ&VÅÓ×W6U7FFR‚rr“°¢6öç7B·7V&ÖVçTG&gG2Ç6WE7V&ÖVçTG&gG5Ó×W6U7FFR‡·Ò“°¢6öç7B·6f–ærÇ6WE6f–æuÓ×W6U7FFR†fÇ6R“°¢W6TVffV7B‚‚“Óç¶–b†FFòæ6öæf–wW&F–öâ—6WDG&gB†FFæ6öæf–wW&F–öâ“·ÒÅ¶FFòæ6öæf–wW&F–öåÒ“°¢6öç7B&öGV7D6öFW3Ôö&¦V7Bæ¶W—2†G&gCòç&öGV7G7ÇÇ·Ò’ç6÷'B‚“°¢W6TVffV7B‚‚“Óç¶–b‡&öGV7D6öFW2æÆVæwF‚bb&öGV7D6öFW2æ–æ6ÇVFW2‡6VÆV7FVEv÷&¶fÆ÷u&öGV7B’—6WE6VÆV7FVEv÷&¶fÆ÷u&öGV7B‡&öGV7D6öFW5³Ò“·ÒÅ·&öGV7D6öFW2æ¦ö–â‚wÂr’Ç6VÆV7FVEv÷&¶fÆ÷u&öGV7EÒ“°¢6öç7B7FvW3Ò„'&’æ—4'&’†G&gCòç7FvW2“öG&gBç7FvW3¥µÒ¢æf–ÇFW"†—FVÓÓæ—FVÒbgG—Vöb—FVÓÓÓÒvö&¦V7Br¢æÖ‚†—FVÒÆ–æFW‚“Óâ‡°¢ââæ—FVÒÀ¢6÷'Eö÷&FW#¤çVÖ&W"†—FVÒç6÷'Eö÷&FW"—ÇÆ–æFW‚³À¢ÖVçW3¤'&’æ—4'&’†—FVÒæÖVçW2“ö—FVÒæÖVçW3¥µÒÀ¢7V%÷7FvW3¤'&’æ—4'&’†—FVÒç7V%÷7FvW2“ö—FVÒç7V%÷7FvW3¢„'&’æ—4'&’†—FVÒç7FW2“ö—FVÒç7FW2æÖ‡7FWÓçG—Vöb7FWÓÓÒw7G&–ærs÷7FW§7FWòæÆ&VÂ’æf–ÇFW"„&ööÆVâ“¥µÒ’À¢÷WF6öÖU÷7V'7FvW3¦—FVÒæ÷WF6öÖU÷7V'7FvW2bgG—Vöb—FVÒæ÷WF6öÖU÷7V'7FvW3ÓÓÒvö&¦V7Bsö—FVÒæ÷WF6öÖU÷7V'7FvW3§·Ð¢Ò’¢ç6÷'B‚†Æ"“Óæç6÷'Eö÷&FW"Ö"ç6÷'Eö÷&FW"“°¢6öç7B7W'&VçC×7FvW2æf–æB†—FVÓÓæ—FVÒæ6öFSÓÓ×6VÆV7FVE7FvR—ÇÇ7FvW5³Ó°¢6öç7B6FÆösÕ²âââ†FFòæÖVçUö6FÆöwÇÅµÒ’Ââââ†G&gCòæ7W7FöÕöÖVçW7ÇÅµÒ’æf–ÇFW"†—FVÓÓâ†FFòæÖVçUö6FÆöwÇÅµÒ’ç6öÖR†VçG'“ÓæVçG'’æ6öFSÓÓÖ—FVÒæ6öFR’’æÖ†—FVÓÓâ‡²ââæ—FVÒÇ67&VVåö¶W“¢t7W7FöÒrÆ7W7FöÓ§G'VWÒ’•Ó°¢6öç7B76–væVCÖ7W'&VçCòæÖVçW7ÇÅµÓ°¢gVæ7F–öâ&WÆ6U7FvR†æW‡B’·6WDG&gB†öÆCÓâ‡²ââæöÆBÇ7FvW3¦öÆBç7FvW2æÖ†—FVÓÓæ—FVÒæ6öFSÓÓÖ7W'&VçCòæ6öFSöæW‡C¦—FVÒ—Ò’“·Ð¢gVæ7F–öâ6WDæVvF—fTÆ—7DVæ&ÆVB†Væ&ÆVB’·6WDG&gB†öÆCÓâ‡²ââæöÆBÇ&öGV7G3§²âââ†öÆBç&öGV7G7ÇÇ·Ò’Å·6VÆV7FVEv÷&¶fÆ÷u&öGV7EÓ§²âââ†öÆBç&öGV7G3òå·6VÆV7FVEv÷&¶fÆ÷u&öGV7E×ÇÇ·Ò’ÆæVvF—fUöÆ—7EöVæ&ÆVC¦Væ&ÆVG××Ò’“·Ð¢gVæ7F–öâ6WD7&VF—Ev÷&·76TVæ&ÆVB†Væ&ÆVB’·6WDG&gB†öÆCÓâ‡²ââæöÆBÇ&öGV7G3§²âââ†öÆBç&öGV7G7ÇÇ·Ò’Å·6VÆV7FVEv÷&¶fÆ÷u&öGV7EÓ§²âââ†öÆBç&öGV7G3òå·6VÆV7FVEv÷&¶fÆ÷u&öGV7E×ÇÇ·Ò’Æ7&VF—E÷v÷&·76S§²âââ†öÆBç&öGV7G3òå·6VÆV7FVEv÷&¶fÆ÷u&öGV7EÓòæ7&VF—E÷v÷&·76WÇÇ·Ò’ÆVæ&ÆVG×××Ò’“·Ð¢gVæ7F–öâFövvÆTÖVçR†VçG'’Æ6†V6¶VB’°¢–b‚7W'&VçB—&WGW&ã°¢ÆWBÖVçW3Ö76–væVC°¢6öç7BW†—7F–æsÖ76–væVBç6öÖR†—FVÓÓæ—FVÒæ6öFSÓÓÖVçG'’æ6öFR“°¢–b†6†V6¶VBbfW†—7F–ær’ÖVçW3Ö76–væVBæÖ†—FVÓÓæ—FVÒæ6öFSÓÓÖVçG'’æ6öFS÷²ââæ—FVÒÆ7F—fS§G'VWÓ¦—FVÒ“°¢VÇ6R–b†6†V6¶VB’°¢6öç7B÷&FW#ÔÖF‚æÖ‚ƒÂââæÖVçW2æÖ†—FVÓÓæ—FVÒç6÷'Eö÷&FW'ÇÃ’’³°¢ÖVçW3Õ²ââæÖVçW2Ç²ââæVçG'’Ç6÷'Eö÷&FW#¦÷&FW"Æ7F—fS§G'VRÇ7V&ÖVçW3¢†VçG'’ç7V&ÖVçW7ÇÅµÒ’æÖ‚†6†–ÆBÆ–æFW‚“Óâ‡²ââæ6†–ÆBÇ6÷'Eö÷&FW#¦–æFW‚³Æ7F—fS§G'VWÒ’—ÕÓ°¢ÒVÇ6RÖVçW3ÖÖVçW2æf–ÇFW"†—FVÓÓæ—FVÒæ6öFRÓÖVçG'’æ6öFR“°¢&WÆ6U7FvR‡²ââæ7W'&VçBÆÖVçW7Ò“°¢Ð¢gVæ7F–öâWFFTÖVçR†6öFRÆ6†ævW2’·&WÆ6U7FvR‡²ââæ7W'&VçBÆÖVçW3¦76–væVBæÖ†—FVÓÓæ—FVÒæ6öFSÓÓÖ6öFS÷²ââæ—FVÒÂââæ6†ævW7Ó¦—FVÒ—Ò“·Ð¢gVæ7F–öâFövvÆU7V&ÖVçR†ÖVçRÆ6†–ÆBÆ6†V6¶VB’°¢6öç7B6†–ÆG&VãÖÖVçRç7V&ÖVçW7ÇÅµÓ°¢6öç7BæW‡CÖ6†V6¶VCõ²ââæ6†–ÆG&VâÇ²ââæ6†–ÆBÇ6÷'Eö÷&FW#¤ÖF‚æÖ‚ƒÂââæ6†–ÆG&VâæÖ†—FVÓÓæ—FVÒç6÷'Eö÷&FW'ÇÃ’’³Æ7F—fS§G'VWÕÓ¦6†–ÆG&Vâæf–ÇFW"†—FVÓÓæ—FVÒæ6öFRÓÖ6†–ÆBæ6öFR“°¢WFFTÖVçR†ÖVçRæ6öFRÇ·7V&ÖVçW3¦æW‡GÒ“°¢Ð¢gVæ7F–öâ7&VFT7W7FöÔÖVçR†WfVçB’°¢WfVçBç&WfVçDFVfVÇB‚“°¢6öç7BÆ&VÃÖæWtÖVçTÆ&VÂçG&–Ò‚“°¢6öç7B6ÇVsÖÆ&VÂçFôÆ÷vW$66R‚’ç&WÆ6R‚õµæ×£Ó•Ò²örÂuòr’ç&WÆ6R‚õå÷ÅòBörÂrr’ç6Æ–6RƒÃ#R“°¢–b‚Æ&VÇÇÂ6ÇVr—·6WDW'&÷"‚tVçFW"ÖVçRæÖRW6–ærVævÆ—6‚ÆWGFW'2÷"çVÖ&W'2âr“·&WGW&ã·Ð¢6öç7B6öFSÒv7W7FöÕòr·6ÇVs°¢–b…²âââ†G&gBæ7W7FöÕöÖVçW7ÇÅµÒ•Òç6öÖR†—FVÓÓæ—FVÒæ6öFSÓÓÖ6öFR’—·6WDW'&÷"‚tÖVçRv—F‚F†—2æÖRÇ&VG’W†—7G2âr“·&WGW&ã·Ð¢6öç7BVçG'“×¶6öFRÆÆ&VÂÇ67&VVåö¶W“¢t7W7FöÒrÆ7W7FöÓ§G'VWÓ°¢6öç7BÖVçW3Õ²ââæ76–væVBÇ²ââæVçG'’Ç6÷'Eö÷&FW#¤ÖF‚æÖ‚ƒÂââæ76–væVBæÖ†—FVÓÓæ—FVÒç6÷'Eö÷&FW'ÇÃ’’³Æ7F—fS§G'VRÇ7V&ÖVçW3¥µ×ÕÓ°¢6WDG&gB†öÆCÓâ‡²ââæöÆBÆ7W7FöÕöÖVçW3¥²âââ†öÆBæ7W7FöÕöÖVçW7ÇÅµÒ’Ç¶6öFRÆÆ&VÇÕÒÇ7FvW3¦öÆBç7FvW2æÖ†—FVÓÓæ—FVÒæ6öFSÓÓÖ7W'&VçCòæ6öFS÷²ââæ—FVÒÆÖVçW7Ó¦—FVÒ—Ò’“°¢6WDæWtÖVçTÆ&VÂ‚rr“°¢Ð¢gVæ7F–öâFD7W7FöÕ7V&ÖVçR†ÖVçR’°¢6öç7BÆ&VÃÒ‡7V&ÖVçTG&gG5¶ÖVçRæ6öFU×ÇÂrr’çG&–Ò‚“°¢6öç7B6ÇVsÖÆ&VÂçFôÆ÷vW$66R‚’ç&WÆ6R‚õµæ×£Ó•Ò²örÂuòr’ç&WÆ6R‚õå÷ÅòBörÂrr’ç6Æ–6RƒÃR“°¢–b‚6ÇVr—·6WDW'&÷"‚tVçFW"7V"ÖÖVçRæÖRW6–ærVævÆ—6‚ÆWGFW'2÷"çVÖ&W'2âr“·&WGW&ã·Ð¢–b‚†ÖVçRç7V&ÖVçW7ÇÅµÒ’ç6öÖR†6†–ÆCÓæ6†–ÆBæ6öFSÓÓ×6ÇVr’—·6WDW'&÷"‚uF†—27V"ÖÖVçRÇ&VG’W†—7G2–âF†—27FvRâr“·&WGW&ã·Ð¢6öç7B6†–ÆG&VãÕ²âââ†ÖVçRç7V&ÖVçW7ÇÅµÒ’Ç¶6öFS§6ÇVrÆÆ&VÂÇ6÷'Eö÷&FW#¢†ÖVçRç7V&ÖVçW7ÇÅµÒ’æÆVæwF‚³Æ7F—fS§G'VRÆf–VÆG3¥µ×ÕÓ°¢WFFTÖVçR†ÖVçRæ6öFRÇ·7V&ÖVçW3¦6†–ÆG&VçÒ“·6WE7V&ÖVçTG&gG2‡²ââç7V&ÖVçTG&gG2Å¶ÖVçRæ6öFUÓ¢rwÒ“°¢Ð¢gVæ7F–öâWFFT7W7FöÕ7V&ÖVçR†ÖVçRÆ6öFRÆ6†ævW2’°¢WFFTÖVçR†ÖVçRæ6öFRÇ·7V&ÖVçW3¢†ÖVçRç7V&ÖVçW7ÇÅµÒ’æÖ†6†–ÆCÓæ6†–ÆBæ6öFSÓÓÖ6öFS÷²ââæ6†–ÆBÂââæ6†ævW7Ó¦6†–ÆB—Ò“°¢Ð¢gVæ7F–öâFD7W7FöÔf–VÆB†ÖVçRÇ7V&ÖVçR’°¢6öç7BÆ&VÃ×v–æF÷rç&ö×B‚tæWrf–VÆBÆ&VÂr“¶–b‚Æ&VÃòçG&–Ò‚’—&WGW&ã°¢6öç7B6ÇVsÖÆ&VÂçFôÆ÷vW$66R‚’ç&WÆ6R‚õµæ×£Ó•Ò²örÂuòr’ç&WÆ6R‚õå÷ÅòBörÂrr’ç6Æ–6RƒÃC“°¢–b‚6ÇVwÇÂ‡7V&ÖVçRæf–VÆG7ÇÅµÒ’ç6öÖR†f–VÆCÓæf–VÆBæ¶W“ÓÓ×6ÇVr’—·6WDW'&÷"‚tVçFW"Væ—VRf–VÆBÆ&VÂâr“·&WGW&ã·Ð¢WFFT7W7FöÕ7V&ÖVçR†ÖVçRÇ7V&ÖVçRæ6öFRÇ¶f–VÆG3¥²âââ‡7V&ÖVçRæf–VÆG7ÇÅµÒ’Ç¶¶W“§6ÇVrÆÆ&VÃ¦Æ&VÂçG&–Ò‚’ÇG—S¢wFW‡BrÇ&WV—&VC¦fÇ6WÕ×Ò“°¢Ð¢7–æ2gVæ7F–öâ6fR†WfVçB’°¢WfVçBç&WfVçDFVfVÇB‚“·6WE6f–ær‡G'VR“·6WDW'&÷"‚rr“°¢G'’¶6öç7B&W7VÇCÖv—B&WVW7B‚r÷v÷&¶fÆ÷rÖÖ7FW"rÇ¶6öæf–wW&F–öã¦G&gGÒÂuUBr“¶öå6fVB‡²ââæFFÇVæF–æu÷fW'6–öç3¥²âââ†FFòçVæF–æu÷fW'6–öç7ÇÅµÒ’Ç&W7VÇBçVæF–æuÒæf–ÇFW"„&ööÆVâ—Ò“·Ð¢6F6‚†f–ÇW&R—·6WDW'&÷"†f–ÇW&RæÖW76vR“·Öf–æÆÇ—·6WE6f–ær†fÇ6R“·Ð¢Ð¢7–æ2gVæ7F–öâFV6–FUv÷&¶fÆ÷ufW'6–öâ‡fW'6–öâÂ7F–öâ’°¢6WE6f–ær‡G'VR“·6WDW'&÷"‚rr“°¢G'’¶v—B&WVW7B†÷v÷&¶fÆ÷rÖÖ7FW"÷fW'6–öç2òG·fW'6–öâæ–GÒòG¶7F–öçÖÇ·&VÖ&·3¦G¶7F–öãÓÓÒv&÷fRsòt&÷fVBs¢u&V¦V7FVBwÒv÷&¶fÆ÷r&Wf—6–öâG·fW'6–öâç&Wf—6–öçÖÒÂuõ5Br“¶öå6fVB†v—B&WVW7B‚r÷v÷&¶fÆ÷rÖÖ7FW"r’“·Ð¢6F6‚†f–ÇW&R—·6WDW'&÷"†f–ÇW&RæÖW76vR“·Öf–æÆÇ—·6WE6f–ær†fÇ6R“·Ð¢Ð¢–b‚G&gB—&WGW&âÇ6V7F–öâ6Æ74æÖSÒ'æVÂv÷&¶fÆ÷rÖÖ7FW"ÖV×G’#ãÆƒ#åv÷&¶fÆ÷rÖ7FW"Væf–Æ&ÆSÂöƒ#ãÇäÇ’F†RÄõ2FF&6RÖ–w&F–öâÂF†Vâ&VÆöBF†—2vRãÂ÷ãÂ÷6V7F–öãã°¢&WGW&âÇ6V7F–öâ6Æ74æÖSÒ'v÷&¶fÆ÷rÖÖ7FW"×vR#à¢ÆF—b6Æ74æÖSÒ'vRÖ†VF–ær#ãÆF—cãÇ7â6Æ74æÖSÒ&W–V'&÷r#å5UU"DÔ”â+rÄõ2tõ$´dÄõsÂ÷7ããÆƒåv÷&¶fÆ÷rÖ7FW#ÂöƒãÇä76–vâÖVçW2æB7V"ÖÖVçW2FòWfW'’7FvRâF†W6R6fVB76–væÖVçG26öçG&öÂF†RÆ–6F–öâæf–vF–öâãÂ÷ãÂöF—cãÇ7â6Æ74æÖSÒ&6†V6¶Æ—7B×W&Ö—76–öâ#å&Wf—6–öâ¶FFòç&Wf—6–öçÇÃÓÂ÷7ããÂöF—cà¢Æf÷&Òöå7V&Ö—C×·6fWÓà¢Ç6V7F–öâ6Æ74æÖSÒ'æVÂv÷&¶fÆ÷r×&öGV7B×67&VVæ–ær#ãÆF—cãÇ7â6Æ74æÖSÒ&W–V'&÷r#å$ôET5B4ôäd”uU$D”ôãÂ÷7ããÆƒ#ä7&VF—Bv÷&·76RæB67&VVæ–æsÂöƒ#ãÇä6†ævW2&R6fVB2VæF–ærv÷&¶fÆ÷r&Wf—6–öââF–ffW&VçB7WW"FÖ–â×W7B&÷fRF†VÒ&Vf÷&RF†W’F¶RVffV7BâæVvF—fRÖÆ—7B6WGF–ærÆ–W2FòæWr67&VVæ–ær'Vç2ãÂ÷ç²†FFòçVæF–æu÷fW'6–öç7ÇÅµÒ’æÆVæwFƒãbcÇ7â6Æ74æÖSÒ'7FGW2×–ÆÂ#åVæF–ær&÷fÂ+ræ÷B7F—fSÂ÷7ãçÓÂöF—cà¢ÆÆ&VÃå&öGV7CÇ6VÆV7B&–ÖÆ&VÃÒ%v÷&¶fÆ÷r&öGV7B"fÇVS×·6VÆV7FVEv÷&¶fÆ÷u&öGV7GÒöä6†ævS×¶WfVçCÓç6WE6VÆV7FVEv÷&¶fÆ÷u&öGV7B†WfVçBçF&vWBçfÇVR—Óç·&öGV7D6öFW2æÖ†6öFSÓãÆ÷F–öâ¶W“×¶6öFWÒfÇVS×¶6öFWÓç¶6öFWÓÂö÷F–öãâ—ÓÂ÷6VÆV7CãÂöÆ&VÃà¢·6VÆV7FVEv÷&¶fÆ÷u&öGV7BbcÆÆ&VÂ6Æ74æÖSÒ&6†V6²×&÷r#ãÆ–çWBG—SÒ&6†V6¶&÷‚"6†V6¶VC×²†G&gCòç&öGV7G3òå·6VÆV7FVEv÷&¶fÆ÷u&öGV7EÓòææVvF—fUöÆ—7EöVæ&ÆVCó÷G'VR“ÓÓ×G'VWÒöä6†ævS×¶WfVçCÓç6WDæVvF—fTÆ—7DVæ&ÆVB†WfVçBçF&vWBæ6†V6¶VB—ÒóâæVvF—fRÖÆ—7B6†V6²Væ&ÆVCÂöÆ&VÃçÐ¢·6VÆV7FVEv÷&¶fÆ÷u&öGV7BbcÆÆ&VÂ6Æ74æÖSÒ&6†V6²×&÷r#ãÆ–çWBG—SÒ&6†V6¶&÷‚"6†V6¶VC×¶G&gCòç&öGV7G3òå·6VÆV7FVEv÷&¶fÆ÷u&öGV7EÓòæ7&VF—E÷v÷&·76SòæVæ&ÆVCÓÓ×G'VWÒöä6†ævS×¶WfVçCÓç6WD7&VF—Ev÷&·76TVæ&ÆVB†WfVçBçF&vWBæ6†V6¶VB—Òóâ7&VF—Bv÷&·76RVæ&ÆVBf÷"F†—2&öGV7CÂöÆ&VÃçÐ¢Â÷6V7F–öãà¢²†FFòçVæF–æu÷fW'6–öç7ÇÅµÒ’æÆVæwFƒãbcÇ6V7F–öâ6Æ74æÖSÒ'æVÂv÷&¶fÆ÷r×VæF–ærÖ&÷fÂ#ãÆƒ#åv÷&¶fÆ÷r6†ævW2v—F–ær&÷fÃÂöƒ#ç¶FFçVæF–æu÷fW'6–öç2æÖ‡fW'6–öãÓãÆ'F–6ÆR¶W“×·fW'6–öâæ–GÓãÇ7ãå&Wf—6–öâ·fW'6–öâç&Wf—6–öçÒ+rÖ¶W"·fW'6–öâæÖ¶W%ö–GÓÂ÷7ãç·6W76–öãòæV×Æ÷–VUö–BÓ×fW'6–öâæÖ¶W%ö–BbcÆ'WGFöâG—SÒ&'WGFöâ"6Æ74æÖSÒ&66VçB"F—6&ÆVC×·6f–æwÒöä6Æ–6³×²‚“ÓæFV6–FUv÷&¶fÆ÷ufW'6–öâ‡fW'6–öâÂv&÷fRr—Óä&÷fSÂö'WGFöãçÓÆ'WGFöâG—SÒ&'WGFöâ"6Æ74æÖSÒ'6V6öæF'’"F—6&ÆVC×·6f–æwÇÇ6W76–öãòæV×Æ÷–VUö–CÓÓ×fW'6–öâæÖ¶W%ö–GÒöä6Æ–6³×²‚“ÓæFV6–FUv÷&¶fÆ÷ufW'6–öâ‡fW'6–öâÂw&V¦V7Br—Óå&V¦V7CÂö'WGFöããÂö'F–6ÆSâ—ÓÂ÷6V7F–öãçÐ¢ÆF—b6Æ74æÖSÒ'æVÂv÷&¶fÆ÷rÖÖ7FW"×7FvRÖÆ—7B"&öÆSÒ'F&Æ—7B"&–ÖÆ&VÃÒ%v÷&¶fÆ÷r7FvW2#à¢·7FvW2æÖ†—FVÓÓãÆ'WGFöâG—SÒ&'WGFöâ"&öÆSÒ'F""&–×6VÆV7FVC×²†7W'&VçCòæ6öFWÇÇ6VÆV7FVE7FvR“ÓÓÖ—FVÒæ6öFWÒ6Æ74æÖS×²†7W'&VçCòæ6öFWÇÇ6VÆV7FVE7FvR“ÓÓÖ—FVÒæ6öFSòw6VÆV7FVBs¢rwÒ¶W“×¶—FVÒæ6öFWÒöä6Æ–6³×²‚“Óç6WE6VÆV7FVE7FvR†—FVÒæ6öFR—ÓãÇ7ãç¶—FVÒæÆ&VÇÇÆ—FVÒæ6öFWÓÂ÷7ããÇ6ÖÆÃç²†—FVÒæÖVçW7ÇÅµÒ’æf–ÇFW"†ÖVçSÓæÖVçSòæ7F—fR’æÆVæwF‡ÒÖVçW3Â÷6ÖÆÃãÂö'WGFöãâ—Ð¢ÂöF—cà¢¶7W'&VçBbcÇ6V7F–öâ6Æ74æÖSÒ'æVÂv÷&¶fÆ÷rÖÖ7FW"ÖVF—F÷"#à¢ÆF—b6Æ74æÖSÒ'6V7F–öâ×F—FÆR#ãÆF—cãÇ7â6Æ74æÖSÒ&W–V'&÷r#äÔ”â5DtR+r¶7W'&VçBæ6öFWÓÂ÷7ããÆƒ#ç¶7W'&VçBæÆ&VÇÒÖVçR76–væÖVçCÂöƒ#ãÂöF—cãÇ7â6Æ74æÖSÒ'7FGW2×–ÆÂ#ç¶7W'&VçBç7V%÷7FvW2æÆVæwF‡Òv÷&¶fÆ÷r7FW3Â÷7ããÂöF—cà¢ÆÆ&VÂ6Æ74æÖSÒ'v÷&¶fÆ÷r×7FvRÖÆ&VÂ#å7FvRF—7Æ’æÖSÆ–çWBÖ„ÆVæwFƒÒ#ƒ"fÇVS×¶7W'&VçBæÆ&VÇÒöä6†ævS×¶WfVçCÓç&WÆ6U7FvR‡²ââæ7W'&VçBÆÆ&VÃ¦WfVçBçF&vWBçfÇVWÒ—ÒóãÂöÆ&VÃà¢ÆF—b6Æ74æÖSÒ'v÷&¶fÆ÷r×7FvR×7FW2#ãÇ7G&öæsåv÷&¶fÆ÷r7V"×7FvW3Â÷7G&öæsãÆÆ&VÃå7V"×7FvW2+röæRW"Æ–æSÇFW‡F&V&÷w3Ò#R"Ö„ÆVæwFƒÒ##"fÇVS×¶7W'&VçBç7V%÷7FvW2æ¦ö–â‚uÆâr—Òöä6†ævS×¶WfVçCÓç&WÆ6U7FvR‡²ââæ7W'&VçBÇ7V%÷7FvW3¦WfVçBçF&vWBçfÇVRç7Æ—B‚uÆâr’æÖ‡fÇVSÓçfÇVRçG&–Ò‚’’æf–ÇFW"„&ööÆVâ—Ò—ÒÆ6V†öÆFW#Ò$µ”2fW&–f–6F–öâb3´Fö7VÖVçB67'WF–ç’b3µVW'’6ÆV&æ6R"óãÂöÆ&VÃãÆÆ&VÃäæWrÆ–6F–öâò–æ6öÖ–ær7FvR7F'G2CÇ6VÆV7BfÇVS×¶7W'&VçBæVçG'•÷7V'7FvWÒöä6†ævS×¶WfVçCÓç&WÆ6U7FvR‡²ââæ7W'&VçBÆVçG'•÷7V'7FvS¦WfVçBçF&vWBçfÇVWÒ—Óç¶7W'&VçBç7V%÷7FvW2æÖ†Æ&VÃÓãÆ÷F–öâ¶W“×¶Æ&VÇÒfÇVS×¶Æ&VÇÓç¶Æ&VÇÓÂö÷F–öãâ—ÓÂ÷6VÆV7CãÂöÆ&VÃà¢´ö&¦V7BæVçG&–W2†7W'&VçBæ÷WF6öÖU÷7V'7FvW7ÇÇ·Ò’æÖ‚…¶÷WF6öÖRÇfÇVUÒ“ÓãÆÆ&VÂ¶W“×¶÷WF6öÖWÓç²‡¶FV6Æ–æVC¢tFV6Æ–æVBFV6—6–öârÇ&Wv÷&³¢u&Wv÷&²FW7F–æF–öârÆ6ö×ÆWFVC¢t6ö×ÆWFVB÷WF6öÖRwÕ¶÷WF6öÖU×ÇÆ÷WF6öÖR—ÓÇ6VÆV7BfÇVS×·fÇVWÒöä6†ævS×¶WfVçCÓç&WÆ6U7FvR‡²ââæ7W'&VçBÆ÷WF6öÖU÷7V'7FvW3§²ââæ7W'&VçBæ÷WF6öÖU÷7V'7FvW2Å¶÷WF6öÖUÓ¦WfVçBçF&vWBçfÇVW×Ò—Óç¶7W'&VçBç7V%÷7FvW2æÖ†Æ&VÃÓãÆ÷F–öâ¶W“×¶Æ&VÇÒfÇVS×¶Æ&VÇÓç¶Æ&VÇÓÂö÷F–öãâ—ÓÂ÷6VÆV7CãÂöÆ&VÃâ—Ð¢Ç6ÖÆÃå7V"×7FvR÷&FW"æBæÖW2G&—fRF†R&–&&öâ7V"ÖÖVçRÂÆ–6F–öâ&Vv—7FW"f–ÇFW'2ÂWÆöG2ÂæB6öæf–wW&VBv÷&¶fÆ÷rG&ç6—F–öç2âW†—7F–ærÆ–6F–öç26ææ÷B&R7G&æFVB'’&VÖ÷f–ær7V"×7FvRF†W’W6RãÂ÷6ÖÆÃãÂöF—cà¢Æƒ3ä76–vâÖ–âÖVçW3Âöƒ3à¢ÆF—b6Æ74æÖSÒ'v÷&¶fÆ÷rÖ7&VFRÖÖVçR#ãÆÆ&VÃä7&VFR7W7FöÒÖ–âÖVçSÆ–çWBÖ„ÆVæwFƒÒ#ƒ"fÇVS×¶æWtÖVçTÆ&VÇÒöä6†ævS×¶WfVçCÓç6WDæWtÖVçTÆ&VÂ†WfVçBçF&vWBçfÇVR—ÒÆ6V†öÆFW#Ò$W†×ÆS¢&÷W'G’fÇVF–öâ"óãÂöÆ&VÃãÆ'WGFöâG—SÒ&'WGFöâ"6Æ74æÖSÒ'6V6öæF'’"öä6Æ–6³×¶7&VFT7W7FöÔÖVçWÓä7&VFRæB76–vâFò¶7W'&VçBæÆ&VÇÓÂö'WGFöããÂöF—cà¢ÆF—b6Æ74æÖSÒ'v÷&¶fÆ÷rÖÖVçRÖ6FÆör#ç¶6FÆöræÖ†VçG'“Óç°¢6öç7BÖVçSÖ76–væVBæf–æB†—FVÓÓæ—FVÒæ6öFSÓÓÖVçG'’æ6öFR“°¢&WGW&âÆ'F–6ÆR6Æ74æÖS×¶v÷&¶fÆ÷rÖÖVçRÖ6&BG¶ÖVçSòv76–væVBs¢rwÖÒ¶W“×¶VçG'’æ6öFWÓà¢ÆÆ&VÂ6Æ74æÖSÒ'v÷&¶fÆ÷rÖÖVçR×FövvÆR#ãÆ–çWBG—SÒ&6†V6¶&÷‚"6†V6¶VC×´&ööÆVâ†ÖVçSòæ7F—fR—ÒF—6&ÆVC×¶VçG'’ç67&VVåö¶W“ÓÓÒu7FvRwÒöä6†ævS×¶WfVçCÓçFövvÆTÖVçR†VçG'’ÆWfVçBçF&vWBæ6†V6¶VB—ÒóãÇ7ããÇ7G&öæsç¶VçG'’æÆ&VÇÓÂ÷7G&öæsãÇ6ÖÆÃç¶VçG'’ç67&VVåö¶W“ÓÓÒu7FvRsòu&WV—&VBv÷&¶fÆ÷ræf–vF–öâs¦ÖVçSòt76–væVBFòr¶7W'&VçBæÆ&VÃ¢tf–Æ&ÆRÖVçRwÓÂ÷6ÖÆÃãÂ÷7ããÂöÆ&VÃà¢¶ÖVçRbcÆF—b6Æ74æÖSÒ'v÷&¶fÆ÷rÖÖVçR×6WGF–æw2#ãÆÆ&VÃäÖVçRÆ&VÃÆ–çWBÖ„ÆVæwFƒÒ#ƒ"fÇVS×¶ÖVçRæÆ&VÇÒöä6†ævS×¶WfVçCÓçWFFTÖVçR†ÖVçRæ6öFRÇ¶Æ&VÃ¦WfVçBçF&vWBçfÇVWÒ—ÒóãÂöÆ&VÃãÆÆ&VÃäF—7Æ’÷&FW#Æ–çWBG—SÒ&çVÖ&W""Ö–ãÒ#"fÇVS×¶ÖVçRç6÷'Eö÷&FW'Òöä6†ævS×¶WfVçCÓçWFFTÖVçR†ÖVçRæ6öFRÇ·6÷'Eö÷&FW#¤çVÖ&W"†WfVçBçF&vWBçfÇVR—ÇÃÒ—ÒóãÂöÆ&VÃà¢¶VçG'’æ7W7FöÒbcÆF—b6Æ74æÖSÒ'v÷&¶fÆ÷r×7V&ÖVçR×6WGF–æw2#ãÇ7G&öæsä7W7FöÒ7V"ÖÖVçW2æBf–VÆG3Â÷7G&öæsà¢²†ÖVçRç7V&ÖVçW7ÇÅµÒ’æÖ†6†–ÆCÓãÆF—b6Æ74æÖSÒ'v÷&¶fÆ÷rÖ7W7FöÒ×7V&ÖVçR"¶W“×¶6†–ÆBæ6öFWÓà¢ÆF—b6Æ74æÖSÒ'v÷&¶fÆ÷rÖ7W7FöÒ×7V&ÖVçRÖ†VB#ãÆÆ&VÃå7V"ÖÖVçRÆ&VÃÆ–çWBÖ„ÆVæwFƒÒ#ƒ"fÇVS×¶6†–ÆBæÆ&VÇÒöä6†ævS×¶WfVçCÓçWFFT7W7FöÕ7V&ÖVçR†ÖVçRÆ6†–ÆBæ6öFRÇ¶Æ&VÃ¦WfVçBçF&vWBçfÇVWÒ—ÒóãÂöÆ&VÃãÆ'WGFöâG—SÒ&'WGFöâ"6Æ74æÖSÒ'6V6öæF'’"öä6Æ–6³×²‚“ÓçWFFTÖVçR†ÖVçRæ6öFRÇ·7V&ÖVçW3¦ÖVçRç7V&ÖVçW2æf–ÇFW"†—FVÓÓæ—FVÒæ6öFRÓÖ6†–ÆBæ6öFR—Ò—Óå&VÖ÷fSÂö'WGFöããÂöF—cà¢²†6†–ÆBæf–VÆG7ÇÅµÒ’æÖ†f–VÆCÓãÆF—b6Æ74æÖSÒ'v÷&¶fÆ÷rÖ7W7FöÒÖf–VÆB"¶W“×¶f–VÆBæ¶W—ÓãÆ–çWB&–ÖÆ&VÃÒ$f–VÆBÆ&VÂ"Ö„ÆVæwFƒÒ#"fÇVS×¶f–VÆBæÆ&VÇÒöä6†ævS×¶WfVçCÓçWFFT7W7FöÕ7V&ÖVçR†ÖVçRÆ6†–ÆBæ6öFRÇ¶f–VÆG3¦6†–ÆBæf–VÆG2æÖ†—FVÓÓæ—FVÒæ¶W“ÓÓÖf–VÆBæ¶W“÷²ââæ—FVÒÆÆ&VÃ¦WfVçBçF&vWBçfÇVWÓ¦—FVÒ—Ò—ÒóãÇ6VÆV7B&–ÖÆ&VÃÒ$f–VÆBG—R"fÇVS×¶f–VÆBçG—WÇÂwFW‡BwÒöä6†ævS×¶WfVçCÓçWFFT7W7FöÕ7V&ÖVçR†ÖVçRÆ6†–ÆBæ6öFRÇ¶f–VÆG3¦6†–ÆBæf–VÆG2æÖ†—FVÓÓæ—FVÒæ¶W“ÓÓÖf–VÆBæ¶W“÷²ââæ—FVÒÇG—S¦WfVçBçF&vWBçfÇVWÓ¦—FVÒ—Ò—ÓãÆ÷F–öâfÇVSÒ'FW‡B#åFW‡CÂö÷F–öããÆ÷F–öâfÇVSÒ&çVÖ&W"#äçVÖ&W#Âö÷F–öããÆ÷F–öâfÇVSÒ&FFR#äFFSÂö÷F–öããÆ÷F–öâfÇVSÒ'FW‡F&V#äÆöærFW‡CÂö÷F–öããÂ÷6VÆV7CãÆÆ&VÃãÆ–çWBG—SÒ&6†V6¶&÷‚"6†V6¶VC×´&ööÆVâ†f–VÆBç&WV—&VB—Òöä6†ævS×¶WfVçCÓçWFFT7W7FöÕ7V&ÖVçR†ÖVçRÆ6†–ÆBæ6öFRÇ¶f–VÆG3¦6†–ÆBæf–VÆG2æÖ†—FVÓÓæ—FVÒæ¶W“ÓÓÖf–VÆBæ¶W“÷²ââæ—FVÒÇ&WV—&VC¦WfVçBçF&vWBæ6†V6¶VGÓ¦—FVÒ—Ò—Òóâ&WV—&VCÂöÆ&VÃãÆ'WGFöâG—SÒ&'WGFöâ"6Æ74æÖSÒ'6V6öæF'’"öä6Æ–6³×²‚“ÓçWFFT7W7FöÕ7V&ÖVçR†ÖVçRÆ6†–ÆBæ6öFRÇ¶f–VÆG3¦6†–ÆBæf–VÆG2æf–ÇFW"†—FVÓÓæ—FVÒæ¶W’ÓÖf–VÆBæ¶W’—Ò—Óì9sÂö'WGFöããÂöF—câ—Ð¢Æ'WGFöâG—SÒ&'WGFöâ"6Æ74æÖSÒ'6V6öæF'’"öä6Æ–6³×²‚“ÓæFD7W7FöÔf–VÆB†ÖVçRÆ6†–ÆB—ÓäFBf–VÆCÂö'WGFöãà¢ÂöF—câ—Ð¢ÆF—b6Æ74æÖSÒ'v÷&¶fÆ÷rÖ7&VFRÖÖVçR#ãÆÆ&VÃäFB7V"ÖÖVçSÆ–çWBÖ„ÆVæwFƒÒ#ƒ"fÇVS×·7V&ÖVçTG&gG5¶ÖVçRæ6öFU×ÇÂrwÒöä6†ævS×¶WfVçCÓç6WE7V&ÖVçTG&gG2‡²ââç7V&ÖVçTG&gG2Å¶ÖVçRæ6öFUÓ¦WfVçBçF&vWBçfÇVWÒ—ÒÆ6V†öÆFW#Ò$W†×ÆS¢fÇVF–öâ&W÷'B"óãÂöÆ&VÃãÆ'WGFöâG—SÒ&'WGFöâ"6Æ74æÖSÒ'6V6öæF'’"öä6Æ–6³×²‚“ÓæFD7W7FöÕ7V&ÖVçR†ÖVçR—ÓäFB7V"ÖÖVçSÂö'WGFöããÂöF—cà¢ÂöF—cçÐ¢¶VçG'’ç7V&ÖVçW3òæÆVæwFƒãbcÆF—b6Æ74æÖSÒ'v÷&¶fÆ÷r×7V&ÖVçR×6WGF–æw2#ãÇ7G&öæsç¶VçG'’æÆ&VÇÒ7V"ÖÖVçW3Â÷7G&öæsç¶VçG'’ç7V&ÖVçW2æÖ†6†–ÆCÓç°¢6öç7B6VÆV7FVCÒ†ÖVçRç7V&ÖVçW7ÇÅµÒ’æf–æB†—FVÓÓæ—FVÒæ6öFSÓÓÖ6†–ÆBæ6öFR“°¢6öç7B&WV—&VCÕ²v'W6–æW72rÂw&W6–FVæ6RrÂvFG&W72uÒæ–æ6ÇVFW2†6†–ÆBæ6öFR“°¢&WGW&âÆF—b6Æ74æÖSÒ'v÷&¶fÆ÷r×7V&ÖVçR×&÷r"¶W“×¶6†–ÆBæ6öFWÓãÆÆ&VÂ6Æ74æÖSÒ'v÷&¶fÆ÷rÖÖVçR×FövvÆR#ãÆ–çWBG—SÒ&6†V6¶&÷‚"6†V6¶VC×´&ööÆVâ‡6VÆV7FVCòæ7F—fR—ÒF—6&ÆVC×·&WV—&VGÒöä6†ævS×¶WfVçCÓçFövvÆU7V&ÖVçR†ÖVçRÆ6†–ÆBÆWfVçBçF&vWBæ6†V6¶VB—ÒóãÇ7ãç¶6†–ÆBæÆ&VÇ×·&WV—&VBbcÇ6ÖÆÃå&WV—&VCÂ÷6ÖÆÃçÓÂ÷7ããÂöÆ&VÃç·6VÆV7FVBbcÆ–çWB&–ÖÆ&VÃ×¶G¶6†–ÆBæÆ&VÇÒF—7Æ’Æ&VÆÒÖ„ÆVæwFƒÒ#ƒ"fÇVS×·6VÆV7FVBæÆ&VÇÒöä6†ævS×¶WfVçCÓçWFFTÖVçR†ÖVçRæ6öFRÇ·7V&ÖVçW3¦ÖVçRç7V&ÖVçW2æÖ†—FVÓÓæ—FVÒæ6öFSÓÓÖ6†–ÆBæ6öFS÷²ââæ—FVÒÆÆ&VÃ¦WfVçBçF&vWBçfÇVWÓ¦—FVÒ—Ò—ÒóçÓÂöF—cã°¢Ò—ÓÂöF—cçÐ¢ÂöF—cçÐ¢Âö'F–6ÆSã°¢Ò—ÓÂöF—cà¢ÆF—b6Æ74æÖSÒ'v÷&¶fÆ÷rÖÖ7FW"Ö7F–öç2#ãÆ'WGFöâ6Æ74æÖSÒ&66VçB"F—6&ÆVC×·6f–æwÓç·6f–æsòu6f–æ~(
+bs¢u6fRv÷&¶fÆ÷rÖ7FW"wÓÂö'WGFöããÂöF—cà¢Â÷6V7F–öãçÐ¢Âöf÷&Óà¢Â÷6V7F–öãã°§Ð ¦gVæ7F–öâ‚’°¢6öç7B·6W76–öâÂ6WE6W76–öåÒÒW6U7FFR‡&VDV×Æ÷–VU6W76–öâ“°¢6öç7B·6–FV&$6öÆÆ6VBÇ6WE6–FV&$6öÆÆ6VEÓ×W6U7FFR‚‚“Óç°¢6öç7BW6W#×&VDV×Æ÷–VU6W76–öâ‚“òæV×Æ÷–VUö6öFWÇÂvwVW7Bs°¢6öç7B–æ—F–ÅVW'“ÖæWrU$Å6V&6…&×2†Æö6F–öâç6V&6‚“²6öç7B–æ—F–Ä66SÔ&ööÆVâ†–æ—F–ÅVW'’ævWB‚vÆ–6F–öåöÆVBr—ÇÆ–æ—F–ÅVW'’ævWB‚v66Rr—ÇÆ–æ—F–ÅVW'’ævWB‚vÆ–6F–öâr’“°¢G'’²6öç7B6fVCÖÆö6Å7F÷&vRævWD—FVÒ†–öF‡–×6–FV&#¢G·W6W'Ó¢G¶–æ—F–Ä66Sòv66Rs¢wv÷&·76RwÖ“²&WGW&â6fVCÓÖçVÆÃö–æ—F–Ä66S§6fVCÓÓÒwG'VRs²Ð¢6F6‚²&WGW&â–æ—F–Ä66S²Ð¢Ò“°¢6öç7B¶Öö&–ÆTG&vW$÷VâÇ6WDÖö&–ÆTG&vW$÷VåÓ×W6U7FFR†fÇ6R“°¢6öç7B¶vÆö&Å6V&6‚Ç6WDvÆö&Å6V&6…Ó×W6U7FFR‚rr“°¢6öç7B·&–&&öä6öçFW‡BÇ6WE&–&&öä6öçFW‡EÓ×W6U7FFR†çVÆÂ“°¢6öç7B¶6÷–VDÆ–6F–öä–BÇ6WD6÷–VDÆ–6F–öä–EÓ×W6U7FFR†fÇ6R“°¢6öç7BFövvÆU6–FV&#Ò‚“Óç6WE6–FV&$6öÆÆ6VB‡fÇVSÓç°¢6öç7BæW‡CÒfÇVS°¢G'’²Æö6Å7F÷&vRç6WD—FVÒ†–öF‡–×6–FV&#¢G·6W76–öãòæV×Æ÷–VUö6öFWÇÂvwVW7BwÓ¢G¶—466TFWF–ÅvSòv66Rs¢wv÷&·76RwÖÅ7G&–ær†æW‡B’“²Ò6F6‚²ò¢7F÷&vR6â&RF—6&ÆVB¢òÐ¢&WGW&âæW‡C°¢Ò“°¢6öç7B¶'&æ6‚Â6WD'&æ6…ÒÒW6U7FFR‚‚’ÓâçVÖ&W"†æWrU$Å6V&6…&×2†Æö6F–öâç6V&6‚’ævWB‚v'&æ6‚r’’ÇÂ6W76–öãòæ'&æ6†W3òå³Ò“°¢6öç7B¶66W2Â6WD66W5ÒÒW6U7FFR…µÒ“°¢6öç7B¶Æ–6F–öäÆVG2Ç6WDÆ–6F–öäÆVG5Ó×W6U7FFR…µÒ“°¢6öç7B¶÷F–öç2Â6WD÷F–öç5ÒÒW6U7FFR†çVÆÂ“°¢6öç7B¶FWF–ÂÂ6WDFWF–ÅÒÒW6U7FFR†çVÆÂ“°¢6öç7B¶†—7F÷'’Â6WD†—7F÷'•ÒÒW6U7FFR…µÒ“°¢6öç7B·6V7F–öç2Â6WE6V7F–öç5ÒÒW6U7FFR‡·Ò“°¢6öç7B·&VF–æW75&W7VÇBÇ6WE&VF–æW75&W7VÇEÓ×W6U7FFR†çVÆÂ“°¢6öç7B·&VF–æW74W'&÷"Ç6WE&VF–æW74W'&÷%Ó×W6U7FFR‚rr“°¢6öç7B¶Fö7VÖVçG2Â6WDFö7VÖVçG5ÒÒW6U7FFR…µÒ“°¢6öç7B¶Fö7VÖVçE6·2Ç6WDFö7VÖVçE6·5Ó×W6U7FFR…µÒ“°¢6öç7B¶–ç7W&æ6U7FGW2Ç6WD–ç7W&æ6U7FGW5Ó×W6U7FFR…µÒ“°¢6öç7B·VW&–W2Â6WEVW&–W5ÒÒW6U7FFR…µÒ“°¢6öç7B·6V7F–öäG&gBÂ6WE6V7F–öäG&gEÒÒW6U7FFR‡·Ò“°¢6öç7B¶f–VÆDW'&÷'2Ç6WDf–VÆDW'&÷'5Ó×W6U7FFR‡·Ò“°¢6öç7B·6VÆV7FVE&öGV7BÂ6WE6VÆV7FVE&öGV7EÒÒW6U7FFR‚rr“°¢6öç7B¶Fö7VÖVçE7FvRÂ6WDFö7VÖVçE7FvUÒÒW6U7FFR‚rr“°¢6öç7B¶Fö7VÖVçE7V'7FvRÂ6WDFö7VÖVçE7V'7FvUÒÒW6U7FFR‚rr“°¢6öç7B¶W'&÷"Â6WDW'&÷%ÒÒW6U7FFR‚rr“°¢6öç7B·W&–öBÂ6WEW&–öEÒÒW6U7FFR‚u6VÆV7BW&–öBr“°¢6öç7B¶–ç7V7FVE7FvRÂ–ç7V7E7FvUÒÒW6U7FFR‚rr“°¢6öç7B·7FvRÂ6WE7FvUÒÒW6U7FFR‚rr“°¢6öç7B·7V%7FvTf–ÇFW"Â6WE7V%7FvTf–ÇFW%ÒÒW6U7FFR‚rr“°¢6öç7B·6V&6‚Â6WE6V&6…ÒÒW6U7FFR‚rr“°¢6öç7B¶'W7’Â6WD'W7•ÒÒW6U7FFR†fÇ6R“°¢6öç7B·vRÂ6WEvUÒÒW6U7FFR‚‚“ÓææWrU$Å6V&6…&×2†Æö6F–öâç6V&6‚’æ†2‚vÆ–6F–öåöÆVBr“òvÆ–6F–öå÷7FvRs¢vF6†&ö&Br“°¢6öç7B·&Vv—7FW$ÖWG&–2Ç6WE&Vv—7FW$ÖWG&–5Ó×W6U7FFR‚rr“°¢6öç7B¶FÖ–å67&VVâÇ6WDFÖ–å67&VVåÓ×W6U7FFR‚t'&æ6†W2r“°¢6öç7B·v÷&¶fÆ÷tFFÇ6WEv÷&¶fÆ÷tFFÓ×W6U7FFR‡¶6öæf–wW&F–öã¦çVÆÂÆÖVçUö6FÆös¥µÒÇ&Wf—6–öã£Æ6åöVF—C¦fÇ6WÒ“°¢6öç7B·FW7F–æuFööÇ4f–Æ&ÆRÇ6WEFW7F–æuFööÇ4f–Æ&ÆUÓ×W6U7FFR†fÇ6R“°¢6öç7B¶FWF–ÅF"Â6WDFWF–ÅF%ÒÒW6U7FFR‚rr“°¢6öç7B¶Fö7VÖVçDf–ÇFW"Â6WDFö7VÖVçDf–ÇFW%ÒÒW6U7FFR‚tÄÂr“°¢6öç7B·6VÆV7FVDFö7VÖVçD–BÂ6WE6VÆV7FVDFö7VÖVçD–EÒÒW6U7FFR†çVÆÂ“°¢6öç7B¶Fö7VÖVçD6†V6¶Æ—7Ev–GF‚Â6WDFö7VÖVçD6†V6¶Æ—7Ev–GF…ÒÒW6U7FFR‚‚“Óç·G'—·&WGW&âÖF‚æÖ‚ƒ#cÄÖF‚æÖ–âƒS#ÄçVÖ&W"†Æö6Å7F÷&vRævWD—FVÒ†–öF‡–ÖFö7VÖVçBÖÆ—7B×v–GFƒ¢G·&VDV×Æ÷–VU6W76–öâ‚“òæV×Æ÷–VUö6öFWÇÂvwVW7BwÖ’—ÇÃ3#’“·Ö6F6‡·&WGW&â3#·×Ò“°¢W6TVffV7B‚‚“Óç·G'—·6WDFö7VÖVçD6†V6¶Æ—7Ev–GF‚„ÖF‚æÖ‚ƒ#cÄÖF‚æÖ–âƒS#ÄçVÖ&W"†Æö6Å7F÷&vRævWD—FVÒ†–öF‡–ÖFö7VÖVçBÖÆ—7B×v–GFƒ¢G·6W76–öãòæV×Æ÷–VUö6öFWÇÂvwVW7BwÖ’—ÇÃ3#’’“·Ö6F6‡·6WDFö7VÖVçD6†V6¶Æ—7Ev–GF‚ƒ3#“·×ÒÅ·6W76–öãòæV×Æ÷–VUö6öFUÒ“°¢6öç7B·7%7V%F"Â6WE7%7V%F%ÒÒW6U7FFR‚v'W6–æW72r“°¢6öç7B¶7W7FöÕ7V%F"Â6WD7W7FöÕ7V%F%ÒÒW6U7FFR‚rr“°¢6öç7B·6VÆV7FVD7W7FöÔÖVçRÇ6WE6VÆV7FVD7W7FöÔÖVçUÓ×W6U7FFR‚rr“°¢6öç7B·f–WvVE7V'7FvRÂ6WEf–WvVE7V'7FvUÒÒW6U7FFR‚rr“°¢6öç7B·&öGV7Df–ÇFW"Â6WE&öGV7Df–ÇFW%ÒÒW6U7FFR‚rr“°¢6öç7B·7V%&öGV7Df–ÇFW"Â6WE7V%&öGV7Df–ÇFW%ÒÒW6U7FFR‚rr“°¢6öç7B¶6†V6¶Æ—7D—FV×2Â6WD6†V6¶Æ—7D—FV×5ÒÒW6U7FFR…µÒ“°¢6öç7B¶6†V6¶Æ—7D6äVF—BÂ6WD6†V6¶Æ—7D6äVF—EÒÒW6U7FFR†fÇ6R“°¢6öç7B¶6†V6¶Æ—7DÆöF–ærÂ6WD6†V6¶Æ—7DÆöF–æuÒÒW6U7FFR†fÇ6R“°¢6öç7B¶6†V6¶Æ—7E6f–ærÂ6WD6†V6¶Æ—7E6f–æuÒÒW6U7FFR‚rr“°¢6öç7B·6÷W&6–ætV×Æ÷–VW2Ç6WE6÷W&6–ætV×Æ÷–VW5Ó×W6U7FFR…µÒ“°¢6öç7B·6÷W&6–æt6†ævRÇ6WE6÷W&6–æt6†ævUÓ×W6U7FFR‡¶V×Æ÷–VUö–C¢rrÇ&V6öã¢rwÒ“°¢6öç7B·6÷W&6–ætæ÷F–6RÇ6WE6÷W&6–ætæ÷F–6UÓ×W6U7FFR‚rr“°¢6öç7B·6÷W&6–ætÆöDW'&÷"Ç6WE6÷W&6–ætÆöDW'&÷%Ó×W6U7FFR‚rr“°¢6öç7BçVÖ&W"ÒæWrU$Å6V&6…&×2†Æö6F–öâç6V&6‚’ævWB‚v66Rr“°¢6öç7B&6RÒrö'&æ6†W2òr²'&æ6ƒ°¢6öç7B6äÖævU6÷W&6–æsÔ&ööÆVâ‡6W76–öãòæ66W75öFÖ–çÇÂ‡6W76–öãòç&öÆUö6öFW7ÇÅµÒ’ç6öÖR‡&öÆSÓå²t$ÒrÂtDÔ”ârÂu5UU%ôDÔ”âuÒæ–æ6ÇVFW2‡&öÆR’’“°¢6öç7B7&VF—DæÇ—7DöæÇ“Ö—47&VF—DæÇ—7DöæÇ’‡6W76–öâ“°¢7–æ2gVæ7F–öâÆöB‚’°¢–b‚6W76–öâÇÂ'&æ6‚’&WGW&ã°¢G'’°¢–b†çVÖ&W"’°¢6öç7BF‚Ò&6R²rö66W2òr²Væ6öFUU$”6ö×öæVçB†çVÖ&W"“°¢6öç7B·&V6÷&BÂÖ÷fVÖVçG5ÒÒv—B&öÖ—6RæÆÂ…·&WVW7B‡F‚’Â&WVW7B‡F‚²rö†—7F÷'’r•Ò“°¢6öç7B·6fVE6V7F–öç2Âf–ÆW2Â÷VåVW&–W2Â7FvT†VFW"Â7FfbÂ&VF–æW75ÒÒv—B&öÖ—6RæÆÂ…°¢&WVW7B‡F‚²r÷6V7F–öç2r’æ6F6‚‚‚“ÓåµÒ’Â&WVW7B‡F‚²röFö7VÖVçG2r’æ6F6‚‚‚“ÓåµÒ’À¢&WVW7B‡F‚²r÷VW&–W2r’æ6F6‚‚‚“ÓåµÒ’À¢&WVW7B‚röÆ÷2öÆ–6F–öâö66RÖ†VFW#ö'&æ6…ö–CÒr¶'&æ6‚²rfÆ–6F–öåöçVÖ&W#Òr¶Væ6öFUU$”6ö×öæVçB†çVÖ&W"’’æ6F6‚‚‚“ÓæçVÆÂ’À¢6äÖævU6÷W&6–ærò&WVW7B‚röÆ÷2öÆ–6F–öâö'&æ6†W2òr¶'&æ6‚²r÷6÷W&6–ærÖV×Æ÷–VW2r’æ6F6‚†f–ÇW&SÓâ‡¶—FV×3¥µÒÆW'&÷#¦f–ÇW&RæÖW76vWÒ’’¢&öÖ—6Rç&W6öÇfR‡¶—FV×3¥µ×Ò’À¢&WVW7B‡F‚²r÷&VF–æW72r’çF†Vâ‡&W7öç6SÓâ‡·&W7öç6WÒ’’æ6F6‚†f–ÇW&SÓâ‡¶W'&÷#¦f–ÇW&RæÖW76vWÒ’¢Ò“°¢6WE&VF–æW75&W7VÇB‡&VF–æW72ç&W7öç6WÇÆçVÆÂ“°¢6WE&VF–æW74W'&÷"‡&VF–æW72æW'&÷'ÇÇ&VF–æW72ç&W7öç6SòæW'&÷'ÇÂrr“°¢6öç7BV×Æ÷–VT—FV×3Ò‡7Ffbæ—FV×7ÇÅµÒ’æÖ†—FVÓÓâ‡²ââæ—FVÒÆæÖS¦—FVÒææÖWÇÆ—FVÒægVÆÅöæÖRÀ¢V×ö6öFS¦—FVÒæV×ö6öFWÇÆ—FVÒæV×Æ÷–VUö6öFRÇ&öÆS¦—FVÒç&öÆWÇÆ—FVÒç&öÆUö6öFWÒ’“°¢6öç7B7&VF÷$–C×7FvT†VFW#òæ7&VFVEö'“ó÷&V6÷&BçW6W%ö–C°¢6öç7B7&VFVD'”V×Æ÷–VSÖV×Æ÷–VT—FV×2æf–æB†—FVÓÓäçVÖ&W"†—FVÒæ–B“ÓÓÔçVÖ&W"†7&VF÷$–B’“°¢6öç7B6÷W&6VD'”–C×7FvT†VFW#òç6÷W&6–æuöV×Æ÷–VUö–Có÷&V6÷&Bç6÷W&6VEö'•÷W6W%ö–C°¢6öç7B6÷W&6VD'”V×Æ÷–VSÖV×Æ÷–VT—FV×2æf–æB†—FVÓÓäçVÖ&W"†—FVÒæ–B“ÓÓÔçVÖ&W"‡6÷W&6VD'”–B’“°¢6öç7BVç&–6†VE&V6÷&C×²ââç&V6÷&BÂâââ‡7FvT†VFW'ÇÇ·Ò’À¢Æ–6F–öå÷7FvUö66Uö–C§7FvT†VFW#òæÆ–6F–öå÷7FvUö66Uö–GÇÆçVÆÂÀ¢7&VFVEö'“¦7&VF÷$–BÀ¢7&VFVEö'•öæÖS§7FvT†VFW#òæ7&VFVEö'•öæÖWÇÆ7&VFVD'”V×Æ÷–VSòææÖWÇÇ&V6÷&Bæ7&VFVEö'•öæÖWÇÂ†7&VF÷$–CòtV×Æ÷–VRr¶7&VF÷$–C¦çVÆÂ’À¢7&VFVEöC§7FvT†VFW#òæ7&VFVEöGÇÇ&V6÷&Bæ7&VFVEöBÀ¢6÷W&6S§7FvT†VFW#òç6÷W&6WÇÇ&V6÷&Bç6÷W&6WÇÇ&V6÷&Bç&öGV7Eöf–VÆG3òç6÷W&6WÇÂtæ÷B&V6÷&FVBrÀ¢6÷W&6UöæÖUö6öFS§7FvT†VFW#òç6÷W&6UöæÖUö6öFWÇÇ&V6÷&Bç6÷W&6UöæÖUö6öFWÇÇ&V6÷&Bç&öGV7Eöf–VÆG3òç6÷W&6UöæÖUö6öFWÇÆçVÆÂÀ¢6÷W&6–æuöV×Æ÷–VUö–C§6÷W&6VD'”–GÇÆçVÆÂÀ¢6÷W&6–æuöV×Æ÷–VUöæÖU÷6æ6†÷C§7FvT†VFW#òç6÷W&6–æuöV×Æ÷–VUöæÖU÷6æ6†÷GÇÇ6÷W&6VD'”V×Æ÷–VSòææÖWÇÇ&V6÷&Bç6÷W&6–æuöV×Æ÷–VUöæÖU÷6æ6†÷GÇÆçVÆÂÀ¢6÷W&6–æuöV×Æ÷–VUö6öFU÷6æ6†÷C§7FvT†VFW#òç6÷W&6–æuöV×Æ÷–VUö6öFU÷6æ6†÷GÇÇ6÷W&6VD'”V×Æ÷–VSòæV×ö6öFWÇÇ&V6÷&Bç6÷W&6–æuöV×Æ÷–VUö6öFU÷6æ6†÷GÇÆçVÆÂÀ¢6÷W&6–æuöV×Æ÷–VU÷&öÆU÷6æ6†÷C§7FvT†VFW#òç6÷W&6–æuöV×Æ÷–VU÷&öÆU÷6æ6†÷GÇÇ6÷W&6VD'”V×Æ÷–VSòç&öÆWÇÇ&V6÷&Bç6÷W&6–æuöV×Æ÷–VU÷&öÆU÷6æ6†÷GÇÆçVÆÇÓ°¢6WDFWF–Â†Vç&–6†VE&V6÷&B“°¢–b†6äÖævU6÷W&6–ær—°¢6öç7B7F—fU7FfcÖV×Æ÷–VT—FV×2æf–ÇFW"†—FVÓÓäçVÖ&W"†—FVÒæ'&æ6…ö–B“ÓÓÔçVÖ&W"†'&æ6‚¢be²u4ÒrÂt$ÒuÒæ–æ6ÇVFW2…7G&–ær†—FVÒç&öÆWÇÂrr’çFõWW$66R‚’’“°¢6WE6÷W&6–ætV×Æ÷–VW2†7F—fU7Ffb“°¢6WE6÷W&6–ætÆöDW'&÷"‡7FfbæW'&÷'ÇÂrr“°¢ÒVÇ6R·6WE6÷W&6–ætV×Æ÷–VW2…µÒ“·6WE6÷W&6–ætÆöDW'&÷"‚rr“·Ð¢6WD†—7F÷'’†Ö÷fVÖVçG2“°¢6WE6V7F–öç2„ö&¦V7Bæg&öÔVçG&–W2‡6fVE6V7F–öç2æÖ†—FVÒÓâ¶—FVÒç6V7F–öåö6öFRÂ—FVÕÒ’’“°¢6WDFö7VÖVçG2†f–ÆW2“°¢6WEVW&–W2†÷VåVW&–W2“°¢Ð¢VÇ6R°¢–b†7&VF—DæÇ—7DöæÇ’—°¢6WD66W2…µÒ“·6WDÆ–6F–öäÆVG2…µÒ“°¢–b‡vSÓÓÒw&Vv—7FW"r—°¢G'—¶6öç7B&W7VÇCÖv—B&WVW7B†öÆ÷2ö7&VF—B÷VWVSö'&æ6…ö–CÒG¶'&æ6‡Ö“·6WD66W2‚‡&W7VÇBæ—FV×7ÇÅµÒ’æf–ÇFW"†—FVÓÓæ—FVÒæ76–væVE÷FõöÖR’“·Ð¢6F6‡·6WD66W2…µÒ“·6WDW'&÷"‚u–÷W"76–væVB7&VF—B66W26÷VÆBæ÷B&RÆöFVBâ&WGW&âFòF6†&ö&BæB&WG'’âr“·Ð¢Ð¢&WGW&ã°¢Ð¢6öç7B6æöæ–6Ä66W3Öv—B&WVW7B†&6R²rö66W2r“°¢6öç7BÆVG3ÕµÓ°¢–b†6å&VDÆ–6F–öäÆVEVWVR‡6W76–öâ’—°¢ÆWB7W'&VçEvSÓÇF÷FÃÓ°¢Fò°¢6öç7B&W7VÇCÖv—B&WVW7B†öÆ÷2öÆ–6F–öâöÆVG3ö'&æ6…ö–CÒG¶'&æ6‡ÒgvSÒG¶7W'&VçEvWÒgvU÷6—¦SÓ“°¢ÆVG2çW6‚‚âââ‡&W7VÇBæ—FV×7ÇÅµÒ’“·F÷FÃ×&W7VÇBçF÷FÇÇÃ¶7W'&VçEvR³Ó°¢Òv†–ÆR†ÆVG2æÆVæwFƒÇF÷FÂ“°¢Ð¢6WD66W2†6æöæ–6Ä66W2“°¢6WDÆ–6F–öäÆVG2†ÆVG2“°¢Ð¢Ò6F6‚†f–ÇW&R’·6WDW'&÷"†f–ÇW&RæÖW76vR“·Ð¢Ð¢W6TVffV7B‚‚’Óâ°¢6WD÷F–öç2†çVÆÂ“²6WD66W2…µÒ“²6WDÆ–6F–öäÆVG2…µÒ“²6WDFWF–Â†çVÆÂ“²6WDW'&÷"‚rr“·6WE&VF–æW75&W7VÇB†çVÆÂ“·6WE&VF–æW74W'&÷"‚rr“°¢ÆöB‚“°¢ÒÂ·6W76–öâÂ'&æ6‚ÂvUÒ“°¢W6TVffV7B‚‚“Óç¶6öç7BW‡—&SÒ‚“Óç¶Æö6Å7F÷&vRç&VÖ÷fT—FVÒ‚vV×Æ÷–VRr“·6WE6W76–öâ†çVÆÂ“·6WD'&æ6‚‡VæFVf–æVB“·6WEvR‚vF6†&ö&Br“·6WDW'&÷"‚u–÷W"6W76–öâW‡—&VBâ6–vâ–âv–ââr“·Ó·v–æF÷ræFDWfVçDÆ—7FVæW"‚v–öF‡–×6W76–öâÖW‡—&VBrÆW‡—&R“·&WGW&â‚“Óçv–æF÷rç&VÖ÷fTWfVçDÆ—7FVæW"‚v–öF‡–×6W76–öâÖW‡—&VBrÆW‡—&R“·ÒÅµÒ“°¢W6TVffV7B‚‚“Óç°¢–b‚6W76–öçÇÂFWF–Ãòæ–B—&WGW&ã°¢ÆWB7F—fS×G'VS°¢&öÖ—6RæÆÂ…°¢&WVW7B‚röFö7VÖVçG2öÆ–6F–öç2òr¶FWF–Âæ–B²r÷6·2r’æ6F6‚‚‚“Óâ‡¶—FV×3¥µ×Ò’’À¢&WVW7B‚rö–ç7W&æ6RöÆ–6F–öç2òr¶FWF–Âæ–B²r÷7FGW2r’æ6F6‚‚‚“Óâ‡¶—FV×3¥µ×Ò’’À¢Ò’çF†Vâ‚…·6·2Æ–ç7W&æ6UÒ“Óç¶–b†7F—fR—·6WDFö7VÖVçE6·2‡6·2æ—FV×7ÇÅµÒ“·6WD–ç7W&æ6U7FGW2†–ç7W&æ6Ræ—FV×7ÇÅµÒ“·×Ò“°¢&WGW&â‚“Óç¶7F—fSÖfÇ6S·Ó°¢ÒÅ·6W76–öâÆFWF–Ãòæ–EÒ“°¢7–æ2gVæ7F–öâvVæW&FTFö7VÖVçE6²‚—°¢–b‚FWF–Ãòæ–B—&WGW&ã°¢6WD'W7’‡G'VR“·6WDW'&÷"‚rr“°¢G'—°¢v—B&WVW7B‚röFö7VÖVçG2öÆ–6F–öç2òr¶FWF–Âæ–B²r÷6·2övVæW&FRrÇ¶ÆæwVvS¢tTârÇ7FvS¢u$UôD•4%U%4ÂwÒ“°¢6öç7B6·3Öv—B&WVW7B‚röFö7VÖVçG2öÆ–6F–öç2òr¶FWF–Âæ–B²r÷6·2r“·6WDFö7VÖVçE6·2‡6·2æ—FV×7ÇÅµÒ“°¢Ö6F6‚†f–ÇW&R—·6WDW'&÷"‡G—Vöbf–ÇW&RæÖW76vSÓÓÒw7G&–ærsöf–ÇW&RæÖW76vS¤¥4ôâç7G&–æv–g’†f–ÇW&RæÖW76vR’“·Ð¢f–æÆÇ—·6WD'W7’†fÇ6R“·Ð¢Ð¢W6TVffV7B‚‚’Óâ°¢–b‚6W76–öâ—&WGW&ã°¢ÆWB7F—fS×G'VS°¢&WVW7B‚r÷v÷&¶fÆ÷rÖÖ7FW"r’çF†Vâ†FFÓç¶–b†7F—fR—6WEv÷&¶fÆ÷tFF†FF“·Ò’æ6F6‚†f–ÇW&SÓç¶–b†7F—fR—6WDW'&÷"†f–ÇW&RæÖW76vR“·Ò“°¢&WGW&â‚“Óç¶7F—fSÖfÇ6S·Ó°¢ÒÅ·6W76–öåÒ“°¢W6TVffV7B‚‚“Óç°¢–b‚‡6W76–öãòç&öÆUö6öFW7ÇÅµÒ’æ–æ6ÇVFW2‚u5UU%ôDÔ”âr’—·6WEFW7F–æuFööÇ4f–Æ&ÆR†fÇ6R“·&WGW&ã·Ð¢ÆWB7F—fS×G'VS°¢&WVW7B‚rö–çFVw&F–öâöÖö6²Ö6öçG&öÂr’çF†Vâ‡fÇVSÓç¶–b†7F—fR—6WEFW7F–æuFööÇ4f–Æ&ÆR‡fÇVSòæf–Æ&ÆSÓÓ×G'VR“·Ò¢æ6F6‚‚‚“Óç¶–b†7F—fR—6WEFW7F–æuFööÇ4f–Æ&ÆR†fÇ6R“·Ò“°¢&WGW&â‚“Óç¶7F—fSÖfÇ6S·Ó°¢ÒÅ·6W76–öåÒ“°¢W6TVffV7B‚‚’Óâ°¢–b‡vRÓÒv6†V6¶Æ—7BrÇÂ6W76–öâ’&WGW&ã°¢6WD6†V6¶Æ—7DÆöF–ær‡G'VR“°¢&WVW7B‚r÷&ö¦V7BÖ6†V6¶Æ—7Br’çF†Vâ†FFÓç°¢6WD6†V6¶Æ—7D—FV×2†FFæ—FV×2ÇÂµÒ“°¢6WD6†V6¶Æ—7D6äVF—B„&ööÆVâ†FFæ6åöVF—B’“°¢Ò’æ6F6‚†f–ÇW&SÓç6WDW'&÷"†f–ÇW&RæÖW76vR’’æf–æÆÇ’‚‚“Óç6WD6†V6¶Æ—7DÆöF–ær†fÇ6R’“°¢ÒÂ·vRÂ6W76–öåÒ“°¢7–æ2gVæ7F–öâ6fT6†V6¶Æ—7D—FVÒ†—FVÒÂG&gB’°¢6WD6†V6¶Æ—7E6f–ær†—FVÒæ6†V6¶Æ—7Eö¶W’“²6WDW'&÷"‚rr“°¢G'’°¢6öç7BWFFVBÒv—B&WVW7B‚r÷&ö¦V7BÖ6†V6¶Æ—7Bòr¶Væ6öFUU$”6ö×öæVçB†—FVÒæ6†V6¶Æ—7Eö¶W’’ÂG&gBÂuD4‚r“°¢6WD6†V6¶Æ—7D—FV×2†7W'&VçCÓæ7W'&VçBæÖ‡&÷sÓç&÷ræ6†V6¶Æ—7Eö¶W“ÓÓÖ—FVÒæ6†V6¶Æ—7Eö¶W“÷WFFVC§&÷r’“°¢Ò6F6‚†f–ÇW&R’·6WDW'&÷"†f–ÇW&RæÖW76vR“·Òf–æÆÇ’·6WD6†V6¶Æ—7E6f–ær‚rr“·Ð¢Ð¢W6TVffV7B‚‚’Óâ¶–ç7V7E7FvR‚rr“·6WEf–WvVE7V'7FvR‚rr“·6WDFWF–ÅF"‚rr“·6WE7%7V%F"‚v'W6–æW72r“·6WD7W7FöÕ7V%F"‚rr“·6WE6VÆV7FVD7W7FöÔÖVçR‚rr“·ÒÂ¶çVÖ&W%Ò“° ¢7–æ2gVæ7F–öâ6–vä–â†WfVçB’°¢WfVçBç&WfVçDFVfVÇB‚“²6WDW'&÷"‚rr“²6WD'W7’‡G'VR“°¢G'’°¢6öç7BFFÒv—B&WVW7B‚röÆöv–ârÂö&¦V7Bæg&öÔVçG&–W2†æWrf÷&ÔFF†WfVçBæ7W'&VçEF&vWB’’“°¢Æö6Å7F÷&vRç6WD—FVÒ‚vV×Æ÷–VRrÂ¥4ôâç7G&–æv–g’†FF’“°¢6WEvR‚vF6†&ö&Br“°¢6WD'&æ6‚†FFæ'&æ6†W2æ–æ6ÇVFW2†'&æ6‚’ò'&æ6‚¢FFæ'&æ6†W5³Ò“²6WE6W76–öâ†FF“°¢Ò6F6‚†f–ÇW&R’·6WDW'&÷"†f–ÇW&RæÖW76vR“·Òf–æÆÇ’·6WD'W7’†fÇ6R“·Ð¢Ð¢7–æ2gVæ7F–öâ7&VFT66R†WfVçB’°¢WfVçBç&WfVçDFVfVÇB‚“²6WDW'&÷"‚rr“²6WD'W7’‡G'VR“°¢G'’°¢6öç7BfÇVW2Òö&¦V7Bæg&öÔVçG&–W2†æWrf÷&ÔFF†WfVçBæ7W'&VçEF&vWB’“°¢6öç7B&öGV7Eöf–VÆG2Ò·Ó°¢f÷"†6öç7B¶¶W’ÂfÇVUÒöbö&¦V7BæVçG&–W2‡fÇVW2’’–b†¶W’ç7F'G5v—F‚‚vf–VÆC¢r’bbfÇVRÓÒrr’&öGV7Eöf–VÆG5¶¶W’ç6Æ–6Rƒb•ÒÒfÇVS°¢6öç7B–ÆöBÒ²ââçfÇVW2Â7W7FöÖW%ö–C¢fÇVW2æ7W7FöÖW%ö–BÇÂçVÆÂÂ&öGV7E÷fW'6–öåö–C¢çVÖ&W"‡fÇVW2ç&öGV7E÷fW'6–öåö–B’À¢Ö÷VçC¢fÇVW2æÖ÷VçBÂFVçW&UöÖöçF‡3¢çVÖ&W"‡fÇVW2çFVçW&UöÖöçF‡2’ÂÆF—GVFS¢fÇVW2æÆF—GVFRÇÂçVÆÂÀ¢Æöæv—GVFS¢fÇVW2æÆöæv—GVFRÇÂçVÆÂÂ&öGV7Eöf–VÆG7Ó°¢FVÆWFR–ÆöE²vf–VÆC¢uÓ°¢f÷"†6öç7B¶W’öbö&¦V7Bæ¶W—2‡–ÆöB’’–b†¶W’ç7F'G5v—F‚‚vf–VÆC¢r’’FVÆWFR–ÆöE¶¶W•Ó°¢v—B&WVW7B†&6R²rö66W2rÂ–ÆöB“°¢6WD÷F–öç2†çVÆÂ“²v—BÆöB‚“°¢Ò6F6‚†f–ÇW&R’·6WDW'&÷"†f–ÇW&RæÖW76vR“·Òf–æÆÇ’·6WD'W7’†fÇ6R“·Ð¢Ð¢7–æ2gVæ7F–öâ7V&Ö—D66R‚’°¢6WDW'&÷"‚rr“°¢–b‚6å7V&Ö—Dg&öÕ&VF–æW72—·6WDW'&÷"‚tÆ–6F–öâ&VF–æW72—2Væf–Æ&ÆR÷"–æ6ö×ÆWFRâ6ö×ÆWFRF†RÆ—7FVB&WV—&VÖVçG2&Vf÷&R7V&Ö—76–öââr“·&WGW&ã·Ð¢6öç7BÖ—76–æs×6ÆW5&VF–æW72æf–ÇFW"†—FVÓÓâ—FVÒæFöæR“°¢–b†Ö—76–æræÆVæwF‚—°¢6öç7B—FVÓÖÖ—76–æu³Ó°¢–b†—FVÒçF#ÓÓÒtf–ææ6–Âr—°¢6öç7BW'&÷'3Öf–ææ6–Äf–VÆDW'&÷'2†G¶—FVÒæÆ&VÇÒ—2&WV—&VF“°¢–b„ö&¦V7Bæ¶W—2†W'&÷'2’æÆVæwF‚—·6WDf–VÆDW'&÷'2†W'&÷'2“·6WDW'&÷"‚rr“·6WDFWF–ÅF"‚tf–ææ6–Âr“·v–æF÷rç6WEF–ÖV÷WB‚‚“ÓæFö7VÖVçBævWDVÆVÖVçD'”–B†f–VÆBÒG´ö&¦V7Bæ¶W—2†W'&÷'2•³×Ö“òæfö7W2‚’Ã“·&WGW&ã·Ð¢Ð¢6WDW'&÷"†Æ–6F–öâ&VF–æW72+rG¶—FVÒçF'ÒF"+rG¶—FVÒæÆ&VÇÒ—2&WV—&VF“¶võFõ&VF–æW74—FVÒ†—FVÒ“·&WGW&ã°¢Ð¢G'’¶v—B&WVW7B†&6R²rö66W2òr²Væ6öFUU$”6ö×öæVçB†çVÖ&W"’²r÷7V&Ö—BrÂ·Ò“²v—BÆöB‚“·Ð¢6F6‚†f–ÇW&R’°¢òò¶VWF†R6W'fW"'VÆRWF†÷&—FF—fRÂ'WBF¶RF†RW6W"FòF†RW†7@¢òòV×Æ÷–ÖVçBf–VÆBv†VâÆVv7’÷"7FÆR66R7F–ÆÂf–Ç2fÆ–FF–öâà¢–b‚ôf–ææ6–ÂF"ö’çFW7B†f–ÇW&RæÖW76vR’’°¢6öç7BW'&÷'3Öf–ææ6–Äf–VÆDW'&÷'2†f–ÇW&RæÖW76vR“°¢–b„ö&¦V7Bæ¶W—2†W'&÷'2’æÆVæwF‚—·6WDf–VÆDW'&÷'2†W'&÷'2“·6WDW'&÷"‚rr“·6WDFWF–ÅF"‚tf–ææ6–Âr“·v–æF÷rç6WEF–ÖV÷WB‚‚“ÓæFö7VÖVçBævWDVÆVÖVçD'”–B†f–VÆBÒG´ö&¦V7Bæ¶W—2†W'&÷'2•³×Ö“òæfö7W2‚’Ã“·Ð¢VÇ6R·6WDW'&÷"†f–ÇW&RæÖW76vR“·6WDFWF–ÅF"‚tf–ææ6–Âr“·Ð¢ÒVÇ6R6WDW'&÷"†f–ÇW&RæÖW76vR“°¢Ð¢Ð¢gVæ7F–öâvõFõ&VF–æW74—FVÒ†—FVÒ’°¢6WDFWF–ÅF"†—FVÒçF"“°¢–b†—FVÒæf–VÆCòç7F'G5v—F‚‚vf–VÆBÒr’—°¢6öç7B¶W“Ö—FVÒæf–VÆBç6Æ–6Rƒb“°¢6WDf–VÆDW'&÷'2†7W'&VçCÓâ‡²ââæ7W'&VçBÅ¶¶W•Ó¦—FVÒæW'&÷'ÇÆG¶—FVÒæÆ&VÇÒ—2&WV—&VFÒ’“°¢Ð¢v–æF÷rç6WEF–ÖV÷WB‚‚“Óç¶6öç7BF&vWCÖ—FVÒæf–VÆCöFö7VÖVçBævWDVÆVÖVçD'”–B†—FVÒæf–VÆB“¦çVÆÃ·F&vWCòæfö7W2‚“·F&vWCòç67&öÆÄ–çFõf–Wr‡¶&V†f–÷#¢w6Öö÷F‚rÆ&Æö6³¢v6VçFW"wÒ“·ÒÃƒ“°¢Ð¢7–æ2gVæ7F–öâ6fU6÷W&6–æt6†ævR†WfVçB’°¢WfVçBç&WfVçDFVfVÇB‚“·6WD'W7’‡G'VR“·6WDW'&÷"‚rr“·6WE6÷W&6–ætæ÷F–6R‚rr“°¢G'’°¢v—B&WVW7B†&6R²rö66W2òr¶Væ6öFUU$”6ö×öæVçB†çVÖ&W"’²r÷6÷W&6–ærrÇ¶V×Æ÷–VUö–C¤çVÖ&W"‡6÷W&6–æt6†ævRæV×Æ÷–VUö–B’Ç&V6öã§6÷W&6–æt6†ævRç&V6öçÒÂuUBr“°¢6WE6÷W&6–æt6†ævR‡¶V×Æ÷–VUö–C¢rrÇ&V6öã¢rwÒ“·6WE6÷W&6–ætæ÷F–6R‚u6÷W&6–æröff–6W"76–væVBâr“¶v—BÆöB‚“°¢Ò6F6‚†f–ÇW&R’·6WDW'&÷"†f–ÇW&RæÖW76vR“·Òf–æÆÇ’·6WD'W7’†fÇ6R“·Ð¢Ð¢6öç7BfÆÆ&6µ7FvW2Ò²tÆ–6F–öârÂu&RÔ÷2rÂt7&VF—BrÂu&RÕ6æ7F–öârÂu6æ7F–öârÂu÷7BÔ÷2rÂu2rÂtF—6'W'6ÂuÓ°¢6öç7BfÆÆ&6µ7V'7FvW2Ò°¢Æ–6F–öã¥²tÆVB&Vv—7G&F–öârÂtÆ–6F–öâVçG'’rÂtFö7VÖVçG2WÆöBrÂu5"WÆöBrÂu6ÆW27V&Ö—76–öâuÒÀ¢u&RÔ÷2s¥²tFö7VÖVçB67'WF–ç’rÂtµ”2fW&–f–6F–öârÂu67&VVæ–ær†FVGWRÂ'W&VRÂ4U%4’’rÂuVW'’6ÆV&æ6RuÒÀ¢7&VF—C¥²t7&VF—BÆÆö6F–öârÂt4Ò„7&VF—B&—6ÂÖVÖò’rÂtFWf–F–öç2rÂu&V6öÖÖVæFF–öârÂt7&VF—B&÷fÂuÒÀ¢u&RÕ6æ7F–öâs¥²t6öæF—F–öç2&Wf–WruÒÀ¢6æ7F–öã¥²u6æ7F–öâFV6—6–öârÂu6æ7F–öâ÷&FW"²´e2rÂt7W7FöÖW"66WFæ6RuÒÀ¢u÷7BÔ÷2s¥²tw&VVÖVçBvVæW&F–öârÂtw&VVÖVçBfW&–f–6F–öârÂvU6–vârÂvTä4‚ÖæFFRrÂu6V7W&—G’7&VF–öârÂu&RÖF—6'W'6VÖVçB6ÆV&æ6RuÒÀ¢3¥²u26†V6¶Æ—7BrÂu&Wv÷&²rÂu2&÷fÂuÒÀ¢F—6'W'6Ã¥²t&æ²fW&–f–6F–öâ‡Væç’ÖG&÷’rÂtF—6'W'6VÖVçB&WVW7BrÂtF—6'W'6VÖVçB&÷fÂrÂu–÷WB…UE"’uÐ¢Ó°¢6öç7B6öæf–wW&VE7FvW3×v÷&¶fÆ÷tFFæ6öæf–wW&F–öãòç7FvW7ÇÅµÓ°¢6öç7B7FvTFVf–æ—F–öç3Ö6öæf–wW&VE7FvW2æÆVæwFƒö6öæf–wW&VE7FvW2æÖ‡v—F†÷WE&WF—&VDÆöv–äfVR’ç6Æ–6R‚’ç6÷'B‚†Æ"“Óæç6÷'Eö÷&FW"Ö"ç6÷'Eö÷&FW"“¥µÓ°¢6öç7B7FvW3×7FvTFVf–æ—F–öç2æÆVæwFƒ÷7FvTFVf–æ—F–öç2æf–ÇFW"†—FVÓÓæ—FVÒæ7F—fRuó½-¢G§²ÚîÆ­yÝ­•œ°Í•±•Ðœ±le•Ìœ°9¼ut±l‘¥Í‰ÕÉÍ•µ•¹Ñ}Ù•É¥™¥•œ°¥Í‰ÕÉÍ•µ•¹Ð•Ù¥‘•¹”¡•­•œ°Í•±•Ðœ±le•Ìœ°9¼ut±lÉ•Ù¥•Ý}É•µ…É­Ìœ°EÉ•Ù¥•ÜÉ•µ…É­Ìœ°Ñ•áÑ…É•„uut°(€ôì(€Í•Ñ¥½¹•™¥¹¥Ñ¥½¹ÍlAÉ½‘ÕÐ‘•Ñ…¥±Ìt€ôlÁÉ½‘ÕÑ}‘•Ñ…¥±Ìœ°€¡‘•Ñ…¥°ü¹ÁÉ½‘ÕÑ}½¹™¥ÕÉ…Ñ¥½¸ü¹™¥•±‘Ìñð‘•Ñ…¥°ü¹½¹™¥ÕÉ…Ñ¥½¸ü¹™¥•±‘Ìñðmt¤¹µ…À¡™¥•±ôùm™¥•±¹­•ä±™¥•±¹±…‰•°±™¥•±¹ÑåÁ”±™¥•±¹½ÁÑ¥½¹Ít¥tì(€½¹ÍÐÁÍÉ½ÉµQ…ˆ€ô€¡í‰ÕÍ¥¹•ÍÌèAMH	ÕÍ¥¹•ÍÌœ±É•Í¥‘•¹”èAMHI•Í¥‘•¹”œ±…‘‘É•ÍÌèAMH‘‘É•ÍÌô¥mÁÍÉMÕ‰Q…‰tì(€½¹ÍÐ‘•Ñ…¥±Q…‰M•Ñ¥½¸€ô‘•Ñ…¥±Q…ˆ€ôôô€AMHœ€˜˜ÁÍÉ½ÉµQ…ˆ€üÁÍÉ½ÉµQ…ˆ€è(€€€€¡ì	½ÉÉ½Ý•Èœè	½ÉÉ½Ý•Èœ°Õ…É…¹Ñ½ÈœèÕ…É…¹Ñ½Èœ°	ÕÉ•…Ôœè	ÕÉ•…Ôœ°	…¹¬ÍÕµµ…Éäœè	…¹¬ÍÕµµ…Éäœ°•Ù¥…Ñ¥½¸œè•Ù¥…Ñ¥½¸œ°É••µ•¹ÐœèÉ••µ•¹Ðœ°¥Í‰ÕÉÍ…°œè¥Í‰ÕÉÍ…°œ°EœèEõm‘•Ñ…¥±Q…‰t(€€€€€ñð€¡Ù¥•Ý•‘MÑ…”€ôôô€ÁÁ±¥…Ñ¥½¸œ€˜˜€ …‘•Ñ…¥±Q…‰ññ‘•Ñ…¥±Q…ˆôôô	½ÉÉ½Ý•Èœ¤€˜˜€…Í•±•Ñ•‘•Ñ…¥±5•¹Ô€ü€	½ÉÉ½Ý•Èœ€è¹Õ±°¤¤ì(€½¹ÍÐÁÉ½‘ÕÑ½Éµ½¹™¥œ€ô½ÁÑ¥½¹Ìü¹ÁÉ½‘ÕÑÌü¹™¥¹¡¥Ñ•´ôùMÑÉ¥¹œ¡¥Ñ•´¹¥¤ôôõMÑÉ¥¹œ¡Í•±•Ñ•‘AÉ½‘ÕÐ¤¤ü¹½¹™¥ÕÉ…Ñ¥½¸ñðíôì(€½¹ÍÐ…Ñ¥Ù•½Õµ•¹ÑMÑ…”€ô‘½Õµ•¹ÑMÑ…”ñð€¡‘•Ñ…¥±Q…ˆ€ôôô€AMHœ€ü€AMHœ€è‘•Ñ…¥±Q…ˆ€ôôô€Õ…É…¹Ñ½Èœ€ü€Õ…É…¹Ñ½Èœ€è‘•Ñ…¥±Q…ˆ€ôôô€MÑ…”œ€üÙ¥•Ý•‘MÑ…”€è‘•Ñ…¥°ü¹ÍÑ…”ñð€ÁÁ±¥…Ñ¥½¸œ¤ì(€½¹ÍÐ‘½Õµ•¹ÑMÕ‰ÍÑ…•Ì€ô‘•Ñ…¥±Q…ˆôôôÙ¥‘•¹”œ€ülEÕ•Éät€è…Ñ¥Ù•½Õµ•¹ÑMÑ…”€ôôô€AMHœ€ülAMH	ÕÍ¥¹•ÍÌœ°AMHI•Í¥‘•¹”œ°AMH‘‘É•ÍÌt€è…Ñ¥Ù•½Õµ•¹ÑMÑ…”€ôôô€Õ…É…¹Ñ½Èœ€ülÕ…É…¹Ñ½Èt€èÍÑ…•MÕ‰ÍÑ…•Ím…Ñ¥Ù•½Õµ•¹ÑMÑ…•tñðmtì(€½¹ÍÐ‘½Õµ•¹Ñ…Ñ•½Éå=ÁÑ¥½¹Ì€ô‰Õ¥±‘½Õµ•¹Ñ…Ñ•½Éå=ÁÑ¥½¹Ì¡ì(€€€É•ÅÕ¥É•‘½Õµ•¹ÑÌé‘•Ñ…¥°ü¹ÁÉ½‘ÕÑ}½¹™¥ÕÉ…Ñ¥½¸ü¹É•ÅÕ¥É•‘}‘½Õµ•¹ÑÍññ‘•Ñ…¥°ü¹½¹™¥ÕÉ…Ñ¥½¸ü¹É•ÅÕ¥É•‘}‘½Õµ•¹ÑÍññmt°(€€€‘½Õµ•¹Ñ¡•­±¥ÍÐé‘•Ñ…¥°ü¹‘½Õµ•¹Ñ}¡•­±¥ÍÑññmt°(€ô¤ì(€½¹ÍÐ‘½Õµ•¹Ñ…Ñ•½Éå•™…Õ±Ð€ô‘•™…Õ±Ñ½Õµ•¹Ñ…Ñ•½Éä¡íÍÑ…”é…Ñ¥Ù•½Õµ•¹ÑMÑ…”±ÁÍÉMÕ‰Q…ˆ±‘•Ñ…¥±Q…ˆ±½ÁÑ¥½¹Ìé‘½Õµ•¹Ñ…Ñ•½Éå=ÁÑ¥½¹Íô¤ì(€½¹ÍÐÙ¥Í¥‰±•Ù¥‘•¹”€ô‘•Ñ…¥±Q…ˆ€ôôô€AMHœ(€€€€ü‘½Õµ•¹ÑÌ¹™¥±Ñ•È¡™¥±”ôù™¥±”¹ÍÑ…”ôôôAMHœ¤(€€€€è‘•Ñ…¥±Q…ˆ€ôôô€MÑ…”œ(€€€€€€ü‘½Õµ•¹ÑÌ¹™¥±Ñ•È¡™¥±”ôù™¥±”¹ÍÑ…”ôôõÙ¥•Ý•‘MÑ…”˜™™¥±”¹ÍÕ‰}ÍÑ…”ü¹Ñ½1½Ý•É…Í” ¤ôôõ…Ñ¥Ù•MÕ‰ÍÑ…”ü¹Ñ½1½Ý•É…Í” ¤¤(€€€€€€è‘•Ñ…¥±Q…ˆ€ôôô€Ù¥‘•¹”œ(€€€€€€€€ü‘½Õµ•¹ÑÌ¹™¥±Ñ•È¡™¥±”ôù™¥±”¹ÍÑ…”ôôõ…Ñ¥Ù•½Õµ•¹ÑMÑ…”˜™™¥±”¹ÍÕ‰}ÍÑ…”ü¹Ñ½1½Ý•É…Í” ¤ôôôÅÕ•Éäœ¤(€€€€€€€€è‘•Ñ…¥±Q…ˆ€ôôô€½Õµ•¹ÑÌœ€˜˜‘½Õµ•¹Ñ¥±Ñ•È€ôôô€I)Qœ(€€€€€€€€€€ü‘½Õµ•¹ÑÌ¹™¥±Ñ•È¡™¥±”ôù™¥±”¹É•Ù¥•Ý}ÍÑ…ÑÕÌôôôI)Qœ¤(€€€€€€€€€€è‘½Õµ•¹ÑÌì(€½¹ÍÐÁÉ•Ù¥•Ý½Õµ•¹ÐõÙ¥Í¥‰±•Ù¥‘•¹”¹™¥¹¡™¥±”ôùMÑÉ¥¹œ¡™¥±”¹¥¤ôôõMÑÉ¥¹œ¡Í•±•Ñ•‘½Õµ•¹Ñ%¤¥ññÙ¥Í¥‰±•Ù¥‘•¹•lÁuññ¹Õ±°ì((€¥˜€ …Í•ÍÍ¥½¸¤É•ÑÕÉ¸€ñµ…¥¸±…ÍÍ9…µ”ô‰±½¥¸µ±…å½ÕÐˆø(€€€€ñ‘¥Ø±…ÍÍ9…µ”ô‰±½¥¸µµ…ÍÑ¡•…ˆø(€€€€€€ñ¥µœÍÉŒõí±½½ô±…ÍÍ9…µ”ô‰…ÕÑ µ±½¼ˆ…±Ðô‰å½‘¡å„¥¹…¹”ˆ€¼ø(€€€€€€ñ ÄùµÁ±½å•”Ý½É­ÍÁ…”ð½ Äø(€€€€ð½‘¥Øø(€€€€ñÍ•Ñ¥½¸±…ÍÍ9…µ”ô‰±½¥¸µ½¹Ñ•¹Ðˆø(€€€€€€ñ™½É´±…ÍÍ9…µ”ô‰±½¥¸µ™½É´ˆ½¹MÕ‰µ¥ÐõíÍ¥¹%¹ôø(€€€€€€€€ñ ÈùµÁ±½å•”Í¥¸¥¸ð½ Èø(€€€€€€€í…±•ÉÑô(€€€€€€€€ñ±…‰•°ù5½‰¥±”¹Õµ‰•È°•µ…¥°½È•µÁ±½å•”½‘”ñ¥¹ÁÕÐ¹…µ”ô‰¥‘•¹Ñ¥™¥•ÈˆÉ•ÅÕ¥É•…ÕÑ½½µÁ±•Ñ”ô‰ÕÍ•É¹…µ”ˆÁ±…•¡½±‘•Èô‰¹Ñ•Èå½ÕÈÍ¥¸µ¥¸%ˆ€¼øð½±…‰•°ø(€€€€€€€€ñ±…‰•°ùA…ÍÍÝ½Éñ¥¹ÁÕÐ¹…µ”ô‰Á…ÍÍÝ½ÉˆÑåÁ”ô‰Á…ÍÍÝ½ÉˆÉ•ÅÕ¥É•…ÕÑ½½µÁ±•Ñ”ô‰ÕÉÉ•¹ÐµÁ…ÍÍÝ½ÉˆÁ±…•¡½±‘•Èô‰¹Ñ•Èå½ÕÈÁ…ÍÍÝ½Éˆ€¼øð½±…‰•°ø(€€€€€€€€ñ‰ÕÑÑ½¸±…ÍÍ9…µ”ô‰…•¹Ðˆ‘¥Í…‰±•õí‰ÕÍåôùí‰ÕÍä€ü€M¥¹¥¹œ¥»Š˜œ€è€M¥¸¥¸ôð½‰ÕÑÑ½¸ø(€€€€€€ð½™½É´ø(€€€€ð½Í•Ñ¥½¸ø(€€ð½µ…¥¸øì((€É•ÑÕÉ¸€ðø(€€€€ñ¡•…‘•È±…ÍÍ9…µ”ô‰Ñ½Á‰…È…ÁÀµÉ¥‰‰½¸ˆø(€€€€€€ñ‰ÕÑÑ½¸±…ÍÍ9…µ”ô‰É¥‰‰½¸µ¡…µ‰ÕÉ•ÈˆÑåÁ”ô‰‰ÕÑÑ½¸ˆ…É¥„µ±…‰•°ô‰=Á•¸¹…Ù¥…Ñ¥½¸ˆ½¹±¥¬õì ¤ôùÍ•Ñ5½‰¥±•É…Ý•É=Á•¸¡ÑÉÕ”¥ôøñM¥‘•‰…É%½¸¹…µ”ô‰¹…Øˆ¼øð½‰ÕÑÑ½¸ø(€€€€€€ñ„¡É•˜õí±½…Ñ¥½¸¹Á…Ñ¡¹…µ•ô±…ÍÍ9…µ”ô‰Ý½É‘µ…É¬ˆøñ¥µœÍÉŒõí±½½ô…±Ðô‰å½‘¡å„¥¹…¹”ˆ€¼øñÍÁ…¸ùå½‘¡å„¥¹…¹”ð½ÍÁ…¸øð½„ø(€€€€€€ñ‘¥Ø±…ÍÍ9…µ”ô‰É¥‰‰½¸µ‰É•…‘ÉÕµˆˆ…É¥„µ±…‰•°ô‰A…”‰É•…‘ÉÕµˆˆøñÍÁ…¸ùí±½‰…±Q¥Ñ±•ôð½ÍÁ…¸ùì¡¹Õµ‰•È˜™‘•Ñ…¥±ññÉ¥‰‰½¹½¹Ñ•áÐü¹ÍÑ…•¡¥À¤˜˜ñÍµ…±°ùíÉ¥‰‰½¹½¹Ñ•áÐü¹ÍÑ…•¡¥Áñð¡ÍÑ…•1…‰•±Ím•™™•Ñ¥Ù•…Í•MÑ…•uññ•™™•Ñ¥Ù•…Í•MÑ…”¤¬œƒ
+Ü€œ¬¡…Ñ¥Ù•MÕ‰ÍÑ…•ññ‘•Ñ…¥°¹ÍÕ‰}ÍÑ…•ñðÕÉÉ•¹ÐÍÑ•Àœ¥ôð½Íµ…±°ùôð½‘¥Øø(€€€€€€ñ‘¥Ø±…ÍÍ9…µ”ô‰Ñ½ÀµÑ½½±Ìˆø(€€€€€€€€ñ™½É´±…ÍÍ9…µ”ô‰É¥‰‰½¸µÍ•…É ˆÉ½±”ô‰Í•…É ˆ½¹MÕ‰µ¥Ðõí½±½‰…±M•…É¡ôøñM¥‘•‰…É%½¸¹…µ”ô‰Í•…É ˆÍ¥é”õìÄÙô¼øñ¥¹ÁÕÐ…É¥„µ±…‰•°ô‰M•…É Ý½É­ÍÁ…”ˆÁ±…•¡½±‘•Èô‰M•…É …ÁÁ±¥…Ñ¥½¹ÌˆÙ…±Õ”õí±½‰…±M•…É¡ô½¹¡…¹”õí•Ù•¹ÐôùÍ•Ñ±½‰…±M•…É ¡•Ù•¹Ð¹Ñ…É•Ð¹Ù…±Õ”¥ô¼øð½™½É´ø(€€€€€€€ì¡Á…”ôôô‘…Í¡‰½…ÉññÁ…”ôôôÉ•¥ÍÑ•Èœ¤˜˜¡Í•ÍÍ¥½¸ü¹•¹ÑÉå}‰É…¹¡•Ìü¹¥¹±Õ‘•Ì¡‰É…¹ ¤üýÑÉÕ”¤˜˜ñ‰ÕÑÑ½¸±…ÍÍ9…µ”ô‰É¥‰‰½¸µÉ•…Ñ”µ‰ÕÑÑ½¸ˆÑåÁ”ô‰‰ÕÑÑ½¸ˆ½¹±¥¬õí½Á•¹¹ÑÉåôø¬9•Üð½‰ÕÑÑ½¸ùô(€€€€€€€ì…¹Õµ‰•È€˜˜‰É…¹ €˜˜€ñ±…‰•°±…ÍÍ9…µ”ô‰‰É…¹ µÍÝ¥Ñ ˆù	É…¹ ñÍ•±•Ð…É¥„µ±…‰•°ô‰	É…¹ ˆÙ…±Õ”õí‰É…¹¡ô½¹¡…¹”õí•Ù•¹Ð€ôøÍ•Ñ	É…¹ ¡9Õµ‰•È¡•Ù•¹Ð¹Ñ…É•Ð¹Ù…±Õ”¤¥ôùíÍ•ÍÍ¥½¸ü¹‰É…¹¡•Ì¹µ…À¡¥€ôø€ñ½ÁÑ¥½¸­•äõí¥‘ôÙ…±Õ”õí¥‘ôù	É…¹ í¥‘ôð½½ÁÑ¥½¸ø¥ôð½Í•±•Ðøð½±…‰•°ùô(€€€€€€€€ñ‘•Ñ…¥±Ì±…ÍÍ9…µ”ô‰É¥‰‰½¸µ¹½Ñ¥™¥…Ñ¥½¹ÌˆøñÍÕµµ…Éä…É¥„µ±…‰•°ô‰9½Ñ¥™¥…Ñ¥½¹ÌˆÑ¥Ñ±”ô‰9½Ñ¥™¥…Ñ¥½¹ÌˆøñM¥‘•‰…É%½¸¹…µ”ô‰¹½Ñ¥™¥…Ñ¥½¹ÌˆÍ¥é”õìÄáô¼ùí¹½Ñ¥™¥…Ñ¥½¹%Ñ•µÌ¹±•¹Ñ øÀ˜˜ñÍµ…±°ùí¹½Ñ¥™¥…Ñ¥½¹%Ñ•µÌ¹±•¹Ñ¡ôð½Íµ…±°ùôð½ÍÕµµ…Éäøñ‘¥Ø±…ÍÍ9…µ”ô‰É¥‰‰½¸µ¹½Ñ¥™¥…Ñ¥½¸µ±¥ÍÐˆùí¹½Ñ¥™¥…Ñ¥½¹%Ñ•µÌ¹±•¹Ñ ý¹½Ñ¥™¥…Ñ¥½¹%Ñ•µÌ¹Í±¥” À°Ô¤¹µ…À¡¥Ñ•´ôøñ‘¥Ø­•äõí¥Ñ•´¹­•åôøñÍÑÉ½¹œùí¥Ñ•´¹Ñ¥Ñ±•ôð½ÍÑÉ½¹œøñÍÁ…¸ùí¥Ñ•´¹‘•Ñ…¥±ôð½ÍÁ…¸øð½‘¥Øø¤èñÍÁ…¸ù9¼¹•Ü¹½Ñ¥™¥…Ñ¥½¹Ìð½ÍÁ…¸ùôð½‘¥Øøð½‘•Ñ…¥±Ìø(€€€€€€€€ñ‘•Ñ…¥±Ì±…ÍÍ9…µ”ô‰ÁÉ½™¥±”µµ•¹ÔˆøñÍÕµµ…ÉäøñÍÁ…¸±…ÍÍ9…µ”ô‰…Ù…Ñ…Èˆ…É¥„µ¡¥‘‘•¸ô‰ÑÉÕ”ˆùíÍ•ÍÍ¥½¸ü¹•µÁ±½å••}½‘”ü¹Í±¥” À°€È¥ñðôð½ÍÁ…¸øñÍÁ…¸±…ÍÍ9…µ”ô‰ÁÉ½™¥±”µ±…‰•°ˆùíÍ•ÍÍ¥½¸ü¹™Õ±±}¹…µ•ñðAÉ½™¥±”ôð½ÍÁ…¸øð½ÍÕµµ…Éäø(€€€€€€€€€€ñ‘¥Ø±…ÍÍ9…µ”ô‰ÁÉ½™¥±”µÁ½Á½Ù•ÈˆøñÍÑÉ½¹œùíÍ•ÍÍ¥½¸ü¹™Õ±±}¹…µ•ññÍ•ÍÍ¥½¸ü¹•µÁ±½å••}½‘•ôð½ÍÑÉ½¹œøñÍµ…±°ùì¡Í•ÍÍ¥½¸ü¹É½±•}½‘•Íññmt¤¹©½¥¸ œ°€œ¥ñðµÁ±½å•”ôð½Íµ…±°øñÍµ…±°ù	É…¹ ƒ
+Üí‰É…¹¡ññÍ•ÍÍ¥½¸ü¹‰É…¹¡•Ìü¹lÁuñðŸŠPôð½Íµ…±°øñ‰ÕÑÑ½¸½¹±¥¬õíÍ¥¹=ÕÑôùM¥¸½ÕÐð½‰ÕÑÑ½¸øð½‘¥Øø(€€€€€€€€ð½‘•Ñ…¥±Ìø(€€€€€€ð½‘¥Øø(€€€€ð½¡•…‘•Èø(€€€€ñ‘¥Ø±…ÍÍ9…µ”õí‰É…¹ µ±…å½ÕÐ…ÁÀµÍ¡•±°‘íÍ¥‘•‰…É½±±…ÁÍ•üœ…‘µ¥¸µÍ¥‘•‰…Èµ½±±…ÁÍ•œèœõôø(€€€íµ½‰¥±•É…Ý•É=Á•¸˜˜ñ‰ÕÑÑ½¸ÑåÁ”ô‰‰ÕÑÑ½¸ˆ±…ÍÍ9…µ”ô‰‘É…Ý•Èµ‰…­‘É½Àˆ…É¥„µ±…‰•°ô‰±½Í”¹…Ù¥…Ñ¥½¸ˆ½¹±¥¬õì ¤ôùÍ•Ñ5½‰¥±•É…Ý•É=Á•¸¡™…±Í”¥ô¼ùô(€€€€ñ…Í¥‘”±…ÍÍ9…µ”õí‰É…¹ µÍ¥‘•‰…È…‘µ¥¸µÍ¥‘•‰…È…ÁÀµÍ¥‘•‰…È‘íµ½‰¥±•É…Ý•É=Á•¸üœ‘É…Ý•Èµ½Á•¸œèœõôøñ½É‘¥½¹M¥‘•‰…È¥Ñ•µÌõíÙ¥Í¥‰±•±½‰…±9…Ù%Ñ•µÍô½±±…ÁÍ•õíÍ¥‘•‰…É½±±…ÁÍ•˜˜…µ½‰¥±•É…Ý•É=Á•¹ô…Ñ¥Ù•%õí…Ñ¥Ù•±½‰…±9…Ù%‘ôÁ•Éµ¥ÍÍ¥½¹ÌõíÍ•ÍÍ¥½¸ü¹Á•Éµ¥ÍÍ¥½¹Íññmuô…É¥…1…‰•°ô‰5…¥¸¹…Ù¥…Ñ¥½¸ˆ½¹Q½±•½±±…ÁÍ•õíÑ½±•M¥‘•‰…Éôµ½‰¥±•=Á•¸õíµ½‰¥±•É…Ý•É=Á•¹ô½¹±½Í•5½‰¥±”õì ¤ôùÍ•Ñ5½‰¥±•É…Ý•É=Á•¸¡™…±Í”¥ô¼øð½…Í¥‘”ø(€€€€ñµ…¥¸±…ÍÍ9…µ”ô‰Ý½É­ÍÁ…”ˆø(€€€€€í…±•ÉÑô(€€€€€íÁ…”€ôôô€…±±½…Ñ¥½¸œ€˜˜Í•ÍÍ¥½¸ü¹É½±•}½‘•Ìü¹¥¹±Õ‘•Ì MUAI}5%8œ¤€ü€ñ±±½…Ñ¥½¹=Ù•ÉÙ¥•ÜÉ•ÅÕ•ÍÐõíÉ•ÅÕ•ÍÑô€¼ø€èÁ…”€ôôô€Í•ÑÑ¥¹Í}¡Õˆœ€ü€ñM•ÑÑ¥¹Í!ÕˆÉ½ÕÁÌõíÍ•ÑÑ¥¹ÍÉ½ÕÁÍô½¹M•±•Ðõì¡Ñ…É•Ð±ÍÉ••¸¤ôùíÍ•±•Ñ‘µ¥¹A…”¡Ñ…É•Ð±ÍÉ••¸¤íÍ•ÑAÉ½‘ÕÑ¥±Ñ•È œœ¤íÍ•ÑMÕ‰AÉ½‘ÕÑ¥±Ñ•È œœ¤íõô€¼ø€èÁ…”€ôôô€‘•Ù•±½Á•É}Ñ½½±Ìœ€˜˜Í•ÍÍ¥½¸ü¹É½±•}½‘•Ìü¹¥¹±Õ‘•Ì MUAI}5%8œ¤€˜˜Ñ•ÍÑ¥¹Q½½±ÍÙ…¥±…‰±”€ü€ñ•Ù•±½Á•ÉQ½½±ÌÉ•ÅÕ•ÍÐõíÉ•ÅÕ•ÍÑôÍ•ÍÍ¥½¸õíÍ•ÍÍ¥½¹ô€¼ø€èÁ…”€ôôô€±½…¹}¹Õµ‰•É}µ…ÍÑ•Èœ€˜˜Í•ÍÍ¥½¸ü¹É½±•}½‘•Ìü¹¥¹±Õ‘•Ì MUAI}5%8œ¤€ü€ñ1½…¹9Õµ‰•É5…ÍÑ•ÈÉ•ÅÕ•ÍÐõíÉ•ÅÕ•ÍÑôÍ•ÍÍ¥½¸õíÍ•ÍÍ¥½¹ô€¼ø€èÁ…”€ôôô€…Õ‘¥Ðœ€˜˜€¡Í•ÍÍ¥½¸ü¹Á½±¥å}…‘µ¥¹ññÍ•ÍÍ¥½¸ü¹…¹}¡•­}…ÁÁÉ½Ù…±Ì¤€ü€ñÕ‘¥ÑÁÁÉ½Ù…±ÌÉ•ÅÕ•ÍÐõíÉ•ÅÕ•ÍÑôµ½‘”õí…‘µ¥¹MÉ••¸ôôô…ÁÁÉ½Ù…±Ìœü…ÁÁÉ½Ù…±Ìœè…Õ‘¥ÐôÍ•ÍÍ¥½¸õíÍ•ÍÍ¥½¹ô€¼ø€èÁ…”€ôôô€ÍÕÁÁ½ÉÑ}µ…ÍÑ•Èœ€˜˜Í•ÍÍ¥½¸ü¹…•ÍÍ}…‘µ¥¸€˜˜…‘µ¥¹MÉ••¸ôôô¹•…Ñ¥Ù•}±¥ÍÐœ€ü€ñMÉ••¹¥¹5…ÍÑ•ÈÉ•ÅÕ•ÍÐõíÉ•ÅÕ•ÍÑôÍ•ÍÍ¥½¸õíÍ•ÍÍ¥½¹ô€¼ø€èÁ…”€ôôô€ÍÕÁÁ½ÉÑ}µ…ÍÑ•Èœ€˜˜Í•ÍÍ¥½¸ü¹…•ÍÍ}…‘µ¥¸€ü€ñ5…ÍÑ•É‘µ¥¸­•äõí…‘µ¥¹MÉ••¹ôÉ•ÅÕ•ÍÐõíÉ•ÅÕ•ÍÑôÍ•ÍÍ¥½¸õíÍ•ÍÍ¥½¹ô‰É…¹ õí‰É…¹¡ôÍÉ••¸õí…‘µ¥¹MÉ••¹ô€¼ø€èÁ…”€ôôô€Í•ÑÑ¥¹Ìœ€˜˜Í•ÍÍ¥½¸ü¹…•ÍÍ}…‘µ¥¸€ü€ñÍ•Ñ¥½¸±…ÍÍ9…µ”ô‰…‘µ¥¸µÍ•ÑÑ¥¹ÌµÁ…”ˆøñ‘¥Ø±…ÍÍ9…µ”ô‰Á…”µ¡•…‘¥¹œˆøñ‘¥ØøñÍÁ…¸±…ÍÍ9…µ”ô‰•å•‰É½Üˆù5%9%MQIQ%=8ð½ÍÁ…¸øñ ÄùM•ÑÑ¥¹Ìð½ ÄøñÀùM•ÍÍ¥½¸…¹Ý½É­ÍÁ…”…•ÍÌ¥¹™½Éµ…Ñ¥½¸¸ð½Àøð½‘¥Øøð½‘¥ØøñÍ•Ñ¥½¸±…ÍÍ9…µ”ô‰Á…¹•°…‘µ¥¸µÍ•ÑÑ¥¹Ìµ…Éˆøñ‘°øñ‘¥Øøñ‘ÐùµÁ±½å•”ð½‘Ðøñ‘ùíÍ•ÍÍ¥½¸ü¹™Õ±±}¹…µ•ôƒ
+ÜíÍ•ÍÍ¥½¸ü¹•µÁ±½å••}½‘•ôð½‘øð½‘¥Øøñ‘¥Øøñ‘ÐùI½±•Ìð½‘Ðøñ‘ùì¡Í•ÍÍ¥½¸ü¹É½±•}½‘•Íññmt¤¹©½¥¸ œ°€œ¥ñðŸŠPôð½‘øð½‘¥Øøñ‘¥Øøñ‘ÐùÉ…¹Ñ•Á•Éµ¥ÍÍ¥½¹Ìð½‘Ðøñ‘ùì¡Í•ÍÍ¥½¸ü¹Á•Éµ¥ÍÍ¥½¹Íññmt¤¹±•¹Ñ¡ôÁ•Éµ¥ÍÍ¥½¸•¹ÑÉ¥•Ìð½‘øð½‘¥Øøñ‘¥Øøñ‘Ðù•ÍÍ¥‰±”‰É…¹¡•Ìð½‘Ðøñ‘ùíÍ•ÍÍ¥½¸ü¹‰É…¹¡•Ì¹µ…À¡¥ôù	É…¹ €‘í¥‘õ€¤¹©½¥¸ œ°€œ¥ñðŸŠPôð½‘øð½‘¥Øøð½‘°øñ‰ÕÑÑ½¸±…ÍÍ9…µ”ô‰Í•½¹‘…Éäˆ½¹±¥¬õíÍ¥¹=ÕÑôùM¥¸½ÕÐð½‰ÕÑÑ½¸øð½Í•Ñ¥½¸øð½Í•Ñ¥½¸ø€èÁ…”€ôôô€¡•­±¥ÍÐœ€ü€ñAÉ½©•Ñ¡•­±¥ÍÐ¥Ñ•µÌõí¡•­±¥ÍÑ%Ñ•µÍô…¹‘¥Ðõí¡•­±¥ÍÑ…¹‘¥Ñô±½…‘¥¹œõí¡•­±¥ÍÑ1½…‘¥¹ôÍ…Ù¥¹-•äõí¡•­±¥ÍÑM…Ù¥¹ô½¹M…Ù”õíÍ…Ù•¡•­±¥ÍÑ%Ñ•µô€¼ø€èÁ…”€ôôô€Ý½É­™±½Üœ€˜˜Í•ÍÍ¥½¸ü¹…•ÍÍ}…‘µ¥¸€ü€ñ]½É­™±½Ý5…ÍÑ•ÈÉ•ÅÕ•ÍÐõíÉ•ÅÕ•ÍÑô‘…Ñ„õíÝ½É­™±½Ý…Ñ…ô½¹M…Ù•õíÍ•Ñ]½É­™±½Ý…Ñ…ôÍ•ÑÉÉ½ÈõíÍ•ÑÉÉ½ÉôÍ•ÍÍ¥½¸õíÍ•ÍÍ¥½¹ô€¼ø€èÁ…”€ôôô€ÁÉ½‘ÕÑÌœ€˜˜€¡Í•ÍÍ¥½¸ü¹…•ÍÍ}…‘µ¥¹ññÍ•ÍÍ¥½¸ü¹Á½±¥å}…‘µ¥¸¤€ü€ñAÉ½‘ÕÑ5…ÍÑ•ÉÌÉ•ÅÕ•ÍÐõíÉ•ÅÕ•ÍÑôÍ•ÍÍ¥½¸õíÍ•ÍÍ¥½¹ô¥¹¥Ñ¥…±Q…ˆõí…‘µ¥¹MÉ••¹ô€¼ø€èÁ…”€ôôô€½É…¹¥é…Ñ¥½¸œ€˜˜Í•ÍÍ¥½¸ü¹…•ÍÍ}…‘µ¥¸€ü€ñ=É5…ÍÑ•ÉÌÉ•ÅÕ•ÍÐõíÉ•ÅÕ•ÍÑô¥¹¥Ñ¥…±Q…ˆõí…‘µ¥¹MÉ••¹ô€¼ø€èÁ…”€ôôô€…•ÍÌœ€˜˜Í•ÍÍ¥½¸ü¹…•ÍÍ}…‘µ¥¸€ü€ñµÁ±½å•••ÍÌ­•äõí‰É…¹¡ô‰É…¹ õí‰É…¹¡ôÉ•ÅÕ•ÍÐõíÉ•ÅÕ•ÍÑô€¼ø€èÁ…”€ôôô€Á½±¥¥•Ìœ€˜˜Í•ÍÍ¥½¸ü¹Á½±¥å}…‘µ¥¸€ü€ñA½±¥å5…ÍÑ•ÈÉ•ÅÕ•ÍÐõíÉ•ÅÕ•ÍÑôÍ•ÍÍ¥½¸õíÍ•ÍÍ¥½¹ô€¼ø€èÁ…”€ôôô€…ÁÁ±¥…Ñ¥½¹}ÍÑ…”œ€ü€ñÁÁ±¥…Ñ¥½¹MÑ…”É•ÅÕ•ÍÐõíÉ•ÅÕ•ÍÑô‰É…¹ õí‰É…¹¡ôÍ•ÍÍ¥½¸õíÍ•ÍÍ¥½¹ô½¹	É…¹¡¡…¹”õíÍ•Ñ	É…¹¡ô½¹I¥‰‰½¹½¹Ñ•áÐõíÍ•ÑI¥‰‰½¹½¹Ñ•áÑô¥¹¥Ñ¥…±1•…‘%õí9Õµ‰•È¡¹•ÜUI1M•…É¡A…É…µÌ¡±½…Ñ¥½¸¹Í•…É ¤¹•Ð …ÁÁ±¥…Ñ¥½¹}±•…œ¤¥ññ¹Õ±±ô€¼ø€è€…‰É…¹ €ü€ñÀù9¼‰É…¹ …ÍÍ¥¹•¸ð½Àø€è¹Õµ‰•È€ü‘•Ñ…¥°€˜˜€ðø(€€€€€€€€ñÍ•Ñ¥½¸±…ÍÍ9…µ”ô‰…Í”µÍÕµµ…ÉäµÍÑÉ¥Àˆ…É¥„µ±…‰•°ô‰ÁÁ±¥…Ñ¥½¸ÍÕµµ…Éäˆø(€€€€€€€€€€ñ‰ÕÑÑ½¸ÑåÁ”ô‰‰ÕÑÑ½¸ˆ±…ÍÍ9…µ”ô‰…Í”µ¥µ¡¥ÀˆÑ¥Ñ±”ô‰½Áä…ÁÁ±¥…Ñ¥½¸¹Õµ‰•Èˆ½¹±¥¬õí…Íå¹Œ ¤ôùíÑÉåí…Ý…¥Ð¹…Ù¥…Ñ½È¹±¥Á‰½…É¹ÝÉ¥Ñ•Q•áÐ¡‘•Ñ…¥°¹…ÁÁ±¥…Ñ¥½¹}¹Õµ‰•Éññ¹Õµ‰•È¤íÍ•Ñ½Á¥•‘ÁÁ±¥…Ñ¥½¹%¡ÑÉÕ”¤íÍ•ÑQ¥µ•½ÕÐ  ¤ôùÍ•Ñ½Á¥•‘ÁÁ±¥…Ñ¥½¹%¡™…±Í”¤°ÄÐÀÀ¤íõ…Ñ¡íÍ•Ñ½Á¥•‘ÁÁ±¥…Ñ¥½¹%¡™…±Í”¤íõõôø(€€€€€€€€€€€€ñÍÁ…¸ùÁÁ±¥…Ñ¥½¸%ð½ÍÁ…¸øñÍÑÉ½¹œÑ¥Ñ±”õí‘•Ñ…¥°¹…ÁÁ±¥…Ñ¥½¹}¹Õµ‰•Éññ¹Õµ‰•Éôùí‘•Ñ…¥°¹…ÁÁ±¥…Ñ¥½¹}¹Õµ‰•Éññ¹Õµ‰•Éôð½ÍÑÉ½¹œøñÍµ…±°ùí½Á¥•‘ÁÁ±¥…Ñ¥½¹%ü½Á¥•œè½Áäôð½Íµ…±°ø(€€€€€€€€€€ð½‰ÕÑÑ½¸ø(€€€€€€€€€í‘•Ñ…¥°¹±½…¹}¹Õµ‰•È˜˜ñ‘¥Ø±…ÍÍ9…µ”ô‰…Í”µÍÕµµ…Éäµ¥Ñ•´±½…¸µ¹Õµ‰•ÈµÍÕµµ…ÉäˆøñÍÁ…¸ùí‘•Ñ…¥°¹±½…¹}¹Õµ‰•É}ÍÑ…ÑÕÌôôôY=%œü1½…¸¹Õµ‰•Èƒ
+ÜY=%œè1½…¸¹Õµ‰•Èôð½ÍÁ…¸øñÍÑÉ½¹œÑ¥Ñ±”õí‘•Ñ…¥°¹±½…¹}¹Õµ‰•Éôùí‘•Ñ…¥°¹±½…¹}¹Õµ‰•Éôð½ÍÑÉ½¹œøð½‘¥Øùô(€€€€€€€€€€ñ‘¥Ø±…ÍÍ9…µ”ô‰…Í”µÍÕµµ…Éäµ¥Ñ•´ˆøñÍÁ…¸ù	É…¹ ð½ÍÁ…¸øñÍÑÉ½¹œÑ¥Ñ±”õí‘•Ñ…¥°¹‰É…¹¡}¹…µ•ññ‘•Ñ…¥°¹‰É…¹¡}¹…µ•}Í¹…ÁÍ¡½Ñññ	É…¹ €‘í‘•Ñ…¥°¹‰É…¹¡}¥‘ññ‰É…¹¡õôùí‘•Ñ…¥°¹‰É…¹¡}¹…µ•ññ‘•Ñ…¥°¹‰É…¹¡}¹…µ•}Í¹…ÁÍ¡½Ñññ	É…¹ €‘í‘•Ñ…¥°¹‰É…¹¡}¥‘ññ‰É…¹¡õôð½ÍÑÉ½¹œøð½‘¥Øø(€€€€€€€€€€ñ‘¥Ø±…ÍÍ9…µ”ô‰…Í”µÍÕµµ…Éäµ¥Ñ•´ˆøñÍÁ…¸ùM4€¼	4ð½ÍÁ…¸øñÍÑÉ½¹œÑ¥Ñ±”õí‘•Ñ…¥°¹Í½ÕÉ¥¹}•µÁ±½å••}¹…µ•}Í¹…ÁÍ¡½Ñññ‘•Ñ…¥°¹Í½ÕÉ•‘}‰å}¹…µ•ññ‘•Ñ…¥°¹Í½ÕÉ•‘}‰å}ÕÍ•É}¹…µ•ñðŸŠPôùí‘•Ñ…¥°¹Í½ÕÉ¥¹}•µÁ±½å••}¹…µ•}Í¹…ÁÍ¡½Ñññ‘•Ñ…¥°¹Í½ÕÉ•‘}‰å}¹…µ•ññ‘•Ñ…¥°¹Í½ÕÉ•‘}‰å}ÕÍ•É}¹…µ•ñðŸŠPõì¡‘•Ñ…¥°¹Í½ÕÉ¥¹}•µÁ±½å••}É½±•}Í¹…ÁÍ¡½Ñññ‘•Ñ…¥°¹Í½ÕÉ•‘}‰å}É½±”¤ý€ƒ
+Ü€‘í‘•Ñ…¥°¹Í½ÕÉ¥¹}•µÁ±½å••}É½±•}Í¹…ÁÍ¡½Ñññ‘•Ñ…¥°¹Í½ÕÉ•‘}‰å}É½±•õ€èœôð½ÍÑÉ½¹œøð½‘¥Øø(€€€€€€€€€€ñ‘¥Ø±…ÍÍ9…µ”ô‰…Í”µÍÕµµ…Éäµ¥Ñ•´ÁÉ½‘ÕÐµÍÕµµ…ÉäˆøñÍÁ…¸ùAÉ½‘ÕÐð½ÍÁ…¸øñÍÑÉ½¹œÑ¥Ñ±”õí€‘í‘¥ÍÁ±…å9…µ”¡ÍÕµµ…ÉåAÉ½‘ÕÑ9…µ”¥ôƒ
+Ü€‘í‘¥ÍÁ±…å9…µ”¡‘•Ñ…¥°¹ÍÕ‰}ÁÉ½‘ÕÑ}¹…µ•ññ‘•Ñ…¥°¹ÍÕ‰}ÁÉ½‘ÕÑ}½‘•ñðMÑ…¹‘…Éœ¥õôùí‘¥ÍÁ±…å9…µ”¡ÍÕµµ…ÉåAÉ½‘ÕÑ9…µ”¥ôƒ
+Üí‘¥ÍÁ±…å9…µ”¡‘•Ñ…¥°¹ÍÕ‰}ÁÉ½‘ÕÑ}¹…µ•ññ‘•Ñ…¥°¹ÍÕ‰}ÁÉ½‘ÕÑ}½‘•ñðMÑ…¹‘…Éœ¥ôð½ÍÑÉ½¹œøð½‘¥Øø(€€€€€€€€€€ñ‘¥Ø±…ÍÍ9…µ”ô‰…Í”µÍÕµµ…Éäµ¥Ñ•´ˆøñÍÁ…¸ùµ½Õ¹Ðð½ÍÁ…¸øñÍÑÉ½¹œÑ¥Ñ±”õí™½Éµ…Ñ%¹‘¥…¹µ½Õ¹Ð¡ÍÕµµ…Éåµ½Õ¹Ð¥ôùí™½Éµ…Ñ%¹‘¥…¹µ½Õ¹Ð¡ÍÕµµ…Éåµ½Õ¹Ð¥ôð½ÍÑÉ½¹œøð½‘¥Øø(€€€€€€€€€€ñ‘¥Ø±…ÍÍ9…µ”ô‰…Í”µÍÕµµ…Éäµ¥Ñ•´ˆøñÍÁ…¸ùQ•¹ÕÉ”ð½ÍÁ…¸øñÍÑÉ½¹œÑ¥Ñ±”õí€‘íÍÕµµ…ÉåQ•¹ÕÉ”üü9½ÐÉ•½É‘•ôµ½¹Ñ¡ÍôùíÍÕµµ…ÉåQ•¹ÕÉ”üü9½ÐÉ•½É‘•ôµ½¹Ñ¡Ìð½ÍÑÉ½¹œøð½‘¥Øø(€€€€€€€€€€ñ‘¥Ø±…ÍÍ9…µ”ô‰…Í”µÍÕµµ…Éäµ¥Ñ•´…Í”µÍÑ…”µÙ…±Õ”ˆøñÍÁ…¸ùMÑ…”€¼MÑ…ÑÕÌð½ÍÁ…¸øñÍÑÉ½¹œÑ¥Ñ±”õí€‘íÍÑ…•1…‰•±Ím•™™•Ñ¥Ù•…Í•MÑ…•uññ•™™•Ñ¥Ù•…Í•MÑ…•ôƒ
+Ü€‘í‘•Ñ…¥°¹ÍÑ…ÑÕÍõôøñ¤±…ÍÍ9…µ”ô‰…Í”µÍÑ…”µ¡¥ÀˆùíÍÑ…•1…‰•±Ím•™™•Ñ¥Ù•…Í•MÑ…•uññ•™™•Ñ¥Ù•…Í•MÑ…•ôð½¤øñ¤±…ÍÍ9…µ”õí…Í”µÍÑ…ÑÕÌµ¡¥ÀÍÑ…ÑÕÌ´‘íMÑÉ¥¹œ¡‘•Ñ…¥°¹ÍÑ…ÑÕÍñðœœ¤¹Ñ½1½Ý•É…Í” ¤¹É•Á±…•±° ½my„µèÀ´åt¬½œ°œ´œ¥õôùí‘•Ñ…¥°¹ÍÑ…ÑÕÍôð½¤øð½ÍÑÉ½¹œøð½‘¥Øø(€€€€€€€€€€ñ‘•Ñ…¥±Ì±…ÍÍ9…µ”ô‰…Í”µµ½É”µ‘•Ñ…¥±ÌˆøñÍÕµµ…Éä…É¥„µ±…‰•°ô‰5½É”…ÁÁ±¥…Ñ¥½¸‘•Ñ…¥±ÌˆÑ¥Ñ±”ô‰5½É”‘•Ñ…¥±ÌˆøñM¥‘•‰…É%½¸¹…µ”ô‰¹…ØˆÍ¥é”õìÄÕô¼øð½ÍÕµµ…Éäøñ‘¥Ø±…ÍÍ9…µ”ô‰…Í”µµ½É”µ‘•Ñ…¥±ÌµÁ½Á½Ù•ÈˆøñÍÁ…¸ùM½ÕÉ”€ñÍÑÉ½¹œùí‘•Ñ…¥°¹Í½ÕÉ•ñð9½ÐÉ•½É‘•ôð½ÍÑÉ½¹œøð½ÍÁ…¸øñÍÁ…¸ùM½ÕÉ”¹…µ”€¼½‘”€ñÍÑÉ½¹œùí‘•Ñ…¥°¹Í½ÕÉ•}¹…µ•}½‘•ñðŸŠPôð½ÍÑÉ½¹œøð½ÍÁ…¸øñÍÁ…¸ùÉ•…Ñ•‰ä€ñÍÑÉ½¹œùí‘•Ñ…¥°¹É•…Ñ•‘}‰å}¹…µ•ññ‘•Ñ…¥°¹É•…Ñ•‘}‰åñðŸŠPôð½ÍÑÉ½¹œøð½ÍÁ…¸øñÍÁ…¸ùÉ•…Ñ•½¸€ñÍÑÉ½¹œùí™½Éµ…Ñ…Ñ”¡‘•Ñ…¥°¹É•…Ñ•‘}…Ð¥ôð½ÍÑÉ½¹œøð½ÍÁ…¸ø(€€€€€€€€€€€í…¹5…¹…•M½ÕÉ¥¹œ˜˜ñÍ•Ñ¥½¸±…ÍÍ9…µ”ô‰…ÁÁ±¥…Ñ¥½¸µÍ½ÕÉ¥¹œµ¡…¹”ˆø(€€€€€€€€€€€€€€ñÍÑÉ½¹œùí‘•Ñ…¥°¹Í½ÕÉ¥¹}•µÁ±½å••}¹…µ•}Í¹…ÁÍ¡½Ðü¡…¹”Í½ÕÉ¥¹œ½™™¥•Èƒ
+ÜM4€¼	4œèÍÍ¥¸Í½ÕÉ¥¹œ½™™¥•Èƒ
+ÜM4€¼	4ôð½ÍÑÉ½¹œø(€€€€€€€€€€€€€í‘•Ñ…¥°¹Í½ÕÉ¥¹}•µÁ±½å••}¹…µ•}Í¹…ÁÍ¡½Ð˜˜ñÍµ…±°ùÕÉÉ•¹Ð½™™¥•Èèí‘•Ñ…¥°¹Í½ÕÉ¥¹}•µÁ±½å••}¹…µ•}Í¹…ÁÍ¡½Ñôƒ
+Üí‘•Ñ…¥°¹Í½ÕÉ¥¹}•µÁ±½å••}É½±•}Í¹…ÁÍ¡½ÑñðM4½	4ôð½Íµ…±°ùô(€€€€€€€€€€€€€€ñ™½É´±…ÍÍ9…µ”ô‰™½É´µÉ¥ˆ½¹MÕ‰µ¥ÐõíÍ…Ù•M½ÕÉ¥¹¡…¹•ôø(€€€€€€€€€€€€€€€€ñ±…‰•°ùÑ¥Ù”M4€¼	4ñÍ•±•ÐÉ•ÅÕ¥É•Ù…±Õ”õíÍ½ÕÉ¥¹¡…¹”¹•µÁ±½å••}¥‘ô½¹¡…¹”õí•Ù•¹ÐôùÍ•ÑM½ÕÉ¥¹¡…¹”¡ì¸¸¹Í½ÕÉ¥¹¡…¹”±•µÁ±½å••}¥é•Ù•¹Ð¹Ñ…É•Ð¹Ù…±Õ•ô¥ôøñ½ÁÑ¥½¸Ù…±Õ”ôˆˆù¡½½Í”½™™¥•Èð½½ÁÑ¥½¸ùíÍ½ÕÉ¥¹µÁ±½å••Ì¹µ…À¡¥Ñ•´ôøñ½ÁÑ¥½¸­•äõí¥Ñ•´¹¥‘ôÙ…±Õ”õí¥Ñ•´¹¥‘ôùí¥Ñ•´¹¹…µ•ôƒ
+Üí¥Ñ•´¹•µÁ}½‘•ôƒ
+Üí¥Ñ•´¹É½±•ôð½½ÁÑ¥½¸ø¥ôð½Í•±•Ðøð½±…‰•°ø(€€€€€€€€€€€€€€€íÍ½ÕÉ¥¹1½…‘ÉÉ½ÈüñÍµ…±°±…ÍÍ9…µ”ô‰Í½ÕÉ¥¹œµ±½…µ•ÉÉ½ÈˆÉ½±”ô‰…±•ÉÐˆùíÍ½ÕÉ¥¹1½…‘ÉÉ½Éôð½Íµ…±°øè…Í½ÕÉ¥¹µÁ±½å••Ì¹±•¹Ñ ˜˜ñ‘¥Ø±…ÍÍ9…µ”ô‰Í½ÕÉ¥¹œµ•µÁÑäµÍÑ…Ñ”ˆøñÍµ…±°ù9¼…Ñ¥Ù”M4€¼	4¥Ì…ÍÍ¥¹•Ñ¼Ñ¡¥Ì‰É…¹ ¸‘½¹”¥¸µÁ±½å•”•ÍÌ™¥ÉÍÐ¸ð½Íµ…±°øñ‰ÕÑÑ½¸ÑåÁ”ô‰‰ÕÑÑ½¸ˆ±…ÍÍ9…µ”ô‰Í•½¹‘…Éäˆ½¹±¥¬õì ¤ôùÍ•±•Ñ‘µ¥¹A…” …•ÍÌœ¥ôù=Á•¸µÁ±½å•”•ÍÌð½‰ÕÑÑ½¸øð½‘¥Øùô(€€€€€€€€€€€€€€€€ñ±…‰•°ùI•…Í½¸ñ¥¹ÁÕÐÉ•ÅÕ¥É•µ¥¹1•¹Ñ ôˆÌˆµ…á1•¹Ñ ôˆÔÀÀˆÙ…±Õ”õíÍ½ÕÉ¥¹¡…¹”¹É•…Í½¹ô½¹¡…¹”õí•Ù•¹ÐôùÍ•ÑM½ÕÉ¥¹¡…¹”¡ì¸¸¹Í½ÕÉ¥¹¡…¹”±É•…Í½¸é•Ù•¹Ð¹Ñ…É•Ð¹Ù…±Õ•ô¥ô¼øð½±…‰•°ø(€€€€€€€€€€€€€€€€ñ‰ÕÑÑ½¸±…ÍÍ9…µ”ô‰…•¹Ðˆ‘¥Í…‰±•õí‰ÕÍåñð…Í½ÕÉ¥¹µÁ±½å••Ì¹±•¹Ñ¡ôùM…Ù”…ÍÍ¥¹µ•¹Ðð½‰ÕÑÑ½¸ø(€€€€€€€€€€€€€€€íÍ½ÕÉ¥¹9½Ñ¥”˜˜ñÍµ…±°É½±”ô‰ÍÑ…ÑÕÌˆùíÍ½ÕÉ¥¹9½Ñ¥•ôð½Íµ…±°ùô(€€€€€€€€€€€€€€ð½™½É´ø(€€€€€€€€€€€€ð½Í•Ñ¥½¸ùô(€€€€€€€€€€ð½‘¥Øøð½‘•Ñ…¥±Ìø(€€€€€€€€ð½Í•Ñ¥½¸ø(€€€€€€€€ñ‘¥Ø±…ÍÍ9…µ”ô‰…ÁÁ±¥…Ñ¥½¸µ‘•Ñ…¥°µ±…å½ÕÐˆø(€€€€€€€€€€ñ…Í¥‘”±…ÍÍ9…µ”ô‰…ÁÁ±¥…Ñ¥½¸µ‘•Ñ…¥°µµ•¹Ôˆø(€€€€€€€€€€€€ñ…Í•MÑ…•9…Ù¥…Ñ¥½¸¥Ñ•µÌõí…Í•]½É­™±½Ý%Ñ•µÍô…Ñ¥Ù•%õí‘•Ñ…¥±Q…ˆôôô!¥ÍÑ½Éäœü…ÁÁ±¥…Ñ¥½¸µ¡¥ÍÑ½Éäœé‘•Ñ…¥±Q…ˆôôôÙ¥‘•¹”œýÅÕ•Éä´‘íÙ¥•Ý•‘MÑ…•õ€éÍÑ•À´‘íÙ¥•Ý•‘MÑ…•ô´‘íÍÑ•Á•™¥¹¥Ñ¥½¹Ì¹™¥¹¡ÍÑ•ÀôùÍÑ•À¹±…‰•°ôôõ…Ñ¥Ù•MÕ‰ÍÑ…”¤ü¹½‘•ñðœõôÁ•Éµ¥ÍÍ¥½¹ÌõíÍ•ÍÍ¥½¸ü¹Á•Éµ¥ÍÍ¥½¹Íññmuô•µÁ±½å••-•äõíÍ•ÍÍ¥½¸ü¹•µÁ±½å••}½‘•ñðÕ•ÍÐô¼ø(€€€€€€€€€€ð½…Í¥‘”ø(€€€€€€€€€€ñ‘¥Ø±…ÍÍ9…µ”ô‰…ÁÁ±¥…Ñ¥½¸µ‘•Ñ…¥°µ½¹Ñ•¹Ðˆø(€€€€€€€€€€ñ‘¥Ø±…ÍÍ9…µ”ô‰…ÁÁ±¥…Ñ¥½¸µ½¹Ñ•¹Ðˆø(€€€€€€€í‘•Ñ…¥°¹™••}‰É•…­ÕÀ€˜˜€¡‘•Ñ…¥°¹™••}‰É•…­ÕÁ}±½­•ñð‘•Ñ…¥±Q…ˆôôô¥¹…¹¥…°œñð‘•Ñ…¥±Q…ˆôôôÉ••µ•¹Ðœñð‘•Ñ…¥±Q…ˆôôô¥Í‰ÕÉÍ…°œñð€¡‘•Ñ…¥±Q…ˆôôôMÑ…”œ€˜˜lM…¹Ñ¥½¸œ°¥Í‰ÕÉÍ…°t¹¥¹±Õ‘•Ì¡Ù¥•Ý•‘MÑ…”¤¤¤€˜˜€ñ‘•Ñ…¥±Ì±…ÍÍ9…µ”ô‰Á…¹•°™•”µ‰É•…­ÕÀµÁ…¹•°ˆ½Á•¸õí‘•Ñ…¥±Q…ˆôôô¥¹…¹¥…°œñð€¡‘•Ñ…¥±Q…ˆôôôMÑ…”œ€˜˜lM…¹Ñ¥½¸œ°¥Í‰ÕÉÍ…°t¹¥¹±Õ‘•Ì¡Ù¥•Ý•‘MÑ…”¤¥ôø(€€€€€€€€€€ñÍÕµµ…ÉäøñÍÑÉ½¹œù•”‰É•…­ÕÀí‘•Ñ…¥°¹™••}‰É•…­ÕÁ}±½­•üŸ
+Ü•ÁÑ•…ÐÍ…¹Ñ¥½¸œèŸ
+ÜÕÉÉ•¹Ð•ÍÑ¥µ…Ñ”ôð½ÍÑÉ½¹œøñÍÁ…¸ùÉ½ÍÌí™½Éµ…Ñ%¹‘¥…¹µ½Õ¹Ð¡‘•Ñ…¥°¹™••}‰É•…­ÕÀ¹É½ÍÍ}Í…¹Ñ¥½¹•‘}…µ½Õ¹Ñññ‘•Ñ…¥°¹É•ÅÕ•ÍÑ•‘}…µ½Õ¹Ð¥ôƒ
+Ü9•Ð‘¥Í‰ÕÉÍ…°í™½Éµ…Ñ%¹‘¥…¹µ½Õ¹Ð¡‘•Ñ…¥°¹™••}‰É•…­ÕÀ¹¹•Ñ}‘¥Í‰ÕÉÍ…°¥ôð½ÍÁ…¸øð½ÍÕµµ…Éäø(€€€€€€€€€€ñ‘¥Ø±…ÍÍ9…µ”ô‰Ñ…‰±”µÍÉ½±°ˆøñÑ…‰±”øñÑ¡•…øñÑÈøñÑ ù¡…É”ð½Ñ øñÑ ù	…Í”ð½Ñ øñÑ ùMPð½Ñ øñÑ ùQ½Ñ…°ð½Ñ øð½ÑÈøð½Ñ¡•…øñÑ‰½‘äùì¡‘•Ñ…¥°¹™••}‰É•…­ÕÀ¹¡…É•Íññmt¤¹µ…À ¡™•”±¥¹‘•à¤ôøñÑÈ­•äõí€‘í™•”¹¡…É•}½‘•ô´‘í¥¹‘•áõôøñÑùí‘¥ÍÁ±…å9…µ”¡™•”¹¹…µ•ññ™•”¹¡…É•}½‘”¥ôð½ÑøñÑùí™½Éµ…Ñ%¹‘¥…¹µ½Õ¹Ð¡™•”¹‰…Í”¥ôð½ÑøñÑùí™½Éµ…Ñ%¹‘¥…¹µ½Õ¹Ð¡™•”¹ÍÐ¥ôð½ÑøñÑùí™½Éµ…Ñ%¹‘¥…¹µ½Õ¹Ð¡™•”¹Ñ½Ñ…°¥ôð½Ñøð½ÑÈø¥ôð½Ñ‰½‘äøñÑ™½½ÐøñÑÈøñÑ ùQ½Ñ…°™••Ìð½Ñ øñÑøð½ÑøñÑùí™½Éµ…Ñ%¹‘¥…¹µ½Õ¹Ð ¡‘•Ñ…¥°¹™••}‰É•…­ÕÀ¹¡…É•Íññmt¤¹É•‘Õ” ¡ÍÕ´±¥Ñ•´¤ôùÍÕ´­9Õµ‰•È¡¥Ñ•´¹ÍÑñðÀ¤°À¤¥ôð½ÑøñÑ ùí™½Éµ…Ñ%¹‘¥…¹µ½Õ¹Ð¡‘•Ñ…¥°¹™••}‰É•…­ÕÀ¹Ñ½Ñ…±}™••Íññ‘•Ñ…¥°¹™••}‰É•…­ÕÀ¹Ñ½Ñ…±}¡…É•Ì¥ôð½Ñ øð½ÑÈøð½Ñ™½½Ðøð½Ñ…‰±”øð½‘¥Øø(€€€€€€€€€€ñÀ±…ÍÍ9…µ”ô‰µÕÑ•µ½Áäˆù5$…¹¥¹Ñ•É•ÍÐ…É”…±Õ±…Ñ•½¸Ñ¡”Í…¹Ñ¥½¹•…µ½Õ¹Ð¸AH½¸¹•Ð‘¥Í‰ÕÉÍ…°èí‘•Ñ…¥°¹™••}‰É•…­ÕÀ¹…ÁÉ}ÁÐôõ¹Õ±°üŸŠPœé€‘í‘•Ñ…¥°¹™••}‰É•…­ÕÀ¹…ÁÉ}ÁÑô•ôð½Àø(€€€€€€€€ð½‘•Ñ…¥±Ìùô(€€€€€€€í‘•Ñ…¥°¹™••}‰É•…­ÕÁ}±½­•€˜˜lA½ÍÐµ=ÁÌœ°Eœ°¥Í‰ÕÉÍ…°t¹¥¹±Õ‘•Ì¡‘•Ñ…¥°¹ÍÑ…”¤€˜˜Í•ÍÍ¥½¸ü¹É•Ù¥•Ý}É½±•Ìü¹Í½µ” ¡m¥±É½±•t¤ôù¥ôôõ‰É…¹ ˜™É½±”ôôôM9Q%=8œ¤€˜˜€ñ‘•Ñ…¥±Ì±…ÍÍ9…µ”ô‰Á…¹•°™•”µ‰É•…­ÕÀµ¡…¹”ˆø(€€€€€€€€€€ñÍÕµµ…ÉäùI•ÅÕ•ÍÐ„™•”µ‰É•…­ÕÀ¡…¹”ƒ
+Ü5…­•Èµ¡•­•ÈÉ•ÅÕ¥É•ð½ÍÕµµ…Éäø(€€€€€€€€€€ñ™½É´±…ÍÍ9…µ”ô‰™½É´µÉ¥ˆ½¹MÕ‰µ¥Ðõí…Íå¹Œ•Ù•¹Ðôùí•Ù•¹Ð¹ÁÉ•Ù•¹Ñ•™…Õ±Ð ¤í½¹ÍÐ™½É´õ¹•Ü½Éµ…Ñ„¡•Ù•¹Ð¹ÕÉÉ•¹ÑQ…É•Ð¤í±•Ð…ÑÕ…±ÌõíôíÑÉåí…ÑÕ…±Ìõ)M=8¹Á…ÉÍ”¡MÑÉ¥¹œ¡™½É´¹•Ð …ÑÕ…±Ìœ¥ñðíôœ¤¤íõ…Ñ¡íÍ•ÑÉÉ½È ÑÕ…°¡…É”…µ½Õ¹ÑÌµÕÍÐ‰”Ù…±¥)M=8¸œ¤íÉ•ÑÕÉ¸íõÍ•Ñ	ÕÍä¡ÑÉÕ”¤íÍ•ÑÉÉ½È œœ¤íÑÉåí½¹ÍÐÉ•ÍÕ±Ðõ…Ý…¥ÐÉ•ÅÕ•ÍÐ¡‰…Í”¬œ½…Í•Ì¼œ­•¹½‘•UI%½µÁ½¹•¹Ð¡¹Õµ‰•È¤¬œ½Í…¹Ñ¥½¸µ™•”µ‰É•…­ÕÀµ¡…¹”œ±íÍ•±•Ñ•‘}½ÁÑ¥½¹ÌéMÑÉ¥¹œ¡™½É´¹•Ð Í•±•Ñ•‘}½ÁÑ¥½¹Ìœ¥ñðœœ¤¹ÍÁ±¥Ð œ°œ¤¹µ…À¡¥Ñ•´ôù¥Ñ•´¹ÑÉ¥´ ¤¤¹™¥±Ñ•È¡	½½±•…¸¤±…ÑÕ…±Ì±É•…Í½¸éMÑÉ¥¹œ¡™½É´¹•Ð É•…Í½¸œ¥ñðœœ¥ô¤íÍ•Ñ9½Ñ¥” •”µ‰É•…­ÕÀ¡…¹”Í•¹Ð™½Èµ…­•Èµ¡•­•È…ÁÁÉ½Ù…°ƒ
+Ü€œ¬¡É•ÍÕ±Ð¹É•ÅÕ•ÍÑ}¥‘ññÉ•ÍÕ±Ð¹¥‘ñðÁ•¹‘¥¹œœ¤¤í•Ù•¹Ð¹ÕÉÉ•¹ÑQ…É•Ð¹É•Í•Ð ¤íõ…Ñ ¡™…¥±ÕÉ”¥íÍ•ÑÉÉ½È¡™…¥±ÕÉ”¹µ•ÍÍ…”¤íõ™¥¹…±±åíÍ•Ñ	ÕÍä¡™…±Í”¤íõõôø(€€€€€€€€€€€€ñ±…‰•°ùM•±•Ñ•½ÁÑ¥½¹…°¡…É”½‘•Ì°½µµ„Í•Á…É…Ñ•ñ¥¹ÁÕÐ¹…µ”ô‰Í•±•Ñ•‘}½ÁÑ¥½¹ÌˆÁ±…•¡½±‘•Èô‰%9MUI9}AI5%U4ˆ¼øð½±…‰•°øñ±…‰•°ùÑÕ…°¡…É”…µ½Õ¹ÑÌ…Ì)M=8ñÑ•áÑ…É•„¹…µ”ô‰…ÑÕ…±ÌˆÉ½ÝÌôˆÈˆ‘•™…Õ±ÑY…±Õ”ô‰íôˆ¼øð½±…‰•°øñ±…‰•°ùI•…Í½¸ñÑ•áÑ…É•„¹…µ”ô‰É•…Í½¸ˆµ¥¹1•¹Ñ ôˆÌˆµ…á1•¹Ñ ôˆÔÀÀˆÉ•ÅÕ¥É•¼øð½±…‰•°øñ‰ÕÑÑ½¸±…ÍÍ9…µ”ô‰…•¹Ðˆ‘¥Í…‰±•õí‰ÕÍåôùMÕ‰µ¥Ð™½È…ÁÁÉ½Ù…°ð½‰ÕÑÑ½¸ø(€€€€€€€€€€ð½™½É´ø(€€€€€€€€ð½‘•Ñ…¥±Ìùô(€€€€€€€í‘•Ñ…¥±Q…ˆôôôMÑ…”œ˜™lM…¹Ñ¥½¸œ°A½ÍÐµ=ÁÌt¹¥¹±Õ‘•Ì¡Ù¥•Ý•‘MÑ…”¤˜˜ñ½Õµ•¹ÑA…­A…¹•°‘½Õµ•¹ÑA…­Ìõí‘½Õµ•¹ÑA…­Íô¥¹ÍÕÉ…¹•MÑ…ÑÕÌõí¥¹ÍÕÉ…¹•MÑ…ÑÕÍô‰ÕÍäõí‰ÕÍåô½¹•¹•É…Ñ”õí•¹•É…Ñ•½Õµ•¹ÑA…­ô…¹•¹•É…Ñ”õíÙ¥•Ý•‘MÑ…”ôôôM…¹Ñ¥½¸ô¼ùô(€€€€€€€í‘•Ñ…¥±Q…ˆ€ôôô€MÑ…”œ€˜˜€¡lÉ•‘¥Ðœ°AÉ”µM…¹Ñ¥½¸t¹¥¹±Õ‘•Ì¡Ù¥•Ý•‘MÑ…”¤(€€€€€€€€€€ü€ñÉ•‘¥Ñ]½É­ÍÁ…”É•ÅÕ•ÍÐõíÉ•ÅÕ•ÍÑô…ÁÁ±¥…Ñ¥½¹%õí‘•Ñ…¥°¹¥‘ôÍÑ…”õíÙ¥•Ý•‘MÑ…•ô(€€€€€€€€€€€€€ÍÑ•Àõí…Ñ¥Ù•MÕ‰ÍÑ…•ôÍ•ÍÍ¥½¸õíÍ•ÍÍ¥½¹ô½¹UÁ‘…Ñ•õí±½…‘ô(€€€€€€€€€€€€€½¹9…Ù¥…Ñ•MÑ•Àõí¹•áÑMÑ•ÀôùíÍ•ÑY¥•Ý•‘MÕ‰ÍÑ…”¡¹•áÑMÑ•À¤í¥¹ÍÁ•ÑMÑ…” É•‘¥Ðœ¤íÍ•Ñ•Ñ…¥±Q…ˆ MÑ…”œ¤íõô€¼ø(€€€€€€€€€€èÙ¥•Ý•‘MÑ…”ôôôAÉ”µ=ÁÌœ(€€€€€€€€€€€€ü€ñAÉ•=ÁÍ]½É­ÍÁ…”É•ÅÕ•ÍÐõíÉ•ÅÕ•ÍÑô‰…Í”õí‰…Í•ô¹Õµ‰•Èõí¹Õµ‰•Éô‰É…¹ õí‰É…¹¡ô‘•Ñ…¥°õí‘•Ñ…¥±ôÍÑ•Àõí…Ñ¥Ù•MÕ‰ÍÑ…•ôÍ•ÍÍ¥½¸õíÍ•ÍÍ¥½¹ô½¹UÁ‘…Ñ•õí±½…‘ô¼ø(€€€€€€€€€€èlM…¹Ñ¥½¸œ°A½ÍÐµ=ÁÌœ°Eœ°¥Í‰ÕÉÍ…°t¹¥¹±Õ‘•Ì¡Ù¥•Ý•‘MÑ…”¤(€€€€€€€€€€€€ü€ñA½ÍÑM…¹Ñ¥½¹]½É­ÍÁ…”É•ÅÕ•ÍÐõíÉ•ÅÕ•ÍÑô…ÁÁ±¥…Ñ¥½¹%õí‘•Ñ…¥°¹¥‘ôÍÑ…”õíÙ¥•Ý•‘MÑ…•ô(€€€€€€€€€€€€€€€ÍÑ•Àõí…Ñ¥Ù•MÕ‰ÍÑ…•ôÍ•ÍÍ¥½¸õíÍ•ÍÍ¥½¹ô½¹UÁ‘…Ñ•õí±½…‘ô€¼ø(€€€€€€€€€€è€ðøñÍ•Ñ¥½¸±…ÍÍ9…µ”ô‰Á…¹•°Ý½É­™±½Üˆø(€€€€€€€€€€ñ‘¥Ø±…ÍÍ9…µ”ô‰Í•Ñ¥½¸µÑ¥Ñ±”ˆøñ‘¥ØøñÍÁ…¸±…ÍÍ9…µ”ô‰•å•‰É½ÜˆùíÍÑ…•1…‰•±ÍmÙ¥•Ý•‘MÑ…•uññÙ¥•Ý•‘MÑ…•ôð½ÍÁ…¸øñ Èùí…Ñ¥Ù•MÕ‰ÍÑ…•ôð½ Èøð½‘¥ØøñÍÁ…¸±…ÍÍ9…µ”ô‰ÍÑ…ÑÕÌµÁ¥±°ˆùí¥ÍÕÉÉ•¹ÑMÕ‰ÍÑ…”€ü‘•Ñ…¥°¹ÍÑ…ÑÕÌ€èÙ¥•Ý•‘MÑ…”ôôõ‘•Ñ…¥°¹ÍÑ…”ü9½ÐÉ•…¡•œéÍÑ…•!¥ÍÑ½Éä¹±•¹Ñ €¬€œÕÁ‘…Ñ•Ìôð½ÍÁ…¸øð½‘¥Øø(€€€€€€€€€ì…¥ÍÕÉÉ•¹ÑMÕ‰ÍÑ…”€˜˜€ñÀ±…ÍÍ9…µ”ô‰µÕÑ•µ½ÁäˆùíÙ¥•Ý•‘MÑ…”„ôõ‘•Ñ…¥°¹ÍÑ…”˜™ÍÑ…•!¥ÍÑ½Éä¹±•¹Ñ €ü€5½Ù•µ•¹ÐÉ•½É‘•™½ÈÑ¡¥ÌÍÑ…”¸œ€è€9¼…Ñ¥Ù¥ÑäÉ•½É‘•™½ÈÑ¡¥ÌÍÕˆµÍÑ…”å•Ð¸ôð½Àùô(€€€€€€€€€íÍ¡½ÝM…±•ÍMÕ‰µ¥ÍÍ¥½¹Ñ¥½¸€˜˜€ðø(€€€€€€€€€€€€ñÍ•Ñ¥½¸±…ÍÍ9…µ”ô‰Í…±•ÌµÉ•…‘¥¹•ÍÌˆ…É¥„µ±…‰•±±•‘‰äô‰Í…±•ÌµÉ•…‘¥¹•ÍÌµÑ¥Ñ±”ˆø(€€€€€€€€€€€€€€ñ‘¥Ø±…ÍÍ9…µ”ô‰Í•Ñ¥½¸µÑ¥Ñ±”ˆøñ‘¥ØøñÍÁ…¸±…ÍÍ9…µ”ô‰•å•‰É½Üˆù	=IMU	5%MM%=8ð½ÍÁ…¸øñ Ì¥ô‰Í…±•ÌµÉ•…‘¥¹•ÍÌµÑ¥Ñ±”ˆùÁÁ±¥…Ñ¥½¸É•…‘¥¹•ÍÌð½ Ìøð½‘¥ØøñÍÁ…¸±…ÍÍ9…µ”ô‰ÍÑ…ÑÕÌµÁ¥±°ˆùíÉ•…‘¥¹•ÍÍMÑ…Ñ”¹•ÉÉ½ÈüU¹…Ù…¥±…‰±”œé€‘íÉ•…‘¥¹•ÍÍMÑ…Ñ”¹½µÁ±•Ñ•‘ô€¼€‘íÉ•…‘¥¹•ÍÍMÑ…Ñ”¹É•ÅÕ¥É•‘ô½µÁ±•Ñ•ôð½ÍÁ…¸øð½‘¥Øø(€€€€€€€€€€€€€íÉ•…‘¥¹•ÍÍMÑ…Ñ”¹•ÉÉ½È˜˜ñÀ±…ÍÍ9…µ”ô‰™¥•±µ•ÉÉ½ÈˆÉ½±”ô‰…±•ÉÐˆùI•…‘¥¹•ÍÌ½Õ±¹½Ð‰”½¹™¥Éµ•¸MÕ‰µ¥ÍÍ¥½¸¥Ì‘¥Í…‰±•¸íÉ•…‘¥¹•ÍÍMÑ…Ñ”¹•ÉÉ½Éôð½Àùô(€€€€€€€€€€€€€€ñÕ°ùíÍ…±•ÍI•…‘¥¹•ÍÌ¹µ…À¡¥Ñ•´ôøñ±¤­•äõí¥Ñ•´¹ÉÕ±•}½‘•ô±…ÍÍ9…µ”õí¥Ñ•´¹‘½¹”üÉ•…‘¥¹•ÍÌµ‘½¹”œèÉ•…‘¥¹•ÍÌµµ¥ÍÍ¥¹œôø(€€€€€€€€€€€€€€€€ñÍÁ…¸ùí¥Ñ•´¹‘½¹”ü½¹”œè5¥ÍÍ¥¹œôƒ
+Üí¥Ñ•´¹Ñ…‰ôƒ
+Üí¥Ñ•´¹±…‰•±ôð½ÍÁ…¸ùì…¥Ñ•´¹‘½¹”˜˜ñ‰ÕÑÑ½¸ÑåÁ”ô‰‰ÕÑÑ½¸ˆ±…ÍÍ9…µ”ô‰Ñ•áÐµ‰ÕÑÑ½¸ˆ½¹±¥¬õì ¤ôù½Q½I•…‘¥¹•ÍÍ%Ñ•´¡¥Ñ•´¥ôù¼Ñ¼ð½‰ÕÑÑ½¸ùô(€€€€€€€€€€€€€€ð½±¤ø¥ôð½Õ°ø(€€€€€€€€€€€€ð½Í•Ñ¥½¸ø(€€€€€€€€€€€€ñ‰ÕÑÑ½¸±…ÍÍ9…µ”ô‰…•¹Ðˆ½¹±¥¬õíÍÕ‰µ¥Ñ…Í•ô‘¥Í…‰±•õí‰ÕÍåñð……¹MÕ‰µ¥ÑÉ½µI•…‘¥¹•ÍÍôùMÕ‰µ¥ÐÑ¼AÉ”µ=ÁÌ€ñÍÁ…¸…É¥„µ¡¥‘‘•¸ô‰ÑÉÕ”ˆûŠHð½ÍÁ…¸øð½‰ÕÑÑ½¸ø(€€€€€€€€€€ð¼ùô(€€€€€€€€ð½Í•Ñ¥½¸ø(€€€€€€€í¥ÍÕÉÉ•¹ÑMÕ‰ÍÑ…”€˜˜‘•Ñ…¥°¹ÍÑ…”€ôôô€M…¹Ñ¥½¸œ€˜˜‘•Ñ…¥°¹ÍÑ…ÑÕÌ€ôôô€Ý…¥Ñ¥¹œ•¥Í¥½¸œ€˜˜Í•ÍÍ¥½¸ü¹É•Ù¥•Ý}É½±•Ìü¹Í½µ” ¡m¥±É½±•t¤€ôø¥€ôôô‰É…¹ €˜˜É½±”€ôôô€M9Q%=8œ¤€˜˜(€€€€€€€€€€ñ™½É´±…ÍÍ9…µ”ô‰Á…¹•°•¹ÑÉäˆ½¹MÕ‰µ¥Ðõí…Íå¹Œ•Ù•¹Ð€ôøì(€€€€€€€€€€€•Ù•¹Ð¹ÁÉ•Ù•¹Ñ•™…Õ±Ð ¤ì(€€€€€€€€€€€½¹ÍÐÁ…å±½…€ô=‰©•Ð¹™É½µ¹ÑÉ¥•Ì¡¹•Ü½Éµ…Ñ„¡•Ù•¹Ð¹ÕÉÉ•¹ÑQ…É•Ð¤¤ì(€€€€€€€€€€€Í•Ñ	ÕÍä¡ÑÉÕ”¤ìÍ•ÑÉÉ½È œœ¤ì(€€€€€€€€€€€ÑÉäì…Ý…¥ÐÉ•ÅÕ•ÍÐ¡‰…Í”€¬€œ½…Í•Ì¼œ€¬•¹½‘•UI%½µÁ½¹•¹Ð¡¹Õµ‰•È¤€¬€œ½Í…¹Ñ¥½¸µ‘•¥Í¥½¸œ°Á…å±½…¤ì…Ý…¥Ð±½… ¤ìô(€€€€€€€€€€€…Ñ €¡™…¥±ÕÉ”¤íÍ•ÑÉÉ½È¡™…¥±ÕÉ”¹µ•ÍÍ…”¤íô(€€€€€€€€€€€™¥¹…±±äíÍ•Ñ	ÕÍä¡™…±Í”¤íô(€€€€€€€€€õôø(€€€€€€€€€€€€ñ ÈùM…¹Ñ¥½¸‘•¥Í¥½¸ð½ Èø(€€€€€€€€€€€€ñ±…‰•°ù•¥Í¥½¸ñÍ•±•Ð¥ô‰…ÁÁÉ½Ù…°µ‘•¥Í¥½¸ˆ¹…µ”ô‰‘•¥Í¥½¸ˆøñ½ÁÑ¥½¸Ù…±Õ”ô‰AAI=YˆùÁÁÉ½Ù”ð½½ÁÑ¥½¸øñ½ÁÑ¥½¸Ù…±Õ”ô‰1%9ˆù•±¥¹”ð½½ÁÑ¥½¸øð½Í•±•Ðøð½±…‰•°ø(€€€€€€€€€€€€ñ‘¥Ø±…ÍÍ9…µ”ô‰™½É´µÉ¥ˆø(€€€€€€€€€€€€€€ñ±…‰•°ùM…¹Ñ¥½¹•…µ½Õ¹Ðñ¥¹ÁÕÐ¹…µ”ô‰Í…¹Ñ¥½¹•‘}…µ½Õ¹ÐˆÑåÁ”ô‰¹Õµ‰•Èˆµ¥¸ôˆÄˆÍÑ•ÀôˆÀ¸ÀÄˆ€¼øð½±…‰•°ø(€€€€€€€€€€€€€€ñ±…‰•°ù¹¹Õ…°¥¹Ñ•É•ÍÐÉ…Ñ”€ ”¤ñ¥¹ÁÕÐ¹…µ”ô‰…¹¹Õ…±}¥¹Ñ•É•ÍÑ}É…Ñ”ˆÑåÁ”ô‰¹Õµ‰•Èˆµ¥¸ôˆÀ¸ÀÀÀÄˆµ…àôˆÄÀÀˆÍÑ•ÀôˆÀ¸ÀÀÀÄˆ€¼øð½±…‰•°ø(€€€€€€€€€€€€€€ñ±…‰•°ùQ•¹ÕÉ”€¡µ½¹Ñ¡Ì¤ñ¥¹ÁÕÐ¹…µ”ô‰Ñ•¹ÕÉ•}µ½¹Ñ¡ÌˆÑåÁ”ô‰¹Õµ‰•Èˆµ¥¸ôˆÄˆµ…àôˆØÀÀˆ€¼øð½±…‰•°ø(€€€€€€€€€€€€ð½‘¥Øø(€€€€€€€€€€€€ñ±…‰•°ù•¥Í¥½¸É•µ…É­ÌñÑ•áÑ…É•„¹…µ”ô‰É•µ…É­Ìˆµ…á1•¹Ñ õìÔÀÁôÉ•ÅÕ¥É•€¼øð½±…‰•°ø(€€€€€€€€€€€€ñ‰ÕÑÑ½¸±…ÍÍ9…µ”ô‰…•¹Ðˆ‘¥Í…‰±•õí‰ÕÍåôùM…Ù”‘•¥Í¥½¸ð½‰ÕÑÑ½¸ø(€€€€€€€€€€ð½™½É´ùô(€€€€€€€íÉ•Ù¥•Ü€˜˜¥ÍÕÉÉ•¹ÑMÕ‰ÍÑ…”€˜˜Í•ÍÍ¥½¸ü¹É•Ù¥•Ý}É½±•Ìü¹Í½µ” ¡m¥±É½±•t¤€ôø¥€ôôô‰É…¹ €˜˜É½±”€ôôôÉ•Ù¥•ÝlÁt¤€˜˜(€€€€€€€€€€ñ™½É´±…ÍÍ9…µ”ô‰Á…¹•°•¹ÑÉäˆ½¹MÕ‰µ¥Ðõí…Íå¹Œ•Ù•¹Ð€ôøì(€€€€€€€€€€€•Ù•¹Ð¹ÁÉ•Ù•¹Ñ•™…Õ±Ð ¤ì(€€€€€€€€€€€½¹ÍÐÁ…å±½…€ô=‰©•Ð¹™É½µ¹ÑÉ¥•Ì¡¹•Ü½Éµ…Ñ„¡•Ù•¹Ð¹ÕÉÉ•¹ÑQ…É•Ð¤¤ì(€€€€€€€€€€€Í•Ñ	ÕÍä¡ÑÉÕ”¤ìÍ•ÑÉÉ½È œœ¤ì(€€€€€€€€€€€ÑÉäì(€€€€€€€€€€€€€…Ý…¥ÐÉ•ÅÕ•ÍÐ¡‰…Í”€¬€œ½…Í•Ì¼œ€¬•¹½‘•UI%½µÁ½¹•¹Ð¡¹Õµ‰•È¤€¬€œ½É•Ù¥•ÝÌ¼œ€¬É•Ù¥•ÝlÅt°Á…å±½…¤ì(€€€€€€€€€€€€€¥¹ÍÁ•ÑMÑ…” œœ¤ì…Ý…¥Ð±½… ¤ì(€€€€€€€€€€€ô…Ñ €¡™…¥±ÕÉ”¤íÍ•ÑÉÉ½È¡™…¥±ÕÉ”¹µ•ÍÍ…”¤íô(€€€€€€€€€€€™¥¹…±±äíÍ•Ñ	ÕÍä¡™…±Í”¤íô(€€€€€€€€€õôø(€€€€€€€€€€€€ñ±…‰•°ùI•Ù¥•ÜÉ•µ…É­ÌñÑ•áÑ…É•„¹…µ”ô‰É•µ…É­Ìˆµ…á1•¹Ñ õìÔÀÁôÉ•ÅÕ¥É•€¼øð½±…‰•°ø(€€€€€€€€€€€€ñ‰ÕÑÑ½¸±…ÍÍ9…µ”ô‰…•¹Ðˆ‘¥Í…‰±•õí‰ÕÍåôùíÉ•Ù¥•ÝlÉuôð½‰ÕÑÑ½¸ø(€€€€€€€€€€ð½™½É´ùô(€€€€€€€í¥ÍÕÉÉ•¹ÑMÕ‰ÍÑ…”€˜˜‘•Ñ…¥°¹ÍÑ…”€ôôô€A½ÍÐµ=ÁÌœ€˜˜Í•ÍÍ¥½¸ü¹ÍÑ…•}É½±•Ìü¹Í½µ” ¡m¥±É½±•t¤€ôø¥€ôôô‰É…¹ €˜˜É½±”€ôôô€A=MQ=ALœ¤€˜˜€ñ™½É´±…ÍÍ9…µ”ô‰Á…¹•°•¹ÑÉäˆ½¹MÕ‰µ¥Ðõí•Ù•¹Ðôùí•Ù•¹Ð¹ÁÉ•Ù•¹Ñ•™…Õ±Ð ¤í½¹ÍÐÙ…±Õ•Ìõ=‰©•Ð¹™É½µ¹ÑÉ¥•Ì¡¹•Ü½Éµ…Ñ„¡•Ù•¹Ð¹ÕÉÉ•¹ÑQ…É•Ð¤¤íÙ…±Õ•Ì¹½¹™¥Éµ•õÙ…±Õ•Ì¹½¹™¥Éµ•ôôô½¸œíÝ½É­™±½ÝÑ¥½¸ Á½ÍÑ½ÁÍ}½µÁ±•Ñ”œ°Ù…±Õ•Ì¤íõôø(€€€€€€€€€€ñ ÈùA½ÍÐµ=ÁÌ±•…É…¹”ð½ ÈøñÀ±…ÍÍ9…µ”ô‰µÕÑ•µ½ÁäˆùÉ••µ•¹Ð°-L…¹½¹Í•¹Ð•Ù¥‘•¹”µÕÍÐ‰”ÕÁ±½…‘•…¹Ù•É¥™¥•¸½¹™¥É´•M¥¸½È…ÑÑ… …ÁÁÉ½Ù•µ…¹Õ…°Í¥¹¥¹œÁÉ½½˜¸ð½Àø(€€€€€€€€€€ñ±…‰•°ù±•…É…¹”É•µ…É­ÌñÑ•áÑ…É•„¹…µ”ô‰É•µ…É­Ìˆµ¥¹1•¹Ñ ôˆÈˆµ…á1•¹Ñ ôˆÔÀÀˆÉ•ÅÕ¥É•€¼øð½±…‰•°ø(€€€€€€€€€€ñ±…‰•°±…ÍÍ9…µ”ô‰¡•¬µÉ½Üˆøñ¥¹ÁÕÐÑåÁ”ô‰¡•­‰½àˆ¹…µ”ô‰½¹™¥Éµ•ˆÉ•ÅÕ¥É•€¼øÕÍÑ½µ•È•M¥¸€¼…ÁÁÉ½Ù•µ…¹Õ…°Í¥¹¥¹œ•Ù¥‘•¹”Ù•É¥™¥•ð½±…‰•°ø(€€€€€€€€€€ñ‰ÕÑÑ½¸±…ÍÍ9…µ”ô‰…•¹Ðˆ‘¥Í…‰±•õí‰ÕÍåôù½µÁ±•Ñ”A½ÍÐµ=ÁÌð½‰ÕÑÑ½¸ø(€€€€€€€€ð½™½É´ùô(€€€€€€€í¥ÍÕÉÉ•¹ÑMÕ‰ÍÑ…”€˜˜‘•Ñ…¥°¹ÍÑ…”€ôôô€¥Í‰ÕÉÍ…°œ€˜˜‘•Ñ…¥°¹ÍÑ…ÑÕÌ€ôôô€I•…‘ä™½È¥Í‰ÕÉÍ•µ•¹Ðœ€˜˜Í•ÍÍ¥½¸ü¹ÍÑ…•}É½±•Ìü¹Í½µ” ¡m¥±É½±•t¤€ôø¥€ôôô‰É…¹ €˜˜É½±”€ôôô€%M	UIM59Pœ¤€˜˜€ñ™½É´±…ÍÍ9…µ”ô‰Á…¹•°•¹ÑÉäˆ½¹MÕ‰µ¥Ðõí•Ù•¹Ðôùí•Ù•¹Ð¹ÁÉ•Ù•¹Ñ•™…Õ±Ð ¤íÝ½É­™±½ÝÑ¥½¸ ‘¥Í‰ÕÉÍ”œ±=‰©•Ð¹™É½µ¹ÑÉ¥•Ì¡¹•Ü½Éµ…Ñ„¡•Ù•¹Ð¹ÕÉÉ•¹ÑQ…É•Ð¤¤¤íõôø(€€€€€€€€€€ñ Èù¥Í‰ÕÉÍ•µ•¹ÐÉ•ÅÕ•ÍÐ…¹Á…å½ÕÐð½ Èøñ‘¥Ø±…ÍÍ9…µ”ô‰™½É´µÉ¥ˆøñ±…‰•°ù9•ÐÁ…å½ÕÐ…µ½Õ¹Ð€£Š
+ä¤ñ¥¹ÁÕÐ¥ô‰Á…å½ÕÐµ…µ½Õ¹Ðˆ¹…µ”ô‰…µ½Õ¹ÐˆÑåÁ”ô‰¹Õµ‰•Èˆµ¥¸ôˆÀ¸ÀÄˆµ…àõí‘•Ñ…¥°¹™••}‰É•…­ÕÀü¹¹•Ñ}‘¥Í‰ÕÉÍ…±ôÍÑ•ÀôˆÀ¸ÀÄˆ‘•™…Õ±ÑY…±Õ”õí‘•Ñ…¥°¹™••}‰É•…­ÕÀü¹¹•Ñ}‘¥Í‰ÕÉÍ…±ñðœôÉ•…‘=¹±äÉ•ÅÕ¥É•€¼øð½±…‰•°øñ±…‰•°ù	…¹¬ÑÉ…¹Í…Ñ¥½¸É•™•É•¹”ñ¥¹ÁÕÐ¥ô‰Á…å½ÕÐµÉ•™•É•¹”ˆ¹…µ”ô‰É•™•É•¹”ˆµ…á1•¹Ñ ôˆÄÀÀˆÉ•ÅÕ¥É•€¼øð½±…‰•°øð½‘¥Øø(€€€€€€€€€€ñ±…‰•°ù¥Í‰ÕÉÍ•µ•¹ÐÉ•µ…É­ÌñÑ•áÑ…É•„¹…µ”ô‰É•µ…É­Ìˆµ¥¹1•¹Ñ ôˆÈˆµ…á1•¹Ñ ôˆÔÀÀˆÉ•ÅÕ¥É•€¼øð½±…‰•°øñ‰ÕÑÑ½¸±…ÍÍ9…µ”ô‰…•¹Ðˆ‘¥Í…‰±•õí‰ÕÍåôùMÕ‰µ¥ÐÁ…å½ÕÐ™½È…ÁÁÉ½Ù…°ð½‰ÕÑÑ½¸ø(€€€€€€€€ð½™½É´ùô(€€€€€€€í¥ÍÕÉÉ•¹ÑMÕ‰ÍÑ…”€˜˜‘•Ñ…¥°¹ÍÑ…”€ôôô€Eœ€˜˜‘•Ñ…¥°¹ÍÑ…ÑÕÌ€ôôô€A•¹‘¥¹œEœ€˜˜Í•ÍÍ¥½¸ü¹ÍÑ…•}É½±•Ìü¹Í½µ” ¡m¥±É½±•t¤€ôø¥€ôôô‰É…¹ €˜˜É½±”€ôôô€Eœ¤€˜˜€ñ‘¥Ø±…ÍÍ9…µ”ô‰Á…¹•°•¹ÑÉäˆøñ ÈùEÕ…±¥Ñä¡•¬ð½ Èøñ‘¥Ø±…ÍÍ9…µ”ô‰™½É´µÉ¥ˆøñ±…‰•°ùEÉ•µ…É­ÌñÑ•áÑ…É•„¥ô‰ÅŒµÉ•µ…É­Ìˆµ¥¹1•¹Ñ ôˆÈˆµ…á1•¹Ñ ôˆÔÀÀˆ‘•™…Õ±ÑY…±Õ”ôˆˆ€¼øð½±…‰•°øñ±…‰•°ù…¥±•A½ÍÐµ=ÁÌÍÑ•ÀñÍ•±•Ð¥ô‰ÅŒµ™…¥±•µÍÑ•Àˆ‘•™…Õ±ÑY…±Õ”õì¡ÁÉ½‘ÕÑ]½É­™±½Ü¹ÍÑ…•Ìü¹™¥¹¡ÍÑ…”ôùÍÑ…”¹½‘”ôôôA½ÍÐµ=ÁÌœ¤ü¹ÍÑ•ÁÍññmt¥lÁtü¹±…‰•±ñðœôùì¡ÁÉ½‘ÕÑ]½É­™±½Ü¹ÍÑ…•Ìü¹™¥¹¡ÍÑ…”ôùÍÑ…”¹½‘”ôôôA½ÍÐµ=ÁÌœ¤ü¹ÍÑ•ÁÍññmt¤¹µ…À¡ÍÑ•Àôøñ½ÁÑ¥½¸­•äõíÍÑ•À¹½‘•ôÙ…±Õ”õíÍÑ•À¹±…‰•±ôùíÍÑ•À¹±…‰•±ôð½½ÁÑ¥½¸ø¥ôð½Í•±•Ðøð½±…‰•°øð½‘¥Øøñ‘¥Ø±…ÍÍ9…µ”ô‰‰ÕÑÑ½¸µÉ½Üˆøñ‰ÕÑÑ½¸±…ÍÍ9…µ”ô‰…•¹Ðˆ‘¥Í…‰±•õí‰ÕÍåô½¹±¥¬õì ¤ôùÝ½É­™±½ÝÑ¥½¸ Å}½µÁ±•Ñ”œ±íÉ•µ…É­Ìé‘½Õµ•¹Ð¹•Ñ±•µ•¹Ñ	å% ÅŒµÉ•µ…É­Ìœ¤ü¹Ù…±Õ•ñðœô¥ôùA…ÍÌEƒ
+Ü½¹Ñ¥¹Õ”Ñ¼¥Í‰ÕÉÍ…°ð½‰ÕÑÑ½¸øñ‰ÕÑÑ½¸±…ÍÍ9…µ”ô‰Í•½¹‘…Éäˆ‘¥Í…‰±•õí‰ÕÍåô½¹±¥¬õì ¤ôùÝ½É­™±½ÝÑ¥½¸ Å}É•Ý½É¬œ±íÉ•µ…É­Ìé‘½Õµ•¹Ð¹•Ñ±•µ•¹Ñ	å% ÅŒµÉ•µ…É­Ìœ¤ü¹Ù…±Õ•ñðœœ±™…¥±•‘}Á½ÍÑ½ÁÍ}ÍÑ•Àé‘½Õµ•¹Ð¹•Ñ±•µ•¹Ñ	å% ÅŒµ™…¥±•µÍÑ•Àœ¤ü¹Ù…±Õ•ñðœô¥ôùI•ÑÕÉ¸™…¥±•A½ÍÐµ=ÁÌÍÑ•À™½ÈÉ•Ý½É¬ð½‰ÕÑÑ½¸øð½‘¥Øøð½‘¥Øùô(€€€€€€€€ð¼ø¥ô(€€€€€€€í‘•Ñ…¥±Q…ˆ€ôôô€!¥ÍÑ½Éäœ€˜˜€ñÍ•Ñ¥½¸±…ÍÍ9…µ”ô‰Á…¹•°É•¥ÍÑ•Èˆø(€€€€€€€€€€ñ‘¥Ø±…ÍÍ9…µ”ô‰É•¥ÍÑ•Èµ¡•…ˆøñ ÈùÁÁ±¥…Ñ¥½¸¡¥ÍÑ½Éäð½ Èøð½‘¥Øø(€€€€€€€€€í¡¥ÍÑ½Éä¹±•¹Ñ €ü€ñ‘¥Ø±…ÍÍ9…µ”ô‰Ñ…‰±”µÍÉ½±°ˆøñÑ…‰±”ø(€€€€€€€€€€€€ñÑ¡•…øñÑÈøñÑ ùÉ½´ÍÑ…”€¼ÍÕˆµÍÑ…”ð½Ñ øñÑ ùQ¼ÍÑ…”€¼ÍÕˆµÍÑ…”ð½Ñ øñÑ ùMÑ…ÑÕÌð½Ñ øñÑ ùI•µ…É­Ìð½Ñ øñÑ ùµÁ±½å•”%ð½Ñ øñÑ ùQ¥µ”¥¸ÍÑ…”ð½Ñ øð½ÑÈøð½Ñ¡•…ø(€€€€€€€€€€€€ñÑ‰½‘äùí¡¥ÍÑ½Éä¹µ…À¡¥Ñ•´€ôø€ñÑÈ­•äõí¥Ñ•´¹¥‘ôøñÑùí¥Ñ•´¹™É½µ}ÍÑ…•õí¥Ñ•´¹™É½µ}ÍÕ‰}ÍÑ…”ý€ƒ
+Ü€‘í¥Ñ•´¹™É½µ}ÍÕ‰}ÍÑ…•õ€èœôñÍµ…±°ùí¥Ñ•´¹™É½µ}ÍÑ…ÑÕÍñðœôð½Íµ…±°øð½ÑøñÑùí¥Ñ•´¹Ñ½}ÍÑ…•õí¥Ñ•´¹Ñ½}ÍÕ‰}ÍÑ…”ý€ƒ
+Ü€‘í¥Ñ•´¹Ñ½}ÍÕ‰}ÍÑ…•õ€èœôñÍµ…±°ùí¥Ñ•´¹Ñ½}ÍÑ…ÑÕÍñðœôð½Íµ…±°øð½ÑøñÑùí¥Ñ•´¹™É½µ}ÍÑ…ÑÕÍñðŸŠPôƒŠHí¥Ñ•´¹Ñ½}ÍÑ…ÑÕÍñðŸŠPôð½ÑøñÑùí¥Ñ•´¹É•µ…É­Ìñð€ŸŠPôð½ÑøñÑùí¥Ñ•´¹…Ñ½É}¥‘ôð½ÑøñÑùí¥Ñ•´¹•±…ÁÍ•‘}Í•½¹‘ÍôÌð½Ñøð½ÑÈø¥ôð½Ñ‰½‘äø(€€€€€€€€€€ð½Ñ…‰±”øð½‘¥Øø€è€ñÀ±…ÍÍ9…µ”ô‰•µÁÑäˆù9¼ÍÑ…”µ½Ù•µ•¹ÑÌÉ•½É‘•å•Ð¸ð½Àùô(€€€€€€€€ð½Í•Ñ¥½¸ùô(€€€€€€€í‘•Ñ…¥±Q…‰M•Ñ¥½¸€˜˜€  ¤€ôøì(€€€€€€€€€½¹ÍÐm½‘”°™¥•±‘Ít€ôÍ•Ñ¥½¹•™¥¹¥Ñ¥½¹Ím‘•Ñ…¥±Q…‰M•Ñ¥½¹tì(€€€€€€€€€½¹ÍÐÍ…Ù•€ôÍ•Ñ¥½¹Ím½‘•tü¹Á…å±½…ñðíôì(€€€€€€€€€É•ÑÕÉ¸€ñÍ•Ñ¥½¸±…ÍÍ9…µ”ô‰Á…¹•°•¹ÑÉäˆø(€€€€€€€€€€€€ñ‘¥Ø±…ÍÍ9…µ”ô‰Í•Ñ¥½¸µÑ¥Ñ±”ˆøñ‘¥ØøñÍÁ…¸±…ÍÍ9…µ”ô‰•å•‰É½ÜˆùAA1%Q%=8Q%1Lð½ÍÁ…¸øñ Èùí‘•Ñ…¥±Q…‰M•Ñ¥½¹ôð½ Èøð½‘¥ØøñÍÁ…¸±…ÍÍ9…µ”ô‰ÍÑ…ÑÕÌµÁ¥±°ˆùíÍ•Ñ¥½¹Ím½‘•tü¹½µÁ±•Ñ¥½¹}ÍÑ…ÑÕÌñð€9½Ð•¹Ñ•É•ôð½ÍÁ…¸øð½‘¥Øø(€€€€€€€€€€€ì¡‘•Ñ…¥±Q…ˆ€ôôô€	ÕÉ•…Ôœñð‘•Ñ…¥±Q…ˆ€ôôô€	…¹¬ÍÕµµ…Éäœ¤€˜˜€ñÀ±…ÍÍ9…µ”ô‰¥¹Ñ•É…Ñ¥½¸µ¹½Ñ”ˆùí‘•Ñ…¥±Q…ˆ€ôôô€	ÕÉ•…Ôœ€ü€%	%0ÁÉ½Ù¥‘•ÈA$¥Ì¹½Ð½¹¹•Ñ•å•Ð¸Y…±Õ•Ì‰•±½Ü…É”µ…¹Õ…°Õ¹‘•ÉÝÉ¥Ñ¥¹œ¹½Ñ•Ì…¹…É”¹½Ð„‰ÕÉ•…ÔÉ•ÍÁ½¹Í”¸œ€è€	…¹¬ÍÑ…Ñ•µ•¹Ð…¹…±åÍ¥ÌA$¥Ì¹½Ð½¹¹•Ñ•å•Ð¸Y…±Õ•Ì‰•±½Ü…É”µ…¹Õ…°Õ¹‘•ÉÝÉ¥Ñ¥¹œ¹½Ñ•Ì…¹…É”¹½Ð…¸…ÕÑ½µ…Ñ•…½Õ¹ÐÍÕµµ…Éä¸ôð½Àùô(€€€€€€€€€€€í‘•Ñ…¥±Q…ˆôôô	½ÉÉ½Ý•Èœ€˜˜€ñÀ±…ÍÍ9…µ”ô‰µÕÑ•µ½Áäˆùí‘•Ñ…¥°¹ÕÍÑ½µ•É}¹…µ•ôƒ
+Üí‘•Ñ…¥°¹ÕÍÑ½µ•É}µ½‰¥±”ñð€5½‰¥±”¹½ÐÉ•½É‘•ôƒ
+Üí‘•Ñ…¥°¹ÕÍÑ½µ•É}•µ…¥°ñð€µ…¥°¹½ÐÉ•½É‘•ôð½Àùô(€€€€€€€€€€€€ñ™½É´±…ÍÍ9…µ”õí™½É´µÉ¥Í•Ñ¥½¸µ™¥•±‘Ì€‘í‘•Ñ…¥±Q…ˆôôôAMHœüÁÍÈµ™¥•±‘Ìœèœõô¹½Y…±¥‘…Ñ”õí½‘”ôôô‰ÕÉ•…Ôô½¹MÕ‰µ¥Ðõí•Ù•¹ÐôùÍ…Ù•M•Ñ¥½¸¡•Ù•¹Ð±½‘”¥ôø(€€€€€€€€€€€€€í™¥•±‘Ì¹µ…À ¡m­•ä±±…‰•°±ÑåÁ”±¡½¥•Ít¤ôùì(€€€€€€€€€€€€€€€½¹ÍÐ¥¹¥Ñ¥…°€ô½‘”ôôôÁÉ½‘ÕÑ}‘•Ñ…¥±Ìœ€ü‘•Ñ…¥°¹ÁÉ½‘ÕÑ}™¥•±‘Ìü¹m­•åt€è­•äôôô™Õ±±}¹…µ”œ˜™½‘”ôôô‰½ÉÉ½Ý•Èœ€ü‘•Ñ…¥°¹ÕÍÑ½µ•É}¹…µ”€è­•äôôôµ½‰¥±”œ˜™½‘”ôôô‰½ÉÉ½Ý•Èœ€ü‘•Ñ…¥°¹ÕÍÑ½µ•É}µ½‰¥±”€è­•äôôô•µ…¥°œ˜™½‘”ôôô‰½ÉÉ½Ý•Èœ€ü‘•Ñ…¥°¹ÕÍÑ½µ•É}•µ…¥°€è­•äôôôÕÍÑ½µ•É}ÑåÁ”œ˜™½‘”ôôô‰½ÉÉ½Ý•Èœ€ü‘•Ñ…¥°¹ÕÍÑ½µ•É}ÑåÁ”€è­•äôôôÉ•ÅÕ•ÍÑ•‘}…µ½Õ¹Ðœ€ü‘•Ñ…¥°¹É•ÅÕ•ÍÑ•‘}…µ½Õ¹Ð€è­•äôôôÑ•¹ÕÉ•}µ½¹Ñ¡Ìœ€ü‘•Ñ…¥°¹Ñ•¹ÕÉ•}µ½¹Ñ¡Ì€è€œœì(€€€€€€€€€€€€€€€½¹ÍÐÙ…±Õ”€ôÍ•Ñ¥½¹É…™Ñm­•åt€üüÍ…Ù•‘m­•åt€üü¥¹¥Ñ¥…°€üü€œœì(€€€€€€€€€€€€€€€½¹ÍÐ‰ÕÉ•…Õ	½Õ¹‘Ìõ½‘”ôôô‰ÕÉ•…Ôœü¡íÍ½É”éíµ¥¸èÌÀÀ±µ…àèäÀÀ±ÍÑ•ÀèÅô±…Ñ¥Ù•}±½…¹Ìéíµ¥¸èÀ±µ…àèÔÀ±ÍÑ•ÀèÅô±½Ù•É‘Õ•}…µ½Õ¹Ðéíµ¥¸èÀ±ÍÑ•ÀèœÀ¸ÀÄô±É•Á½ÉÑ}‘…Ñ”éíµ…àé¹•Ü…Ñ”¡…Ñ”¹¹½Ü ¤µ¹•Ü…Ñ” ¤¹•ÑQ¥µ•é½¹•=™™Í•Ð ¤¨ØÀÀÀÀ¤¹Ñ½%M=MÑÉ¥¹œ ¤¹Í±¥” À°ÄÀ¥õõm­•åuññíô¤éíôì(€€€€€€€€€€€€€€€½¹ÍÐ±•…ÉÉÉ½Èô ¤ôùÍ•Ñ¥•±‘ÉÉ½ÉÌ¡ÕÉÉ•¹Ðôùí½¹ÍÐ¹•áÐõì¸¸¹ÕÉÉ•¹Ñôí‘•±•Ñ”¹•áÑm­•åtíÉ•ÑÕÉ¸¹•áÐíô¤ì(€€€€€€€€€€€€€€€½¹ÍÐ¡…¹•Y…±Õ”õ¹•áÐôùíÍ•ÑM•Ñ¥½¹É…™Ð¡ì¸¸¹Í•Ñ¥½¹É…™Ð±m­•åté¹•áÑô¤í±•…ÉÉÉ½È ¤íôì(€€€€€€€€€€€€€€€É•ÑÕÉ¸€ñ±…‰•°±…ÍÍ9…µ”õíÑåÁ”ôôôÑ•áÑ…É•„œü™¥•±µÝ¥‘”œèœô­•äõí­•åôùí±…‰•±õíÑåÁ”ôôôÑ•áÑ…É•„œ€ü€ñÑ•áÑ…É•„¥õì™¥•±´œ­­•åô¹…µ”õí­•åôÙ…±Õ”õíÙ…±Õ•ôµ¥¹1•¹Ñ õí½‘”ôôô‰ÕÉ•…Ôœ˜™­•äôôô…¹…±åÍÑ}¹½Ñ•ÌœüÄÀéÕ¹‘•™¥¹•‘ô…É¥„µ¥¹Ù…±¥õí	½½±•…¸¡™¥•±‘ÉÉ½ÉÍm­•åt¥ô½¹¡…¹”õí•Ù•¹Ðôù¡…¹•Y…±Õ”¡•Ù•¹Ð¹Ñ…É•Ð¹Ù…±Õ”¥ô€¼ø€èÑåÁ”ôôôÍ•±•Ðœ€ü€ñÍ•±•Ð¥õì™¥•±´œ­­•åô¹…µ”õí­•åôÙ…±Õ”õíÙ…±Õ•ô…É¥„µ¥¹Ù…±¥õí	½½±•…¸¡™¥•±‘ÉÉ½ÉÍm­•åt¥ô½¹¡…¹”õí•Ù•¹Ðôù¡…¹•Y…±Õ”¡•Ù•¹Ð¹Ñ…É•Ð¹Ù…±Õ”¥ôøñ½ÁÑ¥½¸Ù…±Õ”ôˆˆù¡½½Í”ð½½ÁÑ¥½¸ùí¡½¥•Ì¹µ…À¡¡½¥”ôøñ½ÁÑ¥½¸­•äõí¡½¥•ôùí¡½¥•ôð½½ÁÑ¥½¸ø¥ôð½Í•±•Ðø€è€ñ¥¹ÁÕÐ¥õì™¥•±´œ­­•åô¹…µ”õí­•åôÑåÁ”õíÑåÁ•ôÙ…±Õ”õíÙ…±Õ•ôì¸¸¸¡ÑåÁ”ôôô¹Õµ‰•ÈœýíÍÑ•Àè…¹äôéíô¥ôì¸¸¹‰ÕÉ•…Õ	½Õ¹‘Íô…É¥„µ¥¹Ù…±¥õí	½½±•…¸¡™¥•±‘ÉÉ½ÉÍm­•åt¥ô½¹¡…¹”õí•Ù•¹Ðôù¡…¹•Y…±Õ”¡•Ù•¹Ð¹Ñ…É•Ð¹Ù…±Õ”¥ô€¼ùõí™¥•±‘ÉÉ½ÉÍm­•åt˜˜ñÍµ…±°±…ÍÍ9…µ”ô‰™¥•±µ•ÉÉ½ÈˆÉ½±”ô‰…±•ÉÐˆùí™¥•±‘ÉÉ½ÉÍm­•åuôð½Íµ…±°ùôð½±…‰•°øì(€€€€€€€€€€€€€ô¥ô(€€€€€€€€€€€€€€ñ‘¥Ø±…ÍÍ9…µ”ô‰™½É´µ…Ñ¥½¹Ìˆøñ‰ÕÑÑ½¸ÑåÁ”ô‰ÍÕ‰µ¥ÐˆÙ…±Õ”ô‰IPˆ‘¥Í…‰±•õí‰ÕÍåôùM…Ù”‘É…™Ðð½‰ÕÑÑ½¸øñ‰ÕÑÑ½¸±…ÍÍ9…µ”ô‰…•¹ÐˆÑåÁ”ô‰ÍÕ‰µ¥ÐˆÙ…±Õ”ô‰=5A1Qˆ‘¥Í…‰±•õí‰ÕÍåôù½µÁ±•Ñ”í‘•Ñ…¥±Q…‰M•Ñ¥½¹ôð½‰ÕÑÑ½¸øð½‘¥Øø(€€€€€€€€€€€€ð½™½É´ø(€€€€€€€€€€ð½Í•Ñ¥½¸øì(€€€€€€€ô¤ ¥ô(€€€€€€€í‘•Ñ…¥±Q…ˆ€ôôô€ÕÍÑ½´œ€˜˜Í•±•Ñ•‘•Ñ…¥±5•¹Ô€˜˜…Ñ¥Ù•ÕÍÑ½µMÕ‰µ•¹Ô€˜˜€  ¤ôùì(€€€€€€€€€½¹ÍÐ½‘”õÕÍÑ½µ|‘íÍ•±•Ñ•‘•Ñ…¥±5•¹Ô¹½‘”¹Í±¥” Ü¥õ|‘í…Ñ¥Ù•ÕÍÑ½µMÕ‰µ•¹Ô¹½‘•õ€ì(€€€€€€€€€½¹ÍÐÍ…Ù•õÍ•Ñ¥½¹Ím½‘•tü¹Á…å±½…‘ññíôì(€€€€€€€€€½¹ÍÐ™¥•±‘Ìõ…Ñ¥Ù•ÕÍÑ½µMÕ‰µ•¹Ô¹™¥•±‘Íññmtì(€€€€€€€€€É•ÑÕÉ¸€ñÍ•Ñ¥½¸±…ÍÍ9…µ”ô‰Á…¹•°•¹ÑÉäˆøñ‘¥Ø±…ÍÍ9…µ”ô‰Í•Ñ¥½¸µÑ¥Ñ±”ˆøñ‘¥ØøñÍÁ…¸±…ÍÍ9…µ”ô‰•å•‰É½ÜˆùíÍÑ…•1…‰•±ÍmÙ¥•Ý•‘MÑ…•uññÙ¥•Ý•‘MÑ…•ôƒ
+ÜUMQ=4]=I-1=\ð½ÍÁ…¸øñ ÈùíÍ•±•Ñ•‘•Ñ…¥±5•¹Ô¹±…‰•±ô€¼í…Ñ¥Ù•ÕÍÑ½µMÕ‰µ•¹Ô¹±…‰•±ôð½ Èøð½‘¥ØøñÍÁ…¸±…ÍÍ9…µ”ô‰ÍÑ…ÑÕÌµÁ¥±°ˆùíÍ•Ñ¥½¹Ím½‘•tü¹½µÁ±•Ñ¥½¹}ÍÑ…ÑÕÍñð9½Ð•¹Ñ•É•ôð½ÍÁ…¸øð½‘¥ØùíÙ¥•Ý•‘MÑ…”„ôõ‘•Ñ…¥°¹ÍÑ…”˜˜ñÀ±…ÍÍ9…µ”ô‰¥¹Ñ•É…Ñ¥½¸µ¹½Ñ”ˆùI•…µ½¹±äÙ¥•ÜèÕÍÑ½´Ý½É­™±½Ü‘…Ñ„…¸‰”•¹Ñ•É•¥¸Ñ¡”…ÁÁ±¥…Ñ¥½»ŠeÌÕÉÉ•¹ÐÍÑ…”¸ð½Àùõì…™¥•±‘Ì¹±•¹Ñ ˜˜ñÀ±…ÍÍ9…µ”ô‰µÕÑ•µ½Áäˆù9¼™¥•±‘Ì½¹™¥ÕÉ•¸MÕÁ•È‘µ¥¸…¸…‘™¥•±‘Ì¥¸]½É­™±½Üµ…ÍÑ•È¸ð½Àùôñ™½É´±…ÍÍ9…µ”ô‰™½É´µÉ¥Í•Ñ¥½¸µ™¥•±‘Ìˆ½¹MÕ‰µ¥Ðõí•Ù•¹ÐôùÍ…Ù•M•Ñ¥½¸¡•Ù•¹Ð±½‘”¥ôùí™¥•±‘Ì¹µ…À¡™¥•±ôùí½¹ÍÐÙ…±Õ”õÍ•Ñ¥½¹É…™Ñm™¥•±¹­•åtüýÍ…Ù•‘m™¥•±¹­•åtüüœœíÉ•ÑÕÉ¸€ñ±…‰•°±…ÍÍ9…µ”õí™¥•±¹ÑåÁ”ôôôÑ•áÑ…É•„œü™¥•±µÝ¥‘”œèœô­•äõí™¥•±¹­•åôùí™¥•±¹±…‰•±õí™¥•±¹ÑåÁ”ôôôÑ•áÑ…É•„œüñÑ•áÑ…É•„¹…µ”õí™¥•±¹­•åôÉ•ÅÕ¥É•õí™¥•±¹É•ÅÕ¥É•‘ô‘¥Í…‰±•õíÙ¥•Ý•‘MÑ…”„ôõ‘•Ñ…¥°¹ÍÑ…•ôÙ…±Õ”õíÙ…±Õ•ô½¹¡…¹”õí•Ù•¹ÐôùÍ•ÑM•Ñ¥½¹É…™Ð¡ì¸¸¹Í•Ñ¥½¹É…™Ð±m™¥•±¹­•åté•Ù•¹Ð¹Ñ…É•Ð¹Ù…±Õ•ô¥ô¼øèñ¥¹ÁÕÐ¹…µ”õí™¥•±¹­•åôÑåÁ”õí™¥•±¹ÑåÁ•ñðÑ•áÐôÉ•ÅÕ¥É•õí™¥•±¹É•ÅÕ¥É•‘ô‘¥Í…‰±•õíÙ¥•Ý•‘MÑ…”„ôõ‘•Ñ…¥°¹ÍÑ…•ôÙ…±Õ”õíÙ…±Õ•ô½¹¡…¹”õí•Ù•¹ÐôùÍ•ÑM•Ñ¥½¹É…™Ð¡ì¸¸¹Í•Ñ¥½¹É…™Ð±m™¥•±¹­•åté•Ù•¹Ð¹Ñ…É•Ð¹Ù…±Õ•ô¥ô¼ùôð½±…‰•°ùô¥õí™¥•±‘Ì¹±•¹Ñ øÀ˜˜ñ‰ÕÑÑ½¸±…ÍÍ9…µ”ô‰…•¹Ðˆ‘¥Í…‰±•õí‰ÕÍåññÙ¥•Ý•‘MÑ…”„ôõ‘•Ñ…¥°¹ÍÑ…•ôùM…Ù”í…Ñ¥Ù•ÕÍÑ½µMÕ‰µ•¹Ô¹±…‰•±ôð½‰ÕÑÑ½¸ùôð½™½É´øð½Í•Ñ¥½¸øì(€€€€€€€ô¤ ¥ô(€€€€€€€í‘•Ñ…¥±Q…ˆ€ôôô€¥¹…¹¥…°œ€˜˜€  ¤€ôøì(€€€€€€€€€½¹ÍÐ•µÁ±½åµ•¹Ñ½‘”ô•µÁ±½åµ•¹Ñ}¥¹½µ”œí½¹ÍÐ•µÁ±½åµ•¹Ñ¥•±‘ÌõÍ•Ñ¥½¹•™¥¹¥Ñ¥½¹Ì¹¥¹…¹¥…±lÅtì(€€€€€€€€€½¹ÍÐ•µÁ±½åµ•¹ÑM…Ù•õÍ•Ñ¥½¹Ím•µÁ±½åµ•¹Ñ½‘•tü¹Á…å±½…‘ññíôí½¹ÍÐÁÉ½‘ÕÐõ‘•Ñ…¥°¹ÁÉ½‘ÕÑ}™¥•±‘Íññíôì(€€€€€€€€€½¹ÍÐÁÉ½‘ÕÑ±¥…Ìõí•µÁ±½åµ•¹Ñ}Í¥¹”è•µÁ±½åµ•¹Ñ}ÍÑ…ÉÑ}‘…Ñ”œ±É½ÍÍ}Í…±…ÉäèÉ½ÍÍ}µ½¹Ñ¡±å}Í…±…Éäœ±¹•Ñ}Í…±…Éäè¹•Ñ}µ½¹Ñ¡±å}Í…±…Éäœ±Í…±…Éå}‰…¹­}¹…µ”èÍ…±…Éå}…½Õ¹Ñ}‰…¹¬ôì(€€€€€€€€€½¹ÍÐ±½…¹¥•±‘ÌõÍ•Ñ¥½¹•™¥¹¥Ñ¥½¹Íl1½…¸‘•Ñ…¥±ÌulÅtí½¹ÍÐ±½…¹M…Ù•õÍ•Ñ¥½¹Ì¹±½…¹}‘•Ñ…¥±Ìü¹Á…å±½…‘ññíôì(€€€€€€€€€É•ÑÕÉ¸€ðø(€€€€€€€€€€€€ñÍ•Ñ¥½¸±…ÍÍ9…µ”ô‰Á…¹•°•¹ÑÉäˆø(€€€€€€€€€€€€€€ñ‘¥Ø±…ÍÍ9…µ”ô‰Í•Ñ¥½¸µÑ¥Ñ±”ˆøñ‘¥ØøñÍÁ…¸±…ÍÍ9…µ”ô‰•å•‰É½ÜˆùAA1%Q%=8Q%1Lƒ
+Ü%99%0ð½ÍÁ…¸øñ ÈùµÁ±½åµ•¹Ð€™…µÀì%¹½µ”ð½ Èøð½‘¥ØøñÍÁ…¸±…ÍÍ9…µ”ô‰ÍÑ…ÑÕÌµÁ¥±°ˆùíÍ•Ñ¥½¹Ím•µÁ±½åµ•¹Ñ½‘•tü¹½µÁ±•Ñ¥½¹}ÍÑ…ÑÕÍñð9½Ð•¹Ñ•É•ôð½ÍÁ…¸øð½‘¥Øø(€€€€€€€€€€€€€€ñÀ±…ÍÍ9…µ”ô‰µÕÑ•µ½Áäˆù¹Ñ•ÈÑ¡”‰½ÉÉ½Ý•ËŠeÌ•µÁ±½å•È…¹¥¹½µ”‘•Ñ…¥±Ì¡•É”¸ƒŠqµÁ±½å•È¹…µ—Št¥Ì•µÁ±½åµ•¹Ð¥¹™½Éµ…Ñ¥½¸ì¥Ð¥ÌÍ•Á…É…Ñ”™É½´Ñ¡”Í½ÕÉ¥¹œM4€¼	4Í¡½Ý¸¥¸Ñ¡”…Í”¡•…‘•È¸ð½Àø(€€€€€€€€€€€€€€ñ™½É´±…ÍÍ9…µ”ô‰™½É´µÉ¥Í•Ñ¥½¸µ™¥•±‘Ìˆ¹½Y…±¥‘…Ñ”½¹MÕ‰µ¥Ðõí•Ù•¹ÐôùÍ…Ù•M•Ñ¥½¸¡•Ù•¹Ð±•µÁ±½åµ•¹Ñ½‘”¥ôø(€€€€€€€€€€€€€€€í•µÁ±½åµ•¹Ñ¥•±‘Ì¹µ…À ¡m­•ä±±…‰•°±ÑåÁ”±¡½¥•Ít¤ôùì(€€€€€€€€€€€€€€€€€½¹ÍÐ¥¹¥Ñ¥…°õ•µÁ±½åµ•¹ÑM…Ù•‘m­•åtüýÁÉ½‘ÕÑmÁÉ½‘ÕÑ±¥…Ím­•åuññ­•åtüü¡­•äôôô•µÁ±½åµ•¹Ñ}ÑåÁ”œ˜™ÁÉ½‘ÕÐ¹•µÁ±½åµ•¹Ñ}ÑåÁ”üM…±…É¥•œèœœ¤ì(€€€€€€€€€€€€€€€€€½¹ÍÐÙ…±Õ”õÍ•Ñ¥½¹É…™Ñm­•åtüý¥¹¥Ñ¥…°üüœœí½¹ÍÐ™¥•±‘%ô™¥•±´œ­­•äí½¹ÍÐ™¥•±‘ÉÉ½Èõ™¥•±‘ÉÉ½ÉÍm­•åtì(€€€€€€€€€€€€€€€€€½¹ÍÐµ…¹‘…Ñ½ÉäõIEU%I}5A1=e59Q}%1L¹¥¹±Õ‘•Ì¡­•ä¤ì(€€€€€€€€€€€€€€€€€½¹ÍÐ±•…É¥•±‘ÉÉ½Èô ¤ôùÍ•Ñ¥•±‘ÉÉ½ÉÌ¡ÕÉÉ•¹Ðôùí½¹ÍÐ¹•áÐõì¸¸¹ÕÉÉ•¹Ñôí‘•±•Ñ”¹•áÑm­•åtíÉ•ÑÕÉ¸¹•áÐíô¤ì(€€€€€€€€€€€€€€€€€É•ÑÕÉ¸€ñ±…‰•°±…ÍÍ9…µ”õí™¥•±‘ÉÉ½Èü™¥•±µ¡…Ìµ•ÉÉ½Èœèœô­•äõí­•åô¡Ñµ±½Èõí™¥•±‘%‘ôùí±…‰•±õíÑåÁ”ôôôÍ•±•ÐœüñÍ•±•Ð¥õí™¥•±‘%‘ô¹…µ”õí­•åôÉ•ÅÕ¥É•õíµ…¹‘…Ñ½Éåô…É¥„µ¥¹Ù…±¥õí	½½±•…¸¡™¥•±‘ÉÉ½È¥ô…É¥„µ‘•ÍÉ¥‰•‘‰äõí™¥•±‘ÉÉ½Èý€‘í™¥•±‘%‘ôµ•ÉÉ½É€éÕ¹‘•™¥¹•‘ôÙ…±Õ”õíÙ…±Õ•ô½¹¡…¹”õí•Ù•¹ÐôùíÍ•ÑM•Ñ¥½¹É…™Ð¡ì¸¸¹Í•Ñ¥½¹É…™Ð±m­•åté•Ù•¹Ð¹Ñ…É•Ð¹Ù…±Õ•ô¤í±•…É¥•±‘ÉÉ½È ¤íõôøñ½ÁÑ¥½¸Ù…±Õ”ôˆˆù¡½½Í”ð½½ÁÑ¥½¸ùì¡¡½¥•Íññmt¤¹µ…À¡¡½¥”ôøñ½ÁÑ¥½¸­•äõí¡½¥•ôÙ…±Õ”õí¡½¥•ôùí¡½¥•ôð½½ÁÑ¥½¸ø¥ôð½Í•±•Ðøèñ¥¹ÁÕÐ¥õí™¥•±‘%‘ô¹…µ”õí­•åôÑåÁ”õíÑåÁ•ôÉ•ÅÕ¥É•õíµ…¹‘…Ñ½Éåô…É¥„µ¥¹Ù…±¥õí	½½±•…¸¡™¥•±‘ÉÉ½È¥ô…É¥„µ‘•ÍÉ¥‰•‘‰äõí™¥•±‘ÉÉ½Èý€‘í™¥•±‘%‘ôµ•ÉÉ½É€éÕ¹‘•™¥¹•‘ôµ¥¸õíÑåÁ”ôôô¹Õµ‰•ÈœüœÀœéÕ¹‘•™¥¹•‘ôÍÑ•ÀõíÑåÁ”ôôô¹Õµ‰•Èœü…¹äœéÕ¹‘•™¥¹•‘ôÙ…±Õ”õíÙ…±Õ•ô½¹¡…¹”õí•Ù•¹ÐôùíÍ•ÑM•Ñ¥½¹É…™Ð¡ì¸¸¹Í•Ñ¥½¹É…™Ð±m­•åté•Ù•¹Ð¹Ñ…É•Ð¹Ù…±Õ•ô¤í±•…É¥•±‘ÉÉ½È ¤íõô¼ùõí™¥•±‘ÉÉ½È˜˜ñÍµ…±°¥õí€‘í™¥•±‘%‘ôµ•ÉÉ½Éô±…ÍÍ9…µ”ô‰™¥•±µ•ÉÉ½ÈˆÉ½±”ô‰…±•ÉÐˆùí™¥•±‘ÉÉ½Éôð½Íµ…±°ùôð½±…‰•°øì(€€€€€€€€€€€€€€€ô¥ô(€€€€€€€€€€€€€€€€ñ‘¥Ø±…ÍÍ9…µ”ô‰™½É´µ…Ñ¥½¹Ìˆøñ‰ÕÑÑ½¸ÑåÁ”ô‰ÍÕ‰µ¥ÐˆÙ…±Õ”ô‰IPˆ‘¥Í…‰±•õí‰ÕÍåôùM…Ù”‘É…™Ðð½‰ÕÑÑ½¸øñ‰ÕÑÑ½¸±…ÍÍ9…µ”ô‰…•¹ÐˆÑåÁ”ô‰ÍÕ‰µ¥ÐˆÙ…±Õ”ô‰=5A1Qˆ‘¥Í…‰±•õí‰ÕÍåôù½µÁ±•Ñ”µÁ±½åµ•¹Ð€™…µÀì%¹½µ”ð½‰ÕÑÑ½¸øð½‘¥Øø(€€€€€€€€€€€€€€ð½™½É´ø(€€€€€€€€€€€€ð½Í•Ñ¥½¸ø(€€€€€€€€€€€€ñÍ•Ñ¥½¸±…ÍÍ9…µ”ô‰Á…¹•°•¹ÑÉäˆø(€€€€€€€€€€€€€€ñ‘¥Ø±…ÍÍ9…µ”ô‰Í•Ñ¥½¸µÑ¥Ñ±”ˆøñ‘¥ØøñÍÁ…¸±…ÍÍ9…µ”ô‰•å•‰É½ÜˆùAA1%Q%=8Q%1Lƒ
+Ü%99%0ð½ÍÁ…¸øñ Èù1½…¸‘•Ñ…¥±Ìð½ Èøð½‘¥ØøñÍÁ…¸±…ÍÍ9…µ”ô‰ÍÑ…ÑÕÌµÁ¥±°ˆùíÍ•Ñ¥½¹Ì¹±½…¹}‘•Ñ…¥±Ìü¹½µÁ±•Ñ¥½¹}ÍÑ…ÑÕÍñð9½Ð•¹Ñ•É•ôð½ÍÁ…¸øð½‘¥Øø(€€€€€€€€€€€€€€ñ™½É´±…ÍÍ9…µ”ô‰™½É´µÉ¥Í•Ñ¥½¸µ™¥•±‘Ìˆ½¹MÕ‰µ¥Ðõí•Ù•¹ÐôùÍ…Ù•M•Ñ¥½¸¡•Ù•¹Ð°±½…¹}‘•Ñ…¥±Ìœ¥ôø(€€€€€€€€€€€€€€€í±½…¹¥•±‘Ì¹µ…À ¡m­•ä±±…‰•°±ÑåÁ”±¡½¥•Ít¤ôùí½¹ÍÐÙ…±Õ”õÍ•Ñ¥½¹É…™Ñm­•åtüý±½…¹M…Ù•‘m­•åtüü¡­•äôôôÉ•ÅÕ•ÍÑ•‘}…µ½Õ¹Ðœý‘•Ñ…¥°¹É•ÅÕ•ÍÑ•‘}…µ½Õ¹Ðé­•äôôôÑ•¹ÕÉ•}µ½¹Ñ¡Ìœý‘•Ñ…¥°¹Ñ•¹ÕÉ•}µ½¹Ñ¡Ìèœœ¤íÉ•ÑÕÉ¸€ñ±…‰•°­•äõí­•åôùí±…‰•±õíÑåÁ”ôôôÍ•±•ÐœüñÍ•±•Ð¹…µ”õí­•åôÙ…±Õ”õíÙ…±Õ•ô½¹¡…¹”õí•Ù•¹ÐôùÍ•ÑM•Ñ¥½¹É…™Ð¡ì¸¸¹Í•Ñ¥½¹É…™Ð±m­•åté•Ù•¹Ð¹Ñ…É•Ð¹Ù…±Õ•ô¥ôøñ½ÁÑ¥½¸Ù…±Õ”ôˆˆù¡½½Í”ð½½ÁÑ¥½¸ùí¡½¥•Ì¹µ…À¡¡½¥”ôøñ½ÁÑ¥½¸­•äõí¡½¥•ôùí¡½¥•ôð½½ÁÑ¥½¸ø¥ôð½Í•±•Ðøèñ¥¹ÁÕÐ¹…µ”õí­•åôÑåÁ”õíÑåÁ•ôµ¥¸õíÑåÁ”ôôô¹Õµ‰•ÈœüœÀœéÕ¹‘•™¥¹•‘ôÍÑ•ÀõíÑåÁ”ôôô¹Õµ‰•Èœü…¹äœéÕ¹‘•™¥¹•‘ôÙ…±Õ”õíÙ…±Õ•ô½¹¡…¹”õí•Ù•¹ÐôùÍ•ÑM•Ñ¥½¹É…™Ð¡ì¸¸¹Í•Ñ¥½¹É…™Ð±m­•åté•Ù•¹Ð¹Ñ…É•Ð¹Ù…±Õ•ô¥ô¼ùôð½±…‰•°ùô¥ô(€€€€€€€€€€€€€€€€ñ‘¥Ø±…ÍÍ9…µ”ô‰™½É´µ…Ñ¥½¹Ìˆøñ‰ÕÑÑ½¸ÑåÁ”ô‰ÍÕ‰µ¥ÐˆÙ…±Õ”ô‰IPˆ‘¥Í…‰±•õí‰ÕÍåôùM…Ù”‘É…™Ðð½‰ÕÑÑ½¸øñ‰ÕÑÑ½¸±…ÍÍ9…µ”ô‰…•¹ÐˆÑåÁ”ô‰ÍÕ‰µ¥ÐˆÙ…±Õ”ô‰=5A1Qˆ‘¥Í…‰±•õí‰ÕÍåôù½µÁ±•Ñ”1½…¸‘•Ñ…¥±Ìð½‰ÕÑÑ½¸øð½‘¥Øø(€€€€€€€€€€€€€€ð½™½É´ø(€€€€€€€€€€€€ð½Í•Ñ¥½¸ø(€€€€€€€€€€ð¼øì(€€€€€€€ô¤ ¥ô(€€€€€€€í‘•Ñ…¥±Q…ˆ€ôôô€EÕ•Éäœ€˜˜€ñÍ•Ñ¥½¸±…ÍÍ9…µ”ô‰Á…¹•°•¹ÑÉäˆøñ‘¥Ø±…ÍÍ9…µ”ô‰Í•Ñ¥½¸µÑ¥Ñ±”ˆøñ‘¥ØøñÍÁ…¸±…ÍÍ9…µ”ô‰•å•‰É½ÜˆùAA1%Q%=81I%%Q%=9Lð½ÍÁ…¸øñ Èù%¹Ñ•É¹…°ÅÕ•É¥•Ìð½ Èøð½‘¥Øøð½‘¥Øø(€€€€€€€€€€ñ™½É´±…ÍÍ9…µ”ô‰™½É´µÉ¥ˆ½¹MÕ‰µ¥Ðõí…Íå¹Œ•Ù•¹Ðôùí•Ù•¹Ð¹ÁÉ•Ù•¹Ñ•™…Õ±Ð ¤í½¹ÍÐ™½É´õ•Ù•¹Ð¹ÕÉÉ•¹ÑQ…É•Ðí½¹ÍÐÉ…Üõ=‰©•Ð¹™É½µ¹ÑÉ¥•Ì¡¹•Ü½Éµ…Ñ„¡™½É´¤¤í½¹ÍÐÁ…å±½…õì¸¸¹É…Ü±±¥¹­•‘}‘½Õµ•¹Ñ}¥éÉ…Ü¹±¥¹­•‘}‘½Õµ•¹Ñ}¥ý9Õµ‰•È¡É…Ü¹±¥¹­•‘}‘½Õµ•¹Ñ}¥¤é¹Õ±°±‘Õ•}…ÐéÉ…Ü¹‘Õ•}…Ðý¹•Ü…Ñ”¡É…Ü¹‘Õ•}…Ð¤¹Ñ½%M=MÑÉ¥¹œ ¤é¹Õ±°±±¥¹­•‘}™¥•±éÉ…Ü¹±¥¹­•‘}™¥•±‘ññ¹Õ±±ôíÍ•Ñ	ÕÍä¡ÑÉÕ”¤íÍ•ÑÉÉ½È œœ¤íÑÉåí…Ý…¥ÐÉ•ÅÕ•ÍÐ¡‰…Í”¬œ½…Í•Ì¼œ­•¹½‘•UI%½µÁ½¹•¹Ð¡¹Õµ‰•È¤¬œ½ÅÕ•É¥•Ìœ±Á…å±½…¤í™½É´¹É•Í•Ð ¤í…Ý…¥Ð±½… ¤íõ…Ñ ¡™…¥±ÕÉ”¥íÍ•ÑÉÉ½È¡™…¥±ÕÉ”¹µ•ÍÍ…”¤íõ™¥¹…±±åíÍ•Ñ	ÕÍä¡™…±Í”¤íõõôø(€€€€€€€€€€€€ñ±…‰•°ùMÕ‰©•Ðñ¥¹ÁÕÐ¹…µ”ô‰ÍÕ‰©•Ðˆµ¥¹1•¹Ñ ôˆÈˆµ…á1•¹Ñ ôˆÄØÀˆÉ•ÅÕ¥É•€¼øð½±…‰•°øñ±…‰•°ùÍÍ¥¸Ñ¼É½±”ñÍ•±•Ð¹…µ”ô‰…ÍÍ¥¹•‘}É½±”ˆøñ½ÁÑ¥½¸ùM4ð½½ÁÑ¥½¸øñ½ÁÑ¥½¸ù	4ð½½ÁÑ¥½¸øñ½ÁÑ¥½¸ùAI=ALð½½ÁÑ¥½¸øñ½ÁÑ¥½¸ùI%Pð½½ÁÑ¥½¸øñ½ÁÑ¥½¸ùAIM9Q%=8ð½½ÁÑ¥½¸øñ½ÁÑ¥½¸ùM9Q%=8ð½½ÁÑ¥½¸øñ½ÁÑ¥½¸ùA=MQ=ALð½½ÁÑ¥½¸øñ½ÁÑ¥½¸ù%M	UIM59Pð½½ÁÑ¥½¸øñ½ÁÑ¥½¸ùEð½½ÁÑ¥½¸øð½Í•±•Ðøð½±…‰•°øñ±…‰•°ù1¥¹­•™¥•±ñ¥¹ÁÕÐ¹…µ”ô‰±¥¹­•‘}™¥•±ˆÁ±…•¡½±‘•Èô‰™¥•±µ•µÁ±½å•É}¹…µ”ˆ€¼øð½±…‰•°øñ±…‰•°ù1¥¹­•‘½Õµ•¹ÐñÍ•±•Ð¹…µ”ô‰±¥¹­•‘}‘½Õµ•¹Ñ}¥ˆøñ½ÁÑ¥½¸Ù…±Õ”ôˆˆù9½¹”ð½½ÁÑ¥½¸ùí‘½Õµ•¹ÑÌ¹µ…À¡™¥±”ôøñ½ÁÑ¥½¸­•äõí™¥±”¹¥‘ôÙ…±Õ”õí™¥±”¹¥‘ôùí™¥±”¹…Ñ•½Éåôƒ
+Üí™¥±”¹™¥±•}¹…µ•ôð½½ÁÑ¥½¸ø¥ôð½Í•±•Ðøð½±…‰•°øñ±…‰•°ùÕ”‘…Ñ”ñ¥¹ÁÕÐ¹…µ”ô‰‘Õ•}…ÐˆÑåÁ”ô‰‘…Ñ•Ñ¥µ”µ±½…°ˆÉ•ÅÕ¥É•€¼øð½±…‰•°øñ±…‰•°±…ÍÍ9…µ”ô‰™¥•±µÝ¥‘”ˆùEÕ•ÉäñÑ•áÑ…É•„¹…µ”ô‰ÅÕ•Éå}Ñ•áÐˆµ¥¹1•¹Ñ ôˆÈˆµ…á1•¹Ñ ôˆÈÀÀÀˆÉ•ÅÕ¥É•€¼øð½±…‰•°øñ‰ÕÑÑ½¸±…ÍÍ9…µ”ô‰…•¹Ðˆ‘¥Í…‰±•õí‰ÕÍåôùI…¥Í”ÅÕ•Éäð½‰ÕÑÑ½¸ø(€€€€€€€€€€ð½™½É´øñ‘¥Ø±…ÍÍ9…µ”ô‰Ñ…‰±”µÍÉ½±°ˆøñÑ…‰±”øñÑ¡•…øñÑÈøñÑ ùMÕ‰©•Ðð½Ñ øñÑ ù1¥¹­•¥Ñ•´ð½Ñ øñÑ ùÍÍ¥¹•É½±”ð½Ñ øñÑ ùÕ”ð½Ñ øñÑ ùMÑ…ÑÕÌð½Ñ øñÑ ùI•ÍÁ½¹Í”ð½Ñ øñÑ ùÑ¥½¸ð½Ñ øð½ÑÈøð½Ñ¡•…øñÑ‰½‘äùíÅÕ•É¥•Ì¹µ…À¡¥Ñ•´ôøñÑÈ­•äõí¥Ñ•´¹¥‘ôøñÑùí¥Ñ•´¹ÍÕ‰©•Ñôð½ÑøñÑùí¥Ñ•´¹±¥¹­•‘}™¥•±‘ññ¥Ñ•´¹±¥¹­•‘}‘½Õµ•¹Ñ}¥‘ñðŸŠPôð½ÑøñÑùí¥Ñ•´¹…ÍÍ¥¹•‘}É½±•ôð½ÑøñÑùí™½Éµ…Ñ…Ñ”¡¥Ñ•´¹‘Õ•}…Ð¥ôð½ÑøñÑùí¥Ñ•´¹ÍÑ…ÑÕÍôð½ÑøñÑùí¥Ñ•´¹É•ÍÁ½¹Í•}Ñ•áÑñðŸŠPôð½ÑøñÑùíl=A8œ°I=A9t¹¥¹±Õ‘•Ì¡¥Ñ•´¹ÍÑ…ÑÕÌ¤˜™Í•ÍÍ¥½¸ü¹•¹ÑÉå}‰É…¹¡•Ìü¹¥¹±Õ‘•Ì¡‰É…¹ ¤˜˜ñ‰ÕÑÑ½¸ÑåÁ”ô‰‰ÕÑÑ½¸ˆ½¹±¥¬õí…Íå¹Œ ¤ôùí½¹ÍÐÉ•ÍÁ½¹Í•}Ñ•áÐõÝ¥¹‘½Ü¹ÁÉ½µÁÐ ¹Ñ•ÈÅÕ•ÉäÉ•ÍÁ½¹Í”œ¤í¥˜ …É•ÍÁ½¹Í•}Ñ•áÐ¥É•ÑÕÉ¸íÑÉåí…Ý…¥ÐÉ•ÅÕ•ÍÐ¡‰…Í”¬œ½…Í•Ì¼œ­•¹½‘•UI%½µÁ½¹•¹Ð¡¹Õµ‰•È¤¬œ½ÅÕ•É¥•Ì¼œ­¥Ñ•´¹¥¬œ½É•ÍÁ½¹œ±íÉ•ÍÁ½¹Í•}Ñ•áÑô¤í…Ý…¥Ð±½… ¤íõ…Ñ ¡™…¥±ÕÉ”¥íÍ•ÑÉÉ½È¡™…¥±ÕÉ”¹µ•ÍÍ…”¤íõõôùI•ÍÁ½¹ð½‰ÕÑÑ½¸ùõí¥Ñ•´¹ÍÑ…ÑÕÌôôôIMA=9œ˜™Í•ÍÍ¥½¸ü¹ÁÉ•½ÁÍ}‰É…¹¡•Ìü¹¥¹±Õ‘•Ì¡‰É…¹ ¤˜˜ñ‰ÕÑÑ½¸ÑåÁ”ô‰‰ÕÑÑ½¸ˆ½¹±¥¬õí…Íå¹Œ ¤ôùíÑÉåí…Ý…¥ÐÉ•ÅÕ•ÍÐ¡‰…Í”¬œ½…Í•Ì¼œ­•¹½‘•UI%½µÁ½¹•¹Ð¡¹Õµ‰•È¤¬œ½ÅÕ•É¥•Ì¼œ­¥Ñ•´¹¥¬œ½±•…Èœ±íô¤í…Ý…¥Ð±½… ¤íõ…Ñ ¡™…¥±ÕÉ”¥íÍ•ÑÉÉ½È¡™…¥±ÕÉ”¹µ•ÍÍ…”¤íõõôù±•…Èð½‰ÕÑÑ½¸ùõílIMA=9œ°1It¹¥¹±Õ‘•Ì¡¥Ñ•´¹ÍÑ…ÑÕÌ¤˜™Í•ÍÍ¥½¸ü¹ÁÉ•½ÁÍ}‰É…¹¡•Ìü¹¥¹±Õ‘•Ì¡‰É…¹ ¤˜˜ñ‰ÕÑÑ½¸ÑåÁ”ô‰‰ÕÑÑ½¸ˆ½¹±¥¬õí…Íå¹Œ ¤ôùíÑÉåí…Ý…¥ÐÉ•ÅÕ•ÍÐ¡‰…Í”¬œ½…Í•Ì¼œ­•¹½‘•UI%½µÁ½¹•¹Ð¡¹Õµ‰•È¤¬œ½ÅÕ•É¥•Ì¼œ­¥Ñ•´¹¥¬œ½É•½Á•¸œ±íô¤í…Ý…¥Ð±½… ¤íõ…Ñ ¡™…¥±ÕÉ”¥íÍ•ÑÉÉ½È¡™…¥±ÕÉ”¹µ•ÍÍ…”¤íõõôùI•½Á•¸ð½‰ÕÑÑ½¸ùôð½Ñøð½ÑÈø¥ôð½Ñ‰½‘äøð½Ñ…‰±”øð½‘¥Øø(€€€€€€€€ð½Í•Ñ¥½¸ùô(€€€€€€€í‘•Ñ…¥±Q…ˆ€ôôô€I•©•Ñ•½Ìœ€˜˜€ñÍ•Ñ¥½¸±…ÍÍ9…µ”ô‰Á…¹•°É•¥ÍÑ•Èˆøñ‘¥Ø±…ÍÍ9…µ”ô‰Í•Ñ¥½¸µÑ¥Ñ±”ˆøñ‘¥ØøñÍÁ…¸±…ÍÍ9…µ”ô‰•å•‰É½Üˆù=U59PIY%\ð½ÍÁ…¸øñ ÈùI•©•Ñ•‘½Õµ•¹ÑÌð½ Èøð½‘¥Øøð½‘¥Øøñ‘¥Ø±…ÍÍ9…µ”ô‰Ñ…‰±”µÍÉ½±°ˆøñÑ…‰±”øñÑ¡•…øñÑÈøñÑ ù¥±”ð½Ñ øñÑ ùMÑ…”€¼ÍÕˆµÍÑ…”ð½Ñ øñÑ ù…Ñ•½Éäð½Ñ øñÑ ùI•Ù¥•Ý•È¹½Ñ”ð½Ñ øñÑ ùUÁ‘…Ñ•ð½Ñ øð½ÑÈøð½Ñ¡•…øñÑ‰½‘äùí‘½Õµ•¹ÑÌ¹™¥±Ñ•È¡™¥±”ôù™¥±”¹É•Ù¥•Ý}ÍÑ…ÑÕÌôôôI)Qœ¤¹µ…À¡™¥±”ôøñÑÈ­•äõí™¥±”¹¥‘ôøñÑùí™¥±”¹™¥±•}¹…µ•ôð½ÑøñÑùí™¥±”¹ÍÑ…•ô€¼í™¥±”¹ÍÕ‰}ÍÑ…•ôð½ÑøñÑùí™¥±”¹…Ñ•½Éåôð½ÑøñÑùí™¥±”¹É•Ù¥•Ý}É•µ…É­ÍñðA±•…Í”ÕÁ±½…„É•Á±…•µ•¹Ð¸ôð½ÑøñÑùí™½Éµ…Ñ…Ñ”¡™¥±”¹É•Ù¥•Ý•‘}…Ð¥ôð½Ñøð½ÑÈø¥ôð½Ñ‰½‘äøð½Ñ…‰±”øð½‘¥Øùì…‘½Õµ•¹ÑÌ¹Í½µ”¡™¥±”ôù™¥±”¹É•Ù¥•Ý}ÍÑ…ÑÕÌôôôI)Qœ¤˜˜ñÀ±…ÍÍ9…µ”ô‰•µÁÑäˆù9¼É•©•Ñ•‘½Õµ•¹ÑÌ™½ÈÑ¡¥Ì…ÁÁ±¥…Ñ¥½¸¸ð½Àùôð½Í•Ñ¥½¸ùô(€€€€€€€í‘•Ñ…¥±Q…ˆ€ôôô€QPœ€˜˜€ñÍ•Ñ¥½¸±…ÍÍ9…µ”ô‰Á…¹•°É•¥ÍÑ•Èˆøñ‘¥Ø±…ÍÍ9…µ”ô‰Í•Ñ¥½¸µÑ¥Ñ±”ˆøñ‘¥ØøñÍÁ…¸±…ÍÍ9…µ”ô‰•å•‰É½ÜˆùQUI9I=U9Q%5ð½ÍÁ…¸øñ ÈùMÑ…”µ½Ù•µ•¹Ð…¹QPð½ Èøð½‘¥Øøð½‘¥Øøñ‘¥Ø±…ÍÍ9…µ”ô‰Ñ…‰±”µÍÉ½±°ˆøñÑ…‰±”øñÑ¡•…øñÑÈøñÑ ùÉ½´ÍÑ…”ð½Ñ øñÑ ùQ¼ÍÑ…”ð½Ñ øñÑ ù±…ÁÍ•ð½Ñ øñÑ ùÑ½È%ð½Ñ øñÑ ùI•µ…É­Ìð½Ñ øñÑ ù5½Ù•…Ðð½Ñ øð½ÑÈøð½Ñ¡•…øñÑ‰½‘äùí¡¥ÍÑ½Éä¹µ…À¡¥Ñ•´ôøñÑÈ­•äõí¥Ñ•´¹¥‘ôøñÑùí¥Ñ•´¹™É½µ}ÍÑ…•ôð½ÑøñÑùí¥Ñ•´¹Ñ½}ÍÑ…•ôð½ÑøñÑùí5…Ñ ¹™±½½È¡¥Ñ•´¹•±…ÁÍ•‘}Í•½¹‘Ì¼àØÐÀÀ¥õí5…Ñ ¹™±½½È¡¥Ñ•´¹•±…ÁÍ•‘}Í•½¹‘Ì”àØÐÀÀ¼ÌØÀÀ¥õ í5…Ñ ¹™±½½È¡¥Ñ•´¹•±…ÁÍ•‘}Í•½¹‘Ì”ÌØÀÀ¼ØÀ¥õ´ð½ÑøñÑùí¥Ñ•´¹…Ñ½É}¥‘ôð½ÑøñÑùí¥Ñ•´¹É•µ…É­ÍñðŸŠPôð½ÑøñÑùí™½Éµ…Ñ…Ñ”¡¥Ñ•´¹É•…Ñ•‘}…Ð¥ôð½Ñøð½ÑÈø¥ôð½Ñ‰½‘äøð½Ñ…‰±”øð½‘¥Øùì…¡¥ÍÑ½Éä¹±•¹Ñ ˜˜ñÀ±…ÍÍ9…µ”ô‰•µÁÑäˆùQPÍÑ…ÉÑÌÝ¡•¸Ñ¡”…ÁÁ±¥…Ñ¥½¸µ½Ù•Ì™É½´¥ÑÌÕÉÉ•¹Ð‘É…™Ð¸ð½Àùôð½Í•Ñ¥½¸ùô(€€€€€€€í‘•Ñ…¥±Q…ˆ€ôôô€AMHœ€˜˜ÁÍÉMÕ‰Q…ˆ€ôôô€±½œœ€˜˜€ñÍ•Ñ¥½¸±…ÍÍ9…µ”ô‰Á…¹•°É•¥ÍÑ•Èˆøñ‘¥Ø±…ÍÍ9…µ”ô‰Í•Ñ¥½¸µÑ¥Ñ±”ˆøñ‘¥ØøñÍÁ…¸±…ÍÍ9…µ”ô‰•å•‰É½ÜˆùAMHY%M%P!%MQ=Idð½ÍÁ…¸øñ ÈùAMH±½œð½ Èøð½‘¥Øøð½‘¥Øøñ‘¥Ø±…ÍÍ9…µ”ô‰Ñ…‰±”µÍÉ½±°ˆøñÑ…‰±”øñÑ¡•…øñÑÈøñÑ ùMÕˆµÍÑ…”ð½Ñ øñÑ ù¥±”ð½Ñ øñÑ ù…Ñ•½Éäð½Ñ øñÑ ùUÁ±½…‘•…Ðð½Ñ øñÑ ùI•Ù¥•ÜÍÑ…ÑÕÌð½Ñ øñÑ ùI•µ…É­Ìð½Ñ øð½ÑÈøð½Ñ¡•…øñÑ‰½‘äùí‘½Õµ•¹ÑÌ¹™¥±Ñ•È¡™¥±”ôù™¥±”¹ÍÑ…”ôôôAMHœ¤¹µ…À¡™¥±”ôøñÑÈ­•äõí™¥±”¹¥‘ôøñÑùí™¥±”¹ÍÕ‰}ÍÑ…•ôð½ÑøñÑùí™¥±”¹™¥±•}¹…µ•ôð½ÑøñÑùí™¥±”¹…Ñ•½Éåôð½ÑøñÑùí™½Éµ…Ñ…Ñ”¡™¥±”¹ÕÁ±½…‘•‘}…Ð¥ôð½ÑøñÑùí™¥±”¹É•Ù¥•Ý}ÍÑ…ÑÕÍôð½ÑøñÑùí™¥±”¹É•Ù¥•Ý}É•µ…É­ÍñðŸŠPôð½Ñøð½ÑÈø¥ôð½Ñ‰½‘äøð½Ñ…‰±”øð½‘¥Øùì…‘½Õµ•¹ÑÌ¹Í½µ”¡™¥±”ôù™¥±”¹ÍÑ…”ôôôAMHœ¤˜˜ñÀ±…ÍÍ9…µ”ô‰•µÁÑäˆù9¼AMHÁ¡½Ñ½Ì½È‘½Õµ•¹ÑÌ¡…Ù”‰••¸±½•å•Ð¸ð½Àùôð½Í•Ñ¥½¸ùô(€€€€€€€ì¡‘•Ñ…¥±Q…ˆ€ôôô€Ù¥‘•¹”œñð‘•Ñ…¥±Q…ˆ€ôôô€½Õµ•¹ÑÌœñð‘•Ñ…¥±Q…ˆ€ôôô€AMHœ€˜˜ÁÍÉMÕ‰Q…ˆ€ôôô€¥µ…•Ìœ¤€˜˜€ñÍ•Ñ¥½¸±…ÍÍ9…µ”ô‰Á…¹•°É•¥ÍÑ•È•Ù¥‘•¹”µÁ…¹•°ˆøñ‘¥Ø±…ÍÍ9…µ”ô‰Í•Ñ¥½¸µÑ¥Ñ±”ˆøñ‘¥ØøñÍÁ…¸±…ÍÍ9…µ”ô‰•å•‰É½Üˆùí‘•Ñ…¥±Q…ˆôôôÙ¥‘•¹”œüEUIdœè=U59QL€˜A!=Q=Lôð½ÍÁ…¸øñ Èùí‘•Ñ…¥±Q…ˆôôôÙ¥‘•¹”œüEÕ•Éäƒ
+ÜÁÁ±¥…Ñ¥½¸•Ù¥‘•¹”œé‘•Ñ…¥±Q…ˆôôôAMHœüAMH¥µ…•Ìœé‘•Ñ…¥±Q…ˆôôô½Õµ•¹ÑÌœüÁÁ±¥…Ñ¥½¸‘½Õµ•¹ÑÌœèÁÁ±¥…Ñ¥½¸•Ù¥‘•¹”ôð½ Èøð½‘¥Øøñ‘¥Ø±…ÍÍ9…µ”ô‰‰ÕÑÑ½¸µÉ½ÜˆøñÍÁ…¸±…ÍÍ9…µ”ô‰ÍÑ…ÑÕÌµÁ¥±°ˆùíÙ¥Í¥‰±•Ù¥‘•¹”¹±•¹Ñ¡ô™¥±•Ìð½ÍÁ…¸ùí‘•Ñ…¥±Q…ˆôôô½Õµ•¹ÑÌœ˜˜ñ±…‰•°±…ÍÍ9…µ”ô‰‘½Õµ•¹Ðµ™¥±Ñ•Èˆù½Õµ•¹Ð™¥±Ñ•ÈñÍ•±•ÐÙ…±Õ”õí‘½Õµ•¹Ñ¥±Ñ•Éô½¹¡…¹”õí•Ù•¹ÐôùÍ•Ñ½Õµ•¹Ñ¥±Ñ•È¡•Ù•¹Ð¹Ñ…É•Ð¹Ù…±Õ”¥ôøñ½ÁÑ¥½¸Ù…±Õ”ô‰10ˆù±°‘½Õµ•¹ÑÌð½½ÁÑ¥½¸øñ½ÁÑ¥½¸Ù…±Õ”ô‰I)QˆùI•©•Ñ•½Ìð½½ÁÑ¥½¸øð½Í•±•Ðøð½±…‰•°ùôð½‘¥Øøð½‘¥Øø(€€€€€€€€€€ñ™½É´±…ÍÍ9…µ”ô‰™½É´µÉ¥•Ù¥‘•¹”µÕÁ±½…ˆ½¹MÕ‰µ¥ÐõíÕÁ±½…‘Ù¥‘•¹•ôø(€€€€€€€€€€€í‘•Ñ…¥±Q…ˆôôôAMHœ€ü€ðøñ¥¹ÁÕÐÑåÁ”ô‰¡¥‘‘•¸ˆ¹…µ”ô‰ÍÑ…”ˆÙ…±Õ”ô‰AMHˆ€¼øñ¥¹ÁÕÐÑåÁ”ô‰¡¥‘‘•¸ˆ¹…µ”ô‰ÍÕ‰}ÍÑ…”ˆÙ…±Õ”õíÁÍÉ½ÉµQ…‰ô€¼øð¼ø€è€ðø(€€€€€€€€€€€€€€ñ±…‰•°ù]½É­™±½ÜÍÑ…”ñÍ•±•Ð¹…µ”ô‰ÍÑ…”ˆÙ…±Õ”õí…Ñ¥Ù•½Õµ•¹ÑMÑ…•ô½¹¡…¹”õí•Ù•¹ÐôùíÍ•Ñ½Õµ•¹ÑMÑ…”¡•Ù•¹Ð¹Ñ…É•Ð¹Ù…±Õ”¤íÍ•Ñ½Õµ•¹ÑMÕ‰ÍÑ…” œœ¤íõôøñ½ÁÑ¥½¸ùAMHð½½ÁÑ¥½¸ùíÍÑ…•Ì¹µ…À¡Ù…±Õ”ôøñ½ÁÑ¥½¸­•äõíÙ…±Õ•ôùíÙ…±Õ•ôð½½ÁÑ¥½¸ø¥ôñ½ÁÑ¥½¸ùÕ…É…¹Ñ½Èð½½ÁÑ¥½¸øð½Í•±•Ðøð½±…‰•°ø(€€€€€€€€€€€€€€ñ±…‰•°ùMÕˆµÍÑ…”ñÍ•±•Ð¹…µ”ô‰ÍÕ‰}ÍÑ…”ˆÙ…±Õ”õí‘½Õµ•¹ÑMÕ‰ÍÑ…”ñð€¡…Ñ¥Ù•½Õµ•¹ÑMÑ…”ôôõ‘•Ñ…¥°¹ÍÑ…”ý‘•Ñ…¥°¹ÍÕ‰}ÍÑ…”é‘½Õµ•¹ÑMÕ‰ÍÑ…•ÍlÁt¥ô½¹¡…¹”õí•Ù•¹ÐôùÍ•Ñ½Õµ•¹ÑMÕ‰ÍÑ…”¡•Ù•¹Ð¹Ñ…É•Ð¹Ù…±Õ”¥ôùí‘½Õµ•¹ÑMÕ‰ÍÑ…•Ì¹µ…À¡Ù…±Õ”ôøñ½ÁÑ¥½¸­•äõíÙ…±Õ•ôùíÙ…±Õ•ôð½½ÁÑ¥½¸ø¥ôð½Í•±•Ðøð½±…‰•°ø(€€€€€€€€€€€€ð¼ùô(€€€€€€€€€€€€ñ±…‰•°ù½Õµ•¹Ð…Ñ•½ÉäñÍ•±•Ð¥ô‰‘½Õµ•¹Ðµ…Ñ•½Éäˆ¹…µ”ô‰…Ñ•½Éäˆ‘•™…Õ±ÑY…±Õ”õí‘½Õµ•¹Ñ…Ñ•½Éå•™…Õ±ÑôÉ•ÅÕ¥É•ø(€€€€€€€€€€€€€ì…‘½Õµ•¹Ñ…Ñ•½Éå•™…Õ±Ð˜˜ñ½ÁÑ¥½¸Ù…±Õ”ôˆˆù¡½½Í”‘½Õµ•¹Ð…Ñ•½Éäð½½ÁÑ¥½¸ùô(€€€€€€€€€€€€€í‘½Õµ•¹Ñ…Ñ•½Éå=ÁÑ¥½¹Ì¹Í½µ”¡½ÁÑ¥½¸ôù½ÁÑ¥½¸¹É•ÅÕ¥É•¤˜˜ñ½ÁÑÉ½ÕÀ±…‰•°ô‰I•ÅÕ¥É•™½ÈÑ¡¥ÌÁÉ½‘ÕÐˆùí‘½Õµ•¹Ñ…Ñ•½Éå=ÁÑ¥½¹Ì¹™¥±Ñ•È¡½ÁÑ¥½¸ôù½ÁÑ¥½¸¹É•ÅÕ¥É•¤¹µ…À¡½ÁÑ¥½¸ôøñ½ÁÑ¥½¸­•äõí½ÁÑ¥½¸¹½‘•ôÙ…±Õ”õí½ÁÑ¥½¸¹½‘•ôùí½ÁÑ¥½¸¹±…‰•±ôð½½ÁÑ¥½¸ø¥ôð½½ÁÑÉ½ÕÀùô(€€€€€€€€€€€€€€ñ½ÁÑÉ½ÕÀ±…‰•°ô‰=Ñ¡•È‘½Õµ•¹Ð…Ñ•½É¥•Ìˆùí‘½Õµ•¹Ñ…Ñ•½Éå=ÁÑ¥½¹Ì¹™¥±Ñ•È¡½ÁÑ¥½¸ôø…½ÁÑ¥½¸¹É•ÅÕ¥É•¤¹µ…À¡½ÁÑ¥½¸ôøñ½ÁÑ¥½¸­•äõí½ÁÑ¥½¸¹½‘•ôÙ…±Õ”õí½ÁÑ¥½¸¹½‘•ôùí½ÁÑ¥½¸¹±…‰•±ôð½½ÁÑ¥½¸ø¥ôð½½ÁÑÉ½ÕÀø(€€€€€€€€€€€€ð½Í•±•Ðøð½±…‰•°ø(€€€€€€€€€€€€ñ±…‰•°ù¡½½Í”¥µ…”½ÈAñ¥¹ÁÕÐÑåÁ”ô‰™¥±”ˆ¹…µ”ô‰™¥±”ˆ…•ÁÐô‰…ÁÁ±¥…Ñ¥½¸½Á‘˜±¥µ…”½©Á•œ±¥µ…”½Á¹œ±¥µ…”½Ý•‰ÀˆÉ•ÅÕ¥É•€¼øð½±…‰•°øñ‰ÕÑÑ½¸±…ÍÍ9…µ”ô‰…•¹Ðˆ‘¥Í…‰±•õí‰ÕÍåôùUÁ±½…•Ù¥‘•¹”ð½‰ÕÑÑ½¸ø(€€€€€€€€€€ð½™½É´ø(€€€€€€€€€í‘•Ñ…¥±Q…ˆôôô½Õµ•¹ÑÌœ˜˜ñ‘¥Ø±…ÍÍ9…µ”ô‰‘½Õµ•¹ÐµÝ½É­ÍÁ…”ˆÍÑå±”õíìœ´µ‘½Õµ•¹Ðµ±¥ÍÐµÝ¥‘Ñ œé€‘í‘½Õµ•¹Ñ¡•­±¥ÍÑ]¥‘Ñ¡õÁáõôø(€€€€€€€€€€€€ñ‘¥Ø±…ÍÍ9…µ”ô‰‘½Õµ•¹Ðµ¡•­±¥ÍÐˆøñ‘¥Ø±…ÍÍ9…µ”ô‰‘½Õµ•¹Ðµ¡•­±¥ÍÐµ¡•…ˆøñÍÑÉ½¹œù½Õµ•¹Ð¡•­±¥ÍÐð½ÍÑÉ½¹œøñÍÁ…¸ùíÙ¥Í¥‰±•Ù¥‘•¹”¹±•¹Ñ¡ô™¥±•Ìð½ÍÁ…¸øð½‘¥ØùíÙ¥Í¥‰±•Ù¥‘•¹”¹µ…À¡™¥±”ôùí½¹ÍÐÕÉ°ôœ½…Á¤œ­‰…Í”¬œ½…Í•Ì¼œ­•¹½‘•UI%½µÁ½¹•¹Ð¡¹Õµ‰•È¤¬œ½‘½Õµ•¹ÑÌ¼œ­™¥±”¹¥¬œ½‘½Ý¹±½…œí½¹ÍÐÍ•±•Ñ•õMÑÉ¥¹œ¡ÁÉ•Ù¥•Ý½Õµ•¹Ðü¹¥¤ôôõMÑÉ¥¹œ¡™¥±”¹¥¤íÉ•ÑÕÉ¸€ñ…ÉÑ¥±”­•äõí™¥±”¹¥‘ô±…ÍÍ9…µ”õí‘½Õµ•¹Ðµ¡•­±¥ÍÐµÉ½Ü€‘íÍ•±•Ñ•üÍ•±•Ñ•œèœõôø(€€€€€€€€€€€€€€ñ‰ÕÑÑ½¸ÑåÁ”ô‰‰ÕÑÑ½¸ˆ±…ÍÍ9…µ”ô‰‘½Õµ•¹Ðµ¡•­±¥ÍÐµÍ•±•Ðˆ½¹±¥¬õì ¤ôùÍ•ÑM•±•Ñ•‘½Õµ•¹Ñ%¡™¥±”¹¥¥ôÑ¥Ñ±”õí™¥±”¹™¥±•}¹…µ•ô…É¥„µ±…‰•°õíAÉ•Ù¥•Ü€‘í™¥±”¹™¥±•}¹…µ•õôøñÍÁ…¸±…ÍÍ9…µ”ô‰‘½Õµ•¹Ðµ¡•­µ…É¬ˆùí™¥±”¹É•Ù¥•Ý}ÍÑ…ÑÕÌôôôYI%%œüŸŠrLœèŸŠˆôð½ÍÁ…¸øñÍÁ…¸±…ÍÍ9…µ”ô‰‘½Õµ•¹Ðµ¡•­±¥ÍÐµ¹…µ”ˆùí™¥±”¹™¥±•}¹…µ•ôñÍµ…±°ùí™¥±”¹ÍÑ…•ôƒ
+Üí™¥±”¹ÍÕ‰}ÍÑ…•ôƒ
+Üí™¥±”¹…Ñ•½Éäü¹É•Á±…•±° |œ°œ€œ¥ôð½Íµ…±°øð½ÍÁ…¸øñÍÁ…¸±…ÍÍ9…µ”ô‰‘½Õµ•¹ÐµÉ•Ù¥•ÜµÍÑ…Ñ”ˆùí‘¥ÍÁ±…å9…µ”¡™¥±”¹É•Ù¥•Ý}ÍÑ…ÑÕÍñðA9%9œ¥ôð½ÍÁ…¸øð½‰ÕÑÑ½¸ø(€€€€€€€€€€€€€€ñ‘¥Ø±…ÍÍ9…µ”ô‰‘½Õµ•¹Ðµ¡•­±¥ÍÐµ…Ñ¥½¹Ìˆøñ„¡É•˜õíÕÉ±ôÑ…É•Ðô‰}‰±…¹¬ˆÉ•°ô‰¹½½Á•¹•Èˆ…É¥„µ±…‰•°õí=Á•¸€‘í™¥±”¹™¥±•}¹…µ•ô¥¸¹•ÜÑ…‰ôù=Á•¸ð½„ùí™¥±”¹É•Ù¥•Ý}ÍÑ…ÑÕÌôôôA9%9œ˜˜ðøñ‰ÕÑÑ½¸ÑåÁ”ô‰‰ÕÑÑ½¸ˆ±…ÍÍ9…µ”ô‰‘½Õµ•¹ÐµÙ•É¥™äµ…Ñ¥½¸ˆ‘¥Í…‰±•õí‰ÕÍåô½¹±¥¬õì ¤ôùÉ•Ù¥•ÝÙ¥‘•¹”¡™¥±”¹¥°YI%%œ¥ôùY•É¥™äð½‰ÕÑÑ½¸øñ‰ÕÑÑ½¸ÑåÁ”ô‰‰ÕÑÑ½¸ˆ±…ÍÍ9…µ”ô‰‘½Õµ•¹ÐµÉ•©•Ðµ…Ñ¥½¸ˆ‘¥Í…‰±•õí‰ÕÍåô½¹±¥¬õì ¤ôùÉ•Ù¥•ÝÙ¥‘•¹”¡™¥±”¹¥°I)Qœ¥ôùI•©•Ðð½‰ÕÑÑ½¸øð¼ùôð½‘¥Øø(€€€€€€€€€€€€ð½…ÉÑ¥±”ùô¥õì…Ù¥Í¥‰±•Ù¥‘•¹”¹±•¹Ñ ˜˜ñÀ±…ÍÍ9…µ”ô‰•µÁÑäˆù9¼‘½Õµ•¹ÑÌ…É”…Ù…¥±…‰±”™½ÈÑ¡¥Ì…ÁÁ±¥…Ñ¥½¸¸ð½Àùôð½‘¥Øø(€€€€€€€€€€€€ñ‰ÕÑÑ½¸ÑåÁ”ô‰‰ÕÑÑ½¸ˆ±…ÍÍ9…µ”ô‰‘½Õµ•¹ÐµÍÁ±¥ÑÑ•Èˆ…É¥„µ±…‰•°ô‰I•Í¥é”‘½Õµ•¹Ð¡•­±¥ÍÐˆÑ¥Ñ±”ô‰É…œÑ¼É•Í¥é”ˆ½¹A½¥¹Ñ•É½Ý¸õí•Ù•¹Ðôù•Ù•¹Ð¹ÕÉÉ•¹ÑQ…É•Ð¹Í•ÑA½¥¹Ñ•É…ÁÑÕÉ”¡•Ù•¹Ð¹Á½¥¹Ñ•É%¥ô½¹A½¥¹Ñ•É5½Ù”õí•Ù•¹Ðôùí¥˜¡•Ù•¹Ð¹‰ÕÑÑ½¹Ì„ôôÄ¥É•ÑÕÉ¸í½¹ÍÐ‰½Õ¹‘Ìõ•Ù•¹Ð¹ÕÉÉ•¹ÑQ…É•Ð¹Á…É•¹Ñ±•µ•¹Ð¹•Ñ	½Õ¹‘¥¹±¥•¹ÑI•Ð ¤í½¹ÍÐÝ¥‘Ñ õ5…Ñ ¹µ…à ÈØÀ±5…Ñ ¹µ¥¸ ÔÈÀ±•Ù•¹Ð¹±¥•¹Ñ`µ‰½Õ¹‘Ì¹±•™Ð¤¤íÍ•Ñ½Õµ•¹Ñ¡•­±¥ÍÑ]¥‘Ñ ¡Ý¥‘Ñ ¤íÑÉåí±½…±MÑ½É…”¹Í•Ñ%Ñ•´¡…å½‘¡å„µ‘½Õµ•¹Ðµ±¥ÍÐµÝ¥‘Ñ è‘íÍ•ÍÍ¥½¸ü¹•µÁ±½å••}½‘•ñðÕ•ÍÐõ€±MÑÉ¥¹œ¡Ý¥‘Ñ ¤¤íõ…Ñ¡íõõô¼ø(€€€€€€€€€€€€ñ‘¥Ø±…ÍÍ9…µ”ô‰‘½Õµ•¹ÐµÁÉ•Ù¥•Üˆ…É¥„µ±…‰•°ô‰½Õµ•¹ÐÁÉ•Ù¥•ÜˆùíÁÉ•Ù¥•Ý½Õµ•¹Ðü  ¤ôùí½¹ÍÐÕÉ°ôœ½…Á¤œ­‰…Í”¬œ½…Í•Ì¼œ­•¹½‘•UI%½µÁ½¹•¹Ð¡¹Õµ‰•È¤¬œ½‘½Õµ•¹ÑÌ¼œ­ÁÉ•Ù¥•Ý½Õµ•¹Ð¹¥¬œ½‘½Ý¹±½…œíÉ•ÑÕÉ¸€ðùíÁÉ•Ù¥•Ý½Õµ•¹Ð¹µ¥µ•}ÑåÁ”ü¹ÍÑ…ÉÑÍ]¥Ñ  ¥µ…”¼œ¤üñ¥µœÍÉŒõíÕÉ±ô…±ÐõíÁÉ•Ù¥•Ý½Õµ•¹Ð¹™¥±•}¹…µ•ô€¼øéÁÉ•Ù¥•Ý½Õµ•¹Ð¹µ¥µ•}ÑåÁ”ôôô…ÁÁ±¥…Ñ¥½¸½Á‘˜ññÁÉ•Ù¥•Ý½Õµ•¹Ð¹™¥±•}¹…µ”ü¹Ñ½1½Ý•É…Í” ¤¹•¹‘Í]¥Ñ  œ¹Á‘˜œ¤üñ¥™É…µ”ÍÉŒõíÕÉ±ôÑ¥Ñ±”õíAÉ•Ù¥•Ü€‘íÁÉ•Ù¥•Ý½Õµ•¹Ð¹™¥±•}¹…µ•õô€¼øèñ‘¥Ø±…ÍÍ9…µ”ô‰‘½Õµ•¹ÐµÁÉ•Ù¥•Üµ•µÁÑäˆøñÍÑÉ½¹œùíÁÉ•Ù¥•Ý½Õµ•¹Ð¹™¥±•}¹…µ•ôð½ÍÑÉ½¹œøñÀùAÉ•Ù¥•Ü¥ÌÕ¹…Ù…¥±…‰±”™½ÈÑ¡¥Ì™¥±”ÑåÁ”¸ð½Àøñ„¡É•˜õíÕÉ±ôÑ…É•Ðô‰}‰±…¹¬ˆÉ•°ô‰¹½½Á•¹•Èˆù=Á•¸‘½Õµ•¹Ðð½„øð½‘¥Øùôð¼øíô¤ ¤èñ‘¥Ø±…ÍÍ9…µ”ô‰‘½Õµ•¹ÐµÁÉ•Ù¥•Üµ•µÁÑäˆùM•±•Ð„‘½Õµ•¹ÐÑ¼ÁÉ•Ù¥•Ü¥Ð¸ð½‘¥Øùôð½‘¥Øø(€€€€€€€€€€ð½‘¥Øùô(€€€€€€€€€í‘•Ñ…¥±Q…ˆ„ôô½Õµ•¹ÑÌœ˜˜ñ‘¥Ø±…ÍÍ9…µ”ô‰Ñ…‰±”µÍÉ½±°ˆøñÑ…‰±”øñÑ¡•…øñÑÈøñÑ ù¥±”€¼ÁÉ•Ù¥•Üð½Ñ øñÑ ùMÑ…”ð½Ñ øñÑ ùMÕˆµÍÑ…”ð½Ñ øñÑ ù…Ñ•½Éäð½Ñ øñÑ ùM¥é”ð½Ñ øñÑ ùI•Ù¥•Üð½Ñ øñÑ ùÑ¥½¹Ìð½Ñ øð½ÑÈøð½Ñ¡•…øñÑ‰½‘äùíÙ¥Í¥‰±•Ù¥‘•¹”¹µ…À¡™¥±”ôùí½¹ÍÐÕÉ°ôœ½…Á¤œ­‰…Í”¬œ½…Í•Ì¼œ­•¹½‘•UI%½µÁ½¹•¹Ð¡¹Õµ‰•È¤¬œ½‘½Õµ•¹ÑÌ¼œ­™¥±”¹¥¬œ½‘½Ý¹±½…œíÉ•ÑÕÉ¸€ñÑÈ­•äõí™¥±”¹¥‘ôøñÑùí™¥±”¹µ¥µ•}ÑåÁ”ü¹ÍÑ…ÉÑÍ]¥Ñ  ¥µ…”¼œ¤˜˜ñ¥µœ±…ÍÍ9…µ”ô‰•Ù¥‘•¹”µÑ¡ÕµˆˆÍÉŒõíÕÉ±ô…±Ðõí™¥±”¹…Ñ•½Éä¹É•Á±…•±° |œ°œ€œ¥ô±½…‘¥¹œô‰±…éäˆ€¼ùôñÍÁ…¸ùí™¥±”¹™¥±•}¹…µ•ôð½ÍÁ…¸øð½ÑøñÑùí™¥±”¹ÍÑ…•ôð½ÑøñÑùí™¥±”¹ÍÕ‰}ÍÑ…•ôð½ÑøñÑùí™¥±”¹…Ñ•½Éåôð½ÑøñÑùí5…Ñ ¹•¥°¡™¥±”¹Í¥é•}‰åÑ•Ì¼ÄÀÈÐ¥ô-ð½ÑøñÑùí™¥±”¹É•Ù¥•Ý}ÍÑ…ÑÕÍôð½ÑøñÑøñ„¡É•˜õíÕÉ±ôÑ…É•Ðô‰}‰±…¹¬ˆÉ•°ô‰¹½½Á•¹•Èˆù=Á•¸ð½„øí™¥±”¹É•Ù¥•Ý}ÍÑ…ÑÕÌôôôA9%9œ˜˜ðøñ‰ÕÑÑ½¸ÑåÁ”ô‰‰ÕÑÑ½¸ˆ½¹±¥¬õì ¤ôùÉ•Ù¥•ÝÙ¥‘•¹”¡™¥±”¹¥°YI%%œ¥ôùY•É¥™äð½‰ÕÑÑ½¸øñ‰ÕÑÑ½¸ÑåÁ”ô‰‰ÕÑÑ½¸ˆ½¹±¥¬õì ¤ôùÉ•Ù¥•ÝÙ¥‘•¹”¡™¥±”¹¥°I)Qœ¥ôùI•©•Ðð½‰ÕÑÑ½¸øð¼ùôð½Ñøð½ÑÈùô¥ôð½Ñ‰½‘äøð½Ñ…‰±”øð½‘¥Øùô(€€€€€€€€ð½Í•Ñ¥½¸ùô(€€€€€€€€€€ð½‘¥Øø(€€€€€€€€ð½‘¥Øø(€€€€€€€€ð½‘¥Øø(€€€€€€ð¼ø€è€ðø(€€€€€€€€ñ‘¥Ø±…ÍÍ9…µ”ô‰Á…”µ¡•…‘¥¹œˆøñ‘¥ØøñÍÁ…¸±…ÍÍ9…µ”ô‰•å•‰É½Üˆù	I9 í‰É…¹¡ôƒ
+Ü1=L]=I-MAð½ÍÁ…¸øñ ÄùíÉ•‘¥Ñ¹…±åÍÑ=¹±ä˜™Á…”ôôô‘…Í¡‰½…Éœü5äÉ•‘¥Ð…Í•ÌœéÁ…”€ôôô€É•¥ÍÑ•Èœ€ü€ÁÁ±¥…Ñ¥½¸É•¥ÍÑ•Èœ€è€1½…¸½É¥¥¹…Ñ¥½¸ôð½ Äøð½‘¥Øùì…É•‘¥Ñ¹…±åÍÑ=¹±ä˜˜¡Í•ÍÍ¥½¸ü¹•¹ÑÉå}‰É…¹¡•Ìü¹¥¹±Õ‘•Ì¡‰É…¹ ¤€üüÑÉÕ”¤€˜˜€ñ‰ÕÑÑ½¸±…ÍÍ9…µ”ô‰…•¹Ðˆ½¹±¥¬õí½Á•¹¹ÑÉåôøñÍÁ…¸…É¥„µ¡¥‘‘•¸ô‰ÑÉÕ”ˆû¾ò,ð½ÍÁ…¸øÉ•…Ñ”…ÁÁ±¥…Ñ¥½¸ð½‰ÕÑÑ½¸ùôð½‘¥Øø(€€€€€€€íÁ…”€ôôô€‘…Í¡‰½…Éœ€˜˜€¡É•‘¥Ñ¹…±åÍÑ=¹±ä(€€€€€€€€€€ü€ñ‘¥Ø±…ÍÍ9…µ”ô‰É•™•É•¹”µ‘…Í¡‰½…ÉˆøñÉ•‘¥Ñ5å…Í•ÌÉ•ÅÕ•ÍÐõíÉ•ÅÕ•ÍÑô‰É…¹ õí‰É…¹¡ô€¼øð½‘¥Øø(€€€€€€€€€€è€ñ‘¥Ø±…ÍÍ9…µ”ô‰É•™•É•¹”µ‘…Í¡‰½…Éˆø(€€€€€€€€€€ñÍ•Ñ¥½¸±…ÍÍ9…µ”ô‰‘…Í¡‰½…ÉµÑ½½±‰…Èˆ…É¥„µ±…‰•°ô‰…Í¡‰½…É™¥±Ñ•ÉÌˆø(€€€€€€€€€€€€ñ‘¥Ø±…ÍÍ9…µ”ô‰‘…Í¡‰½…Éµ™¥±Ñ•ÉÌˆø(€€€€€€€€€€€€€€ñ±…‰•°±…ÍÍ9…µ”ô‰Á•É¥½µ™¥±Ñ•ÈˆøñÍÁ…¸±…ÍÍ9…µ”ô‰ÍÈµ½¹±äˆù…Ñ”Á•É¥½ð½ÍÁ…¸øñÍ•±•Ð…É¥„µ±…‰•°ô‰…Ñ”Á•É¥½ˆÙ…±Õ”õíÁ•É¥½‘ô½¹¡…¹”õí•Ù•¹ÐôùíÍ•ÑA•É¥½¡•Ù•¹Ð¹Ñ…É•Ð¹Ù…±Õ”¤íÍ•ÑMÑ…” œœ¤íõôùíÁ•É¥½‘Ì¹µ…À¡Ù…±Õ”ôøñ½ÁÑ¥½¸­•äõíÙ…±Õ•ôùíÙ…±Õ•ôð½½ÁÑ¥½¸ø¥ôð½Í•±•Ðøð½±…‰•°ø(€€€€€€€€€€€€€€ñ±…‰•°ù	É…¹ ñÍ•±•Ð…É¥„µ±…‰•°ô‰	É…¹ ˆÙ…±Õ”õí‰É…¹¡ô½¹¡…¹”õí•Ù•¹ÐôùÍ•Ñ	É…¹ ¡9Õµ‰•È¡•Ù•¹Ð¹Ñ…É•Ð¹Ù…±Õ”¤¥ôùíÍ•ÍÍ¥½¸ü¹‰É…¹¡•Ì¹µ…À¡¥ôøñ½ÁÑ¥½¸­•äõí¥‘ôÙ…±Õ”õí¥‘ôù	É…¹ í¥‘ôð½½ÁÑ¥½¸ø¥ôð½Í•±•Ðøð½±…‰•°ø(€€€€€€€€€€€€€€ñ±…‰•°ùAÉ½‘ÕÐñÍ•±•Ð…É¥„µ±…‰•°ô‰AÉ½‘ÕÐˆÙ…±Õ”õíÁÉ½‘ÕÑ¥±Ñ•Éô½¹¡…¹”õí•Ù•¹ÐôùíÍ•ÑAÉ½‘ÕÑ¥±Ñ•È¡•Ù•¹Ð¹Ñ…É•Ð¹Ù…±Õ”¤íÍ•ÑMÑ…” œœ¤íõôøñ½ÁÑ¥½¸Ù…±Õ”ôˆˆù±°AÉ½‘ÕÑÌð½½ÁÑ¥½¸ùíl¸¸¹¹•ÜM•Ð¡‘…Í¡‰½…É‘5…Ñ¡¥¹…Í•Ì¹µ…À¡É½ÜôùÉ½Ü¹ÁÉ½‘ÕÑ}½‘”¤¥t¹Í½ÉÐ ¤¹µ…À¡Ù…±Õ”ôøñ½ÁÑ¥½¸­•äõíÙ…±Õ•ôùíÙ…±Õ•ôð½½ÁÑ¥½¸ø¥ôð½Í•±•Ðøð½±…‰•°ø(€€€€€€€€€€€€€€ñ±…‰•°ùMÕˆÁÉ½‘ÕÐñÍ•±•Ð…É¥„µ±…‰•°ô‰MÕˆÁÉ½‘ÕÐˆÙ…±Õ”õíÍÕ‰AÉ½‘ÕÑ¥±Ñ•Éô½¹¡…¹”õí•Ù•¹ÐôùíÍ•ÑMÕ‰AÉ½‘ÕÑ¥±Ñ•È¡•Ù•¹Ð¹Ñ…É•Ð¹Ù…±Õ”¤íÍ•ÑMÑ…” œœ¤íõôøñ½ÁÑ¥½¸Ù…±Õ”ôˆˆùM•±•ÐMÕˆAÉ½‘ÕÐð½½ÁÑ¥½¸ùíl¸¸¹¹•ÜM•Ð¡‘…Í¡‰½…É‘5…Ñ¡¥¹…Í•Ì¹™¥±Ñ•È¡É½Üôø…ÁÉ½‘ÕÑ¥±Ñ•ÉññÉ½Ü¹ÁÉ½‘ÕÑ}½‘”ôôõÁÉ½‘ÕÑ¥±Ñ•È¤¹µ…À¡É½ÜôùÉ½Ü¹ÍÕ‰}ÁÉ½‘ÕÑ}½‘”¤¥t¹Í½ÉÐ ¤¹µ…À¡Ù…±Õ”ôøñ½ÁÑ¥½¸­•äõíÙ…±Õ•ôùíÙ…±Õ•ôð½½ÁÑ¥½¸ø¥ôð½Í•±•Ðøð½±…‰•°ø(€€€€€€€€€€€€€€ñ‰ÕÑÑ½¸±…ÍÍ9…µ”ô‰…•¹ÐˆÑåÁ”ô‰‰ÕÑÑ½¸ˆ½¹±¥¬õì ¤ôùÍ•ÑM•…É  œœ¥ôù¼ð½‰ÕÑÑ½¸ø(€€€€€€€€€€€€ð½‘¥Øø(€€€€€€€€€€ð½Í•Ñ¥½¸ø(€€€€€€€€€€ñÍ•Ñ¥½¸±…ÍÍ9…µ”ô‰‘…Í¡‰½…ÉµÍÑ…ÐµÉ¥ˆ…É¥„µ±…‰•°ô‰ÁÁ±¥…Ñ¥½¸ÍÑ…ÑÕÌµ•ÑÉ¥Ìˆø(€€€€€€€€€€€í‘…Í¡‰½…É‘É½ÕÁÌ¹µ…À ¡É½ÕÀ±¥¹‘•à¤ôøñ‘¥Ø±…ÍÍ9…µ”õì‘…Í¡‰½…ÉµÍÑ…ÐµÉ½ÜÉ½Ü´œ­É½ÕÀ¹±•¹Ñ¡ô­•äõí¥¹‘•áôùíÉ½ÕÀ¹µ…À ¡…É±…É‘%¹‘•à¤ôøñ…ÉÑ¥±”±…ÍÍ9…µ”ô‰‘…Í¡‰½…ÉµÍÑ…Ðˆ­•äõí…É¹±…‰•±ôø(€€€€€€€€€€€€€€ñÍÁ…¸±…ÍÍ9…µ”ô‰‘…Í¡‰½…ÉµÍÑ…Ðµ¥½¸ˆ…É¥„µ¡¥‘‘•¸ô‰ÑÉÕ”ˆùílŸŠ^$œ°ŸŠ^0œ°ŸŠZŒœ°ŸŠ
+äœ°ŸŠ2œ°ŸŠZœ°ŸŠrLœ°ŸŠ\œ°ŸŠ2Tœ°ŸŠZœœ°ŸŠfœœ°ŸŠ^Üœ°Ÿ\œ°ŸŠ^$um¥¹‘•àôôôÀý…É‘%¹‘•àé¥¹‘•àôôôÄüÐ­…É‘%¹‘•àèä­…É‘%¹‘•áuôð½ÍÁ…¸øñÍÁ…¸±…ÍÍ9…µ”ô‰‘…Í¡‰½…ÉµÍÑ…ÐµÑ¥Ñ±”ˆùí…É¹±…‰•±ôð½ÍÁ…¸ø(€€€€€€€€€€€€€ílQ½‘…äœ°Q¡¥Ìµ½¹Ñ œ°1…ÍÐµ½¹Ñ t¹µ…À¡¡½¥”ôøñ‰ÕÑÑ½¸ÑåÁ”ô‰‰ÕÑÑ½¸ˆ±…ÍÍ9…µ”ô‰‘…Í¡‰½…ÉµÍÑ…Ðµ½Õ¹Ðˆ­•äõí¡½¥•ô½¹±¥¬õì ¤ôù½Á•¹…Í¡‰½…É‘5•ÑÉ¥Œ¡…É¹±…‰•°±¡½¥”¥ôøñÍÁ…¸ùí¡½¥”ôôôQ¡¥Ìµ½¹Ñ œüÕÉÉ•¹Ð5½¹Ñ œé¡½¥”ôôô1…ÍÐµ½¹Ñ œü1…ÍÐ5½¹Ñ œèQ½‘…äôð½ÍÁ…¸øñÍÑÉ½¹œùí‘…Í¡‰½…É‘5•ÑÉ¥Œ¡…É¹±…‰•°±¡½¥”¥ôð½ÍÑÉ½¹œøð½‰ÕÑÑ½¸ø¥ô(€€€€€€€€€€€€ð½…ÉÑ¥±”ø¥ôð½‘¥Øø¥ô(€€€€€€€€€€ð½Í•Ñ¥½¸ø(€€€€€€€€€€ñÍ•Ñ¥½¸±…ÍÍ9…µ”ô‰‘…Í¡‰½…Éµ¡…ÉÐµÉ¥ˆ…É¥„µ±…‰•°ô‰A½ÉÑ™½±¥¼…¹…±åÑ¥Ìˆø(€€€€€€€€€€€€ñ…ÉÑ¥±”±…ÍÍ9…µ”ô‰‘…Í¡‰½…ÉµÝ¥‘•Ðˆøñ ÈûŠfœ™¹‰ÍÀìÕÉÉ•¹ÐA•É™½Éµ…¹”ð½ Èøñ‘¥Ø±…ÍÍ9…µ”ô‰¡…ÉÐµÍÝ¥Ñ ˆøñ‰ÕÑÑ½¸ùÉ…Á ð½‰ÕÑÑ½¸øñ‰ÕÑÑ½¸ù…Ñ„ð½‰ÕÑÑ½¸øð½‘¥Øøñ‘¥Ø±…ÍÍ9…µ”ô‰‰…Èµ¡…ÉÐˆùíÍÑ…•Ì¹Í±¥” À°Ô¤¹µ…À ¡±…‰•°±¥¹‘•à¤ôøñ‘¥Ø­•äõí±…‰•±ôøñÍÁ…¸ÍÑå±”õíí¡•¥¡Ðè¡ÍÑ…•½Õ¹Ð¡±…‰•°¤ý5…Ñ ¹µ…à à±ÍÑ…•½Õ¹Ð¡±…‰•°¤¨ÈÐ¤èÐ¤¬Áàõô¼øñÍµ…±°ùí±…‰•±ôð½Íµ…±°øð½‘¥Øø¥ôð½‘¥Øøð½…ÉÑ¥±”ø(€€€€€€€€€€€€ñ…ÉÑ¥±”±…ÍÍ9…µ”ô‰‘…Í¡‰½…ÉµÝ¥‘•Ðˆøñ ÈûŠfœ™¹‰ÍÀì	ÕÉ•…Ô±•…É•ð½ Èøñ‘¥Ø±…ÍÍ9…µ”ô‰¡…ÉÐµÍÝ¥Ñ ˆøñ‰ÕÑÑ½¸ùÉ…Á ð½‰ÕÑÑ½¸øñ‰ÕÑÑ½¸ù…Ñ„ð½‰ÕÑÑ½¸øð½‘¥Øøñ‘¥Ø±…ÍÍ9…µ”ô‰•µÁÑäµ¡…ÉÐˆøñÍÁ…¸ù9¼‰ÕÉ•…Ô‘…Ñ„…Ù…¥±…‰±”ð½ÍÁ…¸øð½‘¥Øøð½…ÉÑ¥±”ø(€€€€€€€€€€€€ñ…ÉÑ¥±”±…ÍÍ9…µ”ô‰‘…Í¡‰½…ÉµÝ¥‘•Ðˆøñ ÈûŠfœ™¹‰ÍÀì1•¹‘¥¹œA…ÉÑ¹•ÉÌð½ Èøñ‘¥Ø±…ÍÍ9…µ”ô‰¡…ÉÐµÍÝ¥Ñ ˆøñ‰ÕÑÑ½¸ùÉ…Á ð½‰ÕÑÑ½¸øñ‰ÕÑÑ½¸ù…Ñ„ð½‰ÕÑÑ½¸øð½‘¥Øøñ‘¥Ø±…ÍÍ9…µ”ô‰•µÁÑäµ¡…ÉÐˆøñÍÁ…¸ù9¼Á…ÉÑ¹•È‘…Ñ„…Ù…¥±…‰±”ð½ÍÁ…¸øð½‘¥Øøð½…ÉÑ¥±”ø(€€€€€€€€€€ð½Í•Ñ¥½¸ø(€€€€€€€€€€ñÍ•Ñ¥½¸±…ÍÍ9…µ”ô‰‘…Í¡‰½…ÉµÝ¥‘”µÝ¥‘•Ðˆøñ ÈûŠZ™¹‰ÍÀì±ÕÍÑ•ÈA•É™½Éµ…¹”ð½ Èøñ‘¥Ø±…ÍÍ9…µ”ô‰±ÕÍÑ•ÈµÑ½½±‰…ÈˆøñÍÁ…¸ù	É…¹ í‰É…¹¡ôð½ÍÁ…¸øñÍÁ…¸ùÕÉÉ•¹Ðµ½¹Ñ ð½ÍÁ…¸øñÍÁ…¸ù1…ÍÐµ½¹Ñ ð½ÍÁ…¸øð½‘¥Øøñ‘¥Ø±…ÍÍ9…µ”ô‰±ÕÍÑ•ÈµÍÕµµ…ÉäˆøñÍÑÉ½¹œù	É…¹ Ñ½Ñ…°ð½ÍÑÉ½¹œøñÍÁ…¸ùí‘…Í¡‰½…É‘I½ÝÌ¹±•¹Ñ¡ô…ÁÁ±¥…Ñ¥½¹Ìð½ÍÁ…¸øñÍÁ…¸ûŠPð½ÍÁ…¸øñÍÁ…¸ûŠPð½ÍÁ…¸øð½‘¥Øøð½Í•Ñ¥½¸ø(€€€€€€€€€€ñÍ•Ñ¥½¸±…ÍÍ9…µ”ô‰‘…Í¡‰½…Éµ±½Ý•ÈµÉ¥ˆø(€€€€€€€€€€€€ñ…ÉÑ¥±”±…ÍÍ9…µ”ô‰‘…Í¡‰½…ÉµÑ…‰±”µÝ¥‘•Ðˆøñ ÈûŠZ™¹‰ÍÀìÁÁÉ½Ù…°I•ÅÕ•ÍÑÌð½ Èøñ‘¥Ø±…ÍÍ9…µ”ô‰Ñ…‰±”µÍÉ½±°ˆøñÑ…‰±”øñÑ¡•…øñÑÈøñÑ ùÁÀ%ð½Ñ øñÑ ù1½…¸µ½Õ¹Ðð½Ñ øñÑ ùI•ÅÕ•ÍÑ•	äð½Ñ øñÑ ùI•ÅÕ•ÍÑ•…Ñ”ð½Ñ øñÑ ùI•ÅÕ•ÍÑ•Q¼ð½Ñ øñÑ ùMÑ…ÑÕÌð½Ñ øð½ÑÈøð½Ñ¡•…øñÑ‰½‘äùí‘…Í¡‰½…É‘I½ÝÌ¹™¥±Ñ•È¡É½ÜôùÉ½Ü¹ÍÑ…ÑÕÌ„ôôÉ…™Ðœ˜˜…É½Ü¹¥Í}…ÁÁ±¥…Ñ¥½¹}ÍÑ…•}±•…¤¹Í±¥” À°Ø¤¹µ…À¡É½ÜôøñÑÈ­•äõíÉ½Ü¹¥‘ôøñÑøñ„¡É•˜õí…Í•1¥¹¬¡É½Ü¥ôÑ…É•Ðô‰}‰±…¹¬ˆÉ•°ô‰¹½½Á•¹•ÈˆùíÉ½Ü¹…ÁÁ±¥…Ñ¥½¹}¹Õµ‰•Éôð½„øð½ÑøñÑùí™½Éµ…Ñ%¹‘¥…¹µ½Õ¹Ð¡É½Ü¹É•ÅÕ•ÍÑ•‘}…µ½Õ¹Ð¥ôð½ÑøñÑùµÁ±½å•”íÉ½Ü¹ÕÍ•É}¥‘ôð½ÑøñÑùí±…ÍÑUÁ‘…Ñ•¡É½Ü¥ôð½ÑøñÑùíÉ½Ü¹ÍÑ…•ôð½ÑøñÑùíÉ½Ü¹ÍÑ…ÑÕÍôð½Ñøð½ÑÈø¥ôð½Ñ‰½‘äøð½Ñ…‰±”øð½‘¥Øùì…‘…Í¡‰½…É‘I½ÝÌ¹Í½µ”¡É½ÜôùÉ½Ü¹ÍÑ…ÑÕÌ„ôôÉ…™Ðœ˜˜…É½Ü¹¥Í}…ÁÁ±¥…Ñ¥½¹}ÍÑ…•}±•…¤˜˜ñÀ±…ÍÍ9…µ”ô‰•µÁÑäˆù9¼…ÁÁÉ½Ù…°É•ÅÕ•ÍÑÌð½Àùôð½…ÉÑ¥±”ø(€€€€€€€€€€€€ñ…ÉÑ¥±”±…ÍÍ9…µ”ô‰‘…Í¡‰½…ÉµÑ…‰±”µÝ¥‘•Ðˆøñ ÈûŠZ™¹‰ÍÀìEÕ•É¥•Ìð½ Èøñ‘¥Ø±…ÍÍ9…µ”ô‰Ñ…‰±”µÍÉ½±°ˆøñÑ…‰±”øñÑ¡•…øñÑÈøñÑ ùEÕ•Éä%ð½Ñ øñÑ ùÁÁ±¥…Ñ¥½¸ð½Ñ øñÑ ùI…¥Í•	äð½Ñ øñÑ ùEÕ•Éäð½Ñ øñÑ ùI…¥Í•Ðð½Ñ øð½ÑÈøð½Ñ¡•…øñÑ‰½‘äøñÑÈøñÑ½±MÁ…¸ôˆÔˆ±…ÍÍ9…µ”ô‰¹¼µÅÕ•Éäˆù9¼ÅÕ•ÉäÉ•½É‘Ì…Ù…¥±…‰±”ð½Ñøð½ÑÈøð½Ñ‰½‘äøð½Ñ…‰±”øð½‘¥Øøð½…ÉÑ¥±”ø(€€€€€€€€€€ð½Í•Ñ¥½¸ø(€€€€€€€€ð½‘¥Øø¥ô(€€€€€€€í½ÁÑ¥½¹Ì€˜˜€ñ™½É´±…ÍÍ9…µ”ô‰Á…¹•°•¹ÑÉäˆ½¹MÕ‰µ¥ÐõíÉ•…Ñ•…Í•ôøñ‘¥Ø±…ÍÍ9…µ”ô‰É•¥ÍÑ•Èµ¡•…ˆøñ‘¥Øøñ Èù9•Ü1=L…ÁÁ±¥…Ñ¥½¸ð½ ÈøñÍµ…±°ù	½ÉÉ½Ý•È°Í½ÕÉ¥¹œ…¹±½…¸É•ÅÕ•ÍÐ…É”…ÁÑÕÉ•Ñ½•Ñ¡•È¥¸Ñ¡¥Ì…ÁÁ±¥…Ñ¥½¸¸ð½Íµ…±°øð½‘¥Øøñ‰ÕÑÑ½¸ÑåÁ”ô‰‰ÕÑÑ½¸ˆ½¹±¥¬õì ¤€ôøÍ•Ñ=ÁÑ¥½¹Ì¡¹Õ±°¥ôù…¹•°ð½‰ÕÑÑ½¸øð½‘¥Øø(€€€€€€€€€€ñ Ìù	½ÉÉ½Ý•È‘•Ñ…¥±Ìð½ Ìøñ‘¥Ø±…ÍÍ9…µ”ô‰™½É´µÉ¥ˆø(€€€€€€€€€€€€ñ±…‰•°ùÕ±°¹…µ”ñ¥¹ÁÕÐ¹…µ”ô‰‰½ÉÉ½Ý•É}¹…µ”ˆµ¥¹1•¹Ñ ôˆÈˆµ…á1•¹Ñ ôˆÈÀÀˆÉ•ÅÕ¥É•€¼øð½±…‰•°ø(€€€€€€€€€€€€ñ±…‰•°ù5½‰¥±”¹Õµ‰•Èñ¥¹ÁÕÐ¹…µ”ô‰‰½ÉÉ½Ý•É}µ½‰¥±”ˆÑåÁ”ô‰Ñ•°ˆµ…á1•¹Ñ ôˆÈÐˆ€¼øð½±…‰•°ø(€€€€€€€€€€€€ñ±…‰•°ùµ…¥°…‘‘É•ÍÌñ¥¹ÁÕÐ¹…µ”ô‰‰½ÉÉ½Ý•É}•µ…¥°ˆÑåÁ”ô‰•µ…¥°ˆµ…á1•¹Ñ ôˆÈÔÐˆ€¼øð½±…‰•°ø(€€€€€€€€€€€€ñ±…‰•°ù	½ÉÉ½Ý•ÈÑåÁ”ñÍ•±•Ð¹…µ”ô‰ÕÍÑ½µ•É}ÑåÁ”ˆøñ½ÁÑ¥½¸Ù…±Õ”ô‰%9%Y%U0ˆù%¹‘¥Ù¥‘Õ…°ð½½ÁÑ¥½¸øñ½ÁÑ¥½¸Ù…±Õ”ô‰	UM%9MLˆù	ÕÍ¥¹•ÍÌð½½ÁÑ¥½¸øð½Í•±•Ðøð½±…‰•°ø(€€€€€€€€€€ð½‘¥Øøñ Ìù1½…¸É•ÅÕ•ÍÐð½ Ìøñ‘¥Ø±…ÍÍ9…µ”ô‰™½É´µÉ¥ˆø(€€€€€€€€€€€€ñ±…‰•°ùAÉ½‘ÕÐ€¼ÍÕˆµÁÉ½‘ÕÐñÍ•±•Ð¹…µ”ô‰ÁÉ½‘ÕÑ}Ù•ÉÍ¥½¹}¥ˆÙ…±Õ”õíÍ•±•Ñ•‘AÉ½‘ÕÑô½¹¡…¹”õí•Ù•¹ÐôùÍ•ÑM•±•Ñ•‘AÉ½‘ÕÐ¡•Ù•¹Ð¹Ñ…É•Ð¹Ù…±Õ”¥ôÉ•ÅÕ¥É•ùí½ÁÑ¥½¹Ì¹ÁÉ½‘ÕÑÌ¹µ…À¡¥Ñ•´€ôø€ñ½ÁÑ¥½¸Ù…±Õ”õí¥Ñ•´¹¥‘ô­•äõí¥Ñ•´¹¥‘ôùí¥Ñ•´¹ÁÉ½‘ÕÑ}½‘•ô€¼í¥Ñ•´¹ÍÕ‰}ÁÉ½‘ÕÑ}½‘•ôð½½ÁÑ¥½¸ø¥ôð½Í•±•Ðøð½±…‰•°ø(€€€€€€€€€€€€ñ±…‰•°ùµ½Õ¹ÐÉ•ÅÕ•ÍÑ•€£Š
+ä¤ñ¥¹ÁÕÐÑåÁ”ô‰¹Õµ‰•Èˆ¹…µ”ô‰…µ½Õ¹Ðˆµ¥¸õíÁÉ½‘ÕÑ½Éµ½¹™¥œ¹µ¥¹}…µ½Õ¹ÑñðÅôµ…àõíÁÉ½‘ÕÑ½Éµ½¹™¥œ¹µ…á}…µ½Õ¹ÑôÍÑ•ÀôˆÀ¸ÀÄˆÉ•ÅÕ¥É•€¼øð½±…‰•°ø(€€€€€€€€€€€€ñ±…‰•°ùQ•¹ÕÉ”€¡µ½¹Ñ¡Ì¤ñ¥¹ÁÕÐÑåÁ”ô‰¹Õµ‰•Èˆ¹…µ”ô‰Ñ•¹ÕÉ•}µ½¹Ñ¡Ìˆµ¥¸ôˆÄˆµ…àõíÁÉ½‘ÕÑ½Éµ½¹™¥œ¹µ…á}Ñ•¹ÕÉ•}µ½¹Ñ¡ÍôÉ•ÅÕ¥É•€¼øð½±…‰•°ø(€€€€€€€€€€€€ñ±…‰•°ùAÕÉÁ½Í”ñ¥¹ÁÕÐ¹…µ”ô‰ÁÕÉÁ½Í”ˆµ…á1•¹Ñ ôˆÈÔÔˆ€¼øð½±…‰•°ø(€€€€€€€€€€€€ñ±…‰•°ùY¥Í¥Ð±…Ñ¥ÑÕ‘”ñ¥¹ÁÕÐÑåÁ”ô‰¹Õµ‰•Èˆ¹…µ”ô‰±…Ñ¥ÑÕ‘”ˆµ¥¸ôˆ´äÀˆµ…àôˆäÀˆÍÑ•ÀôˆÀ¸ÀÀÀÀÀÄˆ€¼øð½±…‰•°ø(€€€€€€€€€€€€ñ±…‰•°ùY¥Í¥Ð±½¹¥ÑÕ‘”ñ¥¹ÁÕÐÑåÁ”ô‰¹Õµ‰•Èˆ¹…µ”ô‰±½¹¥ÑÕ‘”ˆµ¥¸ôˆ´ÄàÀˆµ…àôˆÄàÀˆÍÑ•ÀôˆÀ¸ÀÀÀÀÀÄˆ€¼øð½±…‰•°ø(€€€€€€€€€€€ì¡ÁÉ½‘ÕÑ½Éµ½¹™¥œ¹™¥•±‘Íññmt¤¹µ…À¡™¥•±ôøñ±…‰•°­•äõí™¥•±¹­•åôùí™¥•±¹±…‰•±õí™¥•±¹ÑåÁ”ôôôÍ•±•ÐœüñÍ•±•Ð¹…µ”õì™¥•±èœ­™¥•±¹­•åôøñ½ÁÑ¥½¸Ù…±Õ”ôˆˆù¡½½Í”ð½½ÁÑ¥½¸ùí™¥•±¹½ÁÑ¥½¹Ì¹µ…À¡½ÁÑ¥½¸ôøñ½ÁÑ¥½¸­•äõí½ÁÑ¥½¹ôùí½ÁÑ¥½¹ôð½½ÁÑ¥½¸ø¥ôð½Í•±•Ðøèñ¥¹ÁÕÐ¹…µ”õì™¥•±èœ­™¥•±¹­•åôÑåÁ”õí™¥•±¹ÑåÁ”ôôô¹Õµ‰•Èœü¹Õµ‰•ÈœèÑ•áÐô€¼ùôð½±…‰•°ø¥ô(€€€€€€€€€€ð½‘¥Øø(€€€€€€€€€€ñ‰ÕÑÑ½¸±…ÍÍ9…µ”ô‰…•¹Ðˆ‘¥Í…‰±•õí‰ÕÍåôùí‰ÕÍä€ü€M…Ù¥¹ŸŠ˜œ€è€M…Ù”‘É…™Ðôð½‰ÕÑÑ½¸ø(€€€€€€€€ð½™½É´ùô(€€€€€€€íÁ…”€ôôô€É•¥ÍÑ•Èœ€˜˜€ñÍ•Ñ¥½¸¥ô‰É•¥ÍÑ•Èˆ±…ÍÍ9…µ”ô‰Á…¹•°É•¥ÍÑ•Èˆø(€€€€€€€€€€ñ‘¥Ø±…ÍÍ9…µ”ô‰É•¥ÍÑ•Èµ¡•…ˆøñ‘¥Øøñ ÈùíÉ•¥ÍÑ•É5•ÑÉ¥Œ€üÉ•¥ÍÑ•É5•ÑÉ¥Œ€¬€œ…ÁÁ±¥…Ñ¥½¹Ìœ€èÍÑ…”€üÍÑ…”€¬€œ…ÁÁ±¥…Ñ¥½¹Ìœ€è€ÁÁ±¥…Ñ¥½¸É•¥ÍÑ•Èôð½ ÈøñÍµ…±°ùíÁ•É¥½‘ôƒ
+ÜíÙ¥Í¥‰±”¹±•¹Ñ¡ôÉ•½É‘Ìð½Íµ…±°øð½‘¥Øøñ¥¹ÁÕÐ±…ÍÍ9…µ”ô‰Í•…É ˆÑåÁ”ô‰Í•…É ˆ…É¥„µ±…‰•°ô‰M•…É …ÁÁ±¥…Ñ¥½¹ÌˆÁ±…•¡½±‘•Èô‰M•…É …ÁÁ±¥…Ñ¥½¹ÌˆÙ…±Õ”õíÍ•…É¡ô½¹¡…¹”õí•Ù•¹Ð€ôøÍ•ÑM•…É ¡•Ù•¹Ð¹Ñ…É•Ð¹Ù…±Õ”¥ô€¼øð½‘¥Øø(€€€€€€€€€€ñ¹…Ø±…ÍÍ9…µ”ô‰É•¥ÍÑ•ÈµÍÑ…”µ™¥±Ñ•ÉÌˆ…É¥„µ±…‰•°ô‰¥±Ñ•È‰äÍÑ…”ˆøñ‰ÕÑÑ½¸±…ÍÍ9…µ”õì…ÍÑ…”üÍ•±•Ñ•œèœô½¹±¥¬õì ¤ôùíÍ•ÑMÑ…” œœ¤íÍ•ÑI•¥ÍÑ•É5•ÑÉ¥Œ œœ¤íÍ•ÑMÕ‰MÑ…•¥±Ñ•È œœ¤íõôù±°€ñÍµ…±°ùí‘…Í¡‰½…É‘5…Ñ¡¥¹…Í•Ì¹™¥±Ñ•È¡É½Üôù¥¹A•É¥½¡É½Ü±Á•É¥½¤¤¹±•¹Ñ¡ôð½Íµ…±°øð½‰ÕÑÑ½¸ùíÍÑ…•Ì¹µ…À¡¹…µ”ôøñ‰ÕÑÑ½¸­•äõí¹…µ•ô±…ÍÍ9…µ”õíÍÑ…”ôôõ¹…µ”üÍ•±•Ñ•œèœô½¹±¥¬õì ¤ôùíÍ•ÑMÑ…”¡¹…µ”¤íÍ•ÑI•¥ÍÑ•É5•ÑÉ¥Œ œœ¤íÍ•ÑMÕ‰MÑ…•¥±Ñ•È œœ¤íõôùí¹…µ•ôñÍµ…±°ùí‘…Í¡‰½…É‘5…Ñ¡¥¹…Í•Ì¹™¥±Ñ•È¡É½Üôù¥¹A•É¥½¡É½Ü±Á•É¥½¤˜™É½Ü¹ÍÑ…”ôôõ¹…µ”¤¹±•¹Ñ¡ôð½Íµ…±°øð½‰ÕÑÑ½¸ø¥ôð½¹…Øø(€€€€€€€€€íÍÑ…”€˜˜€ñ¹…Ø±…ÍÍ9…µ”ô‰É•¥ÍÑ•ÈµÍÕ‰ÍÑ…”µ™¥±Ñ•ÉÌˆ…É¥„µ±…‰•°õí€‘íÍÑ…•ôÍÕˆµÍÑ…”™¥±Ñ•Éôùì¡ÍÑ…•MÕ‰ÍÑ…•ÍmÍÑ…•uññmt¤¹µ…À¡¹…µ”ôøñ‰ÕÑÑ½¸­•äõí¹…µ•ô±…ÍÍ9…µ”õíÍÕ‰MÑ…•¥±Ñ•Èôôõ¹…µ”üÍ•±•Ñ•œèœô½¹±¥¬õì ¤ôùÍ•ÑMÕ‰MÑ…•¥±Ñ•È¡ÍÕ‰MÑ…•¥±Ñ•Èôôõ¹…µ”üœœé¹…µ”¥ôùí¹…µ•ôñÍµ…±°ùí‘…Í¡‰½…É‘5…Ñ¡¥¹…Í•Ì¹™¥±Ñ•È¡É½Üôù¥¹A•É¥½¡É½Ü±Á•É¥½¤˜™É½Ü¹ÍÑ…”ôôõÍÑ…”˜™MÑÉ¥¹œ¡É½Ü¹ÍÕ‰}ÍÑ…•ñðœœ¤¹Ñ½1½Ý•É…Í” ¤ôôõ¹…µ”¹Ñ½1½Ý•É…Í” ¤¤¹±•¹Ñ¡ôð½Íµ…±°øð½‰ÕÑÑ½¸ø¥ôð½¹…Øùô(€€€€€€€€€€ñ‘¥Ø±…ÍÍ9…µ”ô‰Ñ…‰±”µÍÉ½±°ˆøñÑ…‰±”øñÑ¡•…øñÑÈøñÑ ùÁÁ±¥…Ñ¥½¸%ð½Ñ øñÑ ù1½…¸¹Õµ‰•Èð½Ñ øñÑ ùÕÍÑ½µ•Èð½Ñ øñÑ ùAÉ½‘ÕÐð½Ñ øñÑ ùMÑ…”ð½Ñ øñÑ ùMÕˆµÍÑ…”ð½Ñ øñÑ ùI•ÅÕ•ÍÑ•…µ½Õ¹Ðð½Ñ øñÑ ùÉ•…Ñ•ð½Ñ øñÑ ùMÑ…ÑÕÌð½Ñ øð½ÑÈøð½Ñ¡•…øñÑ‰½‘äùíÙ¥Í¥‰±”¹µ…À¡É½Ü€ôø€ñÑÈ­•äõíÉ½Ü¹}É•¥ÍÑ•É-•åñð…ÁÁ±¥…Ñ¥½¸´œ­É½Ü¹¥‘ôøñÑùíÉ½Ü¹¥Í}…ÁÁ±¥…Ñ¥½¹}ÍÑ…•}±•…üñ„¡É•˜õí±•…‘…Í•1¥¹¬¡É½Ü¥ôÑ…É•Ðô‰}‰±…¹¬ˆÉ•°ô‰¹½½Á•¹•ÈˆùíÉ½Ü¹…ÁÁ±¥…Ñ¥½¹}¹Õµ‰•Éô€ñÍÁ…¸…É¥„µ¡¥‘‘•¸ô‰ÑÉÕ”ˆûŠ\ð½ÍÁ…¸øð½„øèñ„¡É•˜õí…Í•1¥¹¬¡É½Ü¥ôÑ…É•Ðô‰}‰±…¹¬ˆÉ•°ô‰¹½½Á•¹•ÈˆùíÉ½Ü¹…ÁÁ±¥…Ñ¥½¹}¹Õµ‰•Éô€ñÍÁ…¸…É¥„µ¡¥‘‘•¸ô‰ÑÉÕ”ˆûŠ\ð½ÍÁ…¸øð½„ùôð½ÑøñÑùíÉ½Ü¹±½…¹}¹Õµ‰•Èý€‘íÉ½Ü¹±½…¹}¹Õµ‰•Éô‘íÉ½Ü¹±½…¹}¹Õµ‰•É}ÍÑ…ÑÕÌôôôY=%œüœƒ
+ÜY=%œèœõ€èŸŠPôð½ÑøñÑùíÉ½Ü¹ÕÍÑ½µ•É}¹…µ•ñðŸŠPôð½ÑøñÑùíÉ½Ü¹ÁÉ½‘ÕÑ}½‘•õíÉ½Ü¹ÍÕ‰}ÁÉ½‘ÕÑ}½‘”üœ€¼€œ­É½Ü¹ÍÕ‰}ÁÉ½‘ÕÑ}½‘”èœôð½ÑøñÑøñÍÁ…¸±…ÍÍ9…µ”ô‰ÍÑ…ÑÕÌµÁ¥±°ˆùíÉ½Ü¹ÍÑ…•ôð½ÍÁ…¸øð½ÑøñÑøñÍÑÉ½¹œ±…ÍÍ9…µ”ô‰ÍÕ‰ÍÑ…”µ•±°ˆùíÉ½Ü¹ÍÕ‰}ÍÑ…•ôð½ÍÑÉ½¹œøð½ÑøñÑùí™½Éµ…Ñ%¹‘¥…¹µ½Õ¹Ð¡É½Ü¹É•ÅÕ•ÍÑ•‘}…µ½Õ¹Ð¥ôð½ÑøñÑùí±…ÍÑUÁ‘…Ñ•¡É½Ü¥ôð½ÑøñÑùíÉ½Ü¹ÍÑ…ÑÕÍôð½Ñøð½ÑÈø¥ôð½Ñ‰½‘äøð½Ñ…‰±”øð½‘¥Øø(€€€€€€€€€ì…Ù¥Í¥‰±”¹±•¹Ñ €˜˜€ñÀ±…ÍÍ9…µ”ô‰•µÁÑäˆùíÍ•…É €ü€9¼µ…Ñ¡¥¹œ…ÁÁ±¥…Ñ¥½¹Ì¸œ€è€9¼…ÁÁ±¥…Ñ¥½¹Ì¥¸Ñ¡¥ÌÅÕ•Õ”¸ôð½Àùô(€€€€€€€€ð½Í•Ñ¥½¸ùô(€€€€€€ð¼ùô(€€€€ð½µ…¥¸øð½‘¥Øø(€€ð¼øì)ô()É•…Ñ•I½½Ð¡‘½Õµ•¹Ð¹•Ñ±•µ•¹Ñ	å% É½½Ðœ¤¤¹É•¹‘•È ñÁÀ€¼ø¤ì

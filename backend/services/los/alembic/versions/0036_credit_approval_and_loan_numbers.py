@@ -17,11 +17,10 @@ OLD_TO_NEW = {
     "Final Credit Approval": "Credit Approval",
 }
 NEW_CREDIT_STEPS = [
-    ("credit_allocation", "Credit Allocation", 1, "CREDIT"),
-    ("cam", "CAM (Credit Appraisal Memo)", 2, "CREDIT"),
-    ("deviations", "Deviations", 3, "CREDIT"),
-    ("recommendation", "Recommendation", 4, "CREDIT"),
-    ("credit_approval", "Credit Approval", 5, "CREDIT"),
+    ("cam", "CAM (Credit Appraisal Memo)", 1, "CREDIT"),
+    ("deviations", "Deviations", 2, "CREDIT"),
+    ("recommendation", "Recommendation", 3, "CREDIT"),
+    ("credit_approval", "Credit Approval", 4, "CREDIT"),
 ]
 
 
@@ -38,7 +37,7 @@ def _normalize_stages(stages):
         if code == "Credit":
             stage["steps"] = [_step(*row) for row in NEW_CREDIT_STEPS]
             stage["sub_stages"] = [row[1] for row in NEW_CREDIT_STEPS]
-            stage["entry_substage"] = "Credit Allocation"
+            stage["entry_substage"] = "CAM (Credit Appraisal Memo)"
         elif code == "Pre-Sanction":
             step = {"code": "conditions_review", "label": "Conditions Review", "sort_order": 1,
                     "owner_role": "PRESANCTION", "mandatory": True, "parallel": False,

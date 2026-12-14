@@ -184,6 +184,7 @@ def _seed_all():
             ("DISBURSEMENT001", "DISBURSEMENT", (1, 2)),
             ("QC001", "QC", (1, 2)),
             ("SM002", "SM", (2,)),
+            ("SM003", "SM", (1,)),
             ("SUPER01", "SUPER_ADMIN", (1, 2)),
             ("POLICYMAKER01", "POLICY_MAKER", (1,)),
             ("POLICYAPPROVER01", "POLICY_APPROVER", (1,)),
@@ -202,6 +203,7 @@ def _seed_all():
             ("CREDITMGR002", "CREDIT_MANAGER", "Credit Manager Two"),
             ("CREDITANALYST001", "CREDIT_ANALYST", "Credit Analyst One"),
             ("CREDITANALYST002", "CREDIT_ANALYST", "Credit Analyst Two"),
+            ("CREDITANALYST003", "CREDIT_ANALYST", "Credit Analyst Three"),
             ("REGIONALCREDIT001", "REGIONAL_CREDIT", "Regional Credit Head"),
             ("REGIONALCREDIT002", "REGIONAL_CREDIT", "Regional Credit Head Two"),
             ("CCO001", "CHIEF_CREDIT_OFFICER", "Chief Credit Officer"),
@@ -213,6 +215,19 @@ def _seed_all():
             find_or_add(db, assignments, ("user_id", "branch_id", "role_id"),
                 user_id=employee["id"], branch_id=1, role_id=role_row["id"])
             credit_test_user_ids[employee_code] = employee["id"]
+        # Branch 1 operating team members are stable, dev/test-only identities.
+        allocation_staff = (
+            ("PREOPS002", "PREOPS", "Pre-Ops B"), ("PREOPS003", "PREOPS", "Pre-Ops C"),
+            ("SANCTION002", "SANCTION", "Sanction Officer Two"), ("SANCTION003", "SANCTION", "Sanction Officer Three"),
+            ("POSTOPS002", "POSTOPS", "Post-Ops Officer Two"), ("POSTOPS003", "POSTOPS", "Post-Ops Officer Three"),
+            ("QC002", "QC", "QC Officer Two"),
+        )
+        for employee_code, role_code, full_name in allocation_staff:
+            role_row = find_or_add(db, roles, ("code",), code=role_code)
+            employee = find_or_add_employee(db, users, employee_code, full_name, password, password_hash)
+            employees[employee_code] = (employee["id"], role_row["id"])
+            find_or_add(db, assignments, ("user_id", "branch_id", "role_id"),
+                user_id=employee["id"], branch_id=1, role_id=role_row["id"])
         manager_role = find_or_add(db, roles, ("code",), code="CREDIT_MANAGER")
         super_admin = db.execute(select(users).where(users.c.employee_code == "SUPER01")).mappings().one_or_none()
         if super_admin:
@@ -239,6 +254,72 @@ def _seed_all():
             employees[employee_code] = (employee["id"], role_row["id"])
             find_or_add(db, assignments, ("user_id", "branch_id", "role_id"),
                         user_id=employee["id"], branch_id=branch_id, role_id=role_row["id"])
+        # Effective allocation masters. Upserts use natural identifiers to keep
+        # repeated development/test seed runs stable.
+        allocation_teams = table("identity", "allocation_teams")
+        team_members = table("identity", "team_members")
+        stage_maps = table("identity", "stage_team_map")
+        team_specs = (
+            ("SALES", "Sales", employees["BM001"][0]), ("PREOPS", "Pre-Ops Team", employees["PREOPS001"][0]),
+            ("CREDIT", "Credit Team", credit_test_user_ids["CREDITMGR001"]),
+            ("POSTOPS", "Post-Ops Team", employees["SANCTION001"][0]), ("QC", "QC Team", employees["QC001"][0]),
+        )
+        team_ids = {}
+        for team_code, team_name, manager_id in team_specs:
+            existing = db.execute(select(allocation_teams).where(allocation_teams.c.team_code == team_code,
+                allocation_teams.c.scope_type == "BRANCH", allocation_teams.c.scope_id == 1,
+                allocation_teams.c.status == "ACTIVE")).mappings().first()
+            if existing:
+                team_id = existing["id"]
+            else:
+                team_id = db.execute(allocation_teams.insert().values(team_code=team_code, name=team_name,
+                    manager_user_id=manager_id, scope_type="BRANCH", scope_id=1,
+                    effective_from=now.date(), status="ACTIVE")).inserted_primary_key[0]
+                SEED_COUNTS["created"] += 1
+            team_ids[team_code] = team_id
+        member_specs = (
+            ("SALES", ("SM001", "SM"), ("SM003", "SM"), ("BM001", "BM")),
+            ("PREOPS", ("PREOPS001", "Pre-Ops A"), ("PREOPS002", "Pre-Ops B"), ("PREOPS003", "Pre-Ops C")),
+            ("CREDIT", ("CREDITANALYST001", "Credit Analyst"), ("CREDITANALYST002", "Credit Analyst"),
+                ("CREDITANALYST003", "Credit Analyst"), ("CREDITMGR001", "Credit Manager"),
+                ("CREDITMGR002", "Credit Manager"), ("REGIONALCREDIT001", "Regional Credit Head"), ("CCO001", "Chief Credit Officer")),
+            ("POSTOPS", ("SANCTION001", "Sanction Officer"), ("SANCTION002", "Sanction Officer"),
+                ("SANCTION003", "Sanction Officer"), ("POSTOPS001", "Post-Ops Officer"),
+                ("POSTOPS002", "Post-Ops Officer"), ("POSTOPS003", "Post-Ops Officer"),
+                ("DISBURSEMENT001", "Disbursement Officer")),
+            ("QC", ("QC001", "QC Officer"), ("QC002", "QC Officer")),
+        )
+        for team_code, *members in member_specs:
+            for employee_code, level in members:
+                user_id = credit_test_user_ids.get(employee_code) or employees[employee_code][0]
+                exists = db.execute(select(team_members.c.id).where(team_members.c.team_id == team_ids[team_code],
+                    team_members.c.user_id == user_id, team_members.c.effective_to.is_(None),
+                    team_members.c.status == "ACTIVE")).scalar_one_or_none()
+                if exists:
+                    continue
+                db.execute(team_members.insert().values(team_id=team_ids[team_code], user_id=user_id,
+                    level=level, scope_type="BRANCH", scope_id=1, capacity_cap=20,
+                    availability="ACTIVE", effective_from=now.date(), status="ACTIVE"))
+                SEED_COUNTS["created"] += 1
+        stage_specs = (
+            ("Application", "SALES", False, 1.0, {}),
+            ("Pre-Ops", "PREOPS", True, 1.0, {"eligible_levels": ["Pre-Ops A", "Pre-Ops B", "Pre-Ops C"]}),
+            ("Credit", "CREDIT", True, 1.0, {"eligible_levels": ["Credit Analyst"], "separate_cam_maker": True, "separate_recommender": True}),
+            ("Pre-Sanction", "CREDIT", True, 1.0, {"eligible_levels": ["Credit Manager", "Regional Credit Head", "Chief Credit Officer"], "separate_credit_approvers": True}),
+            ("Sanction", "POSTOPS", True, 1.0, {"eligible_levels": ["Sanction Officer"], "separate_credit_approvers": True}),
+            ("Post-Ops", "POSTOPS", True, 1.0, {"eligible_levels": ["Post-Ops Officer"], "separate_qc_maker": True}),
+            ("Disbursal", "POSTOPS", True, 1.0, {"eligible_levels": ["Disbursement Officer"], "separate_credit_approvers": True}),
+            ("QC", "QC", True, 1.0, {"eligible_levels": ["QC Officer"], "separate_postops_maker": True}),
+        )
+        for stage_code, team_code, auto_assign, weight, conflicts in stage_specs:
+            exists = db.execute(select(stage_maps.c.id).where(stage_maps.c.stage_code == stage_code,
+                stage_maps.c.team_id == team_ids[team_code], stage_maps.c.status == "ACTIVE",
+                stage_maps.c.effective_to.is_(None))).scalar_one_or_none()
+            if not exists:
+                db.execute(stage_maps.insert().values(stage_code=stage_code, team_id=team_ids[team_code],
+                    weight=weight, auto_assign=auto_assign, conflict_rules=conflicts,
+                    effective_from=now.date(), status="ACTIVE"))
+                SEED_COUNTS["created"] += 1
     with database("customer").begin() as db:
         customers = table("customer", "customers")
         customer_ids = [
@@ -300,6 +381,17 @@ def _seed_all():
                         status="Draft" if sales else "Submitted",
                         assignee_user_id=user_id if sales else employees["PREOPS001"][0],
                         stage_entered_at=created)
+            if not sales and branch == 1:
+                allocation_assignments = table("los", "allocation_assignments")
+                already_allocated = db.execute(select(allocation_assignments.c.id).where(
+                    allocation_assignments.c.application_id == record["id"],
+                    allocation_assignments.c.stage_code == "Pre-Ops",
+                    allocation_assignments.c.status == "OPEN")).scalar_one_or_none()
+                if not already_allocated:
+                    db.execute(allocation_assignments.insert().values(application_id=record["id"],
+                        stage_code="Pre-Ops", team_id=team_ids["PREOPS"],
+                        assigned_user_id=employees["PREOPS001"][0], assigned_at=created,
+                        status="OPEN", assignment_kind="SEED", remarks="Uneven development demo load"))
         # Isolated Credit Appraisal demo case for the Credit Analyst login.
         # It is created once in dev/test and is never used to overwrite a live case.
         personal_version = db.execute(select(products.c.id).where(
@@ -331,7 +423,7 @@ def _seed_all():
                 db.execute(credit_state.insert().values(application_id=demo_id,
                     assigned_analyst_id=analyst_id, priority="NORMAL", tat_started_at=created,
                     tat_due_at=created + timedelta(hours=24), tat_paused_at=None, tat_breached=False,
-                    step_state={"Credit Allocation": "Completed", "CAM (Credit Appraisal Memo)": "In Progress",
+                    step_state={"CAM (Credit Appraisal Memo)": "In Progress",
                         "Deviations": "Pending", "Recommendation": "Pending", "Credit Approval": "Pending"},
                     updated_at=created))
                 credit_assignments = table("los", "credit_assignments")
@@ -374,7 +466,7 @@ def _seed_all():
                 db.execute(credit_state.insert().values(application_id=foir_demo_id,
                     assigned_analyst_id=analyst_id, priority="NORMAL", tat_started_at=created,
                     tat_due_at=created + timedelta(hours=24), tat_paused_at=None, tat_breached=False,
-                    step_state={"Credit Allocation": "Completed", "CAM (Credit Appraisal Memo)": "In Progress",
+                    step_state={"CAM (Credit Appraisal Memo)": "In Progress",
                         "Deviations": "Pending", "Recommendation": "Pending", "Credit Approval": "Pending"},
                     updated_at=created))
                 db.execute(credit_assignments.insert().values(application_id=foir_demo_id,
@@ -428,7 +520,7 @@ def _seed_all():
                 db.execute(credit_state.insert().values(application_id=approval_id,
                     assigned_analyst_id=analyst_id, priority="NORMAL", tat_started_at=created,
                     tat_due_at=created + timedelta(hours=24), tat_paused_at=None, tat_breached=False,
-                    step_state={"Credit Allocation":"Completed","CAM (Credit Appraisal Memo)":"Completed",
+                    step_state={"CAM (Credit Appraisal Memo)":"Completed",
                         "Deviations":"Completed","Recommendation":"Completed","Credit Approval":"In Progress"},
                     updated_at=created))
                 db.execute(application_sections.insert().values(application_id=approval_id,
@@ -479,6 +571,20 @@ def _seed_all():
                         details={"required_role":roles_needed[-1],"amount_role":roles_needed[-1]}))
                     approval_chain_data.append({"id":inserted_chain.inserted_primary_key[0],"application_id":approval_id,
                         "role":role_code,"status":status})
+        allocation_assignments = table("los", "allocation_assignments")
+        credit_state = table("los", "credit_workflow_state")
+        for item in db.execute(select(cases.c.id, summary.c.assignee_user_id, summary.c.stage).select_from(
+            cases.join(summary, summary.c.application_id == cases.c.id)
+        ).where(summary.c.stage == "Credit", summary.c.assignee_user_id.is_not(None))).mappings():
+            exists = db.execute(select(allocation_assignments.c.id).where(
+                allocation_assignments.c.application_id == item["id"],
+                allocation_assignments.c.stage_code == "Credit", allocation_assignments.c.status == "OPEN"
+            )).scalar_one_or_none()
+            if not exists:
+                db.execute(allocation_assignments.insert().values(application_id=item["id"],
+                    stage_code="Credit", team_id=team_ids["CREDIT"], assigned_user_id=item["assignee_user_id"],
+                    assigned_at=now, status="OPEN", assignment_kind="SEED",
+                    remarks="Seeded Credit workload example"))
     print("Development sample data ready.")
 
 
@@ -490,9 +596,11 @@ def seed():
     finally:
         print("Seed summary: " + ", ".join(f"{key}={value}" for key, value in SEED_COUNTS.items()))
         print("Demo login accounts (employee code; password is DEMO_EMPLOYEE_PASSWORD):")
-        for code in ("SUPER01", "SM001", "BM001", "PREOPS001", "CREDITMGR001", "CREDITMGR002",
-                     "CREDITANALYST001", "CREDITANALYST002", "REGIONALCREDIT001",
-                     "REGIONALCREDIT002", "CCO001"):
+        for code in ("SUPER01", "SM001", "SM003", "BM001", "PREOPS001", "PREOPS002", "PREOPS003",
+                     "CREDITMGR001", "CREDITMGR002", "CREDITANALYST001", "CREDITANALYST002",
+                     "CREDITANALYST003", "REGIONALCREDIT001", "REGIONALCREDIT002", "CCO001",
+                     "SANCTION001", "SANCTION002", "SANCTION003", "POSTOPS001", "POSTOPS002",
+                     "POSTOPS003", "QC001", "QC002"):
             email, _ = deterministic_employee_contact(code)
             print(f"  {code} · {email}")
 

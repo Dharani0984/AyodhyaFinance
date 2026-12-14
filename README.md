@@ -952,3 +952,32 @@ Run migrations, seed the local development database, and start the API from the 
 The seed is restricted to development/test environments. Seeded employee emails and dummy mobile numbers are derived from each employee code, so their identities do not depend on iteration order. Rerunning the seed reconciles existing rows and preserves password hashes unless `RESET_DEMO_PASSWORDS=1` is explicitly set. Legacy rows that occupy a newly reserved demo mobile are retained and assigned a different synthetic mobile. Database work is committed in per-module transactions; rerunning after a failed module finishes any remaining module data. The command prints created, updated and skipped counts plus the seeded employee codes at completion.
 
 CAM amount validation treats `null` and blank values as missing. The Proposed terms API returns a field-specific 422 for Amount rather than passing an implicit zero into the fee/schedule calculator.
+
+## Global allocation · Part 1
+
+The Credit stage now starts at **CAM (Credit Appraisal Memo)**; the old **Credit Allocation** workflow step is retired by LOS migration `0040_global_allocation`. Existing Credit cases keep their assigned analyst and step history. Existing open stage owners are retained when the Allocation page reconciles legacy rows.
+
+The active default stage map is seeded for Branch 1: Application → Sales (lead sourcing keeps the selected SM/BM and is not auto-assigned); Pre-Ops → Pre-Ops Team; Credit and Pre-Sanction → Credit Team; Sanction, Post-Ops and Disbursal → Post-Ops Team; QC → QC Team. Workload uses the stage map weight and capacity cap. Team, membership and stage-map edits are submitted through **Masters → Organisation → Teams** and stay pending until a different authorized checker approves them. Effective dates are retained when a later membership or stage-map version is approved.
+
+Stage entry creates one idempotent allocation event. Eligible users must be active, in an effective team membership and scope, available today, and below capacity. If no one qualifies, the case remains in the team queue and alerts are recorded for that team manager and Super Admin. The read-only **Allocation** page is visible only to SUPER_ADMIN. It also reconciles existing cases and cases whose current owner is on leave or inactive; the server background check repeats this every minute. Stage time-limit breaches create a manager alert. For Credit, the seeded team map only assigns Credit Analyst level members; higher Credit Team levels are members for the related review stage, not the analyst queue.
+
+### Development and test logins
+
+All synthetic accounts below use the local `DEMO_EMPLOYEE_PASSWORD` value. These accounts are created only when `ENVIRONMENT` is development or test. Example: `$env:DEMO_EMPLOYEE_PASSWORD = "LocalDemoPassword123"`.
+
+| Team / role | Employee codes |
+|---|---|
+| Sales | `SM001`, `SM003`, `BM001` |
+| Pre-Ops | `PREOPS001`, `PREOPS002`, `PREOPS003` |
+| Credit Analysts | `CREDITANALYST001`, `CREDITANALYST002`, `CREDITANALYST003` |
+| Credit approvers | `CREDITMGR001`, `CREDITMGR002`, `REGIONALCREDIT001`, `REGIONALCREDIT002`, `CCO001` |
+| Sanction | `SANCTION001`, `SANCTION002`, `SANCTION003` |
+| Post-Ops | `POSTOPS001`, `POSTOPS002`, `POSTOPS003` |
+| QC | `QC001`, `QC002` |
+| Super Admin | `SUPER01` |
+
+The seed prints the corresponding deterministic `@seed.invalid` emails and created/updated/skipped counts. It does not print the password. The Branch 1 demo starts with Pre-Ops workload on one member so allocation balancing is visible.
+
+### Allocation verification
+
+From PowerShell at the repository root, apply migrations and seed using the existing project scripts, then run `scripts\\test.ps1` and `scripts\\e2e.ps1`. The allocation overview is read-only in Part 1; assignment, reassignment and bulk actions are intentionally not present yet.

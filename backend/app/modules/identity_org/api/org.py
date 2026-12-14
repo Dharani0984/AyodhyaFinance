@@ -336,7 +336,121 @@ def create_org_router(database, table, actor_dependency, identify, password_hash
             query = query.where(assignments.c.branch_id.in_(select(assignments.c.branch_id).where(assignments.c.user_id == user)))
         with database("identity").connect() as connection:
             rows = connection.execute(query).mappings().all()
-        return {"items": [employee_payload(row) for row in rows]}
+            members, teams = table("identity", "team_members"), table("identity", "allocation_teams")
+            today_value = today()
+            member_rows = connection.execute(select(members.c.user_id, members.c.level, members.c.scope_type,
+                members.c.scope_id, members.c.capacity_cap, members.c.availability, members.c.leave_from,
+                members.c.leave_to, teams.c.team_code, teams.c.name.label("team_name")).select_from(
+                    members.join(teams, teams.c.id == members.c.team_id)).where(
+                    members.c.status == "ACTIVE", teams.c.status == "ACTIVE",
+                    members.c.effective_from <= today_value,
+                    or_(members.c.effective_to.is_(None), members.c.effective_to >= today_value),
+                    teams.c.effective_from <= today_value,
+                    or_(teams.c.effective_to.is_(None), teams.c.effective_to >= today_value))).mappings().all()
+        member_by_user = {item["user_id"]: dict(item) for item in member_rows}
+        return {"items": [{**employee_payload(row), **member_by_user.get(row["id"], {
+            "team_code": None, "team_name": None, "level": None, "scope_type": None,
+            "scope_id": None, "capacity_cap": None, "availability": None,
+            "leave_from": None, "leave_to": None})} for row in rows]}
+
+    @router.get("/allocation-masters")
+    def allocation_masters(user: int = Depends(actor_dependency)):
+        require_permission(user, "org.employee.read")
+        teams, members, maps, users = (table("identity", name) for name in
+            ("allocation_teams", "team_members", "stage_team_map", "users"))
+        with database("identity").connect() as connection:
+            team_rows = connection.execute(select(teams).order_by(teams.c.team_code, teams.c.id)).mappings().all()
+            member_rows = connection.execute(select(members, users.c.employee_code, users.c.full_name, users.c.email)
+                .select_from(members.join(users, users.c.id == members.c.user_id))
+                .order_by(users.c.employee_code, members.c.id)).mappings().all()
+            map_rows = connection.execute(select(maps, teams.c.team_code, teams.c.name.label("team_name"))
+                .select_from(maps.join(teams, teams.c.id == maps.c.team_id))
+                .order_by(maps.c.stage_code, maps.c.id)).mappings().all()
+            staff = connection.execute(select(users.c.id, users.c.employee_code, users.c.full_name, users.c.email,
+                users.c.status).where(users.c.status == "active").order_by(users.c.employee_code)).mappings().all()
+        return {"teams": [dict(row) for row in team_rows], "members": [dict(row) for row in member_rows],
+                "stage_maps": [dict(row) for row in map_rows], "employees": [dict(row) for row in staff]}
+
+    @router.post("/allocation-masters/{resource}")
+    def request_allocation_master_change(resource: str, payload: dict, user: int = Depends(actor_dependency)):
+        require_permission(user, "org.employee.manage")
+        table_name = {"team": "allocation_teams", "team_member": "team_members",
+                      "stage_map": "stage_team_map"}.get(resource)
+        if not table_name:
+            raise HTTPException(404, "Allocation master not found")
+        required = {"team": ("team_code", "name", "scope_type", "effective_from"),
+            "team_member": ("team_id", "user_id", "level", "scope_type", "capacity_cap", "availability", "effective_from"),
+            "stage_map": ("stage_code", "team_id", "weight", "auto_assign", "conflict_rules", "effective_from")}[resource]
+        missing = [key for key in required if payload.get(key) is None or payload.get(key) == ""]
+        if missing:
+            raise HTTPException(422, f"Complete required field(s): {', '.join(missing)}")
+        values = dict(payload)
+        record_id = values.pop("id", None)
+        effective_fields = ("effective_from", "effective_to", "leave_from", "leave_to")
+        try:
+            for key in effective_fields:
+                if values.get(key):
+                    values[key] = date.fromisoformat(str(values[key])) if isinstance(values[key], str) else values[key]
+            if values.get("effective_to") and values["effective_to"] < values["effective_from"]:
+                raise ValueError("Effective to must be on or after Effective from")
+            if values.get("leave_from") and values.get("leave_to") and values["leave_to"] < values["leave_from"]:
+                raise ValueError("Leave to must be on or after Leave from")
+            if resource in {"team", "team_member"} and values.get("scope_type") not in {"GLOBAL", "REGION", "BRANCH"}:
+                raise ValueError("Scope must be Global, Region or Branch")
+            if resource == "stage_map":
+                valid_stages = {"Application", "Pre-Ops", "Credit", "Pre-Sanction", "Sanction", "Post-Ops", "Disbursal", "QC"}
+                if values.get("stage_code") not in valid_stages:
+                    raise ValueError("Choose a configured workflow stage")
+                if float(values["weight"]) <= 0:
+                    raise ValueError("Stage weight must be greater than zero")
+                values["weight"] = float(values["weight"])
+                values["tat_hours"] = float(values.get("tat_hours", 24))
+                if values["tat_hours"] <= 0:
+                    raise ValueError("Stage time limit must be greater than zero")
+                if values["stage_code"] == "Application" and values["auto_assign"]:
+                    raise ValueError("Application sourcing is selected at lead creation; auto-assignment is disabled")
+                if not isinstance(values["conflict_rules"], dict):
+                    raise ValueError("Conflict rules must be an object")
+            if resource == "team_member" and int(values["capacity_cap"]) < 1:
+                raise ValueError("Capacity cap must be at least one")
+            if resource == "team_member" and values["availability"] not in {"ACTIVE", "LEAVE", "INACTIVE"}:
+                raise ValueError("Availability must be Active, Leave or Inactive")
+            if resource in {"team", "team_member"} and values["scope_type"] in {"REGION", "BRANCH"} and not values.get("scope_id"):
+                raise ValueError("Choose a region or branch for this scope")
+            if resource == "team":
+                values["team_code"] = str(values["team_code"]).strip().upper()
+                values["status"] = str(values.get("status", "ACTIVE")).upper()
+            else:
+                values["status"] = str(values.get("status", "ACTIVE")).upper()
+            if values["status"] not in {"ACTIVE", "INACTIVE"}:
+                raise ValueError("Status must be Active or Inactive")
+            for key in effective_fields:
+                if isinstance(values.get(key), date):
+                    values[key] = values[key].isoformat()
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(422, str(exc)) from exc
+        target = table("identity", table_name)
+        with database("identity").connect() as connection:
+            current = connection.execute(select(target).where(target.c.id == record_id)).mappings().one_or_none() if record_id else None
+            if record_id and current is None:
+                raise HTTPException(404, "Allocation master record not found")
+            if resource == "team_member":
+                teams_table, users_table = table("identity", "allocation_teams"), table("identity", "users")
+                if not connection.scalar(select(teams_table.c.id).where(teams_table.c.id == values["team_id"])):
+                    raise HTTPException(422, "Choose an existing team")
+                if not connection.scalar(select(users_table.c.id).where(users_table.c.id == values["user_id"])):
+                    raise HTTPException(422, "Choose an existing employee")
+            if resource == "stage_map":
+                team_table = table("identity", "allocation_teams")
+                if not connection.scalar(select(team_table.c.id).where(team_table.c.id == values["team_id"])):
+                    raise HTTPException(422, "Choose an existing team")
+        name, role = maker_context(user)
+        result = request_change(module="identity_org", entity="allocation_master", entity_id=record_id,
+            operation="UPSERT", maker_id=user, maker_name=name, maker_role=role,
+            request_data={"resource": resource, "id": record_id, "values": values},
+            old_value=dict(current) if current else None, new_value={"resource": resource, **values},
+            approval_url=f"/api/org/allocation-masters/{resource}", reason=f"{resource.replace('_', ' ').title()} master change")
+        return {"status": "PENDING_APPROVAL", **result}
 
     def validate_dates(data):
         if data.exit_date and data.exit_date < data.joining_date:

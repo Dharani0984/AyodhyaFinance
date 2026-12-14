@@ -643,3 +643,10 @@ button,input,select{border-radius:6px}
 .credit-delegation-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:12px;padding:12px;background:#f7f9fc;border-radius:10px}.credit-delegation-form label{display:grid;gap:5px;min-width:0}.credit-delegation-form input,.credit-delegation-form select{max-width:100%;min-width:0}
 @media(max-width:760px){.credit-delegation-form{grid-template-columns:1fr}}
 .loan-number-master{display:grid;gap:14px;max-width:1100px;margin:0 auto}.loan-number-master .form-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}.loan-number-master label{display:grid;gap:6px;min-width:0}.loan-number-master input,.loan-number-master select,.loan-number-master textarea{box-sizing:border-box;max-width:100%}.loan-number-master small{color:#718096;font-size:12px}.loan-number-master .field-wide{grid-column:1/-1}.loan-number-pending{display:flex;align-items:center;gap:8px;padding:10px 0;border-bottom:1px solid #e7ebf1}.loan-number-pending span{flex:1}@media(max-width:680px){.loan-number-master .form-grid{grid-template-columns:minmax(0,1fr)}.loan-number-master .field-wide{grid-column:auto}}
+.allocation-overview,.allocation-masters{display:grid;gap:16px;min-width:0}
+.allocation-overview .page-heading{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}
+.allocation-overview .panel,.allocation-masters .panel{min-width:0}
+.allocation-overview .org-table-wrap,.allocation-masters .org-table-wrap{max-width:100%;overflow:auto}
+.allocation-overview table,.allocation-masters table{min-width:680px}
+.allocation-overview .alert,.allocation-masters .alert{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.allocation-masters .section-title p{margin:6px 0 0;color:#718096}

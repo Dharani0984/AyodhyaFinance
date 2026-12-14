@@ -11,6 +11,11 @@ def create_credit_workflow_router(actor_dependency):
     return build(actor_dependency)
 
 
+def create_allocation_router(actor_dependency):
+    from app.modules.los.api.allocation import create_allocation_router as build
+    return build(actor_dependency)
+
+
 def create_post_sanction_router(actor_dependency):
     from app.modules.los.api.post_sanction_workflow import create_post_sanction_router as build
     return build(actor_dependency)
@@ -147,6 +152,6 @@ def load_document_context(application_id, user_id):
     return context
 
 
-__all__ = ["create_application_stage_router", "create_credit_workflow_router",
+__all__ = ["create_application_stage_router", "create_credit_workflow_router", "create_allocation_router",
            "create_post_sanction_router", "handle_branch_changed_v1", "load_document_context",
            "get_loan_number", "subscribe_loan_number_consumer"]

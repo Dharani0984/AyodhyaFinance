@@ -2,6 +2,7 @@
 from datetime import date, datetime, timezone
 from decimal import Decimal, ROUND_HALF_UP
 import hashlib
+import logging
 import json
 import re
 import uuid
@@ -27,6 +28,8 @@ from app.shared.events.contracts import NOTIFICATION_REQUESTED, NOTIFICATION_REQ
 from app.modules.los.schemas.application_stage import LeadInput
 from app.modules.los.services.application_rules import active_product_pan_matches, age_in_years, matches_step_owner, product_limit_failures, valid_mobile
 from app.modules.los.services.rule_registry import missing_required_fields, section_validation_rule
+
+logger = logging.getLogger("ayodhya.application_stage")
 
 
 
@@ -970,6 +973,12 @@ def create_application_stage_router(actor_dependency):
             case_id=case_id, application_number=row["application_number"], branch_id=row["branch_id"],
             product_code=row["product_code"], submitted_by=user, occurred_at=stamp.isoformat(),
             pre_ops_due_at=due_at.isoformat() if due_at else None))
+        try:
+            from app.modules.los.services.allocation_service import allocate_stage_entry
+            allocate_stage_entry(row["legacy_application_id"], "Pre-Ops", "Application",
+                row["branch_id"], entered_at=stamp)
+        except Exception:
+            logger.exception("Pre-Ops auto allocation failed application_id=%s", row["legacy_application_id"])
         assigned = employee_snapshot(user, row["branch_id"], row["sourcing_employee_id"])
         recipient = (assigned or {}).get("email") or (assigned or {}).get("mobile")
         if recipient:

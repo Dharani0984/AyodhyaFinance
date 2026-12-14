@@ -277,6 +277,13 @@ def create_post_sanction_router(actor_dependency):
         if "from_status" in history.c: history_values["from_status"] = record["status"]
         if "to_status" in history.c: history_values["to_status"] = status
         connection.execute(history.insert().values(**history_values))
+        if to_stage != record["stage"] and to_stage in {"Pre-Ops", "Credit", "Pre-Sanction", "Sanction", "Post-Ops", "Disbursal", "QC"}:
+            allocation_events = table("los", "allocation_stage_events")
+            event_key = f"{record['id']}:{to_stage}:{timestamp.isoformat()}"
+            if not connection.scalar(select(allocation_events.c.id).where(allocation_events.c.event_key == event_key)):
+                connection.execute(allocation_events.insert().values(event_key=event_key,
+                    application_id=record["id"], stage_code=to_stage, source_stage=record["stage"],
+                    created_at=timestamp, result="PENDING", details={"branch_id": record["branch_id"]}))
         stage_config = stage_by_label(record, to_stage) or {}
         tat_key = stage_config.get("tat_policy_key")
         tat_hours = setting(record, tat_key, required=False) if tat_key else None

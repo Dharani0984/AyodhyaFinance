@@ -1,5 +1,5 @@
 """Apply approved role, permission and employee-access changes in Identity."""
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 
 from sqlalchemy import select
 
@@ -50,5 +50,35 @@ def apply_identity_change(change, checker_id, reason):
                 result = connection.execute(roles.update().where(roles.c.id == data["id"]).values(status="inactive"))
                 if not result.rowcount:
                     raise ValueError("Role no longer exists")
+        elif change["entity"] == "allocation_master":
+            resource = data.get("resource")
+            table_name = {"team": "allocation_teams", "team_member": "team_members",
+                          "stage_map": "stage_team_map"}.get(resource)
+            if not table_name:
+                raise ValueError("Unknown allocation master")
+            target = table("identity", table_name)
+            values = dict(data.get("values") or {})
+            for key in ("effective_from", "effective_to", "leave_from", "leave_to"):
+                if values.get(key) and isinstance(values[key], str):
+                    values[key] = date.fromisoformat(values[key])
+            values.update(updated_by=checker_id, updated_at=now)
+            record_id = data.get("id")
+            if record_id:
+                prior = connection.execute(select(target).where(target.c.id == record_id).with_for_update()).mappings().one_or_none()
+                if not prior:
+                    raise ValueError("Allocation master record no longer exists")
+                if values.get("effective_from") and values["effective_from"] > prior["effective_from"]:
+                    end_date = values["effective_from"] - timedelta(days=1)
+                    connection.execute(target.update().where(target.c.id == record_id).values(
+                        effective_to=end_date, updated_by=checker_id, updated_at=now))
+                    values["created_by"] = change["maker_id"]
+                    connection.execute(target.insert().values(**values))
+                else:
+                    result = connection.execute(target.update().where(target.c.id == record_id).values(**values))
+                    if not result.rowcount:
+                        raise ValueError("Allocation master record no longer exists")
+            else:
+                values["created_by"] = change["maker_id"]
+                connection.execute(target.insert().values(**values))
         else:
             raise ValueError(f"Unsupported identity approval entity: {change['entity']}")

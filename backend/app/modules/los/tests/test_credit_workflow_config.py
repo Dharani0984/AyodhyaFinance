@@ -20,7 +20,7 @@ def test_credit_approval_moves_into_credit_and_personal_presanction_keeps_condit
     ])
     stages = {stage["label"]: stage for stage in stages}
     assert stages["Credit"]["sub_stages"] == [
-        "Credit Allocation", "CAM (Credit Appraisal Memo)", "Deviations", "Recommendation", "Credit Approval"]
+        "CAM (Credit Appraisal Memo)", "Deviations", "Recommendation", "Credit Approval"]
     assert stages["Pre-Sanction"]["sub_stages"] == ["Conditions Review"]
     assert not {"Valuation", "Legal (TSR)"}.intersection(stages["Pre-Sanction"]["sub_stages"])
 

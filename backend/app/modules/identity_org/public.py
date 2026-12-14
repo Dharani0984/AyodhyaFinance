@@ -17,6 +17,10 @@ from app.modules.identity_org.services.identity_service import (
     require_master_role,
     require_super_admin,
     role_codes,
+    allocation_stage_team,
+    reserve_allocation_member,
+    allocation_stage_weights,
+    allocation_member_available,
 )
 
 Actor = Annotated[int, Depends(current_actor)]
@@ -48,4 +52,5 @@ def register_approval_handlers():
 __all__ = [
     "accessible_branches", "branch_snapshot", "branch_sourcing_employees", "branch_employees_by_roles", "credit_allocation_candidates", "employee_snapshot", "employee_brief", "Actor", "branch_access", "create_router", "current_actor", "has_role", "identify",
     "permission_codes", "register_approval_handlers", "require_access_admin", "require_master_role", "require_super_admin", "role_codes",
+    "allocation_stage_team", "reserve_allocation_member", "allocation_stage_weights", "allocation_member_available",
 ]
