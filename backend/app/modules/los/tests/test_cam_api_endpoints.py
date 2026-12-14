@@ -10,6 +10,7 @@ from sqlalchemy import (Column, DateTime, Integer, JSON, LargeBinary, MetaData,
 from sqlalchemy.pool import StaticPool
 
 from app.modules.los.api import credit_workflow as cam_api
+from app.modules.los.services.credit_rules import cam_draft_version
 
 
 def _test_api(monkeypatch, eligibility_pass=True):
@@ -132,6 +133,7 @@ def test_cam_real_routes_preview_save_each_tab_submit_and_download_pdf(monkeypat
         response = client.post("/api/los/credit/cases/8/appraisal/draft", json={"tab_code": code, "values": values})
         assert response.status_code == 200, f"{code}: {response.text}"
         assert code in response.json()["completed_tabs"]
+        assert len(response.json()["draft_version"]) == 64
 
     eligibility = client.post("/api/los/credit/cases/8/appraisal/eligibility-preview", json={
         "proposal": {"amount": 300000, "tenure_months": 24, "annual_rate_pct": 24},
@@ -139,8 +141,11 @@ def test_cam_real_routes_preview_save_each_tab_submit_and_download_pdf(monkeypat
         "manual_bank_summary": {"emi_debits": 0}, "bureau_summary": {"score": 700, "active_loans": []}})
     assert eligibility.status_code == 200, eligibility.text
     assert eligibility.json()["rules"][0]["passed"] is eligibility_pass
+    deviation_values = [] if eligibility_pass else [{"rule_code": "FOIR", "deviation_type": "FOIR",
+        "actual_value": "70", "policy_value": "60", "reason_code": "EXCEPTION",
+        "mitigant": "Verified stable income and repayment history"}]
     saved_eligibility = client.post("/api/los/credit/cases/8/appraisal/draft", json={
-        "tab_code": "eligibility", "values": {"preview": eligibility.json(), "deviations": []}})
+        "tab_code": "eligibility", "values": {"preview": eligibility.json(), "deviations": deviation_values}})
     assert saved_eligibility.status_code == 200, saved_eligibility.text
     assert "eligibility" in saved_eligibility.json()["completed_tabs"]
 
@@ -157,7 +162,7 @@ def test_cam_real_routes_preview_save_each_tab_submit_and_download_pdf(monkeypat
         "manual_bank_summary": {"emi_debits": 0}, "bureau_summary": {"score": 700, "active_loans": []}})
     assert refreshed.status_code == 200, refreshed.text
     saved_refreshed = client.post("/api/los/credit/cases/8/appraisal/draft", json={
-        "tab_code": "eligibility", "values": {"preview": refreshed.json(), "deviations": []}})
+        "tab_code": "eligibility", "values": {"preview": refreshed.json(), "deviations": deviation_values}})
     assert saved_refreshed.status_code == 200, saved_refreshed.text
     assert {"eligibility", "proposed_terms"}.issubset(saved_refreshed.json()["completed_tabs"])
 
@@ -168,13 +173,40 @@ def test_cam_real_routes_preview_save_each_tab_submit_and_download_pdf(monkeypat
     assert "risks" in response.json()["completed_tabs"]
 
     submitted = client.post("/api/los/credit/cases/8/appraisal", json={
-        "assessed_values": {}, "proposal": {}, "bank_statement": {}, "comments": [],
-        "deviations": [] if eligibility_pass else [{"rule_code": "FOIR", "deviation_type": "FOIR",
-            "actual_value": "70", "policy_value": "60", "reason_code": "EXCEPTION",
-            "mitigant": "Verified stable income and repayment history"}]})
+        "draft_version": response.json()["draft_version"]})
     assert submitted.status_code == 200, submitted.text
     assert {"version", "next_step", "memo_pdf_url", "memo_pdf_sha256"}.issubset(submitted.json())
     assert submitted.json()["next_step"] == ("Recommendation" if eligibility_pass else "Deviations")
     pdf = client.get("/api/los/credit/cases/8/memo.pdf")
     assert pdf.status_code == 200
     assert pdf.content.startswith(b"%PDF")
+
+
+def test_cam_submit_returns_tab_and_field_for_missing_saved_value(monkeypatch):
+    client, tables, _fees, _schedule = _test_api(monkeypatch, eligibility_pass=True)
+    stamp = datetime.now(timezone.utc).replace(tzinfo=None)
+    payload = {
+        "applicant": {"analyst_remarks": ""},
+        "income": {"assessed_values": {"monthly_salary": 60000, "other_income": 0,
+            "declared_obligations": 5000, "employment_type": "Salaried", "months_with_current_employer": 36}},
+        "bureau": {"reviewed": True},
+        "bank_analysis": {"average_balance": 10000, "salary_credit_count": 3,
+            "salary_credit_average": 60000, "bounce_count": 0, "emi_debits": 0},
+        "eligibility": {"preview": {"rules": [{"rule_code": "FOIR", "passed": True}]}, "deviations": []},
+        "proposed_terms": {"terms": {"amount": 300000, "tenure_months": 24,
+            "annual_rate_pct": 24}, "quote": {"emi": 15800, "fees": {"net_disbursal": 290000,
+                "total_fees": 10000}}},
+        "risks": {"risks": "Income stability checked", "mitigants": "Stable salary records"},
+    }
+    completed = ["applicant", "income", "bureau", "bank_analysis", "eligibility", "proposed_terms", "risks"]
+    with cam_api.database("los").begin() as connection:
+        connection.execute(tables[("los", "credit_appraisal_drafts")].insert().values(
+            application_id=8, payload=payload, completed_tabs=completed, updated_by=7, updated_at=stamp))
+    version = cam_draft_version(payload, completed, stamp)
+    response = client.post("/api/los/credit/cases/8/appraisal", json={"draft_version": version})
+    assert response.status_code == 422
+    issue = response.json()["detail"]["missing_fields"][0]
+    assert issue["tab"] == "Applicant"
+    assert issue["field_label"] == "Analyst remarks"
+    assert issue["message"] == "Applicant tab - Analyst remarks must contain at least 2 characters"
+    assert "String should have at least" not in response.text
