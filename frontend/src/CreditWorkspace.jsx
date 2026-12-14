@@ -69,7 +69,8 @@ export default function CreditWorkspace({request, applicationId, stage, step, se
   }
   function updateField(setter,key,value){setter(current=>({...current,[key]:value}));}
   const pendingDeviations=useMemo(()=>data?.deviations?.filter(item=>item.status==='PENDING')||[],[data]);
-  const assignedToMe=data?.assigned_analyst_id===session?.user_id||data?.assigned_analyst_id===session?.id;
+  const assignedToMe=[session?.employee_id,session?.user_id,session?.id]
+    .some(id=>id!=null&&Number(data?.assigned_analyst_id)===Number(id));
   const isCurrent=stage===data?.stage&&step===data?.step;
   const currentAppraisal=data?.appraisals?.[0];
   const stepState=stage==='Credit'?creditStepState(step,data):null;
