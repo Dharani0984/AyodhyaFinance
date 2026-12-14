@@ -276,8 +276,8 @@ def create_router(actor_dependency, identify, context_loader):
             template_values.update(values or {})
             source_hashes[f"{source}_document_fields"] = sha256(
                 json.dumps(values or {}, sort_keys=True, default=str).encode("utf-8")).hexdigest()
-        # Use the checker-approved sanction dates as the source of validity days;
-        # do not let a blank manually collected custom field hide this policy value.
+        # Sanction validity is derived from the checker-approved sanction dates, not a
+        # manually collected field that could be blank or disagree with the policy.
         approved_validity = (context.get("template_values") or {}).get("credit", {}).get("sanction_validity_days")
         if approved_validity is not None:
             template_values.setdefault("credit", {})["sanction_validity_days"] = approved_validity
