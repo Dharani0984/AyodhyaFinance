@@ -160,8 +160,13 @@ def create_router(actor_dependency, identify, context_loader):
                 raise HTTPException(404, "Template not found")
             if row["maker_id"] == user:
                 raise HTTPException(409, "A different Admin must approve this template")
-            if not row["html_body"].strip():
-                raise HTTPException(422, "Approved document template needs the approved legal wording")
+            if row["approval_status"] != "DRAFT":
+                raise HTTPException(409, "Only a draft document template can be approved")
+            if not (row["html_body"] or "").strip():
+                raise HTTPException(422, {
+                    "message": "This draft has no HTML document content. Create a new version, import the approved legal wording, save it, then ask a different Admin to approve it.",
+                    "template_id": template_id,
+                })
             conn.execute(target.update().where(target.c.id == template_id).values(approval_status="APPROVED", checker_id=user, approved_at=now))
         audit(user, 0, "TEMPLATE_APPROVED", request, {"template_id": template_id})
         return {"id": template_id, "approval_status": "APPROVED"}
