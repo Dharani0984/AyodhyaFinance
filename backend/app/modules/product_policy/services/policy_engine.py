@@ -63,6 +63,10 @@ def evaluate_eligibility(application, test_mode=False):
     product, policies, today = _resolve(application, test_mode)
     config = product.get("configuration") or {}
     values = {key: _policy_value(row) for key, row in policies.items()}
+    # Legacy Personal / Employee Loan policies used this name before the
+    # canonical employer_min_months key was introduced.
+    if "employer_min_months" not in values and "employment_min_current_job_months" in values:
+        values["employer_min_months"] = values["employment_min_current_job_months"]
     # Product-specific policy overrides may also be stored on product configuration.
     rules = []
     def check(code, actual, threshold, passed, operator):

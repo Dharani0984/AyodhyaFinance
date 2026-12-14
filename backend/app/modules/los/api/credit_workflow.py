@@ -24,6 +24,7 @@ from app.modules.masters.public import (
 )
 from app.modules.product_policy.public import (
     calculate_fee_breakup, calculate_schedule, check_eligibility, get_application_product,
+    reconcile_policy_snapshots,
 )
 from app.shared.db import database, table
 
@@ -897,7 +898,9 @@ def create_credit_workflow_router(actor_dependency):
                     "rule_code": rule.get("rule_code"), "actual_value": rule.get("actual_value"),
                     "policy_value": rule.get("threshold"), "status": "PENDING",
                 })
-                for rule in preview.get("rules", []) if not rule.get("passed")
+                for rule in preview.get("rules", [])
+                if not rule.get("passed")
+                and not str(rule.get("rule_code", "")).startswith("POLICY_REQUIRED_")
             ]
         with database("los").begin() as connection:
             current, saved_at = write_cam_tab(connection, application_id, user,
@@ -917,6 +920,13 @@ def create_credit_workflow_router(actor_dependency):
     @router.post("/cases/{application_id}/appraisal/eligibility-preview")
     def preview_appraisal_eligibility(application_id: int, data: EligibilityPreviewInput,
                                       request: Request, user: int = Depends(actor_dependency)):
+        try:
+            # The policy master is authoritative. Refresh its read-store snapshot
+            # before resolving product policies for a newly approved CAM check.
+            reconcile_policy_snapshots()
+        except Exception as exc:
+            logger.exception("Could not refresh policy snapshots for CAM eligibility application_id=%s", application_id)
+            raise HTTPException(503, "Approved policy settings could not be refreshed. Retry the eligibility check.") from exc
         record = case_record(application_id, user, {"CREDIT", "CREDIT_MANAGER", "CREDIT_ANALYST"}, write=True)
         require_assigned_appraiser(record, user)
         source = read_sections(application_id)
@@ -1014,6 +1024,11 @@ def create_credit_workflow_router(actor_dependency):
     @router.post("/cases/{application_id}/appraisal")
     def save_appraisal(application_id: int, data: AppraisalSubmitInput, request: Request,
                        user: int = Depends(actor_dependency)):
+        try:
+            reconcile_policy_snapshots()
+        except Exception as exc:
+            logger.exception("Could not refresh policy snapshots for CAM submission application_id=%s", application_id)
+            raise HTTPException(503, "Approved policy settings could not be refreshed. Retry CAM submission.") from exc
         record = case_record(application_id, user, {"CREDIT", "CREDIT_MANAGER", "CREDIT_ANALYST"}, write=True)
         require_assigned_appraiser(record, user)
         if not data.draft_version:
@@ -1068,12 +1083,6 @@ def create_credit_workflow_router(actor_dependency):
             bank_statement={"transactions": [], "monthly_balances": []},
             bureau_summary=bureau_summary, proposal=proposal, risks=risks, mitigants=mitigants,
             strengths=strengths, comments=comments, deviations=deviations_data)
-        failed_eligibility = [rule for rule in (draft_payload.get("eligibility", {}).get("preview", {}).get("rules") or [])
-                              if not rule.get("passed")]
-        draft_deviations = {item.get("rule_code"): item for item in
-                            draft_payload.get("eligibility", {}).get("deviations", [])}
-        if any(rule.get("rule_code") not in draft_deviations for rule in failed_eligibility):
-            raise HTTPException(422, "Every failed eligibility rule needs a reason and mitigant")
         def numeric(value):
             if value in (None, ""):
                 return Decimal("0")
@@ -1221,13 +1230,30 @@ def create_credit_workflow_router(actor_dependency):
             raise HTTPException(409, str(exc)) from exc
         if eligibility.get("is_draft"):
             raise HTTPException(409, "Credit appraisal requires approved product and policy values")
+        missing_policy_rules = [rule for rule in eligibility.get("rules", [])
+                                if not rule.get("passed") and
+                                str(rule.get("rule_code", "")).startswith("POLICY_REQUIRED_")]
+        if missing_policy_rules:
+            names = {
+                "POLICY_REQUIRED_BUREAU_MIN_SCORE": "Bureau minimum score",
+                "POLICY_REQUIRED_EMPLOYER_MIN_MONTHS": "Minimum months with employer",
+                "POLICY_REQUIRED_FOIR_MAX_PCT": "Maximum FOIR",
+            }
+            raise HTTPException(409, detail={
+                "message": "CAM cannot be submitted until the missing policy values are approved and effective. Ask an administrator to configure them in Masters > Policies.",
+                "missing_policies": [{"rule_code": rule["rule_code"],
+                    "label": names.get(rule["rule_code"], rule["rule_code"].removeprefix("POLICY_REQUIRED_").replace("_", " ").title())}
+                    for rule in missing_policy_rules],
+            })
         if product_rate_min:
             max_eligible = maximum_eligible_amount(income, obligations,
                 policy_value(record, "foir_max_pct", required=True), proposed_rate,
                 proposed_tenure, product.get("amount_min"), product.get("amount_max"))
         else:
             raise HTTPException(409, "Approved product interest range is required")
-        failed_rules = [row for row in eligibility.get("rules", []) if not row.get("passed")]
+        failed_rules = [row for row in eligibility.get("rules", [])
+                        if not row.get("passed") and
+                        not str(row.get("rule_code", "")).startswith("POLICY_REQUIRED_")]
         deviation_inputs = {row.rule_code: row for row in data.deviations}
         matrix = policy_value(record, config.get("deviation_matrix_policy_key", "credit_deviation_approval_matrix"), required=bool(failed_rules or data.deviations))
         if isinstance(matrix, dict) and "value" in matrix: matrix = matrix["value"]

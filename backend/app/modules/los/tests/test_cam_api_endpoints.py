@@ -85,6 +85,8 @@ def _test_api(monkeypatch, eligibility_pass=True, database_path=None):
     monkeypatch.setattr(cam_api, "role_codes", lambda *_args: {"CREDIT_ANALYST"})
     monkeypatch.setattr(cam_api, "branch_access", lambda *_args: None)
     monkeypatch.setattr(cam_api, "get_application_product", lambda *_args: product)
+    monkeypatch.setattr(cam_api, "reconcile_policy_snapshots", lambda: {
+        "source_rows": 0, "inserted": 0, "updated": 0})
     monkeypatch.setattr(cam_api, "calculate_fee_breakup", lambda *_args, **_kwargs: fees)
     monkeypatch.setattr(cam_api, "calculate_schedule", lambda *_args, **_kwargs: schedule)
     monkeypatch.setattr(cam_api, "check_eligibility", lambda *_args, **_kwargs: {
@@ -283,6 +285,23 @@ def test_cam_case_returns_deviation_types_from_draft_only_for_development(monkey
     assert production_response.status_code == 200, production_response.text
     assert production_response.json()["deviation_types"] == ["FOIR"]
     assert production_response.json()["deviation_types_source"] == "APPROVED"
+
+
+def test_cam_eligibility_refreshes_approved_policy_snapshot_before_resolving(monkeypatch, tmp_path):
+    client, _tables, _fees, _schedule, _engine = _test_api(monkeypatch,
+        database_path=tmp_path / "cam-policy-refresh.sqlite")
+    calls = []
+    monkeypatch.setattr(cam_api, "reconcile_policy_snapshots", lambda: calls.append("refresh") or {
+        "source_rows": 1, "inserted": 0, "updated": 1})
+    response = client.post("/api/los/credit/cases/8/appraisal/eligibility-preview", json={
+        "proposal": {"amount": 300000, "tenure_months": 24, "annual_rate_pct": 24},
+        "assessed_values": {"monthly_salary": 60000, "other_income": 0,
+            "declared_obligations": 5000, "employment_type": "Salaried",
+            "months_with_current_employer": 36},
+        "manual_bank_summary": {"emi_debits": 0}, "bureau_summary": {"score": 700, "active_loans": []},
+    })
+    assert response.status_code == 200, response.text
+    assert calls == ["refresh"]
 
 
 def test_credit_options_api_returns_readable_active_deviation_reasons(monkeypatch, tmp_path):

@@ -71,6 +71,24 @@ def test_draft_is_never_selected_without_test_mode():
     assert engine._effective(row, date(2026, 12, 9), True) is True
 
 
+def test_legacy_employment_tenure_key_satisfies_canonical_policy_check(monkeypatch):
+    product = {"id": 1, "product_code": "PERSONAL_EMPLOYEE", "sub_product_code": "STANDARD",
+        "version": 1, "approval_status": "APPROVED", "category": "UNSECURED",
+        "amount_min": 10000, "amount_max": 500000, "tenure_min": 6, "tenure_max": 60,
+        "configuration": {"fields": [{"key": "employment_type", "options": ["SALARIED"]}]}}
+    policies = {"employment_min_current_job_months": {
+        "policy_key": "employment_min_current_job_months", "policy_value": 6,
+        "version": 1, "status": "APPROVED"}}
+    monkeypatch.setattr(engine, "_resolve", lambda *_args, **_kwargs:
+        (product, policies, date(2026, 12, 14)))
+
+    result = engine.evaluate_eligibility({"requested_amount": 100000, "tenure_months": 12,
+        "employment_type": "SALARIED", "months_with_current_employer": 36})
+
+    assert not any(rule["rule_code"] == "POLICY_REQUIRED_EMPLOYER_MIN_MONTHS" for rule in result["rules"])
+    assert next(rule for rule in result["rules"] if rule["rule_code"] == "EMPLOYER_TENURE_MIN")["passed"]
+
+
 def test_fee_calculation_gst_actuals_and_net_disbursal(monkeypatch):
     from sqlalchemy import Boolean, Column, Date, Integer, JSON, MetaData, Numeric, String, Table, create_engine
     from app.modules.product_policy.services import policy_engine as module

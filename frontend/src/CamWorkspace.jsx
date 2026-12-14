@@ -11,6 +11,14 @@ const TABS = [
   {code:'proposed_terms', label:'Proposed terms'},
   {code:'risks', label:'Risks and mitigants'},
 ];
+const POLICY_SETUP_LABELS = {
+  POLICY_REQUIRED_BUREAU_MIN_SCORE:'Bureau minimum score',
+  POLICY_REQUIRED_EMPLOYER_MIN_MONTHS:'Minimum months with employer',
+  POLICY_REQUIRED_FOIR_MAX_PCT:'Maximum FOIR',
+};
+const isPolicySetupRule = rule => String(rule?.rule_code||'').startsWith('POLICY_REQUIRED_');
+const policySetupLabel = rule => POLICY_SETUP_LABELS[rule?.rule_code]||
+  String(rule?.rule_code||'').replace(/^POLICY_REQUIRED_/,'').replaceAll('_',' ').toLowerCase();
 
 const amount = value => value === '' || value == null ? '' : String(value);
 const stableJson = value => {
@@ -179,25 +187,27 @@ export default function CamWorkspace({request, data, session, stage, step, devia
         if(Object.keys(nextErrors).length){setFieldErrors(nextErrors);setBusy(false);return;}
       }
       if(active==='eligibility'){
-        let preview=tabValues.preview;
-        if(!preview){
-          preview=await request(`/los/credit/cases/${data.application_id}/appraisal/eligibility-preview`,{
-            proposal:payload.proposed_terms?.terms||{},assessed_values:payload.income?.assessed_values||{},
-            manual_bank_summary:payload.bank_analysis||{},
-            bureau_summary:payload.bureau?.source==='MANUAL'?payload.bureau:(data.bureau_summary||{}),
-            draft_version:currentDraftVersion||undefined
-          },'POST');
-          currentDraftVersion=preview.draft_version||currentDraftVersion;setDraftVersion(currentDraftVersion);
-          persistedPayload.current={...(persistedPayload.current||{}),eligibility:{preview,deviations:[]}};
-          const existing=tabValues.deviations||[];
-          const failures=(preview.rules||[]).filter(rule=>!rule.passed);
-          const deviations=failures.map(rule=>existing.find(item=>item.rule_code===rule.rule_code)||{
-            rule_code:rule.rule_code,deviation_type:data.deviation_types?.[0]||'',
-            actual_value:rule.actual_value,policy_value:rule.threshold,reason_code:'',mitigant:''
-          });
-          tabValues={...tabValues,preview,deviations};updateTab('eligibility',tabValues);
-          // A failed rule is captured as a deviation record. The reason and
-          // mitigant are completed on the later Deviations step.
+        // Always re-run: approved policies may have changed since the saved
+        // eligibility preview. Other CAM tab values remain untouched.
+        const preview=await request(`/los/credit/cases/${data.application_id}/appraisal/eligibility-preview`,{
+          proposal:payload.proposed_terms?.terms||{},assessed_values:payload.income?.assessed_values||{},
+          manual_bank_summary:payload.bank_analysis||{},
+          bureau_summary:payload.bureau?.source==='MANUAL'?payload.bureau:(data.bureau_summary||{}),
+          draft_version:currentDraftVersion||undefined
+        },'POST');
+        currentDraftVersion=preview.draft_version||currentDraftVersion;setDraftVersion(currentDraftVersion);
+        const existing=tabValues.deviations||[];
+        const failures=(preview.rules||[]).filter(rule=>!rule.passed&&!isPolicySetupRule(rule));
+        const deviations=failures.map(rule=>existing.find(item=>item.rule_code===rule.rule_code)||{
+          rule_code:rule.rule_code,deviation_type:data.deviation_types?.[0]||'',
+          actual_value:rule.actual_value,policy_value:rule.threshold,reason_code:'',mitigant:''
+        });
+        tabValues={...tabValues,preview,deviations};updateTab('eligibility',tabValues);
+        persistedPayload.current={...(persistedPayload.current||{}),eligibility:tabValues};
+        const missingPolicies=(preview.rules||[]).filter(isPolicySetupRule);
+        if(missingPolicies.length){
+          setError(`Approved policy values are missing: ${missingPolicies.map(policySetupLabel).join(', ')}. Ask an administrator to configure and approve them in Masters > Policies, then save Eligibility again.`);
+          return;
         }
       }
       const result=await saveDraftWithRecovery(active,tabValues,true,currentDraftVersion);
@@ -307,12 +317,15 @@ export default function CamWorkspace({request, data, session, stage, step, devia
     </>;
     if(active==='eligibility'){
       const preview=payload.eligibility?.preview;const failures=(preview?.rules||[]).filter(rule=>!rule.passed);
+      const missingPolicies=failures.filter(isPolicySetupRule);
+      const deviationFailures=failures.filter(rule=>!isPolicySetupRule(rule));
       return <>
         {!preview&&<p className="muted-copy">Save and go to next tab will run the approved policy checks.</p>}
-        {preview&&<div id="cam-eligibility-preview" className="table-scroll"><p className="muted-copy">Using approved policy values{preview.is_draft?' · Draft values are enabled for this test environment':''}</p><table><thead><tr><th>Rule</th><th>Actual</th><th>Policy value</th><th>Result</th><th>Policy version</th></tr></thead><tbody>{(preview.rules||[]).map(rule=><tr key={rule.rule_code}><td>{rule.label||rule.rule_code}</td><td>{rule.actual_value??'—'}</td><td>{rule.threshold??'—'}</td><td>{rule.passed?'Pass':'Fail · deviation required'}</td><td>{preview.policy_versions?.[rule.policy_key]||Object.values(preview.policy_versions||{}).join(', ')||'Approved policy'}</td></tr>)}</tbody></table></div>}
+        {preview&&<div id="cam-eligibility-preview" className="table-scroll"><p className="muted-copy">Using approved policy values{preview.is_draft?' · Draft values are enabled for this test environment':''}</p><table><thead><tr><th>Rule</th><th>Actual</th><th>Policy value</th><th>Result</th><th>Policy version</th></tr></thead><tbody>{(preview.rules||[]).map(rule=><tr key={rule.rule_code}><td>{rule.label||rule.rule_code}</td><td>{rule.actual_value??'—'}</td><td>{rule.threshold??'—'}</td><td>{rule.passed?'Pass':isPolicySetupRule(rule)?'Policy setup required':'Fail · deviation required'}</td><td>{preview.policy_versions?.[rule.policy_key]||Object.values(preview.policy_versions||{}).join(', ')||'Approved policy'}</td></tr>)}</tbody></table></div>}
+        {missingPolicies.length>0&&<p className="warning-banner" role="alert">Approved policy values are missing: {missingPolicies.map(policySetupLabel).join(', ')}. These are setup issues, not borrower deviations. Ask an administrator to configure and approve them.</p>}
         {failures.length>0&&data.deviation_types_source==='DEVELOPMENT_SAMPLE_PENDING_APPROVAL'&&<p className="warning-banner" role="status">Development sample options are shown for testing. The deviation matrix still needs approval before a case can be submitted.</p>}
         {failures.length>0&&!data.deviation_types?.length&&<p className="warning-banner" role="alert">No approved deviation types are configured. Ask an administrator to approve the product deviation matrix.</p>}
-        {failures.map(rule=>{const deviation=(payload.eligibility?.deviations||[]).find(item=>item.rule_code===rule.rule_code)||{};const setDeviation=(key,value)=>{updateTab('eligibility',{deviations:(payload.eligibility?.deviations||[]).map(item=>item.rule_code===rule.rule_code?{...item,[key]:value}:item)});setDeviationErrors(current=>({...current,[rule.rule_code]:{...(current[rule.rule_code]||{}),[key]:''}}));};const errors=deviationErrors[rule.rule_code]||{};const typeId=`cam-deviation-${rule.rule_code}-type`,reasonId=`cam-deviation-${rule.rule_code}-reason`,mitigantId=`cam-deviation-${rule.rule_code}-mitigant`;return <section className="cam-deviation-item" key={rule.rule_code}><strong>{rule.rule_code} · {rule.actual_value??'—'} vs {rule.threshold??'—'}</strong><div className="form-grid"><label>Deviation type<select id={typeId} aria-invalid={Boolean(errors.deviation_type||fieldErrors[typeId])} value={deviation.deviation_type||''} disabled={!canEdit||!data.deviation_types?.length} onChange={event=>setDeviation('deviation_type',event.target.value)}><option value="">Choose approval type</option>{(data.deviation_types||[]).map(type=><option key={type} value={type}>{type.replaceAll('_',' ').toLowerCase().replace(/\b\w/g,letter=>letter.toUpperCase())}</option>)}</select>{(errors.deviation_type||fieldErrors[typeId])&&<small className="field-error" role="alert">{errors.deviation_type||fieldErrors[typeId]}</small>}</label><label>Reason<select id={reasonId} aria-invalid={Boolean(errors.reason_code||fieldErrors[reasonId])} value={deviation.reason_code||''} disabled={!canEdit||!deviationOptions.length} onChange={event=>setDeviation('reason_code',event.target.value)}><option value="">Choose active reason</option>{deviationOptions.map(item=><option key={item.code} value={item.code}>{item.text||item.label||item.description||item.code}</option>)}</select>{(errors.reason_code||fieldErrors[reasonId])&&<small className="field-error" role="alert">{errors.reason_code||fieldErrors[reasonId]}</small>}</label><label>Mitigant<textarea id={mitigantId} aria-invalid={Boolean(errors.mitigant||fieldErrors[mitigantId])} rows="2" value={deviation.mitigant||''} disabled={!canEdit} onChange={event=>setDeviation('mitigant',event.target.value)}/>{(errors.mitigant||fieldErrors[mitigantId])&&<small className="field-error" role="alert">{errors.mitigant||fieldErrors[mitigantId]}</small>}</label></div></section>;})}
+        {deviationFailures.map(rule=>{const deviation=(payload.eligibility?.deviations||[]).find(item=>item.rule_code===rule.rule_code)||{};const setDeviation=(key,value)=>{updateTab('eligibility',{deviations:(payload.eligibility?.deviations||[]).map(item=>item.rule_code===rule.rule_code?{...item,[key]:value}:item)});setDeviationErrors(current=>({...current,[rule.rule_code]:{...(current[rule.rule_code]||{}),[key]:''}}));};const errors=deviationErrors[rule.rule_code]||{};const typeId=`cam-deviation-${rule.rule_code}-type`,reasonId=`cam-deviation-${rule.rule_code}-reason`,mitigantId=`cam-deviation-${rule.rule_code}-mitigant`;return <section className="cam-deviation-item" key={rule.rule_code}><strong>{rule.rule_code} · {rule.actual_value??'—'} vs {rule.threshold??'—'}</strong><div className="form-grid"><label>Deviation type<select id={typeId} aria-invalid={Boolean(errors.deviation_type||fieldErrors[typeId])} value={deviation.deviation_type||''} disabled={!canEdit||!data.deviation_types?.length} onChange={event=>setDeviation('deviation_type',event.target.value)}><option value="">Choose approval type</option>{(data.deviation_types||[]).map(type=><option key={type} value={type}>{type.replaceAll('_',' ').toLowerCase().replace(/\b\w/g,letter=>letter.toUpperCase())}</option>)}</select>{(errors.deviation_type||fieldErrors[typeId])&&<small className="field-error" role="alert">{errors.deviation_type||fieldErrors[typeId]}</small>}</label><label>Reason<select id={reasonId} aria-invalid={Boolean(errors.reason_code||fieldErrors[reasonId])} value={deviation.reason_code||''} disabled={!canEdit||!deviationOptions.length} onChange={event=>setDeviation('reason_code',event.target.value)}><option value="">Choose active reason</option>{deviationOptions.map(item=><option key={item.code} value={item.code}>{item.text||item.label||item.description||item.code}</option>)}</select>{(errors.reason_code||fieldErrors[reasonId])&&<small className="field-error" role="alert">{errors.reason_code||fieldErrors[reasonId]}</small>}</label><label>Mitigant<textarea id={mitigantId} aria-invalid={Boolean(errors.mitigant||fieldErrors[mitigantId])} rows="2" value={deviation.mitigant||''} disabled={!canEdit} onChange={event=>setDeviation('mitigant',event.target.value)}/>{(errors.mitigant||fieldErrors[mitigantId])&&<small className="field-error" role="alert">{errors.mitigant||fieldErrors[mitigantId]}</small>}</label></div></section>;})}
       </>;
     }
     if(active==='proposed_terms'){

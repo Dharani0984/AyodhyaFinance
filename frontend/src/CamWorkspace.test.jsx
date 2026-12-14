@@ -97,6 +97,27 @@ describe('CAM tab checklist',()=>{
     }),'POST');
   });
 
+  it('re-runs Eligibility from the server even when a previous preview was saved',async()=>{
+    const freshPreview={rules:[{rule_code:'FOIR',actual_value:'70.49',threshold:'50',passed:false}],policy_versions:{foir_max_pct:1}};
+    const request=vi.fn()
+      .mockResolvedValueOnce({...freshPreview,draft_version:'fresh-preview-v2'})
+      .mockResolvedValueOnce({draft_version:'saved-v3',cam_version:1,updated_at:'2026-12-14T12:00:00',
+        payload:{eligibility:{preview:freshPreview,deviations:[]}},completed_tabs:['applicant','income','bureau','bank_analysis','eligibility'],
+        readiness:{items:readyItems,complete:5,required:7,ready:false}});
+    const stalePreview={rules:[{rule_code:'POLICY_REQUIRED_FOIR_MAX_PCT',actual_value:null,
+      threshold:'APPROVED_POLICY_REQUIRED',passed:false}]};
+    const data={...baseData,appraisal_draft:{payload:{eligibility:{preview:stalePreview,deviations:[]}},
+      completed_tabs:['applicant','income','bureau','bank_analysis']}};
+    render(<CamWorkspace request={request} data={data} session={analyst} stage="Credit" step="Credit Appraisal"/>);
+    fireEvent.click(screen.getByRole('button',{name:/Eligibility/}));
+    fireEvent.click(screen.getByRole('button',{name:'Save and go to next tab'}));
+    await waitFor(()=>expect(request).toHaveBeenCalledWith('/los/credit/cases/44/appraisal/eligibility-preview',expect.any(Object),'POST'));
+    expect(request).toHaveBeenNthCalledWith(2,'/los/credit/cases/44/appraisal/draft',expect.objectContaining({
+      tab_code:'eligibility',values:expect.objectContaining({preview:expect.objectContaining(freshPreview)})
+    }),'POST');
+    expect(await screen.findByText(/70.49/)).toBeTruthy();
+  });
+
   it('shows seeded deviation type and readable reason choices with a draft warning',()=>{
     const failures=['BUREAU','EMPLOYMENT','FOIR'].map(code=>({rule_code:code,label:code,actual_value:'—',threshold:'Required',passed:false}));
     const saved={preview:{rules:failures},deviations:failures.map(rule=>({rule_code:rule.rule_code}))};
