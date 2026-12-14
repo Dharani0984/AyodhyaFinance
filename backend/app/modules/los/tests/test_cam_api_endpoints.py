@@ -5,16 +5,16 @@ from types import SimpleNamespace
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 import pytest
-from sqlalchemy import (Column, DateTime, Integer, JSON, LargeBinary, MetaData,
-                        String, Table, create_engine)
-from sqlalchemy.pool import StaticPool
+from sqlalchemy import (Boolean, Column, DateTime, Integer, JSON, LargeBinary, MetaData,
+                        String, Table, create_engine, select)
 
 from app.modules.los.api import credit_workflow as cam_api
 from app.modules.los.services.credit_rules import cam_draft_version
 
 
-def _test_api(monkeypatch, eligibility_pass=True):
-    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+def _test_api(monkeypatch, eligibility_pass=True, database_path=None):
+    url = f"sqlite:///{database_path}" if database_path else "sqlite://"
+    engine = create_engine(url, connect_args={"check_same_thread": False})
     metadata = MetaData()
     schemas = {
         ("los", "application_details"): [Column("id", Integer, primary_key=True), Column("branch_id", Integer), Column("application_number", String)],
@@ -24,17 +24,22 @@ def _test_api(monkeypatch, eligibility_pass=True):
         ("los", "credit_workflow_state"): [Column("application_id", Integer, primary_key=True), Column("assigned_analyst_id", Integer), Column("step_state", JSON), Column("priority", String), Column("tat_started_at", DateTime), Column("tat_due_at", DateTime), Column("tat_paused_at", DateTime), Column("updated_at", DateTime)],
         ("los", "application_sections"): [Column("id", Integer, primary_key=True), Column("application_id", Integer), Column("section_code", String), Column("payload", JSON)],
         ("los", "credit_appraisal_drafts"): [Column("application_id", Integer, primary_key=True), Column("payload", JSON), Column("completed_tabs", JSON), Column("updated_by", Integer), Column("updated_at", DateTime)],
+        ("los", "credit_appraisal_draft_heads"): [Column("application_id", Integer, primary_key=True), Column("current_version", Integer), Column("status", String), Column("updated_at", DateTime), Column("updated_by", Integer), Column("reopen_reason", String)],
+        ("los", "credit_appraisal_tab_drafts"): [Column("application_id", Integer, primary_key=True), Column("cam_version", Integer, primary_key=True), Column("tab_code", String, primary_key=True), Column("payload", JSON), Column("is_complete", Boolean), Column("updated_by", Integer), Column("updated_at", DateTime)],
         ("los", "credit_appraisals"): [Column("id", Integer, primary_key=True), Column("application_id", Integer), Column("version", Integer), Column("original_values", JSON), Column("assessed_values", JSON), Column("bank_analysis", JSON), Column("bureau_summary", JSON), Column("eligibility", JSON), Column("recommendation", JSON), Column("credit_memo", JSON), Column("comments", JSON), Column("status", String), Column("created_by", Integer), Column("created_at", DateTime), Column("memo_pdf", LargeBinary), Column("memo_pdf_sha256", String)],
         ("los", "credit_deviations"): [Column("id", Integer, primary_key=True), Column("application_id", Integer), Column("appraisal_id", Integer), Column("rule_code", String), Column("deviation_type", String), Column("actual_value", JSON), Column("policy_value", JSON), Column("reason_code", String), Column("mitigant", String), Column("approver_role", String), Column("status", String), Column("maker_id", Integer), Column("checker_id", Integer), Column("checker_comment", String), Column("created_at", DateTime), Column("updated_at", DateTime)],
         ("los", "stage_history"): [Column("id", Integer, primary_key=True), Column("application_id", Integer), Column("actor_id", Integer), Column("from_stage", String), Column("to_stage", String), Column("from_sub_stage", String), Column("to_sub_stage", String), Column("from_status", String), Column("to_status", String), Column("remarks", String), Column("elapsed_seconds", Integer), Column("created_at", DateTime)],
         ("los", "workflow_master"): [Column("id", Integer, primary_key=True), Column("configuration", JSON)],
     }
     names = [
-        "credit_assignments", "credit_conditions", "credit_decisions", "loan_numbers",
+        "credit_assignments", "credit_conditions", "loan_numbers",
         "loan_number_counters", "credit_approval_chain", "credit_approval_delegations", "application_queries",
     ]
     for name in names:
         schemas[("los", name)] = [Column("id", Integer, primary_key=True)]
+    schemas[("los", "credit_decisions")] = [Column("id", Integer, primary_key=True),
+        Column("application_id", Integer), Column("decision_type", String), Column("decision", String),
+        Column("status", String), Column("version", Integer)]
     for (service, name), columns in schemas.items():
         Table(name, metadata, *columns)
     tables = {key: metadata.tables[key[1]] for key in schemas}
@@ -109,12 +114,14 @@ def _test_api(monkeypatch, eligibility_pass=True):
             section_code="bureau", payload={"summary": {"score": 700, "active_loans": []}}))
     app = FastAPI()
     app.include_router(cam_api.create_credit_workflow_router(lambda: 7))
-    return TestClient(app), tables, fees, schedule
+    return TestClient(app), tables, fees, schedule, engine
 
 
 @pytest.mark.parametrize("eligibility_pass", [True, False], ids=["clean-case", "foir-fail-case"])
-def test_cam_real_routes_preview_save_each_tab_submit_and_download_pdf(monkeypatch, eligibility_pass):
-    client, tables, fees, schedule = _test_api(monkeypatch, eligibility_pass=eligibility_pass)
+def test_cam_real_routes_preview_save_each_tab_submit_and_download_pdf(monkeypatch, tmp_path, eligibility_pass):
+    database_path = tmp_path / "cam.sqlite"
+    client, tables, fees, schedule, engine = _test_api(monkeypatch, eligibility_pass=eligibility_pass,
+        database_path=database_path)
     terms = client.post("/api/los/credit/cases/8/appraisal/terms-preview",
         json={"amount": 300000, "tenure_months": 24, "annual_rate_pct": 24})
     assert terms.status_code == 200, terms.text
@@ -129,51 +136,93 @@ def test_cam_real_routes_preview_save_each_tab_submit_and_download_pdf(monkeypat
         ("bank_analysis", {"average_balance": 10000, "salary_credit_count": 3,
             "salary_credit_average": 60000, "bounce_count": 0, "emi_debits": 0}),
     ]
+    version = None
     for code, values in tabs:
-        response = client.post("/api/los/credit/cases/8/appraisal/draft", json={"tab_code": code, "values": values})
+        response = client.post("/api/los/credit/cases/8/appraisal/draft", json={
+            "tab_code": code, "values": values, "draft_version": version})
         assert response.status_code == 200, f"{code}: {response.text}"
         assert code in response.json()["completed_tabs"]
-        assert len(response.json()["draft_version"]) == 64
+        assert len(response.json()["draft_version"].split(":", 1)[1]) == 64
+        version = response.json()["draft_version"]
 
     eligibility = client.post("/api/los/credit/cases/8/appraisal/eligibility-preview", json={
         "proposal": {"amount": 300000, "tenure_months": 24, "annual_rate_pct": 24},
         "assessed_values": {"monthly_salary": 60000, "other_income": 0, "declared_obligations": 5000},
-        "manual_bank_summary": {"emi_debits": 0}, "bureau_summary": {"score": 700, "active_loans": []}})
+        "manual_bank_summary": {"emi_debits": 0}, "bureau_summary": {"score": 700, "active_loans": []},
+        "draft_version": version})
     assert eligibility.status_code == 200, eligibility.text
     assert eligibility.json()["rules"][0]["passed"] is eligibility_pass
+    version = eligibility.json()["draft_version"]
     deviation_values = [] if eligibility_pass else [{"rule_code": "FOIR", "deviation_type": "FOIR",
         "actual_value": "70", "policy_value": "60", "reason_code": "EXCEPTION",
         "mitigant": "Verified stable income and repayment history"}]
     saved_eligibility = client.post("/api/los/credit/cases/8/appraisal/draft", json={
-        "tab_code": "eligibility", "values": {"preview": eligibility.json(), "deviations": deviation_values}})
+        "tab_code": "eligibility", "values": {"preview": eligibility.json(), "deviations": deviation_values},
+        "draft_version": version})
     assert saved_eligibility.status_code == 200, saved_eligibility.text
     assert "eligibility" in saved_eligibility.json()["completed_tabs"]
 
     quote = terms.json()
+    version = saved_eligibility.json()["draft_version"]
     proposed = client.post("/api/los/credit/cases/8/appraisal/draft", json={
         "tab_code": "proposed_terms", "values": {"terms": {"amount": 300000,
-            "tenure_months": 24, "annual_rate_pct": 24}, "quote": quote}})
+            "tenure_months": 24, "annual_rate_pct": 24}, "quote": quote}, "draft_version": version})
     assert proposed.status_code == 200, proposed.text
     assert "eligibility" not in proposed.json()["completed_tabs"]
+    version = proposed.json()["draft_version"]
 
     refreshed = client.post("/api/los/credit/cases/8/appraisal/eligibility-preview", json={
         "proposal": {"amount": 300000, "tenure_months": 24, "annual_rate_pct": 24},
         "assessed_values": {"monthly_salary": 60000, "other_income": 0, "declared_obligations": 5000},
-        "manual_bank_summary": {"emi_debits": 0}, "bureau_summary": {"score": 700, "active_loans": []}})
+        "manual_bank_summary": {"emi_debits": 0}, "bureau_summary": {"score": 700, "active_loans": []},
+        "draft_version": version})
     assert refreshed.status_code == 200, refreshed.text
+    version = refreshed.json()["draft_version"]
     saved_refreshed = client.post("/api/los/credit/cases/8/appraisal/draft", json={
-        "tab_code": "eligibility", "values": {"preview": refreshed.json(), "deviations": deviation_values}})
+        "tab_code": "eligibility", "values": {"preview": refreshed.json(), "deviations": deviation_values},
+        "draft_version": version})
     assert saved_refreshed.status_code == 200, saved_refreshed.text
     assert {"eligibility", "proposed_terms"}.issubset(saved_refreshed.json()["completed_tabs"])
 
     response = client.post("/api/los/credit/cases/8/appraisal/draft", json={
         "tab_code": "risks", "values": {"risks": "Income variation reviewed",
-            "mitigants": "Stable salary history", "strengths": ""}})
+            "mitigants": "Stable salary history", "strengths": ""},
+        "draft_version": saved_refreshed.json()["draft_version"]})
     assert response.status_code == 200, response.text
     assert "risks" in response.json()["completed_tabs"]
+    saved_version = response.json()["draft_version"]
+    expected_payload = response.json()["payload"]
+    expected_completed = response.json()["completed_tabs"]
+
+    rejected_submit = client.post("/api/los/credit/cases/8/appraisal", json={
+        "draft_version": "stale-version"})
+    assert rejected_submit.status_code == 409
+    after_rejected_submit = client.get("/api/los/credit/cases/8/appraisal/draft").json()
+    assert after_rejected_submit["payload"] == expected_payload
+    assert after_rejected_submit["completed_tabs"] == expected_completed
+    assert after_rejected_submit["draft_version"] == saved_version
+
+    # A page reload and a fresh application/router process must read the exact
+    # persisted values and status from the database-backed endpoint.
+    reloaded = client.get("/api/los/credit/cases/8/appraisal/draft")
+    assert reloaded.status_code == 200, reloaded.text
+    assert reloaded.json()["payload"] == expected_payload
+    assert reloaded.json()["completed_tabs"] == expected_completed
+    client.close()
+    engine.dispose()
+    restarted_engine = create_engine(f"sqlite:///{database_path}", connect_args={"check_same_thread": False})
+    monkeypatch.setattr(cam_api, "database", lambda _service: restarted_engine)
+    restarted_app = FastAPI()
+    restarted_app.include_router(cam_api.create_credit_workflow_router(lambda: 7))
+    client = TestClient(restarted_app)
+    restarted = client.get("/api/los/credit/cases/8/appraisal/draft")
+    assert restarted.status_code == 200, restarted.text
+    assert restarted.json()["payload"] == expected_payload
+    assert restarted.json()["completed_tabs"] == expected_completed
+    assert restarted.json()["draft_version"] == saved_version
 
     submitted = client.post("/api/los/credit/cases/8/appraisal", json={
-        "draft_version": response.json()["draft_version"]})
+        "draft_version": saved_version})
     assert submitted.status_code == 200, submitted.text
     assert {"version", "next_step", "memo_pdf_url", "memo_pdf_sha256"}.issubset(submitted.json())
     assert submitted.json()["next_step"] == ("Recommendation" if eligibility_pass else "Deviations")
@@ -181,9 +230,51 @@ def test_cam_real_routes_preview_save_each_tab_submit_and_download_pdf(monkeypat
     assert pdf.status_code == 200
     assert pdf.content.startswith(b"%PDF")
 
+    # A manager creates a new draft generation from the submitted version; no
+    # previously saved values or done states are reset.
+    monkeypatch.setattr(cam_api, "role_codes", lambda *_args: {"CREDIT_MANAGER"})
+    manager_app = FastAPI()
+    manager_app.include_router(cam_api.create_credit_workflow_router(lambda: 8))
+    manager = TestClient(manager_app)
+    reopened = manager.post("/api/los/credit/cases/8/appraisal/reopen", json={"reason": "Correct CAM assessment"})
+    assert reopened.status_code == 200, reopened.text
+    next_draft = manager.get("/api/los/credit/cases/8/appraisal/draft")
+    assert next_draft.status_code == 200, next_draft.text
+    assert next_draft.json()["cam_version"] == 2, next_draft.json()
+    assert {key: next_draft.json()["payload"][key] for key in expected_payload} == expected_payload
+    assert next_draft.json()["completed_tabs"] == expected_completed
 
-def test_cam_submit_returns_tab_and_field_for_missing_saved_value(monkeypatch):
-    client, tables, _fees, _schedule = _test_api(monkeypatch, eligibility_pass=True)
+
+def test_cam_tab_saves_reject_stale_writer_and_failed_submit_keeps_saved_values(monkeypatch, tmp_path):
+    client, tables, _fees, _schedule, _engine = _test_api(monkeypatch, eligibility_pass=True,
+        database_path=tmp_path / "cam-stale.sqlite")
+    first = client.post("/api/los/credit/cases/8/appraisal/draft", json={
+        "tab_code": "applicant", "values": {"analyst_remarks": "Saved applicant notes"},
+        "mark_complete": False})
+    assert first.status_code == 200, first.text
+    stale_version = first.json()["draft_version"]
+    latest = client.post("/api/los/credit/cases/8/appraisal/draft", json={
+        "tab_code": "risks", "values": {"risks": "Saved risk notes", "mitigants": "Saved mitigant notes"},
+        "draft_version": stale_version, "mark_complete": False})
+    assert latest.status_code == 200, latest.text
+    overwritten = client.post("/api/los/credit/cases/8/appraisal/draft", json={
+        "tab_code": "applicant", "values": {"analyst_remarks": "Other user's stale edit"},
+        "draft_version": stale_version, "mark_complete": False})
+    assert overwritten.status_code == 409
+    before = client.get("/api/los/credit/cases/8/appraisal/draft").json()
+    failed = client.post("/api/los/credit/cases/8/appraisal", json={
+        "draft_version": latest.json()["draft_version"]})
+    assert failed.status_code == 422
+    after = client.get("/api/los/credit/cases/8/appraisal/draft").json()
+    assert after["payload"] == before["payload"]
+    assert after["completed_tabs"] == before["completed_tabs"]
+    assert after["payload"]["applicant"]["analyst_remarks"] == "Saved applicant notes"
+    assert after["payload"]["risks"]["mitigants"] == "Saved mitigant notes"
+
+
+def test_cam_submit_returns_tab_and_field_for_missing_saved_value(monkeypatch, tmp_path):
+    client, tables, _fees, _schedule, _engine = _test_api(monkeypatch, eligibility_pass=True,
+        database_path=tmp_path / "cam-missing.sqlite")
     stamp = datetime.now(timezone.utc).replace(tzinfo=None)
     payload = {
         "applicant": {"analyst_remarks": ""},
@@ -202,7 +293,7 @@ def test_cam_submit_returns_tab_and_field_for_missing_saved_value(monkeypatch):
     with cam_api.database("los").begin() as connection:
         connection.execute(tables[("los", "credit_appraisal_drafts")].insert().values(
             application_id=8, payload=payload, completed_tabs=completed, updated_by=7, updated_at=stamp))
-    version = cam_draft_version(payload, completed, stamp)
+    version = f"1:{cam_draft_version(payload, completed, stamp)}"
     response = client.post("/api/los/credit/cases/8/appraisal", json={"draft_version": version})
     assert response.status_code == 422
     issue = response.json()["detail"]["missing_fields"][0]

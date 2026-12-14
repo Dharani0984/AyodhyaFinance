@@ -39,6 +39,8 @@ export default function CamWorkspace({request, data, session, stage, step, devia
   const [payload,setPayload]=useState(()=>initializedPayload(data));
   const [completed,setCompleted]=useState(data.appraisal_draft?.completed_tabs||[]);
   const [draftVersion,setDraftVersion]=useState(data.appraisal_draft?.draft_version||'');
+  const [camVersion,setCamVersion]=useState(data.appraisal_draft?.cam_version||1);
+  const [savedAt,setSavedAt]=useState(data.appraisal_draft?.updated_at||'');
   const [readiness,setReadiness]=useState(data.cam_readiness||null);
   const [active,setActive]=useState((data.appraisal_draft?.completed_tabs||[]).length<TABS.length?TABS.find(tab=>!(data.appraisal_draft?.completed_tabs||[]).includes(tab.code))?.code:'applicant');
   const [expanded,setExpanded]=useState((data.appraisal_draft?.completed_tabs||[]).length<TABS.length);
@@ -91,10 +93,28 @@ export default function CamWorkspace({request, data, session, stage, step, devia
   const updateIncome=(key,value)=>updateTab('income',{assessed_values:{...(payload.income?.assessed_values||{}),[key]:value}});
   const updateTerms=(key,value)=>updateTab('proposed_terms',{terms:{...(payload.proposed_terms?.terms||{}),[key]:value},quote:null});
 
+  async function selectTab(nextCode){
+    if(nextCode===active)return;
+    if(!canEdit){setActive(nextCode);return;}
+    setBusy(true);setError('');setTechnicalFailure(null);
+    try{
+      const result=await request(`/los/credit/cases/${data.application_id}/appraisal/draft`,{
+        tab_code:active,values:payload[active]||{},draft_version:draftVersion||undefined,mark_complete:false
+      },'POST');
+      setPayload(result.payload||{});setCompleted(result.completed_tabs||[]);
+      setDraftVersion(result.draft_version||'');setCamVersion(result.cam_version||1);
+      setSavedAt(result.updated_at||'');setReadiness(result.readiness||null);
+      setActive(nextCode);
+    }catch(failure){
+      setTechnicalFailure(failure);
+      setError(failure.status===409?'This CAM changed in another session. Reload before continuing.':'Your changes could not be saved. Retry before leaving this tab.');
+    }finally{setBusy(false);}
+  }
+
   useEffect(()=>{
     const saved=data.appraisal_draft?.payload||{};
     const done=data.appraisal_draft?.completed_tabs||[];
-    setPayload(initializedPayload(data));setCompleted(done);setDraftVersion(data.appraisal_draft?.draft_version||'');setReadiness(data.cam_readiness||null);setExpanded(done.length<TABS.length);
+    setPayload(initializedPayload(data));setCompleted(done);setDraftVersion(data.appraisal_draft?.draft_version||'');setCamVersion(data.appraisal_draft?.cam_version||1);setSavedAt(data.appraisal_draft?.updated_at||'');setReadiness(data.cam_readiness||null);setExpanded(done.length<TABS.length);
     setActive(TABS.find(tab=>!done.includes(tab.code))?.code||'applicant');
     setError('');setTechnicalFailure(null);setNotice('');
   },[data.application_id,data.appraisal_draft?.updated_at]);
@@ -119,6 +139,7 @@ export default function CamWorkspace({request, data, session, stage, step, devia
     setFieldErrors({});
     try{
       let tabValues=payload[active]||{};
+      let currentDraftVersion=draftVersion;
       if(active==='risks'){
         const risks=String(tabValues.risks||'').trim();
         const mitigants=String(tabValues.mitigants||'').trim();
@@ -134,9 +155,10 @@ export default function CamWorkspace({request, data, session, stage, step, devia
           preview=await request(`/los/credit/cases/${data.application_id}/appraisal/eligibility-preview`,{
             proposal:payload.proposed_terms?.terms||{},assessed_values:payload.income?.assessed_values||{},
             manual_bank_summary:payload.bank_analysis||{},
-            bureau_summary:payload.bureau?.source==='MANUAL'?payload.bureau:(data.bureau_summary||{})
+            bureau_summary:payload.bureau?.source==='MANUAL'?payload.bureau:(data.bureau_summary||{}),
+            draft_version:currentDraftVersion||undefined
           },'POST');
-          setDraftVersion(preview.draft_version||'');
+          currentDraftVersion=preview.draft_version||currentDraftVersion;setDraftVersion(currentDraftVersion);
           const existing=tabValues.deviations||[];
           const failures=(preview.rules||[]).filter(rule=>!rule.passed);
           const deviations=failures.map(rule=>existing.find(item=>item.rule_code===rule.rule_code)||{
@@ -149,12 +171,11 @@ export default function CamWorkspace({request, data, session, stage, step, devia
         }
       }
       const result=await request(`/los/credit/cases/${data.application_id}/appraisal/draft`,{
-        tab_code:active,values:tabValues
+        tab_code:active,values:tabValues,draft_version:currentDraftVersion||undefined,mark_complete:true
       },'POST');
-      setPayload(result.payload||{});setCompleted(result.completed_tabs||[]);setDraftVersion(result.draft_version||'');setReadiness(result.readiness||null);
+      setPayload(result.payload||{});setCompleted(result.completed_tabs||[]);setDraftVersion(result.draft_version||'');setCamVersion(result.cam_version||1);setSavedAt(result.updated_at||'');setReadiness(result.readiness||null);
       const next=TABS.find(tab=>!(result.completed_tabs||[]).includes(tab.code));
       if(next){setActive(next.code);setExpanded(true);}else{setExpanded(false);setNotice('CAM complete. Submit it to create the versioned memo PDF.');}
-      onUpdated?.();
     }catch(failure){
       setTechnicalFailure(failure);
       const issues=failure.validationErrors||[];
@@ -252,7 +273,7 @@ export default function CamWorkspace({request, data, session, stage, step, devia
   if(!data.assigned_analyst_id&&!completedStep&&!data.appraisals?.length)return <div className="cam-workspace"><section className="panel"><h2>Credit Appraisal Memo</h2><p className="muted-copy">Assign an analyst first.</p><button type="button" className="secondary" onClick={()=>onNavigateStep?.('Credit Allocation')}>Open Credit Allocation</button></section></div>;
 
   return <div className="cam-workspace">
-    <section className="panel cam-header"><div><span className="eyebrow">CREDIT APPRAISAL</span><h2>Credit Appraisal Memo</h2><p>{data.application_number} · {data.product_name}</p>{readinessItems.length===TABS.length&&<small className="muted-copy">{allDone?'CAM checklist complete':`${readiness.complete} of ${TABS.length} tabs done`}</small>}</div><span className={`status-pill ${completedStep?'status-success':''}`}>{completedStep?'Done':currentStep?'Ready':'Not ready'}</span></section>
+    <section className="panel cam-header"><div><span className="eyebrow">CREDIT APPRAISAL</span><h2>Credit Appraisal Memo</h2><p>{data.application_number} · {data.product_name}</p><small className="muted-copy">CAM version {camVersion} · {data.appraisal_draft?.status==='SUBMITTED'?'Submitted history':'Draft'}{savedAt&&<> · Saved at {new Date(savedAt).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})}</>}</small>{readinessItems.length===TABS.length&&<small className="muted-copy">{allDone?'CAM checklist complete':`${readiness.complete} of ${TABS.length} tabs done`}</small>}</div><span className={`status-pill ${completedStep?'status-success':''}`}>{completedStep?'Done':currentStep?'Ready':'Not ready'}</span></section>
     {!canEdit&&<p className="muted-copy">This CAM is read-only. Only the assigned Credit Analyst or Credit Manager can make changes.</p>}
     {completedStep&&<p className="muted-copy">This submitted CAM is read-only history.</p>}
     {completedStep&&(data.roles||[]).includes('CREDIT_MANAGER')&&<section className="panel cam-reopen"><label>Reason to reopen this CAM<input aria-label="Reason to reopen CAM" value={reopenReason} onChange={event=>setReopenReason(event.target.value)}/></label><button type="button" className="secondary" disabled={busy||reopenReason.trim().length<3} onClick={reopenCam}>{busy?'Reopening…':'Reopen CAM'}</button></section>}
@@ -260,7 +281,7 @@ export default function CamWorkspace({request, data, session, stage, step, devia
     {error&&<div className="error-banner" role="alert"><span>{error}</span>{retryKind&&<button type="button" className="secondary" disabled={busy} onClick={retryKind==='submit'?submitCam:retryKind==='reopen'?reopenCam:saveAndNext}>{busy?'Retrying…':'Retry'}</button>}<TechnicalErrorDetails failure={technicalFailure}/></div>}{notice&&<p className="success-banner" role="status">{notice}</p>}
     <section className="panel cam-readiness" aria-label="CAM readiness"><strong>{readinessItems.length===TABS.length?(allDone?'All set':`${missingCount} items pending`):'Readiness unavailable'}</strong>{readinessItems.length===TABS.length&&!allDone&&(readiness?.missing_fields?.length?readiness.missing_fields:readinessItems.filter(item=>!item.done).map(item=>({tab_code:item.tab_code,tab:item.tab,field_id:item.field,label:item.label,message:`${item.tab} tab must be saved`}))).map((item,index)=><button type="button" className="secondary" key={`${item.field_id}-${index}`} onClick={()=>{setExpanded(true);setActive(item.tab_code);window.requestAnimationFrame(()=>document.getElementById(item.field_id)?.focus());}}>Missing: {item.field_label||item.label} - Go to</button>)}{readinessItems.length!==TABS.length&&<span>CAM checks could not be confirmed. Reload the case and retry.</span>}</section>
     {allDone&&!expanded?<section className="panel cam-done-line"><strong>CAM complete (7 of 7)</strong><button type="button" className="secondary" onClick={()=>setExpanded(true)}>View details</button></section>:<section className="panel cam-checklist">
-      <nav className="cam-tabs" aria-label="CAM checklist">{TABS.map((tab,index)=><button type="button" key={tab.code} className={`${active===tab.code?'current':''} ${completed.includes(tab.code)?'done':''}`} aria-current={active===tab.code?'step':undefined} onClick={()=>setActive(tab.code)}><span>{completed.includes(tab.code)?'✓':active===tab.code?'●':'○'}</span>{tab.label}</button>)}</nav>
+      <nav className="cam-tabs" aria-label="CAM checklist">{TABS.map((tab,index)=><button type="button" key={tab.code} className={`${active===tab.code?'current':''} ${completed.includes(tab.code)?'done':''}`} aria-current={active===tab.code?'step':undefined} disabled={busy} onClick={()=>selectTab(tab.code)}><span>{completed.includes(tab.code)?'✓':active===tab.code?'●':'○'}</span>{tab.label}</button>)}</nav>
       <article className="cam-tab-content"><h3>{activeTab.label}</h3>{renderTab()}</article>
       {canEdit&&<button type="button" className="accent cam-next" disabled={busy||quoteLoading} onClick={saveAndNext}>{busy?'Saving…':'Save and go to next tab'}</button>}
     </section>}

@@ -27,7 +27,8 @@ describe('CAM tab checklist',()=>{
     fireEvent.click(screen.getByRole('button',{name:'Save and go to next tab'}));
     await waitFor(()=>expect(screen.getByRole('heading',{name:'Income and obligations'})).toBeTruthy());
     expect(request).toHaveBeenCalledWith('/los/credit/cases/44/appraisal/draft',{
-      tab_code:'applicant',values:expect.objectContaining({analyst_remarks:'Reviewed details'})
+      tab_code:'applicant',values:expect.objectContaining({analyst_remarks:'Reviewed details'}),
+      draft_version:undefined,mark_complete:true
     },'POST');
   });
 
@@ -69,15 +70,20 @@ describe('CAM tab checklist',()=>{
   });
 
   it('shows the mitigants rule beside its field and lets empty optional strengths save',async()=>{
-    const request=vi.fn();
+    const request=vi.fn().mockResolvedValue({payload:{},completed_tabs:allTabs,draft_version:'v1',cam_version:1,
+      updated_at:'2026-12-14T10:00:00',readiness:{items:readyItems,complete:7,required:7,ready:true}});
     render(<CamWorkspace request={request} data={{...baseData,appraisal_draft:{payload:{},completed_tabs:allTabs}}} session={analyst} stage="Credit" step="Credit Appraisal"/>);
     fireEvent.click(screen.getByRole('button',{name:'View details'}));
     fireEvent.click(screen.getByRole('button',{name:/Risks and mitigants/}));
+    await waitFor(()=>expect(screen.getByRole('heading',{name:'Risks and mitigants'})).toBeTruthy());
     fireEvent.change(screen.getByLabelText('Risks'),{target:{value:'Income variation is observed'}});
     fireEvent.change(screen.getByLabelText(/Mitigants/),{target:{value:'short'}});
     fireEvent.click(screen.getByRole('button',{name:'Save and go to next tab'}));
     expect(await screen.findByText('Write at least 10 characters about the mitigants.')).toBeTruthy();
-    expect(request).not.toHaveBeenCalled();
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(request).toHaveBeenCalledWith('/los/credit/cases/44/appraisal/draft',expect.objectContaining({
+      tab_code:'applicant',mark_complete:false
+    }),'POST');
     fireEvent.change(screen.getByLabelText(/Mitigants/),{target:{value:'Salary history reviewed'}});
     fireEvent.change(screen.getByLabelText(/Strengths/),{target:{value:''}});
     fireEvent.click(screen.getByRole('button',{name:'Save and go to next tab'}));

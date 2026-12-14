@@ -74,7 +74,9 @@ def create_credit_workflow_router(actor_dependency):
     loan_number_counters = table("los", "loan_number_counters")
     approval_chain = table("los", "credit_approval_chain")
     approval_delegations = table("los", "credit_approval_delegations")
-    appraisal_drafts = table("los", "credit_appraisal_drafts")
+    appraisal_draft_heads = table("los", "credit_appraisal_draft_heads")
+    appraisal_tab_drafts = table("los", "credit_appraisal_tab_drafts")
+    legacy_appraisal_drafts = table("los", "credit_appraisal_drafts")
     history = table("los", "stage_history")
     queries = table("los", "application_queries")
 
@@ -327,6 +329,126 @@ def create_credit_workflow_router(actor_dependency):
             .order_by(appraisals.c.version.desc()).limit(1)).mappings().one_or_none()
         return dict(row) if row else None
 
+    def draft_token(payload, completed, updated_at, cam_version):
+        return f"{cam_version}:{cam_draft_version(payload, completed, updated_at)}"
+
+    def current_cam_draft(connection, application_id, *, for_update=False):
+        head_query = select(appraisal_draft_heads).where(
+            appraisal_draft_heads.c.application_id == application_id)
+        if for_update:
+            head_query = head_query.with_for_update()
+        head_row = connection.execute(head_query).mappings().one_or_none()
+        if not head_row:
+            # The migration backfills this path. The fallback keeps older test and
+            # partially upgraded databases readable without mutating them on GET.
+            legacy = connection.execute(select(legacy_appraisal_drafts).where(
+                legacy_appraisal_drafts.c.application_id == application_id)).mappings().one_or_none()
+            if not legacy:
+                return None
+            payload = dict(legacy["payload"] or {})
+            completed = list(legacy["completed_tabs"] or [])
+            updated_at = legacy["updated_at"]
+            return {"payload": payload, "completed_tabs": completed,
+                "updated_at": updated_at, "updated_by": legacy["updated_by"],
+                "cam_version": 1, "status": "DRAFT", "reopen_reason": None}
+        cam_version = int(head_row["current_version"])
+        tab_rows = connection.execute(select(appraisal_tab_drafts).where(
+            appraisal_tab_drafts.c.application_id == application_id,
+            appraisal_tab_drafts.c.cam_version == cam_version).order_by(
+                appraisal_tab_drafts.c.tab_code)).mappings().all()
+        payload = {row["tab_code"]: dict(row["payload"] or {}) for row in tab_rows}
+        completed = [row["tab_code"] for row in tab_rows if row["is_complete"]]
+        updated_at = max((row["updated_at"] for row in tab_rows), default=head_row["updated_at"])
+        if head_row["reopen_reason"]:
+            payload["_reopen_reason"] = head_row["reopen_reason"]
+        return {"payload": payload, "completed_tabs": completed,
+            "updated_at": updated_at, "updated_by": head_row["updated_by"],
+            "cam_version": cam_version, "status": head_row["status"],
+            "reopen_reason": head_row["reopen_reason"]}
+
+    def ensure_cam_draft_head(connection, application_id, user_id):
+        # Lock the application row to serialize first writes even when no draft
+        # head exists yet. This also protects the per-case active version.
+        connection.execute(select(applications.c.id).where(
+            applications.c.id == application_id).with_for_update()).first()
+        head = connection.execute(select(appraisal_draft_heads).where(
+            appraisal_draft_heads.c.application_id == application_id).with_for_update()).mappings().one_or_none()
+        if head:
+            return dict(head)
+        last = connection.scalar(select(func.max(appraisals.c.version)).where(
+            appraisals.c.application_id == application_id)) or 0
+        stamp = now()
+        values = {"application_id": application_id, "current_version": int(last) + 1,
+            "status": "DRAFT", "updated_at": stamp, "updated_by": user_id,
+            "reopen_reason": None}
+        connection.execute(appraisal_draft_heads.insert().values(**values))
+        legacy = connection.execute(select(legacy_appraisal_drafts).where(
+            legacy_appraisal_drafts.c.application_id == application_id)).mappings().one_or_none()
+        if legacy:
+            legacy_payload = dict(legacy["payload"] or {})
+            legacy_completed = set(legacy["completed_tabs"] or [])
+            values["updated_at"] = legacy["updated_at"]
+            values["updated_by"] = legacy["updated_by"]
+            connection.execute(appraisal_draft_heads.update().where(
+                appraisal_draft_heads.c.application_id == application_id).values(
+                    updated_at=legacy["updated_at"], updated_by=legacy["updated_by"]))
+            for legacy_tab, legacy_values in legacy_payload.items():
+                if legacy_tab.startswith("_"):
+                    continue
+                connection.execute(appraisal_tab_drafts.insert().values(
+                    application_id=application_id, cam_version=values["current_version"],
+                    tab_code=legacy_tab, payload=legacy_values or {},
+                    is_complete=legacy_tab in legacy_completed,
+                    updated_by=legacy["updated_by"], updated_at=legacy["updated_at"]))
+            values["reopen_reason"] = legacy_payload.get("_reopen_reason")
+        return values
+
+    def write_cam_tab(connection, application_id, user_id, tab_code, values, *, complete,
+                      expected_draft_version=None):
+        head = ensure_cam_draft_head(connection, application_id, user_id)
+        current = current_cam_draft(connection, application_id, for_update=True)
+        if current:
+            actual = draft_token(current["payload"], current["completed_tabs"],
+                                 current["updated_at"], current["cam_version"])
+            untouched_new_draft = not current["payload"] and not current["completed_tabs"] and not expected_draft_version
+            if not untouched_new_draft and (not expected_draft_version or expected_draft_version != actual):
+                raise HTTPException(409, detail={"message":
+                    "This CAM changed after you opened it. Reload before saving to avoid overwriting another user's work."})
+        cam_version = int(head["current_version"])
+        existing = connection.execute(select(appraisal_tab_drafts).where(
+            appraisal_tab_drafts.c.application_id == application_id,
+            appraisal_tab_drafts.c.cam_version == cam_version,
+            appraisal_tab_drafts.c.tab_code == tab_code).with_for_update()).mappings().one_or_none()
+        stamp = now()
+        prior_tab_values = dict(existing["payload"] or {}) if existing else None
+        completed_flag = bool(complete) if complete else bool(existing and existing["is_complete"]
+            and dict(existing["payload"] or {}) == values)
+        row_values = {"payload": values, "is_complete": completed_flag,
+            "updated_by": user_id, "updated_at": stamp}
+        if existing:
+            connection.execute(appraisal_tab_drafts.update().where(
+                appraisal_tab_drafts.c.application_id == application_id,
+                appraisal_tab_drafts.c.cam_version == cam_version,
+                appraisal_tab_drafts.c.tab_code == tab_code).values(**row_values))
+        else:
+            connection.execute(appraisal_tab_drafts.insert().values(
+                application_id=application_id, cam_version=cam_version,
+                tab_code=tab_code, **row_values))
+        # Retain the old eligibility values for review, but require a fresh policy
+        # run whenever an input to that result actually changes.
+        if tab_code in {"income", "bureau", "bank_analysis", "proposed_terms"} and prior_tab_values != values:
+            connection.execute(appraisal_tab_drafts.update().where(
+                appraisal_tab_drafts.c.application_id == application_id,
+                appraisal_tab_drafts.c.cam_version == cam_version,
+                appraisal_tab_drafts.c.tab_code == "eligibility").values(
+                    is_complete=False, updated_by=user_id, updated_at=stamp))
+        connection.execute(appraisal_draft_heads.update().where(
+            appraisal_draft_heads.c.application_id == application_id).values(
+                status="DRAFT", updated_by=user_id, updated_at=stamp,
+                reopen_reason=None))
+        loaded = current_cam_draft(connection, application_id)
+        return loaded, stamp
+
     def analyst_workloads(connection, branch_id):
         rows = connection.execute(select(assignments.c.analyst_id,
             func.count(func.distinct(assignments.c.application_id)).label("workload")).select_from(
@@ -348,12 +470,15 @@ def create_credit_workflow_router(actor_dependency):
     class AppraisalDraftInput(BaseModel):
         tab_code: str = Field(pattern="^(applicant|income|bureau|bank_analysis|eligibility|proposed_terms|risks)$")
         values: dict
+        draft_version: str | None = None
+        mark_complete: bool = True
 
     class EligibilityPreviewInput(BaseModel):
         proposal: dict
         assessed_values: dict
         manual_bank_summary: dict = Field(default_factory=dict)
         bureau_summary: dict = Field(default_factory=dict)
+        draft_version: str | None = None
 
     class ReopenAppraisalInput(BaseModel):
         reason: str = Field(min_length=3, max_length=1000)
@@ -485,8 +610,7 @@ def create_credit_workflow_router(actor_dependency):
                 .order_by(conditions.c.id)).mappings().all()
             assignment_rows = connection.execute(select(assignments).where(assignments.c.application_id == application_id)
                 .order_by(assignments.c.id.desc())).mappings().all()
-            appraisal_draft_row = connection.execute(select(appraisal_drafts).where(
-                appraisal_drafts.c.application_id == application_id)).mappings().one_or_none()
+            appraisal_draft_row = current_cam_draft(connection, application_id)
             loan_number_row = connection.execute(select(loan_numbers).where(
                 loan_numbers.c.application_id == application_id)).mappings().one_or_none()
             approval_rows = connection.execute(select(approval_chain).where(
@@ -586,9 +710,12 @@ def create_credit_workflow_router(actor_dependency):
             "appraisal_draft": ({"payload": dict(appraisal_draft_row["payload"] or {}),
                 "completed_tabs": list(appraisal_draft_row["completed_tabs"] or []),
                 "updated_at": appraisal_draft_row["updated_at"].isoformat() if appraisal_draft_row["updated_at"] else None,
-                "draft_version": cam_draft_version(appraisal_draft_row["payload"],
-                    appraisal_draft_row["completed_tabs"], appraisal_draft_row["updated_at"])}
-                if appraisal_draft_row else {"payload": {}, "completed_tabs": []}),
+                "cam_version": appraisal_draft_row["cam_version"],
+                "status": appraisal_draft_row["status"],
+                "draft_version": draft_token(appraisal_draft_row["payload"],
+                    appraisal_draft_row["completed_tabs"], appraisal_draft_row["updated_at"],
+                    appraisal_draft_row["cam_version"])}
+                if appraisal_draft_row else {"payload": {}, "completed_tabs": [], "cam_version": 1, "status": "DRAFT"}),
             "cam_readiness": cam_readiness,
             "analyst_candidates": analyst_candidates,
             "deviation_types": deviation_types,
@@ -658,6 +785,32 @@ def create_credit_workflow_router(actor_dependency):
         notify(chosen["id"], "CREDIT_CASE_ASSIGNED", variables={"application_number": record["application_number"]})
         return {"application_id": application_id, "analyst": chosen, "tat_due_at": due_at.isoformat()}
 
+    @router.get("/cases/{application_id}/appraisal/draft")
+    def get_appraisal_draft(application_id: int, user: int = Depends(actor_dependency)):
+        record = case_record(application_id, user, {"CREDIT", "CREDIT_MANAGER", "CREDIT_ANALYST"})
+        if record["stage"] != "Credit":
+            raise HTTPException(409, "CAM draft is available while the case is in Credit")
+        with database("los").connect() as connection:
+            draft = current_cam_draft(connection, application_id)
+        if not draft:
+            return {"application_id": application_id, "payload": {}, "completed_tabs": [],
+                "cam_version": 1, "status": "DRAFT", "draft_version": None,
+                "updated_at": None, "readiness": evaluate_cam_readiness({}, [], declared={})}
+        source = read_sections(application_id)
+        financial = source.get("employment_income") or source.get("financial", {})
+        declared = {"monthly_salary": financial.get("net_salary") or financial.get("monthly_salary"),
+            "other_income": financial.get("other_income", 0),
+            "declared_obligations": financial.get("existing_emis", financial.get("existing_obligations", 0)),
+            "employment_type": financial.get("employer_type") or financial.get("employment_type"),
+            "months_with_current_employer": financial.get("employment_months")}
+        return {"application_id": application_id, "payload": draft["payload"],
+            "completed_tabs": draft["completed_tabs"], "cam_version": draft["cam_version"],
+            "status": draft["status"], "reopen_reason": draft["reopen_reason"],
+            "draft_version": draft_token(draft["payload"], draft["completed_tabs"],
+                draft["updated_at"], draft["cam_version"]),
+            "updated_at": draft["updated_at"].isoformat() if draft["updated_at"] else None,
+            "readiness": evaluate_cam_readiness(draft["payload"], draft["completed_tabs"], declared=declared)}
+
     @router.post("/cases/{application_id}/appraisal/draft")
     def save_appraisal_draft(application_id: int, data: AppraisalDraftInput, request: Request,
                              user: int = Depends(actor_dependency)):
@@ -665,12 +818,8 @@ def create_credit_workflow_router(actor_dependency):
         require_assigned_appraiser(record, user)
         values = dict(data.values or {})
         tab = data.tab_code
-
-        existing_draft = None
-        if tab == "eligibility":
-            with database("los").connect() as connection:
-                existing_draft = connection.execute(select(appraisal_drafts).where(
-                    appraisal_drafts.c.application_id == application_id)).mappings().one_or_none()
+        with database("los").connect() as connection:
+            existing_draft = current_cam_draft(connection, application_id)
         saved_preview = (((existing_draft["payload"] or {}).get("eligibility") or {}).get("preview")
                          if existing_draft else None)
         source_sections = read_sections(application_id)
@@ -683,7 +832,8 @@ def create_credit_workflow_router(actor_dependency):
             "months_with_current_employer": financial.get("employment_months"),
         }
         try:
-            validate_cam_tab(tab, values, declared=declared, saved_policy_preview=saved_preview)
+            if data.mark_complete:
+                validate_cam_tab(tab, values, declared=declared, saved_policy_preview=saved_preview)
         except ValueError as exc:
             message = str(exc)
             field = {
@@ -713,54 +863,29 @@ def create_credit_workflow_router(actor_dependency):
                 errors = [cam_field_issue(tab, field_name, message)]
             raise HTTPException(422, detail={"message": message, "errors": errors}) from exc
 
+        if tab == "eligibility":
+            preview = values.get("preview") or {}
+            existing_deviations = {str(row.get("rule_code")): row for row in values.get("deviations", [])}
+            values["deviations"] = [
+                existing_deviations.get(str(rule.get("rule_code")), {
+                    "rule_code": rule.get("rule_code"), "actual_value": rule.get("actual_value"),
+                    "policy_value": rule.get("threshold"), "status": "PENDING",
+                })
+                for rule in preview.get("rules", []) if not rule.get("passed")
+            ]
         with database("los").begin() as connection:
-            existing = connection.execute(select(appraisal_drafts).where(
-                appraisal_drafts.c.application_id == application_id).with_for_update()).mappings().one_or_none()
-            payload = dict(existing["payload"] or {}) if existing else {}
-            if tab == "eligibility":
-                preview = values.get("preview") or {}
-                existing_deviations = {str(row.get("rule_code")): row for row in values.get("deviations", [])}
-                values["deviations"] = [
-                    existing_deviations.get(str(rule.get("rule_code")), {
-                        "rule_code": rule.get("rule_code"), "actual_value": rule.get("actual_value"),
-                        "policy_value": rule.get("threshold"), "status": "PENDING",
-                    })
-                    for rule in preview.get("rules", []) if not rule.get("passed")
-                ]
-            payload[tab] = values
-            completed = list(existing["completed_tabs"] or []) if existing else []
-            order = ["applicant", "income", "bureau", "bank_analysis", "eligibility", "proposed_terms", "risks"]
-            tab_index = order.index(tab)
-            # Most edits invalidate later dependent tabs. Eligibility depends on
-            # the proposal, so changing terms makes it pending; rerunning the
-            # eligibility check must preserve the already-reviewed proposal.
-            if tab == "eligibility":
-                completed = [code for code in completed if code in order[:tab_index] or
-                             code in {"proposed_terms", "risks"}]
-            else:
-                completed = [code for code in completed if order.index(code) < tab_index]
-                for later in order[tab_index + 1:]:
-                    payload.pop(later, None)
-            if tab == "proposed_terms":
-                # Proposed EMI is part of FOIR; the Eligibility check must be
-                # rerun after any proposed term changes.
-                completed = [code for code in completed if code != "eligibility"]
-                payload.pop("eligibility", None)
-            completed = [code for code in completed if code != tab]
-            completed.append(tab)
-            saved_at = now()
-            if existing:
-                connection.execute(appraisal_drafts.update().where(
-                    appraisal_drafts.c.application_id == application_id).values(
-                        payload=payload, completed_tabs=completed, updated_by=user, updated_at=saved_at))
-            else:
-                connection.execute(appraisal_drafts.insert().values(application_id=application_id,
-                    payload=payload, completed_tabs=completed, updated_by=user, updated_at=saved_at))
+            current, saved_at = write_cam_tab(connection, application_id, user,
+                tab, values, complete=data.mark_complete,
+                expected_draft_version=data.draft_version)
+            payload = current["payload"]
+            completed = current["completed_tabs"]
         audit(user, record, "CAM_TAB_SAVED", new_value={"tab": tab, "completed_tabs": completed},
               request=request)
         readiness = evaluate_cam_readiness(payload, completed, declared=declared)
         return {"payload": payload, "completed_tabs": completed,
-            "draft_version": cam_draft_version(payload, completed, saved_at),
+            "cam_version": current["cam_version"], "status": current["status"],
+            "updated_at": saved_at.isoformat(),
+            "draft_version": draft_token(payload, completed, saved_at, current["cam_version"]),
             "readiness": readiness}
 
     @router.post("/cases/{application_id}/appraisal/eligibility-preview")
@@ -809,24 +934,17 @@ def create_credit_workflow_router(actor_dependency):
         if eligibility.get("is_draft"):
             raise HTTPException(409, "Eligibility cannot be checked until product policies are approved")
         with database("los").begin() as connection:
-            draft = connection.execute(select(appraisal_drafts).where(
-                appraisal_drafts.c.application_id == application_id).with_for_update()).mappings().one_or_none()
-            payload = dict(draft["payload"] or {}) if draft else {}
-            payload["eligibility"] = {"preview": eligibility, "deviations": []}
-            completed = list(draft["completed_tabs"] or []) if draft else []
-            saved_at = now()
-            if draft:
-                connection.execute(appraisal_drafts.update().where(
-                    appraisal_drafts.c.application_id == application_id).values(
-                        payload=payload, updated_by=user, updated_at=saved_at))
-            else:
-                connection.execute(appraisal_drafts.insert().values(application_id=application_id,
-                    payload=payload, completed_tabs=completed, updated_by=user, updated_at=saved_at))
+            current = current_cam_draft(connection, application_id, for_update=True)
+            eligibility_tab = {"preview": eligibility, "deviations": []}
+            current, saved_at = write_cam_tab(connection, application_id, user, "eligibility",
+                eligibility_tab, complete=False, expected_draft_version=data.draft_version)
+            payload, completed = current["payload"], current["completed_tabs"]
         audit(user, record, "CAM_ELIGIBILITY_PREVIEWED", new_value={"rule_count": len(eligibility.get("rules", [])),
             "failed_rule_count": sum(1 for rule in eligibility.get("rules", []) if not rule.get("passed"))},
             request=request)
         return {"foir_pct": str(foir) if foir is not None else None,
-            "draft_version": cam_draft_version(payload, completed, saved_at), **eligibility}
+            "draft_version": draft_token(payload, completed, saved_at, current["cam_version"]),
+            "cam_version": current["cam_version"], "saved_at": saved_at.isoformat(), **eligibility}
 
     @router.post("/cases/{application_id}/appraisal/terms-preview")
     def preview_appraisal_terms(application_id: int, data: TermsPreviewInput,
@@ -876,14 +994,15 @@ def create_credit_workflow_router(actor_dependency):
             raise HTTPException(422, detail={"message": "Save the CAM tabs and refresh the case before submitting."})
         config = credit_config(record)
         with database("los").connect() as connection:
-            saved_draft = connection.execute(select(appraisal_drafts).where(
-                appraisal_drafts.c.application_id == application_id)).mappings().one_or_none()
+            saved_draft = current_cam_draft(connection, application_id)
         if not saved_draft:
             raise HTTPException(409, detail={"message": "Save the CAM tabs before submitting.", "missing_fields": []})
         draft_payload = dict(saved_draft["payload"] or {})
-        current_version = cam_draft_version(draft_payload, saved_draft["completed_tabs"], saved_draft["updated_at"])
+        current_version = draft_token(draft_payload, saved_draft["completed_tabs"],
+                                      saved_draft["updated_at"], saved_draft["cam_version"])
         if data.draft_version != current_version:
             raise HTTPException(409, detail={"message": "The saved CAM changed. Refresh the case and submit the latest version."})
+        submitted_draft_version = data.draft_version
         source = read_sections(application_id)
         financial = source.get("employment_income", source.get("financial", {}))
         declared = {
@@ -1113,6 +1232,13 @@ def create_credit_workflow_router(actor_dependency):
 
         timestamp = now()
         with database("los").begin() as connection:
+            connection.execute(select(applications.c.id).where(
+                applications.c.id == application_id).with_for_update()).first()
+            locked_draft = current_cam_draft(connection, application_id, for_update=True)
+            if not locked_draft or draft_token(locked_draft["payload"], locked_draft["completed_tabs"],
+                    locked_draft["updated_at"], locked_draft["cam_version"]) != submitted_draft_version:
+                raise HTTPException(409, detail={"message":
+                    "The saved CAM changed before submission. Reload and submit the latest version."})
             latest = latest_appraisal(connection, application_id)
             version = (latest["version"] if latest else 0) + 1
             original_values = declared | {"bureau_obligations": str(bureau_obligations),
@@ -1228,6 +1354,10 @@ def create_credit_workflow_router(actor_dependency):
                 status="Pending Review", remarks="Credit appraisal submitted",
                 details={"appraisal_id": appraisal_id, "version": version,
                          "eligibility": eligibility, "deviation_count": len(pending_deviations)})
+            connection.execute(appraisal_draft_heads.update().where(
+                appraisal_draft_heads.c.application_id == application_id,
+                appraisal_draft_heads.c.current_version == saved_draft["cam_version"]).values(
+                    status="SUBMITTED", updated_by=user, updated_at=timestamp))
         audit(user, record, "CREDIT_APPRAISAL_SAVED", new_value={"appraisal_version": version,
             "eligibility": eligibility, "maximum_eligible_amount": str(max_eligible)}, request=request)
         for entry in pending_deviations:
@@ -1257,17 +1387,27 @@ def create_credit_workflow_router(actor_dependency):
                 raise HTTPException(403, "The CAM submitter cannot approve its reopening")
             if prior_decisions:
                 raise HTTPException(409, "CAM cannot be reopened after a Credit decision has been recorded")
-            draft = connection.execute(select(appraisal_drafts).where(
-                appraisal_drafts.c.application_id == application_id).with_for_update()).mappings().one_or_none()
-            payload = dict(draft["payload"] or {}) if draft else {}
-            payload["_reopen_reason"] = data.reason.strip()
-            if draft:
-                connection.execute(appraisal_drafts.update().where(
-                    appraisal_drafts.c.application_id == application_id).values(
-                        payload=payload, completed_tabs=[], updated_by=user, updated_at=now()))
-            else:
-                connection.execute(appraisal_drafts.insert().values(application_id=application_id,
-                    payload=payload, completed_tabs=[], updated_by=user, updated_at=now()))
+            current_draft = current_cam_draft(connection, application_id, for_update=True)
+            head = connection.execute(select(appraisal_draft_heads).where(
+                appraisal_draft_heads.c.application_id == application_id).with_for_update()).mappings().one_or_none()
+            if not current_draft or not head:
+                raise HTTPException(409, "Saved CAM version is unavailable; it cannot be reopened safely")
+            prior_version = int(head["current_version"])
+            next_version = prior_version + 1
+            stamp = now()
+            prior_tabs = connection.execute(select(appraisal_tab_drafts).where(
+                appraisal_tab_drafts.c.application_id == application_id,
+                appraisal_tab_drafts.c.cam_version == prior_version).order_by(
+                    appraisal_tab_drafts.c.tab_code)).mappings().all()
+            for tab_row in prior_tabs:
+                connection.execute(appraisal_tab_drafts.insert().values(
+                    application_id=application_id, cam_version=next_version,
+                    tab_code=tab_row["tab_code"], payload=dict(tab_row["payload"] or {}),
+                    is_complete=bool(tab_row["is_complete"]), updated_by=user, updated_at=stamp))
+            connection.execute(appraisal_draft_heads.update().where(
+                appraisal_draft_heads.c.application_id == application_id).values(
+                    current_version=next_version, status="DRAFT", updated_by=user,
+                    updated_at=stamp, reopen_reason=data.reason.strip()))
             # Unacted deviation rows from the prior submitted version are retained
             # for audit but marked superseded; the next CAM creates fresh rows.
             connection.execute(deviations.update().where(deviations.c.application_id == application_id,

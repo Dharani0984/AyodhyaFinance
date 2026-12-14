@@ -978,6 +978,10 @@ All synthetic accounts below use the local `DEMO_EMPLOYEE_PASSWORD` value. These
 
 The seed prints the corresponding deterministic `@seed.invalid` emails and created/updated/skipped counts. It does not print the password. The Branch 1 demo starts with Pre-Ops workload on one member so allocation balancing is visible.
 
+### CAM draft persistence
+
+CAM tabs are saved in the LOS database by application, CAM version, and tab. The case workspace reads the saved tab payloads and completion states from the API; switching tabs saves the current values first. A stale version receives a conflict response and cannot overwrite another user's newer changes. Submitting a CAM reads the saved version and does not delete draft data on validation failure. Reopening a submitted CAM creates the next version by copying the previous tab values and statuses. Existing aggregate drafts are copied by LOS migration `0041_versioned_cam_tab_drafts`; the migration retains the legacy rows and does not reset demo progress. The seed creates a demo case only if it is missing and does not modify CAM draft tables. Nothing resets a demo case automatically. To inspect a reset scope, use `scripts\\reset-demo.ps1 -ApplicationNumber APP-CAM-DEMO-FOIR-001`; it previews the draft rows it would remove. Only add `-ConfirmReset` after reviewing that preview. The command is blocked outside development/test and preserves submitted CAM/PDF history, audit events, decisions and loan data.
+
 ### Allocation verification
 
 From PowerShell at the repository root, apply migrations and seed using the existing project scripts, then run `scripts\\test.ps1` and `scripts\\e2e.ps1`.
