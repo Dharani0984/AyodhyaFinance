@@ -11,8 +11,10 @@ CAM_RULE_BY_TAB = {item["tab_code"]: item for item in CAM_RULES}
 
 def cam_decimal(value, label):
     """Parse a user supplied CAM amount as a finite, non-negative Decimal."""
+    if value is None or (isinstance(value, str) and not value.strip()):
+        raise ValueError(f"{label} is required")
     try:
-        parsed = Decimal(str(value if value not in (None, "") else 0))
+        parsed = Decimal(str(value))
     except (InvalidOperation, TypeError, ValueError) as exc:
         raise ValueError(f"{label} must be a valid number") from exc
     if not parsed.is_finite() or parsed < 0:
@@ -117,10 +119,11 @@ def validate_cam_tab(tab, values, *, declared=None, saved_policy_preview=None):
         terms = values.get("terms") or {}
         if not quote.get("emi") or not quote.get("fees"):
             raise ValueError("Proposed terms tab: calculate EMI and fees before continuing")
-        for key, label in (("amount", "Proposed loan amount"),
+        for key, label in (("amount", "Amount"),
                            ("annual_rate_pct", "Proposed annual rate"),
                            ("tenure_months", "Proposed tenure")):
-            if amount(terms.get(key), label) <= 0:
+            parsed = cam_decimal(terms.get(key), label) if key == "amount" else amount(terms.get(key), label)
+            if parsed <= 0:
                 raise ValueError(f"{label} must be greater than zero")
     if tab == "risks" and (len(str(values.get("risks", "")).strip()) < 10 or
                             len(str(values.get("mitigants", "")).strip()) < 10):

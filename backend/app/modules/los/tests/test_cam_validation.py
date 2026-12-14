@@ -18,7 +18,7 @@ def test_cam_calculation_rejects_invalid_or_negative_amounts_before_calculator(v
 
 
 def test_cam_calculation_accepts_zero_and_valid_decimal_amounts():
-    assert cam_decimal(None, "Amount") == 0
+    assert cam_decimal("0", "Amount") == 0
     assert cam_decimal("0.01", "Amount") == Decimal("0.01")
 
 

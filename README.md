@@ -939,3 +939,16 @@ need Application-stage lead access. Credit Managers can assign a case to an acti
 analyst in Credit Allocation. The analyst then opens that case from **My Credit
 cases** and can edit CAM only while the assignment is theirs. Other analysts cannot
 open or edit that case. The queue includes the assigned analyst's display name.
+# Local Windows development commands
+
+Run migrations, seed the local development database, and start the API from the repository root:
+
+```powershell
+.\scripts\migrate.ps1 -DatabaseHost 127.0.0.1 -DatabasePort 3306 -DatabaseUser root -DatabasePassword "<your-local-password>"
+.\scripts\seed.ps1
+.\scripts\run-backend.ps1
+```
+
+The seed is restricted to development/test environments. Seeded employee emails and dummy mobile numbers are derived from each employee code, so their identities do not depend on iteration order. Rerunning the seed reconciles existing rows and preserves password hashes unless `RESET_DEMO_PASSWORDS=1` is explicitly set. Legacy rows that occupy a newly reserved demo mobile are retained and assigned a different synthetic mobile. Database work is committed in per-module transactions; rerunning after a failed module finishes any remaining module data. The command prints created, updated and skipped counts plus the seeded employee codes at completion.
+
+CAM amount validation treats `null` and blank values as missing. The Proposed terms API returns a field-specific 422 for Amount rather than passing an implicit zero into the fee/schedule calculator.

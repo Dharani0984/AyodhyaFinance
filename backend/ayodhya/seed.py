@@ -1,16 +1,10 @@
 """Populate a local database with synthetic employee, customer and LOS records."""
 
 import os
+import hashlib
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import select
-
-from .api import database, password_hash, table
-from app.modules.los.api.credit_workflow import _minimal_pdf
-from app.modules.identity_org.events.branch_events import BRANCH_CHANGED, BRANCH_CHANGED_VERSION
-from app.shared.events.bus import event_bus
-from app.shared.events.contracts import BranchChangedV1
-
 
 PROJECT_CHECKLIST = [
     ("scope_product_catalog", "Foundation", "Confirm complete product and sub-product catalog", "Business signs off every product, sub-product, loan purpose and applicable product variation.", "PENDING", True),
@@ -62,6 +56,77 @@ PROJECT_CHECKLIST = [
     ("go_live_production", "UAT & Go-live", "Deploy and monitor controlled production launch", "Production migration, smoke checks, first-case monitoring and support ownership are complete.", "PENDING", True),
 ]
 
+SEED_COUNTS = {"created": 0, "updated": 0, "skipped": 0}
+
+
+def deterministic_employee_contact(employee_code, salt=0):
+    """Return stable, reserved example contact data for a seeded employee."""
+    normalized = str(employee_code).strip().lower()
+    digest = hashlib.sha256(f"{normalized}:{salt}".encode("utf-8")).hexdigest()
+    # 7xxx dummy numbers are reserved for local demo identities by this seed.
+    mobile = f"+91{7_000_000_000 + int(digest[:12], 16) % 1_000_000_000:010d}"
+    email = f"{normalized}@seed.invalid"
+    return email, mobile
+
+
+def _employee_by(connection, users, field, value):
+    return connection.execute(select(users).where(getattr(users.c, field) == value)).mappings().one_or_none()
+
+
+def _unique_dummy_mobile(connection, users, employee_code, exclude_id=None):
+    for salt in range(1000):
+        _, candidate = deterministic_employee_contact(f"{employee_code}-relocated", salt)
+        query = select(users.c.id).where(users.c.mobile == candidate)
+        if exclude_id is not None:
+            query = query.where(users.c.id != exclude_id)
+        if connection.execute(query).scalar_one_or_none() is None:
+            return candidate
+    raise RuntimeError(f"Could not allocate a unique demo mobile for {employee_code}")
+
+
+def find_or_add_employee(connection, users, employee_code, full_name, password, hash_password):
+    """Reconcile seeded identities without deleting or overwriting real users."""
+    global SEED_COUNTS
+    wanted_email, wanted_mobile = deterministic_employee_contact(employee_code)
+    row = _employee_by(connection, users, "employee_code", employee_code)
+    if row is None:
+        row = _employee_by(connection, users, "email", wanted_email)
+    if row is None:
+        row = _employee_by(connection, users, "mobile", wanted_mobile)
+        if row is not None and row.get("employee_code") not in (None, "", employee_code):
+            moved_to = _unique_dummy_mobile(connection, users, row.get("employee_code") or f"legacy-{row['id']}", row["id"])
+            connection.execute(users.update().where(users.c.id == row["id"]).values(mobile=moved_to))
+            SEED_COUNTS["updated"] += 1
+            row = None
+
+    # An old seed may already own the deterministic number under a different
+    # employee code. Preserve that account and move only its synthetic number.
+    owner = _employee_by(connection, users, "mobile", wanted_mobile)
+    if owner is not None and (row is None or owner["id"] != row["id"]):
+        moved_to = _unique_dummy_mobile(connection, users, owner.get("employee_code") or f"legacy-{owner['id']}", owner["id"])
+        connection.execute(users.update().where(users.c.id == owner["id"]).values(mobile=moved_to))
+        SEED_COUNTS["updated"] += 1
+
+    wanted = {"employee_code": employee_code, "email": wanted_email, "mobile": wanted_mobile,
+              "full_name": full_name, "status": "active"}
+    if row is None:
+        values = {**wanted, "password_hash": hash_password(password)}
+        result = connection.execute(users.insert().values(**values))
+        identity = dict(zip((column.name for column in users.primary_key), result.inserted_primary_key))
+        row = connection.execute(select(users).filter_by(**identity)).mappings().one()
+        SEED_COUNTS["created"] += 1
+        return row
+
+    changes = {key: value for key, value in wanted.items() if row.get(key) != value}
+    if os.environ.get("RESET_DEMO_PASSWORDS") == "1":
+        changes["password_hash"] = hash_password(password)
+    if changes:
+        connection.execute(users.update().where(users.c.id == row["id"]).values(**changes))
+        SEED_COUNTS["updated"] += 1
+        return connection.execute(select(users).where(users.c.id == row["id"])).mappings().one()
+    SEED_COUNTS["skipped"] += 1
+    return row
+
 
 def find_or_add(connection, target, keys, **values):
     """Reuse rows by natural key and leave existing data intact."""
@@ -71,10 +136,19 @@ def find_or_add(connection, target, keys, **values):
         result = connection.execute(target.insert().values(**values))
         identity = dict(zip((column.name for column in target.primary_key), result.inserted_primary_key))
         row = connection.execute(select(target).filter_by(**identity)).mappings().one()
+        SEED_COUNTS["created"] += 1
+    else:
+        SEED_COUNTS["skipped"] += 1
     return row
 
 
-def seed():
+def _seed_all():
+    from .api import database, password_hash, table
+    from app.modules.los.api.credit_workflow import _minimal_pdf
+    from app.modules.identity_org.events.branch_events import BRANCH_CHANGED, BRANCH_CHANGED_VERSION
+    from app.shared.events.bus import event_bus
+    from app.shared.events.contracts import BranchChangedV1
+
     environment = os.environ.get("ENVIRONMENT", "development").strip().lower()
     if environment not in {"dev", "development", "test", "testing"}:
         raise RuntimeError("Synthetic demo users and cases may only be seeded in development or test environments")
@@ -115,18 +189,8 @@ def seed():
             ("POLICYAPPROVER01", "POLICY_APPROVER", (1,), "policy.approver@example.test", "+910000000013"),
         ):
             role_row = find_or_add(db, roles, ("code",), code=role)
-            employee = find_or_add(
-                db, users, ("employee_code",), employee_code=code, email=email, mobile=mobile,
-                password_hash=password_hash(password), status="active", full_name=code.replace("0", " ").replace("1", "").title(),
-            )
-            if os.environ.get("RESET_DEMO_PASSWORDS") == "1":
-                db.execute(users.update().where(users.c.id == employee["id"]).values(
-                    password_hash=password_hash(password), status="active"
-                ))
-            if not employee.get("full_name"):
-                db.execute(users.update().where(users.c.id == employee["id"]).values(
-                    full_name=code.replace("0", " ").replace("1", "").title()
-                ))
+            employee = find_or_add_employee(db, users, code,
+                code.replace("0", " ").replace("1", "").title(), password, password_hash)
             employees[code] = (employee["id"], role_row["id"])
             for branch in branches:
                 find_or_add(db, assignments, ("user_id", "branch_id", "role_id"),
@@ -143,14 +207,9 @@ def seed():
             ("CCO001", "CHIEF_CREDIT_OFFICER", "Chief Credit Officer", "cco@example.test"),
         )
         credit_test_user_ids = {}
-        for index, (employee_code, role_code, full_name, email) in enumerate(credit_test_users):
+        for employee_code, role_code, full_name, email in credit_test_users:
             role_row = find_or_add(db, roles, ("code",), code=role_code)
-            employee = find_or_add(db, users, ("employee_code",), employee_code=employee_code,
-                email=email, mobile=f"+91{1000000001 + index:010d}", password_hash=password_hash(password),
-                status="active", full_name=full_name)
-            if os.environ.get("RESET_DEMO_PASSWORDS") == "1":
-                db.execute(users.update().where(users.c.id == employee["id"]).values(
-                    password_hash=password_hash(password), status="active"))
+            employee = find_or_add_employee(db, users, employee_code, full_name, password, password_hash)
             find_or_add(db, assignments, ("user_id", "branch_id", "role_id"),
                 user_id=employee["id"], branch_id=1, role_id=role_row["id"])
             credit_test_user_ids[employee_code] = employee["id"]
@@ -176,10 +235,7 @@ def seed():
         )
         for branch_id, employee_code, full_name, email, mobile, role_code in branch_officers:
             role_row = find_or_add(db, roles, ("code",), code=role_code)
-            employee = find_or_add(
-                db, users, ("employee_code",), employee_code=employee_code, email=email, mobile=mobile,
-                password_hash=password_hash(password), status="active", full_name=full_name,
-            )
+            employee = find_or_add_employee(db, users, employee_code, full_name, password, password_hash)
             employees[employee_code] = (employee["id"], role_row["id"])
             find_or_add(db, assignments, ("user_id", "branch_id", "role_id"),
                         user_id=employee["id"], branch_id=branch_id, role_id=role_row["id"])
@@ -424,6 +480,21 @@ def seed():
                     approval_chain_data.append({"id":inserted_chain.inserted_primary_key[0],"application_id":approval_id,
                         "role":role_code,"status":status})
     print("Development sample data ready.")
+
+
+def seed():
+    """Run idempotent module seed transactions and always print reconciliation."""
+    SEED_COUNTS.update(created=0, updated=0, skipped=0)
+    try:
+        _seed_all()
+    finally:
+        print("Seed summary: " + ", ".join(f"{key}={value}" for key, value in SEED_COUNTS.items()))
+        print("Demo login accounts (employee code; password is DEMO_EMPLOYEE_PASSWORD):")
+        for code in ("SUPER01", "SM001", "BM001", "PREOPS001", "CREDITMGR001", "CREDITMGR002",
+                     "CREDITANALYST001", "CREDITANALYST002", "REGIONALCREDIT001",
+                     "REGIONALCREDIT002", "CCO001"):
+            email, _ = deterministic_employee_contact(code)
+            print(f"  {code} · {email}")
 
 
 if __name__ == "__main__":

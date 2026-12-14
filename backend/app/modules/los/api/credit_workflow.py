@@ -8,7 +8,7 @@ import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import and_, func, or_, select
 
 from app.modules.audit.public import make_event, publish_event
@@ -38,6 +38,19 @@ from app.modules.los.services.credit_rules import (
     evaluate_cam_readiness, validate_cam_tab, credit_approval_inbox_query,
     cam_decimal,
 )
+
+
+class TermsPreviewInput(BaseModel):
+    amount: Decimal = Field(gt=0)
+    tenure_months: int = Field(gt=0)
+    annual_rate_pct: Decimal = Field(gt=0)
+
+    @field_validator("amount", mode="before")
+    @classmethod
+    def require_amount(cls, value):
+        if value is None or (isinstance(value, str) and not value.strip()):
+            raise ValueError("Amount is required")
+        return value
 
 
 def create_credit_workflow_router(actor_dependency):
@@ -351,11 +364,6 @@ def create_credit_workflow_router(actor_dependency):
         assessed_values: dict
         manual_bank_summary: dict = Field(default_factory=dict)
         bureau_summary: dict = Field(default_factory=dict)
-
-    class TermsPreviewInput(BaseModel):
-        amount: Decimal = Field(gt=0)
-        tenure_months: int = Field(gt=0)
-        annual_rate_pct: Decimal = Field(gt=0)
 
     class ReopenAppraisalInput(BaseModel):
         reason: str = Field(min_length=3, max_length=1000)
@@ -684,6 +692,8 @@ def create_credit_workflow_router(actor_dependency):
         try:
             validate_cam_tab(tab, values, declared=declared, saved_policy_preview=saved_preview)
         except ValueError as exc:
+            if tab == "proposed_terms" and str(exc) == "Amount is required":
+                raise HTTPException(422, detail={"field": "amount", "message": "Amount is required"}) from exc
             raise HTTPException(422, str(exc)) from exc
 
         with database("los").begin() as connection:
