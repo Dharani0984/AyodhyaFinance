@@ -1526,7 +1526,7 @@ def create_credit_workflow_router(actor_dependency):
     @router.post("/cases/{application_id}/recommendation")
     def submit_recommendation(application_id: int, data: RecommendationInput, request: Request,
                               user: int = Depends(actor_dependency)):
-        record = case_record(application_id, user, {"CREDIT"}, write=True)
+        record = case_record(application_id, user, {"CREDIT", "CREDIT_ANALYST"}, write=True)
         stage_guard(record, "Credit", "Recommendation")
         with database("los").connect() as connection:
             appraisal = latest_appraisal(connection, application_id)
