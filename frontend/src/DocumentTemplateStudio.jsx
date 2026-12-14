@@ -44,8 +44,8 @@ const previewHtml = body => {
   return String(body||'').replace(/{{\s*([a-zA-Z0-9_.-]+)\s*}}/g,(match,key)=>samples[key]||`[Missing value: ${key}]`);
 };
 
-export default function DocumentTemplateStudio({request,products=[],session}) {
-  const [rows,setRows]=useState([]);const [productCode,setProductCode]=useState('*');
+export default function DocumentTemplateStudio({request,products=[],session,initialProductCode='*'}) {
+  const [rows,setRows]=useState([]);const [productCode,setProductCode]=useState(initialProductCode||'*');
   const [editor,setEditor]=useState(null);const [busy,setBusy]=useState(false);const [error,setError]=useState('');const [notice,setNotice]=useState('');
   const [customPath,setCustomPath]=useState('credit.');
   const bodyRef=useRef(null);

@@ -10,8 +10,9 @@ describe('Document template studio',()=>{
     const request=vi.fn((path,payload,method)=>path==='/documents/templates'
       ?Promise.resolve({id:8,version:1,approval_status:'DRAFT'})
       :Promise.resolve({items:[]}));
-    render(<DocumentTemplateStudio request={request} products={[{product_code:'PERSONAL_EMPLOYEE',is_active:true}]} session={admin}/>);
+    render(<DocumentTemplateStudio request={request} products={[{product_code:'PERSONAL_EMPLOYEE',is_active:true}]} session={admin} initialProductCode="PERSONAL_EMPLOYEE"/>);
     fireEvent.click(await screen.findByRole('button',{name:'New HTML template'}));
+    expect(screen.getByLabelText('Product').value).toBe('PERSONAL_EMPLOYEE');
     fireEvent.change(screen.getByLabelText('Document code'),{target:{value:'ABFPL/PL/LD-01'}});
     fireEvent.change(screen.getByLabelText('Document title'),{target:{value:'Sanction Letter'}});
     fireEvent.click(screen.getByRole('button',{name:'Borrower name'}));
