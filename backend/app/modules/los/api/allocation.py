@@ -91,7 +91,7 @@ def create_allocation_router(actor_dependency):
             assignments.c.stage_code == summary.c.stage,
             assignments.c.status.in_(("OPEN", "UNASSIGNED"))).order_by(assignments.c.id.desc()).limit(1).scalar_subquery()
         query = select(cases.c.id.label("application_id"), cases.c.application_number,cases.c.sourced_by_user_id,
-            summary.c.stage, summary.c.status.label("case_status"), summary.c.branch_id,
+            summary.c.stage, summary.c.status.label("case_status"), cases.c.branch_id,
             summary.c.stage_entered_at, requirements.c.requested_amount, products.c.product_code,
             products.c.sub_product_code, assignments.c.id.label("assignment_id"), assignments.c.team_id,
             assignments.c.assigned_user_id, assignments.c.assigned_at,
@@ -119,7 +119,7 @@ def create_allocation_router(actor_dependency):
                 (assignments.c.team_id.is_(None) & summary.c.stage.in_([name for name in allowed_stages
                     if allocation_stage_team(name) and int(allocation_stage_team(name)["team_id"]) == team_id]))))
         if stage: query = query.where(summary.c.stage == stage)
-        if branch_id: query = query.where(summary.c.branch_id == branch_id)
+        if branch_id: query = query.where(cases.c.branch_id == branch_id)
         if user_filter: query = query.where(assignments.c.assigned_user_id == user_filter)
         if search: query = query.where(cases.c.application_number.ilike(f"%{search.strip()}%"))
         with database("los").connect() as connection:
@@ -271,9 +271,11 @@ def create_allocation_router(actor_dependency):
                 if not option and old_owner != data.user_id: raise HTTPException(422, "Choose an available, conflict-free member of this stage team")
                 chosen = data.user_id
                 assignment = table("los", "allocation_assignments"); summary = table("los", "los_summary")
+                cases = table("los", "application_details")
                 now = datetime.now(timezone.utc).replace(tzinfo=None)
                 with database("los").begin() as connection:
-                    locked_case=connection.execute(select(summary.c.stage,summary.c.branch_id).where(
+                    locked_case=connection.execute(select(summary.c.stage,cases.c.branch_id).select_from(
+                        summary.join(cases,cases.c.id==summary.c.application_id)).where(
                         summary.c.application_id==application_id).with_for_update()).mappings().one_or_none()
                     if not locked_case or locked_case["stage"]!=current["stage"]:
                         raise HTTPException(409,"The case moved to another stage. Refresh the allocation queue.")
