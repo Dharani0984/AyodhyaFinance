@@ -60,7 +60,7 @@ def test_income_tab_requires_reason_for_changed_declared_values_and_accepts_boun
         "months_with_current_employer": 12}}
     assert validate_cam_tab("income", unchanged, declared=declared)
     changed = {"assessed_values": {**unchanged["assessed_values"], "monthly_salary": "49000"}}
-    with pytest.raises(ValueError, match="reason"):
+    with pytest.raises(ValueError, match="[Rr]eason"):
         validate_cam_tab("income", changed, declared=declared)
     changed["adjustment_reason"] = "Verified deductions"
     assert validate_cam_tab("income", changed, declared=declared)
@@ -113,12 +113,22 @@ def test_eligibility_requires_server_saved_policy_result_and_routes_each_failure
     preview = {"rules": [{"rule_code": "FOIR", "passed": False}]}
     values = {"preview": preview, "deviations": [{"rule_code": "FOIR", "deviation_type": "FOIR",
         "reason_code": "EXCEPTION", "mitigant": "Stable additional income"}]}
-    with pytest.raises(ValueError, match="refresh"):
+    with pytest.raises(ValueError, match="[Rr]efresh"):
         validate_cam_tab("eligibility", values)
-    # A failed check is saved as a deviation record; its reason and mitigant
-    # are completed later on the Deviation step.
-    assert validate_cam_tab("eligibility", {"preview": preview, "deviations": []}, saved_policy_preview=preview)
+    with pytest.raises(ValueError, match="Choose an approval type"):
+        validate_cam_tab("eligibility", {"preview": preview, "deviations": []}, saved_policy_preview=preview)
     assert validate_cam_tab("eligibility", values, saved_policy_preview=preview)
+
+
+def test_cam_readiness_returns_field_level_issue_for_failed_rule_deviation():
+    preview = {"rules": [{"rule_code": "FOIR", "passed": False}]}
+    readiness = evaluate_cam_readiness({"eligibility": {"preview": preview, "deviations": []}},
+        ["eligibility"], declared={})
+    assert readiness["ready"] is False
+    issue = next(row for row in readiness["missing_fields"] if row["tab_code"] == "eligibility")
+    assert issue["tab"] == "Eligibility"
+    assert issue["field_label"] == "Deviation approval type"
+    assert issue["rule_code"] == "FOIR"
 
 
 @pytest.mark.parametrize("values", [
