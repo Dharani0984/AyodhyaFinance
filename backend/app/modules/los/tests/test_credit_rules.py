@@ -7,8 +7,13 @@ from app.modules.los.services.credit_rules import (
     credit_analyst_role_codes, credit_case_deviation_data, credit_queue_state_query,
     credit_approval_inbox_query, deviation_authority,
     elapsed_tat_hours,
-    maximum_eligible_amount, workflow_credit_settings,
+    maximum_eligible_amount, workflow_credit_settings, super_admin_decision_denied,
 )
+
+
+def test_super_admin_read_only_requires_separate_matching_decision_role():
+    assert super_admin_decision_denied({"SUPER_ADMIN"},{"CREDIT_MANAGER"})
+    assert not super_admin_decision_denied({"SUPER_ADMIN","CREDIT_MANAGER"},{"CREDIT_MANAGER"})
 
 
 def test_hierarchical_approval_required_level_uses_amount_and_deviations():

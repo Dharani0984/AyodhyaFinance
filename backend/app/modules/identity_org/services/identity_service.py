@@ -73,7 +73,12 @@ def issue_session_token(user_id: int) -> str:
     return jwt.encode({"sub": str(user_id), "exp": expires}, session_secret(), algorithm="HS256")
 
 
-def current_actor(ay_session: str | None = Cookie(default=None)) -> int:
+def view_as_allowed(environment=None):
+    import os
+    return str(environment if environment is not None else os.getenv("ENVIRONMENT", "production")).strip().lower() in {"development", "dev", "test"}
+
+
+def current_actor(ay_session: str | None = Cookie(default=None), ay_view_as: str | None = Cookie(default=None)) -> int:
     if not ay_session:
         raise HTTPException(401, "Sign in required")
     try:
@@ -90,6 +95,20 @@ def current_actor(ay_session: str | None = Cookie(default=None)) -> int:
             if user["exit_date"] and user["exit_date"] <= datetime.now(ZoneInfo("Asia/Kolkata")).date():
                 connection.execute(users.update().where(users.c.id == user_id).values(status="inactive"))
                 raise HTTPException(401, "Employee exit date has passed; login is deactivated")
+        if ay_view_as:
+            import os
+            if not view_as_allowed():
+                raise HTTPException(403, "View as user is disabled outside development and test")
+            claims = jwt.decode(ay_view_as, session_secret(), algorithms=["HS256"], options={"require": ["exp", "sub", "admin"]})
+            if int(claims["admin"]) != user_id or not has_role(user_id, {"SUPER_ADMIN"}):
+                raise HTTPException(403, "View as session is not authorized")
+            target_id = int(claims["sub"])
+            target = users
+            with database("identity").connect() as connection:
+                target_status = connection.scalar(select(target.c.status).where(target.c.id == target_id))
+            if target_status != "active":
+                raise HTTPException(401, "The selected test user is no longer active")
+            return target_id
         return user_id
     except (jwt.InvalidTokenError, ValueError):
         raise HTTPException(401, "Session invalid")

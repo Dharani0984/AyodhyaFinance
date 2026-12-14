@@ -55,7 +55,8 @@ def _conflicts(application_id: int, stage_code: str) -> set[int]:
 
 
 def allocate_stage_entry(application_id: int, stage_code: str, source_stage: str | None,
-                         branch_id: int, entered_at: datetime | None = None, event_key_override: str | None = None):
+                         branch_id: int, entered_at: datetime | None = None, event_key_override: str | None = None,
+                         prefer_previous_owner: bool = True):
     """Idempotently assign a newly entered case; source Application is intentionally manual."""
     if stage_code not in AUTO_STAGES:
         return {"status": "NOT_APPLICABLE"}
@@ -146,7 +147,7 @@ def allocate_stage_entry(application_id: int, stage_code: str, source_stage: str
                         assigned_at=now))
 
     selection = reserve_allocation_member(team_map, branch_id, conflicts, workload_loader,
-        reservation_writer=write_reservation, preferred_user_id=previous_owner)
+        reservation_writer=write_reservation, preferred_user_id=previous_owner if prefer_previous_owner else None)
     chosen = selection["selected"]
     now = datetime.now(timezone.utc).replace(tzinfo=None)
     if not chosen:

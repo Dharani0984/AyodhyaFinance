@@ -1,76 +1,397 @@
-"""Read-only Super Admin allocation overview."""
+"""Global allocation queues and audited assignment actions."""
+from datetime import datetime, timezone, date
 import logging
+import uuid
+
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import func, select
+from pydantic import BaseModel, Field
+from sqlalchemy import func, or_, select
 
 from app.shared.db import database, table
-from app.modules.identity_org.public import role_codes
+from app.modules.audit.public import make_event, publish_event
+from app.modules.identity_org.public import role_codes, allocation_stage_team
+from app.shared.events.bus import event_bus
+from app.shared.events.contracts import NOTIFICATION_REQUESTED, NOTIFICATION_REQUESTED_VERSION, NotificationRequestedV1
+from app.modules.los.services.allocation_ui_rules import (candidate_is_eligible, member_availability,
+    reassignment_reason_required, choose_balanced_member, visible_team_ids)
 
 logger = logging.getLogger("ayodhya.allocation.api")
+
+
+class AssignmentAction(BaseModel):
+    user_id: int | None = Field(default=None, gt=0)
+    reason: str | None = Field(default=None, max_length=500)
+    mode: str = Field(default="MANUAL", pattern="^(MANUAL|AUTO)$")
+
+
+class BulkAssignment(BaseModel):
+    application_ids: list[int] = Field(min_length=1, max_length=200)
+    user_id: int | None = Field(default=None, gt=0)
+    reason: str | None = Field(default=None, max_length=500)
+    mode: str = Field(default="MANUAL", pattern="^(MANUAL|AUTO|BALANCE)$")
+
+
+class LeaveChange(BaseModel):
+    leave_from: date
+    leave_to: date
+    reason: str = Field(min_length=3, max_length=500)
+
+
+class ReturnStepInput(BaseModel):
+    reason: str = Field(min_length=3, max_length=500)
 
 
 def create_allocation_router(actor_dependency):
     router = APIRouter(prefix="/api/los/allocation", tags=["Allocation"])
 
-    @router.get("/overview")
-    def overview(user: int = Depends(actor_dependency)):
-        if "SUPER_ADMIN" not in role_codes(user):
-            raise HTTPException(403, "Allocation overview is available to Super Admin only")
-        assignments, teams = table("los", "allocation_assignments"), table("identity", "allocation_teams")
-        users, summary, cases, alerts = (table("identity", "users"), table("los", "los_summary"),
-            table("los", "application_details"), table("los", "allocation_alerts"))
+    def scope(user_id):
+        roles = role_codes(user_id)
+        if "SUPER_ADMIN" in roles:
+            return visible_team_ids(roles,None,None)
+        teams, members = table("identity", "allocation_teams"), table("identity", "team_members")
+        today = date.today()
+        with database("identity").connect() as connection:
+            ids = set(connection.execute(select(teams.c.id).where(
+                teams.c.status == "ACTIVE", teams.c.manager_user_id == user_id,
+                teams.c.effective_from <= today,
+                or_(teams.c.effective_to.is_(None), teams.c.effective_to >= today))).scalars().all())
+            manager_membership = connection.execute(select(members.c.team_id).where(
+                members.c.user_id == user_id, members.c.status == "ACTIVE",
+                members.c.level.in_(("TEAM_MANAGER", "MANAGER")), members.c.effective_from <= today,
+                or_(members.c.effective_to.is_(None), members.c.effective_to >= today))).scalars().all()
+        ids=visible_team_ids(roles,ids,manager_membership)
+        if not ids:
+            raise HTTPException(403, "Allocation is available to Super Admins and team managers")
+        return ids
+
+    def emit_action(user_id, row, action, reason, old_user, new_user):
+        now = datetime.now(timezone.utc).isoformat()
+        roles = sorted(role_codes(user_id))
+        publish_event(make_event(event_id=str(uuid.uuid4()), actor_id=user_id,
+            actor_name=f"Employee {user_id}", actor_role=",".join(roles), branch_id=row["branch_id"],
+            occurred_at=now, module="los", entity="allocation", entity_id=str(row["application_id"]),
+            action=action, old_value={"assigned_user_id": old_user},
+            new_value={"assigned_user_id": new_user, "team_id": row["team_id"], "stage": row["stage"]},
+            reason=reason))
+        if new_user:
+            event_bus.publish(NOTIFICATION_REQUESTED, NOTIFICATION_REQUESTED_VERSION,
+                NotificationRequestedV1(event_id=str(uuid.uuid4()), event_name="ALLOCATION_ASSIGNED",
+                    channel="IN_APP", language="English", recipient=str(new_user),
+                    variables={"application_id": str(row["application_id"]), "stage": row["stage"]}))
+
+    def queue_data(user_id, *, team_id=None, stage=None, branch_id=None, user_filter=None,
+                   tat_status=None, search=None):
+        allowed_teams = scope(user_id)
+        assignments, summary, cases = (table("los", name) for name in
+            ("allocation_assignments", "los_summary", "application_details"))
+        requirements, products = table("los", "loan_requirement"), table("los", "product_versions")
+        teams, members, users, maps = (table("identity", name) for name in
+            ("allocation_teams", "team_members", "users", "stage_team_map"))
+        latest = select(assignments.c.id).where(assignments.c.application_id == cases.c.id,
+            assignments.c.stage_code == summary.c.stage,
+            assignments.c.status.in_(("OPEN", "UNASSIGNED"))).order_by(assignments.c.id.desc()).limit(1).scalar_subquery()
+        query = select(cases.c.id.label("application_id"), cases.c.application_number,cases.c.sourced_by_user_id,
+            summary.c.stage, summary.c.status.label("case_status"), summary.c.branch_id,
+            summary.c.stage_entered_at, requirements.c.requested_amount, products.c.product_code,
+            products.c.sub_product_code, assignments.c.id.label("assignment_id"), assignments.c.team_id,
+            assignments.c.assigned_user_id, assignments.c.assigned_at,
+            assignments.c.status.label("assignment_status"), teams.c.name.label("team_name"),
+            teams.c.manager_user_id, maps.c.tat_hours).select_from(
+                cases.join(summary, summary.c.application_id == cases.c.id)
+                .join(requirements, requirements.c.application_id == cases.c.id)
+                .join(products, products.c.id == requirements.c.product_version_id)
+                .outerjoin(assignments, assignments.c.id == latest)
+                .outerjoin(teams, teams.c.id == assignments.c.team_id)
+                .outerjoin(maps, maps.c.stage_code == summary.c.stage))
+        query=query.where(summary.c.status.notin_(("Completed","Rejected","Cancelled","Declined","Disbursed")))
+        allowed_stages = []
+        for name in ("Application", "Pre-Ops", "Credit", "Pre-Sanction", "Sanction", "Post-Ops", "Disbursal", "QC"):
+            mapping = allocation_stage_team(name)
+            if mapping and (allowed_teams is None or int(mapping["team_id"]) in allowed_teams):
+                allowed_stages.append(name)
+        if allowed_teams is not None:
+            query = query.where(or_(assignments.c.team_id.in_(allowed_teams),
+                (assignments.c.team_id.is_(None) & summary.c.stage.in_(allowed_stages))))
+        if team_id:
+            if allowed_teams is not None and team_id not in allowed_teams:
+                raise HTTPException(403, "That team is outside your allocation scope")
+            query = query.where(or_(assignments.c.team_id == team_id,
+                (assignments.c.team_id.is_(None) & summary.c.stage.in_([name for name in allowed_stages
+                    if allocation_stage_team(name) and int(allocation_stage_team(name)["team_id"]) == team_id]))))
+        if stage: query = query.where(summary.c.stage == stage)
+        if branch_id: query = query.where(summary.c.branch_id == branch_id)
+        if user_filter: query = query.where(assignments.c.assigned_user_id == user_filter)
+        if search: query = query.where(cases.c.application_number.ilike(f"%{search.strip()}%"))
+        with database("los").connect() as connection:
+            rows = connection.execute(query.order_by(summary.c.stage, cases.c.application_number)).mappings().all()
+            load_rows = connection.execute(select(assignments.c.assigned_user_id, func.count(assignments.c.id))
+                .where(assignments.c.status == "OPEN", assignments.c.assigned_user_id.is_not(None))
+                .group_by(assignments.c.assigned_user_id)).all()
+            sales_assigned=select(assignments.c.id).where(assignments.c.application_id==cases.c.id,
+                assignments.c.stage_code=="Application",assignments.c.status=="OPEN").exists()
+            sales_load_rows=connection.execute(select(cases.c.sourced_by_user_id,func.count(cases.c.id))
+                .select_from(cases.join(summary,summary.c.application_id==cases.c.id))
+                .where(summary.c.stage=="Application",~sales_assigned).group_by(cases.c.sourced_by_user_id)).all()
+            alerts_table = table("los", "allocation_alerts")
+            alert_query=select(alerts_table).where(alerts_table.c.resolved_at.is_(None))
+            if allowed_teams is not None: alert_query=alert_query.where(alerts_table.c.team_id.in_(allowed_teams))
+            alert_rows = connection.execute(alert_query.order_by(alerts_table.c.created_at.desc())).mappings().all()
+        user_ids = {int(row["assigned_user_id"]) for row in rows if row["assigned_user_id"]}
+        if allowed_teams is None:
+            team_query = select(teams.c.id, teams.c.team_code, teams.c.name, teams.c.manager_user_id).where(teams.c.status=="ACTIVE")
+        else:
+            team_query = select(teams.c.id, teams.c.team_code, teams.c.name, teams.c.manager_user_id).where(teams.c.id.in_(allowed_teams),teams.c.status=="ACTIVE")
+        with database("identity").connect() as connection:
+            team_rows = connection.execute(team_query).mappings().all()
+            today=date.today()
+            member_query = select(members.c.id, members.c.team_id, members.c.user_id, members.c.level, members.c.capacity_cap,
+                members.c.scope_type, members.c.scope_id,
+                members.c.availability, members.c.leave_from, members.c.leave_to, members.c.last_assignment_at, users.c.employee_code,
+                users.c.full_name).select_from(members.join(users, users.c.id == members.c.user_id)
+                    .join(teams, teams.c.id==members.c.team_id)).where(
+                    members.c.status == "ACTIVE", users.c.status == "active")
+            member_query=member_query.where(members.c.effective_from<=today,
+                or_(members.c.effective_to.is_(None),members.c.effective_to>=today),teams.c.status=="ACTIVE",
+                teams.c.effective_from<=today,or_(teams.c.effective_to.is_(None),teams.c.effective_to>=today))
+            if allowed_teams is not None: member_query = member_query.where(members.c.team_id.in_(allowed_teams))
+            member_rows = connection.execute(member_query).mappings().all()
+            branches = table("identity", "branches")
+            branch_region = {int(row.id): row.region for row in connection.execute(select(branches.c.id, branches.c.region)).all()}
+        team_index = {int(row["id"]): dict(row) for row in team_rows}
+        members_by_team = {}
+        for row in member_rows: members_by_team.setdefault(int(row["team_id"]), []).append(dict(row))
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
+        workload = {int(k): int(v) for k, v in load_rows}
+        for owner_id,count in sales_load_rows:
+            if owner_id is not None: workload[int(owner_id)]=workload.get(int(owner_id),0)+int(count)
+        assigned_cases = []
+        for raw in rows:
+            row = dict(raw)
+            mapping = allocation_stage_team(row["stage"])
+            if row.get("team_id") is None and mapping:
+                row["team_id"] = mapping["team_id"]
+                row["team_name"] = mapping.get("team_name")
+                row["manager_user_id"] = mapping.get("manager_user_id")
+                row["tat_hours"] = mapping.get("tat_hours")
+            if row.get("assigned_user_id") is None and row["stage"] == "Application" and row.get("sourced_by_user_id"):
+                row["assigned_user_id"] = row["sourced_by_user_id"]
+                row["assignment_status"] = "OPEN"
+            owner = next((item for item in member_rows if item["user_id"] == row["assigned_user_id"]), None)
+            started = row["assigned_at"] or row["stage_entered_at"]
+            age_hours = max(0.0, (now - started).total_seconds() / 3600) if started else 0.0
+            tat_left = float(row["tat_hours"] or 24) - age_hours
+            row.update({"team_code": team_index.get(int(row["team_id"] or 0), {}).get("team_code"),
+                "assigned_user": owner["full_name"] if owner else None,
+                "employee_code": owner["employee_code"] if owner else None,
+                "age_hours": round(age_hours, 1), "tat_left_hours": round(tat_left, 1),
+                "tat_status": "BREACHED" if tat_left < 0 else "ON_TRACK",
+                "assignment_status": row["assignment_status"] or "UNASSIGNED",
+                "product": " / ".join(x for x in (row.pop("product_code", None), row.pop("sub_product_code", None)) if x)})
+            row["candidates"], row["excluded_candidates"] = eligible_candidates(row, user_id, members_by_team, workload,
+                branch_region.get(int(row["branch_id"])))
+            assigned_cases.append(row)
+        if tat_status: assigned_cases = [row for row in assigned_cases if row["tat_status"] == tat_status.upper()]
+        breach_counts = {}
+        for item in assigned_cases:
+            if item["tat_status"] == "BREACHED" and item["assigned_user_id"]:
+                owner = int(item["assigned_user_id"]); breach_counts[owner] = breach_counts.get(owner, 0) + 1
+        workload_out = [{"member_id": row["id"], "user_id": row["user_id"], "name": row["full_name"], "employee_code": row["employee_code"],
+            "team_id": row["team_id"], "team": team_index.get(int(row["team_id"]), {}).get("name"),
+            "open_cases": workload.get(int(row["user_id"]), 0), "tat_breaches": breach_counts.get(int(row["user_id"]), 0),
+            "capacity": row["capacity_cap"], "availability": availability_label(row)} for row in member_rows]
+        return {"cases": assigned_cases, "workload": workload_out, "teams": list(team_index.values()),
+            "alerts": [dict(row) for row in alert_rows], "can_manage": True,
+            "is_super_admin": "SUPER_ADMIN" in role_codes(user_id)}
+
+    def eligible_candidates(row, user_id, members_by_team, workload, branch_region=None):
+        team_id = row.get("team_id")
+        if team_id is None:
+            mapping = allocation_stage_team(row["stage"])
+            team_id = mapping.get("team_id") if mapping else None
+        if team_id is None: return [], []
+        from app.modules.los.services.allocation_service import _conflicts
+        excluded = _conflicts(row["application_id"], row["stage"])
+        eligible, conflicts = [], []
         try:
+            for member in members_by_team.get(int(team_id), []):
+                open_count = workload.get(int(member["user_id"]), 0)
+                allowed, why = candidate_is_eligible(member,team_id,row["branch_id"],branch_region,excluded,workload)
+                if int(member["user_id"]) in excluded:
+                    conflicts.append({"user_id": member["user_id"], "name": member["full_name"], "reason": conflict_reason(row["stage"])})
+                elif allowed:
+                    eligible.append({"user_id": member["user_id"], "name": member["full_name"],
+                        "employee_code": member["employee_code"], "open_cases": open_count,
+                        "availability": member_availability(member), "last_assignment_at": member.get("last_assignment_at")})
+        except Exception:
+            logger.exception("Could not build allocation candidates application_id=%s actor_id=%s", row.get("application_id"), user_id)
+            raise
+        return eligible, conflicts
+
+    availability_label = member_availability
+
+    def conflict_reason(stage):
+        if stage == "Post-Ops": return "The QC checker must differ from the Post-Ops maker."
+        if stage in {"Credit", "Sanction", "Post-Ops", "Disbursal", "QC"}:
+            return "This person prepared or recommended this case."
+        return "This person has a conflict on this case."
+
+    @router.get("/overview")
+    @router.get("/queue")
+    def overview(team_id: int | None = None, stage: str | None = None, branch_id: int | None = None,
+                 user_id: int | None = None, tat_status: str | None = None, search: str | None = None,
+                 user: int = Depends(actor_dependency)):
+        try:
+            data = queue_data(user, team_id=team_id, stage=stage, branch_id=branch_id,
+                user_filter=user_id, tat_status=tat_status, search=search)
+            return data
+        except HTTPException: raise
+        except Exception:
+            logger.exception("Could not load allocation queue actor_id=%s", user)
+            raise HTTPException(503, "Allocation queue could not be loaded. Retry in a moment.")
+
+    @router.post("/assign/{application_id}")
+    def assign(application_id: int, data: AssignmentAction, user: int = Depends(actor_dependency)):
+        try:
+            current = next((row for row in queue_data(user)["cases"] if row["application_id"] == application_id), None)
+            if not current: raise HTTPException(404, "Case is not in a team you can manage")
+            old_owner = current.get("assigned_user_id")
+            if data.mode == "AUTO":
+                if current["stage"] == "Application":
+                    raise HTTPException(422,"Sales assignment is selected at lead creation or manually; Auto-assign is disabled")
+                if old_owner is not None and not (data.reason or "").strip():
+                    raise HTTPException(422,"A reason is required before re-running allocation for an assigned case")
+                from app.modules.los.services.allocation_service import allocate_stage_entry
+                result = allocate_stage_entry(application_id, current["stage"], current["stage"], current["branch_id"], prefer_previous_owner=False)
+                chosen = result.get("assigned_user_id")
+            else:
+                if data.user_id is None: raise HTTPException(422, "Choose a team member")
+                if reassignment_reason_required(old_owner,data.user_id,data.reason):
+                    raise HTTPException(422, "A reason is required to reassign a case")
+                option = next((item for item in current["candidates"] if item["user_id"] == data.user_id), None)
+                if not option and old_owner != data.user_id: raise HTTPException(422, "Choose an available, conflict-free member of this stage team")
+                chosen = data.user_id
+                assignment = table("los", "allocation_assignments"); summary = table("los", "los_summary")
+                now = datetime.now(timezone.utc).replace(tzinfo=None)
+                with database("los").begin() as connection:
+                    locked_case=connection.execute(select(summary.c.stage,summary.c.branch_id).where(
+                        summary.c.application_id==application_id).with_for_update()).mappings().one_or_none()
+                    if not locked_case or locked_case["stage"]!=current["stage"]:
+                        raise HTTPException(409,"The case moved to another stage. Refresh the allocation queue.")
+                    old_owner=connection.scalar(select(assignment.c.assigned_user_id).where(
+                        assignment.c.application_id==application_id,assignment.c.stage_code==current["stage"],
+                        assignment.c.status.in_(("OPEN","UNASSIGNED"))).order_by(assignment.c.id.desc()).limit(1))
+                    if old_owner is None and current["stage"]=="Application":
+                        old_owner=connection.scalar(select(table("los","application_details").c.sourced_by_user_id).where(
+                            table("los","application_details").c.id==application_id))
+                    if reassignment_reason_required(old_owner,chosen,data.reason):
+                        raise HTTPException(422,"A reason is required to reassign a case")
+                    connection.execute(assignment.update().where(assignment.c.application_id == application_id,
+                        assignment.c.stage_code == current["stage"], assignment.c.status.in_(("OPEN", "UNASSIGNED")))
+                        .values(status="CLOSED", released_at=now, remarks=(data.reason or "Manual assignment")))
+                    connection.execute(assignment.insert().values(application_id=application_id, stage_code=current["stage"],
+                        team_id=current["team_id"], assigned_user_id=chosen, assigned_at=now, status="OPEN",
+                        assignment_kind="MANUAL", previous_owner_id=old_owner, remarks=(data.reason or "Manual assignment")))
+                    connection.execute(summary.update().where(summary.c.application_id == application_id).values(assignee_user_id=chosen))
+                    if current["stage"]=="Application":
+                        app_table=table("los","application_details")
+                        connection.execute(app_table.update().where(app_table.c.id==application_id).values(sourced_by_user_id=chosen))
+                    if current["stage"] == "Credit":
+                        state = table("los", "credit_workflow_state"); credit_assignments=table("los", "credit_assignments")
+                        if connection.scalar(select(state.c.application_id).where(state.c.application_id==application_id)):
+                            connection.execute(state.update().where(state.c.application_id==application_id).values(assigned_analyst_id=chosen,updated_at=now))
+                        prior=connection.scalar(select(credit_assignments.c.id).where(credit_assignments.c.application_id==application_id).order_by(credit_assignments.c.id.desc()).limit(1))
+                        if prior: connection.execute(credit_assignments.update().where(credit_assignments.c.id==prior).values(analyst_id=chosen,assigned_by=user,allocation_type="MANUAL",reason=data.reason or "Manual assignment",assigned_at=now))
+                        else: connection.execute(credit_assignments.insert().values(application_id=application_id,analyst_id=chosen,assigned_by=user,allocation_type="MANUAL",reason=data.reason or "Manual assignment",workload_snapshot={},assigned_at=now))
+                emit_action(user,current,"CASE_REASSIGNED" if old_owner else "CASE_ASSIGNED",data.reason,old_owner,chosen)
+            if data.mode == "AUTO": emit_action(user,current,"CASE_AUTO_ASSIGNED","Auto assignment requested",old_owner,chosen)
+            return {"status":"ASSIGNED" if chosen else "UNASSIGNED","assigned_user_id":chosen}
+        except HTTPException: raise
+        except Exception:
+            logger.exception("Could not assign application_id=%s actor_id=%s", application_id, user)
+            raise HTTPException(503,"Assignment could not be saved. Retry in a moment.")
+
+    @router.post("/bulk-assign")
+    def bulk_assign(data: BulkAssignment, user: int = Depends(actor_dependency)):
+        try:
+            rows = queue_data(user)["cases"]
+            wanted = [row for row in rows if row["application_id"] in set(data.application_ids)]
+            if len(wanted) != len(set(data.application_ids)): raise HTTPException(403,"One or more selected cases are outside your team scope")
+            if data.mode in {"MANUAL", "BALANCE", "AUTO"} and not (data.reason or "").strip() and any(row["assigned_user_id"] for row in wanted):
+                raise HTTPException(422,"A reason is required when reassigning selected cases")
+            result=[]
+            for app_id in data.application_ids:
+                fresh_rows = queue_data(user)["cases"]
+                row = next((item for item in fresh_rows if item["application_id"] == app_id), None)
+                if row is None: raise HTTPException(403,"A selected case is outside your team scope")
+                selected = data
+                if data.mode == "BALANCE":
+                    if not row["candidates"]: raise HTTPException(409,f"No eligible member for {row['application_number']}")
+                    person=choose_balanced_member(row["candidates"])
+                    selected = AssignmentAction(user_id=person["user_id"],reason=data.reason,mode="MANUAL")
+                else:
+                    selected = AssignmentAction(user_id=data.user_id,reason=data.reason,mode="AUTO" if data.mode=="AUTO" else "MANUAL")
+                if data.mode=="AUTO": selected=AssignmentAction(reason=data.reason,mode="AUTO")
+                result.append({"application_id":row["application_id"],**assign(row["application_id"],selected,user)})
+            return {"items":result}
+        except HTTPException: raise
+        except Exception:
+            logger.exception("Could not bulk-assign actor_id=%s",user)
+            raise HTTPException(503,"Bulk assignment could not be completed. Retry in a moment.")
+
+    @router.post("/team-members/{member_id}/leave")
+    def set_leave(member_id: int, data: LeaveChange, user: int = Depends(actor_dependency)):
+        try:
+            allowed=scope(user); members=table("identity","team_members"); teams=table("identity","allocation_teams")
+            if data.leave_to < data.leave_from: raise HTTPException(422,"Leave end date must be on or after the start date")
+            stmt=select(members.c.id,members.c.team_id).select_from(members.join(teams,teams.c.id==members.c.team_id)).where(members.c.id==member_id)
+            if allowed is not None: stmt=stmt.where(members.c.team_id.in_(allowed))
+            with database("identity").begin() as connection:
+                row=connection.execute(stmt).first()
+                if not row: raise HTTPException(404,"Team member not found in your team")
+                connection.execute(members.update().where(members.c.id==member_id).values(availability="LEAVE",leave_from=data.leave_from,leave_to=data.leave_to,updated_by=user,updated_at=datetime.now(timezone.utc).replace(tzinfo=None)))
+            publish_event(make_event(event_id=str(uuid.uuid4()),actor_id=user,actor_name=f"Employee {user}",actor_role=",".join(sorted(role_codes(user))),occurred_at=datetime.now(timezone.utc).isoformat(),module="identity_org",entity="team_member",entity_id=str(member_id),action="TEAM_MEMBER_LEAVE_RECORDED",new_value={"leave_from":data.leave_from.isoformat(),"leave_to":data.leave_to.isoformat()},reason=data.reason))
             from app.modules.los.services.allocation_service import reconcile_unavailable_assignments
             reconcile_unavailable_assignments()
-            with database("los").connect() as los_conn, database("identity").connect() as identity_conn:
-                case_rows = los_conn.execute(select(cases.c.application_number, summary.c.stage,
-                    summary.c.status, summary.c.application_id, assignments.c.assigned_user_id,
-                    assignments.c.team_id, assignments.c.status.label("assignment_status"),
-                    assignments.c.assigned_at).select_from(cases.join(summary,
-                    summary.c.application_id == cases.c.id).outerjoin(assignments,
-                    assignments.c.id == select(assignments.c.id).where(
-                        assignments.c.application_id == cases.c.id,
-                        assignments.c.stage_code == summary.c.stage,
-                        assignments.c.status.in_(("OPEN", "UNASSIGNED"))
-                    ).order_by(assignments.c.id.desc()).limit(1).scalar_subquery())).order_by(
-                        summary.c.stage, cases.c.application_number)).mappings().all()
-                team_rows = identity_conn.execute(select(teams.c.id, teams.c.team_code, teams.c.name)).all()
-                team_by_id = {int(row.id): {"team_code": row.team_code, "team_name": row.name} for row in team_rows}
-                user_rows = identity_conn.execute(select(users.c.id, users.c.employee_code, users.c.full_name)
-                    .where(users.c.status == "active")).all()
-                user_by_id = {int(row.id): {"employee_code": row.employee_code, "user_name": row.full_name} for row in user_rows}
-                workload_rows = los_conn.execute(select(assignments.c.assigned_user_id,
-                    assignments.c.stage_code, func.count(assignments.c.id).label("count")).where(
-                    assignments.c.status == "OPEN", assignments.c.assigned_user_id.is_not(None)
-                ).group_by(assignments.c.assigned_user_id, assignments.c.stage_code)).all()
-                open_alerts = los_conn.execute(select(alerts.c.id, alerts.c.application_id,
-                    alerts.c.stage_code, alerts.c.alert_type, alerts.c.message, alerts.c.created_at,
-                    alerts.c.team_id).where(alerts.c.resolved_at.is_(None)).order_by(alerts.c.created_at.desc())).mappings().all()
-            from app.modules.identity_org.public import allocation_stage_weights
-            weights = allocation_stage_weights()
-            workload = {}
-            for row in workload_rows:
-                user_id = int(row.assigned_user_id)
-                workload[user_id] = workload.get(user_id, 0) + int(row.count) * float(weights.get(row.stage_code, 1))
-            cases_out = []
-            for row in case_rows:
-                team = team_by_id.get(int(row["team_id"]), {}) if row["team_id"] is not None else {}
-                assigned = user_by_id.get(int(row["assigned_user_id"]), {}) if row["assigned_user_id"] is not None else {}
-                cases_out.append({"application_number": row["application_number"], "application_id": row["application_id"],
-                    "stage": row["stage"], "case_status": row["status"], "team_code": team.get("team_code"),
-                    "team_name": team.get("team_name"), "assigned_user_id": row["assigned_user_id"],
-                    "assigned_user": assigned.get("user_name"), "employee_code": assigned.get("employee_code"),
-                    "assignment_status": row["assignment_status"] or "UNASSIGNED", "assigned_at": row["assigned_at"]})
-            return {"cases": cases_out,
-                "workload": [{"user_id": item["id"], "employee_code": item["employee_code"],
-                    "name": item["full_name"], "weighted_open_cases": workload.get(int(item["id"]), 0)}
-                    for item in user_rows],
-                "alerts": [{**dict(row), "team": team_by_id.get(int(row["team_id"]), {}).get("team_name")}
-                    for row in open_alerts]}
-        except HTTPException:
-            raise
+            return {"status":"LEAVE_RECORDED","reallocated":True}
+        except HTTPException: raise
         except Exception:
-            logger.exception("Could not load allocation overview for actor_id=%s", user)
-            raise HTTPException(503, "Allocation overview could not be loaded. Try again.")
+            logger.exception("Could not update team member availability member_id=%s actor_id=%s",member_id,user)
+            raise HTTPException(503,"Availability could not be updated. Retry in a moment.")
+
+    @router.post("/return-to-previous/{application_id}")
+    def return_to_previous(application_id: int, data: ReturnStepInput, user: int = Depends(actor_dependency)):
+        try:
+            if "SUPER_ADMIN" not in role_codes(user):
+                raise HTTPException(403,"Only Super Admin may return a case to a previous step")
+            summary=table("los","los_summary"); history=table("los","stage_history"); assignments=table("los","allocation_assignments")
+            now=datetime.now(timezone.utc).replace(tzinfo=None)
+            with database("los").begin() as connection:
+                current=connection.execute(select(summary).where(summary.c.application_id==application_id).with_for_update()).mappings().one_or_none()
+                if not current: raise HTTPException(404,"Application not found")
+                previous=connection.execute(select(history).where(history.c.application_id==application_id).order_by(history.c.id.desc()).limit(1)).mappings().one_or_none()
+                if not previous: raise HTTPException(409,"This case has no earlier workflow step to return to")
+                old_stage,old_substage,old_status=current["stage"],current["sub_stage"],current["status"]
+                target_stage=previous["from_stage"]
+                values={"stage":target_stage,"sub_stage":previous.get("from_sub_stage") or "","status":previous.get("from_status") or "In Progress","stage_entered_at":now,"assignee_user_id":current["assignee_user_id"] if target_stage==old_stage else None}
+                connection.execute(summary.update().where(summary.c.application_id==application_id).values(**values))
+                connection.execute(history.insert().values(application_id=application_id,actor_id=user,
+                    from_stage=old_stage,to_stage=values["stage"],from_sub_stage=old_substage,to_sub_stage=values["sub_stage"],
+                    from_status=old_status,to_status=values["status"],remarks=data.reason,elapsed_seconds=max(0,int((now-current["stage_entered_at"]).total_seconds())),created_at=now))
+                if target_stage!=old_stage:
+                    connection.execute(assignments.update().where(assignments.c.application_id==application_id,
+                        assignments.c.stage_code==old_stage,assignments.c.status.in_(("OPEN","UNASSIGNED"))).values(
+                        status="CLOSED",released_at=now,remarks=data.reason))
+            publish_event(make_event(event_id=str(uuid.uuid4()),actor_id=user,actor_name=f"Employee {user}",
+                actor_role="SUPER_ADMIN",branch_id=current["branch_id"],occurred_at=now.isoformat(),module="los",
+                entity="application",entity_id=str(application_id),action="SUPER_ADMIN_RETURNED_STEP",
+                old_value={"stage":old_stage,"step":old_substage},new_value={"stage":values["stage"],"step":values["sub_stage"]},reason=data.reason))
+            if values["stage"] in {"Pre-Ops","Credit","Pre-Sanction","Sanction","Post-Ops","Disbursal","QC"}:
+                from app.modules.los.services.allocation_service import allocate_stage_entry
+                allocate_stage_entry(application_id,values["stage"],old_stage,current["branch_id"],entered_at=now)
+            return {"status":"RETURNED","stage":values["stage"],"step":values["sub_stage"]}
+        except HTTPException: raise
+        except Exception:
+            logger.exception("Could not return application_id=%s to a prior step actor_id=%s",application_id,user)
+            raise HTTPException(503,"The case could not be returned. Retry in a moment.")
 
     return router

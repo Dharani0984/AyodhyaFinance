@@ -650,3 +650,31 @@ button,input,select{border-radius:6px}
 .allocation-overview table,.allocation-masters table{min-width:680px}
 .allocation-overview .alert,.allocation-masters .alert{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
 .allocation-masters .section-title p{margin:6px 0 0;color:#718096}
+/* Global allocation Part 2: compact controls that wrap at laptop widths. */
+.allocation-v2{min-width:0;max-width:100%;}
+.allocation-v2 .panel{min-width:0;}
+.allocation-tabs{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px;border-bottom:1px solid var(--line,#dce3ed);padding-bottom:10px;}
+.allocation-tabs button{border:1px solid var(--line,#dce3ed);background:#fff;border-radius:9px;padding:9px 14px;color:#344054;font-weight:700;cursor:pointer;}
+.allocation-tabs button.active{background:#315eea;color:#fff;border-color:#315eea;}
+.allocation-filter-grid{display:grid;grid-template-columns:repeat(6,minmax(110px,1fr));gap:10px;align-items:end;}
+.allocation-filter-grid label,.allocation-actions label{display:grid;gap:5px;font-size:12px;font-weight:700;color:#526174;min-width:0;}
+.allocation-filter-grid input,.allocation-filter-grid select,.allocation-actions select,.allocation-bulk select,.allocation-bulk input,.allocation-view-as select{box-sizing:border-box;min-width:0;width:100%;height:38px;border:1px solid #d7dee8;border-radius:8px;padding:7px 9px;background:#fff;color:#253247;}
+.allocation-search{grid-column:span 2;}
+.allocation-table-wrap{max-width:100%;overflow-x:auto;}
+.allocation-table-wrap table{width:100%;border-collapse:collapse;}
+.allocation-table-wrap th,.allocation-table-wrap td{text-align:left;padding:11px 9px;border-bottom:1px solid #edf0f5;white-space:normal;}
+.allocation-table-wrap td small,.allocation-case-main small{display:block;color:#778396;margin-top:4px;}
+.allocation-list-heading{display:flex;justify-content:space-between;align-items:center;gap:12px;}
+.allocation-case-row{display:grid;grid-template-columns:24px minmax(180px,1fr) minmax(280px,1.35fr);gap:12px;align-items:center;padding:14px 0;border-top:1px solid #edf0f5;min-width:0;}
+.allocation-case-main{min-width:0;overflow-wrap:anywhere;}
+.allocation-actions{display:grid;grid-template-columns:minmax(140px,1fr) minmax(110px,auto) minmax(100px,auto);gap:7px;align-items:end;min-width:0;}
+.allocation-actions button,.allocation-bulk button{min-height:36px;padding:7px 11px;font-size:13px;white-space:nowrap;}
+.allocation-reason{box-sizing:border-box;grid-column:1 / 2;width:100%;min-width:0;height:36px;padding:7px;border:1px solid #d7dee8;border-radius:8px;}
+.allocation-conflict{color:#8b4c2a!important;cursor:help;}
+.allocation-bulk,.allocation-view-as{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:12px;}
+.allocation-bulk select,.allocation-bulk input{max-width:290px;}
+.allocation-view-as select{max-width:380px;}
+.view-as-banner{position:sticky;top:0;z-index:20;display:flex;justify-content:center;align-items:center;gap:12px;padding:9px 12px;background:#fff4d6;color:#684b00;border:1px solid #edcf77;border-radius:8px;margin-bottom:10px;font-weight:700;}
+.view-as-banner button{padding:5px 12px;}
+@media(max-width:1100px){.allocation-filter-grid{grid-template-columns:repeat(3,minmax(120px,1fr));}.allocation-case-row{grid-template-columns:24px minmax(150px,1fr);}.allocation-actions{grid-column:2;grid-template-columns:repeat(2,minmax(120px,1fr));}}
+@media(max-width:640px){.allocation-filter-grid{grid-template-columns:repeat(2,minmax(0,1fr));}.allocation-search{grid-column:span 2;}.allocation-actions{grid-template-columns:1fr 1fr;}.allocation-case-row{grid-template-columns:20px minmax(0,1fr);}.allocation-bulk select,.allocation-bulk input{max-width:none;flex:1 1 100%;}}

@@ -9,6 +9,13 @@ CAM_TAB_ORDER = ("applicant", "income", "bureau", "bank_analysis", "eligibility"
 CAM_RULE_BY_TAB = {item["tab_code"]: item for item in CAM_RULES}
 
 
+def super_admin_decision_denied(role_codes, authority_roles):
+    """Super Admin visibility never substitutes for the matching decision role."""
+    roles = {str(item).upper() for item in (role_codes or ())}
+    authorities = {str(item).upper() for item in (authority_roles or ())} - {"SUPER_ADMIN", "ADMIN"}
+    return "SUPER_ADMIN" in roles and not roles.intersection(authorities)
+
+
 def cam_decimal(value, label):
     """Parse a user supplied CAM amount as a finite, non-negative Decimal."""
     if value is None or (isinstance(value, str) and not value.strip()):

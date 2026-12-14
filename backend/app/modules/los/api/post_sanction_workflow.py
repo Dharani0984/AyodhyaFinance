@@ -16,6 +16,7 @@ from app.modules.integration_adapter.public import (
     create_esign_request, register_enach_mandate, submit_payout, verify_bank_account,
 )
 from app.modules.los.services.document_storage import put_private_object
+from app.modules.los.services.credit_rules import super_admin_decision_denied
 from app.modules.masters.public import (
     add_working_hours, get_reason_code, is_working_day, list_reason_codes, list_workflow_templates,
 )
@@ -185,6 +186,8 @@ def create_post_sanction_router(actor_dependency):
         owner = step.get("owner_role")
         owners = {str(owner).upper()} if isinstance(owner, str) else {str(item).upper() for item in (owner or [])}
         roles = record["roles"]
+        if writable and super_admin_decision_denied(roles, owners):
+            raise HTTPException(403, f"You can view this case. Decisions are made by {', '.join(sorted(owners))}")
         if not roles.intersection(owners | {"ADMIN", "SUPER_ADMIN"}):
             raise HTTPException(403, f"Only {', '.join(sorted(owners))} or Admin may act on {step_label}")
         if writable and not roles.intersection({"ADMIN", "SUPER_ADMIN"}):

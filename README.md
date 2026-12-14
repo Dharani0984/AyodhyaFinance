@@ -980,4 +980,28 @@ The seed prints the corresponding deterministic `@seed.invalid` emails and creat
 
 ### Allocation verification
 
-From PowerShell at the repository root, apply migrations and seed using the existing project scripts, then run `scripts\\test.ps1` and `scripts\\e2e.ps1`. The allocation overview is read-only in Part 1; assignment, reassignment and bulk actions are intentionally not present yet.
+From PowerShell at the repository root, apply migrations and seed using the existing project scripts, then run `scripts\\test.ps1` and `scripts\\e2e.ps1`.
+
+## Global allocation · Part 2
+
+The **Allocation** page has Unassigned, Assigned and Workload tabs with team, stage,
+branch, user, TAT and application-number filters. Super Admin sees all teams; a team
+manager sees only teams for which they are the effective manager. An application-stage
+case keeps its selected SM/BM and is never auto-assigned.
+
+Manual assign, auto-assign, bulk assign and “Balance across team” operate on the owning
+stage team only. Candidate lists exclude out-of-scope, unavailable, full-capacity and
+conflict-bound employees; excluded conflicts show a short reason on hover. Reassignment
+requires a reason. Each action records an audit event and publishes an in-app assignment
+notification. Team managers can set leave dates for their own team; open cases are
+reconciled immediately.
+
+Super Admin can return a case to its previous recorded workflow step with a reason.
+Decision APIs remain restricted to the matching authority role, and the case page shows
+a read-only banner to Super Admin. `allow_super_override` is OFF; the second-approver
+override action is not enabled in this part, so an admin cannot bypass a decision role.
+
+In development and test, Super Admin can use **View as user** with seeded
+`@seed.invalid` accounts. The API validates the original Super Admin session and a signed
+view cookie, rejects the feature in production, and audits both entry and exit. The app
+shows a persistent “Viewing as …” banner with an Exit action.
