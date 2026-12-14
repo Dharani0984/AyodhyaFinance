@@ -116,10 +116,11 @@ async function request(path, payload, method = payload === undefined ? 'GET' : '
     const technicalDetails=serverDetail.technical_details||null;
     const referenceId=technicalDetails?.reference_id||serverDetail.reference_id||response.headers.get('X-Request-ID')||requestId;
     const detailMessage=Array.isArray(data?.detail)
-      ? data.detail.map(item=>item?.msg||item?.loc?.join('.')||'Invalid request').join('; ')
+      ? 'Check the entered values.'
       : typeof data?.detail==='string' ? data.detail : data?.detail ? [data.detail.message,
-          ...(data.detail.missing_fields||[]),...(data.detail.missing_sections||[]),...(data.detail.missing_documents||[])]
-          .filter(Boolean).join(' · ')||JSON.stringify(data.detail) : null;
+          ...((data.detail.missing_fields||data.detail.errors||[]).map(item=>item?.message||item?.field_label||'')),
+          ...(data.detail.missing_sections||[]),...(data.detail.missing_documents||[])]
+          .filter(Boolean).join(' · ')||'Check the entered values.' : null;
     const message = response.status >= 500
       ? `Something went wrong while processing this request. Please retry. Reference: ${referenceId}`
       : detailMessage || (data === null
@@ -130,6 +131,7 @@ async function request(path, payload, method = payload === undefined ? 'GET' : '
     failure.requestId=referenceId;
     failure.requestPath=technicalDetails?.request_path||path;
     failure.field=serverDetail.field||null;
+    failure.validationErrors=serverDetail.errors||serverDetail.missing_fields||[];
     failure.technicalDetails=technicalDetails;
     throw failure;
   }
