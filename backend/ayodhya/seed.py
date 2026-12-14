@@ -173,20 +173,20 @@ def _seed_all():
         for branch_id, branch_code, branch_name in branch_rows:
             find_or_add(db, branches, ("id",), id=branch_id, branch_code=branch_code, name=branch_name,
                         status="active", created_at=now, updated_at=now)
-        for code, role, branches, email, mobile in (
-            ("SM001", "SM", (1,), "sm@example.test", "+910000000001"),
-            ("BM001", "BM", (1, 2), "bm@example.test", "+910000000002"),
-            ("CREDIT001", "CREDIT", (1, 2), "credit@example.test", "+910000000006"),
-            ("SANCTION001", "SANCTION", (1, 2), "sanction@example.test", "+910000000008"),
-            ("PRESAN001", "PRESANCTION", (1, 2), "presanction@example.test", "+910000000007"),
-            ("PREOPS001", "PREOPS", (1, 2), "preops@example.test", "+910000000003"),
-            ("POSTOPS001", "POSTOPS", (1, 2), "postops@example.test", "+910000000009"),
-            ("DISBURSEMENT001", "DISBURSEMENT", (1, 2), "disbursement@example.test", "+910000000010"),
-            ("QC001", "QC", (1, 2), "qc@example.test", "+910000000011"),
-            ("SM002", "SM", (2,), "sm2@example.test", "+910000000004"),
-            ("SUPER01", "SUPER_ADMIN", (1, 2), "super@example.test", "+910000000005"),
-            ("POLICYMAKER01", "POLICY_MAKER", (1,), "policy.maker@example.test", "+910000000012"),
-            ("POLICYAPPROVER01", "POLICY_APPROVER", (1,), "policy.approver@example.test", "+910000000013"),
+        for code, role, branches in (
+            ("SM001", "SM", (1,)),
+            ("BM001", "BM", (1, 2)),
+            ("CREDIT001", "CREDIT", (1, 2)),
+            ("SANCTION001", "SANCTION", (1, 2)),
+            ("PRESAN001", "PRESANCTION", (1, 2)),
+            ("PREOPS001", "PREOPS", (1, 2)),
+            ("POSTOPS001", "POSTOPS", (1, 2)),
+            ("DISBURSEMENT001", "DISBURSEMENT", (1, 2)),
+            ("QC001", "QC", (1, 2)),
+            ("SM002", "SM", (2,)),
+            ("SUPER01", "SUPER_ADMIN", (1, 2)),
+            ("POLICYMAKER01", "POLICY_MAKER", (1,)),
+            ("POLICYAPPROVER01", "POLICY_APPROVER", (1,)),
         ):
             role_row = find_or_add(db, roles, ("code",), code=role)
             employee = find_or_add_employee(db, users, code,
@@ -198,16 +198,16 @@ def _seed_all():
         # Credit-only test identities use the same local DEMO_EMPLOYEE_PASSWORD
         # as every other seeded account. They are guarded from production above.
         credit_test_users = (
-            ("CREDITMGR001", "CREDIT_MANAGER", "Credit Manager", "credit.manager@example.test"),
-            ("CREDITMGR002", "CREDIT_MANAGER", "Credit Manager Two", "credit.manager2@example.test"),
-            ("CREDITANALYST001", "CREDIT_ANALYST", "Credit Analyst One", "credit.analyst1@example.test"),
-            ("CREDITANALYST002", "CREDIT_ANALYST", "Credit Analyst Two", "credit.analyst2@example.test"),
-            ("REGIONALCREDIT001", "REGIONAL_CREDIT", "Regional Credit Head", "regional.credit@example.test"),
-            ("REGIONALCREDIT002", "REGIONAL_CREDIT", "Regional Credit Head Two", "regional.credit2@example.test"),
-            ("CCO001", "CHIEF_CREDIT_OFFICER", "Chief Credit Officer", "cco@example.test"),
+            ("CREDITMGR001", "CREDIT_MANAGER", "Credit Manager"),
+            ("CREDITMGR002", "CREDIT_MANAGER", "Credit Manager Two"),
+            ("CREDITANALYST001", "CREDIT_ANALYST", "Credit Analyst One"),
+            ("CREDITANALYST002", "CREDIT_ANALYST", "Credit Analyst Two"),
+            ("REGIONALCREDIT001", "REGIONAL_CREDIT", "Regional Credit Head"),
+            ("REGIONALCREDIT002", "REGIONAL_CREDIT", "Regional Credit Head Two"),
+            ("CCO001", "CHIEF_CREDIT_OFFICER", "Chief Credit Officer"),
         )
         credit_test_user_ids = {}
-        for employee_code, role_code, full_name, email in credit_test_users:
+        for employee_code, role_code, full_name in credit_test_users:
             role_row = find_or_add(db, roles, ("code",), code=role_code)
             employee = find_or_add_employee(db, users, employee_code, full_name, password, password_hash)
             find_or_add(db, assignments, ("user_id", "branch_id", "role_id"),
@@ -220,20 +220,20 @@ def _seed_all():
                 user_id=super_admin["id"], branch_id=1, role_id=manager_role["id"])
         # Synthetic branch officers make the branch -> SM/BM selectors usable in development.
         branch_officers = (
-            (3, "DEMO_SM_NLR", "Demo SM - Nellore", "sm.nellore@example.test", "+910000000021", "SM"),
-            (3, "DEMO_BM_NLR", "Demo BM - Nellore", "bm.nellore@example.test", "+910000000022", "BM"),
-            (4, "DEMO_SM_TPT", "Demo SM - Tirupati", "sm.tirupati@example.test", "+910000000023", "SM"),
-            (4, "DEMO_BM_TPT", "Demo BM - Tirupati", "bm.tirupati@example.test", "+910000000024", "BM"),
-            (5, "DEMO_SM_HYD", "Demo SM - Hyderabad", "sm.hyderabad@example.test", "+910000000025", "SM"),
-            (5, "DEMO_BM_HYD", "Demo BM - Hyderabad", "bm.hyderabad@example.test", "+910000000026", "BM"),
-            (6, "DEMO_SM_RJM", "Demo SM - Rajamahendravaram", "sm.rajamahendravaram@example.test", "+910000000027", "SM"),
-            (6, "DEMO_BM_RJM", "Demo BM - Rajamahendravaram", "bm.rajamahendravaram@example.test", "+910000000028", "BM"),
-            (7, "DEMO_SM_KKD", "Demo SM - Kakinada", "sm.kakinada@example.test", "+910000000029", "SM"),
-            (7, "DEMO_BM_KKD", "Demo BM - Kakinada", "bm.kakinada@example.test", "+910000000030", "BM"),
-            (8, "DEMO_SM_VJA", "Demo SM - Vijayawada", "sm.vijayawada@example.test", "+910000000031", "SM"),
-            (8, "DEMO_BM_VJA", "Demo BM - Vijayawada", "bm.vijayawada@example.test", "+910000000032", "BM"),
+            (3, "DEMO_SM_NLR", "Demo SM - Nellore", "SM"),
+            (3, "DEMO_BM_NLR", "Demo BM - Nellore", "BM"),
+            (4, "DEMO_SM_TPT", "Demo SM - Tirupati", "SM"),
+            (4, "DEMO_BM_TPT", "Demo BM - Tirupati", "BM"),
+            (5, "DEMO_SM_HYD", "Demo SM - Hyderabad", "SM"),
+            (5, "DEMO_BM_HYD", "Demo BM - Hyderabad", "BM"),
+            (6, "DEMO_SM_RJM", "Demo SM - Rajamahendravaram", "SM"),
+            (6, "DEMO_BM_RJM", "Demo BM - Rajamahendravaram", "BM"),
+            (7, "DEMO_SM_KKD", "Demo SM - Kakinada", "SM"),
+            (7, "DEMO_BM_KKD", "Demo BM - Kakinada", "BM"),
+            (8, "DEMO_SM_VJA", "Demo SM - Vijayawada", "SM"),
+            (8, "DEMO_BM_VJA", "Demo BM - Vijayawada", "BM"),
         )
-        for branch_id, employee_code, full_name, email, mobile, role_code in branch_officers:
+        for branch_id, employee_code, full_name, role_code in branch_officers:
             role_row = find_or_add(db, roles, ("code",), code=role_code)
             employee = find_or_add_employee(db, users, employee_code, full_name, password, password_hash)
             employees[employee_code] = (employee["id"], role_row["id"])
