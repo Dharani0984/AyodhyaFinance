@@ -52,6 +52,30 @@ def _document_borrower_values(borrower, kyc_results):
     return normalized, kyc
 
 
+def _document_credit_terms(approved_amount, approved_tenure, approved_rate):
+    """Parse approved terms defensively; incomplete sanction data is a validation issue, not a 500."""
+    from decimal import Decimal, InvalidOperation
+
+    def decimal_value(value):
+        if value is None or (isinstance(value, str) and not value.strip()):
+            return None
+        try:
+            parsed = Decimal(str(value).strip())
+        except (InvalidOperation, TypeError, ValueError):
+            return None
+        return parsed if parsed.is_finite() else None
+
+    amount = decimal_value(approved_amount)
+    rate = decimal_value(approved_rate)
+    try:
+        tenure = int(approved_tenure) if approved_tenure is not None and str(approved_tenure).strip() else None
+    except (TypeError, ValueError, OverflowError):
+        tenure = None
+    if tenure is not None and tenure <= 0:
+        tenure = None
+    return amount, tenure, rate
+
+
 def load_document_context(application_id, user_id):
     """Build document inputs from saved case, approved decision and locked sanction snapshot."""
     from decimal import Decimal
@@ -95,15 +119,10 @@ def load_document_context(application_id, user_id):
     approved_amount = approved_payload.get("approved_amount") or sanction.get("amount")
     approved_tenure = approved_payload.get("approved_tenure_months") or sanction.get("tenure_months")
     approved_rate = approved_payload.get("annual_rate_pct") or sanction.get("annual_interest_rate")
-    try:
-        amount = Decimal(str(approved_amount))
-        tenure = int(approved_tenure)
-        rate = Decimal(str(approved_rate))
-    except (KeyError, TypeError, ValueError):
-        amount, tenure, rate = None, None, None
+    amount, tenure, rate = _document_credit_terms(approved_amount, approved_tenure, approved_rate)
     product = get_application_product(record["product_code"], record.get("sub_product_code") or "STANDARD")
     schedule = {}
-    if amount is not None:
+    if amount is not None and tenure is not None and rate is not None:
         fee_input = {"application_id": application_id, "product_code": record["product_code"],
             "sub_product_code": record.get("sub_product_code") or "STANDARD", "requested_amount": str(amount),
             "sanctioned_amount": str(amount), "tenure_months": tenure, "annual_interest_rate": str(rate),
