@@ -19,6 +19,14 @@ try {
         $env:PYTHONPATH = $backendPath
     }
 
+    Write-Host "Checking committed, staged and working-tree text files..."
+    & node (Join-Path $PSScriptRoot "check-text-sources.mjs")
+    if ($LASTEXITCODE -ne 0) { throw "Text source integrity check failed with exit code $LASTEXITCODE" }
+
+    Write-Host "Compiling all backend Python files..."
+    & $pythonPath -m compileall -q backend
+    if ($LASTEXITCODE -ne 0) { throw "Backend compileall failed with exit code $LASTEXITCODE" }
+
     Write-Host "Running backend, API, migration, policy, architecture and security tests..."
     & $pythonPath -m pytest -q
     if ($LASTEXITCODE -ne 0) { throw "Backend test suite failed with exit code $LASTEXITCODE" }
