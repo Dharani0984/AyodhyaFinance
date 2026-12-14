@@ -69,6 +69,21 @@ describe('CAM tab checklist',()=>{
     }),'POST');
   });
 
+  it('shows seeded deviation type and readable reason choices with a draft warning',()=>{
+    const failures=['BUREAU','EMPLOYMENT','FOIR'].map(code=>({rule_code:code,label:code,actual_value:'—',threshold:'Required',passed:false}));
+    const saved={preview:{rules:failures},deviations:failures.map(rule=>({rule_code:rule.rule_code}))};
+    const draftReadiness={items:readyItems.map(item=>({...item,done:true,status:'Done'})),required:7,complete:7,ready:true};
+    render(<CamWorkspace request={vi.fn().mockResolvedValue({payload:{},completed_tabs:['applicant','income','bureau','bank_analysis']})}
+      data={{...baseData,deviation_types:['BUREAU','EMPLOYMENT','FOIR'],deviation_types_source:'DEVELOPMENT_SAMPLE_PENDING_APPROVAL',
+        appraisal_draft:{payload:{eligibility:saved},completed_tabs:['applicant','income','bureau','bank_analysis']},cam_readiness:draftReadiness}}
+      session={analyst} stage="Credit" step="Credit Appraisal"
+      deviationOptions={[{code:'INCOME_STABILITY',text:'Income stability supported by verified records'}]}/>);
+
+    expect(screen.getByText(/Development sample options are shown for testing/)).toBeTruthy();
+    expect(document.getElementById('cam-deviation-BUREAU-type').querySelector('option[value="BUREAU"]').textContent).toBe('Bureau');
+    expect(document.getElementById('cam-deviation-BUREAU-reason').querySelector('option[value="INCOME_STABILITY"]').textContent).toBe('Income stability supported by verified records');
+  });
+
   it('shows the mitigants rule beside its field and lets empty optional strengths save',async()=>{
     const request=vi.fn().mockResolvedValue({payload:{},completed_tabs:allTabs,draft_version:'v1',cam_version:1,
       updated_at:'2026-12-14T10:00:00',readiness:{items:readyItems,complete:7,required:7,ready:true}});

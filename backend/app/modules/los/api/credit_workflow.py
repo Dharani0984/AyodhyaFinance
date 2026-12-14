@@ -4,6 +4,7 @@ from decimal import Decimal, InvalidOperation
 import json
 import hashlib
 import logging
+import os
 import textwrap
 import uuid
 from types import SimpleNamespace
@@ -650,6 +651,26 @@ def create_credit_workflow_router(actor_dependency):
         bureau_source = sections_data.get("bureau", {}).get("summary") or sections_data.get("bureau", {})
         deviation_matrix = policy_value(record, config.get("deviation_matrix_policy_key", "credit_deviation_approval_matrix"))
         case_deviations, deviation_types = credit_case_deviation_data(case_deviation_rows, deviation_matrix)
+        deviation_types_source = "APPROVED"
+        environment = os.getenv("ENVIRONMENT", "development").strip().lower()
+        if environment in {"dev", "development", "test", "testing"}:
+            # Show seeded draft choices in local/test screens so the fields are
+            # usable. These choices are explicitly marked and never feed the
+            # decision path, which still reads approved product policies only.
+            policy_master = table("los", "policy_master")
+            with database("los").connect() as connection:
+                draft_row = connection.execute(select(policy_master.c.policy_value).where(
+                    policy_master.c.product_code == record["product_code"],
+                    policy_master.c.policy_key == config.get("deviation_matrix_policy_key", "credit_deviation_approval_matrix"),
+                    policy_master.c.status.in_(("DRAFT_PENDING_APPROVAL", "PENDING_APPROVAL")),
+                    policy_master.c.effective_from <= now().date(),
+                    or_(policy_master.c.effective_to.is_(None), policy_master.c.effective_to >= now().date())
+                ).order_by(policy_master.c.version.desc()).limit(1)).scalar_one_or_none()
+            if draft_row:
+                _, draft_deviation_types = credit_case_deviation_data([], draft_row)
+                if draft_deviation_types:
+                    deviation_types = sorted(set(deviation_types) | set(draft_deviation_types))
+                    deviation_types_source = "DEVELOPMENT_SAMPLE_PENDING_APPROVAL"
         safe_appraisals = [{key: value for key, value in dict(row).items() if key != "memo_pdf"}
                            for row in appraisal_rows]
         assigned_analyst = (employee_brief(user, record["branch_id"], int(state_info["assigned_analyst_id"]))
@@ -719,6 +740,7 @@ def create_credit_workflow_router(actor_dependency):
             "cam_readiness": cam_readiness,
             "analyst_candidates": analyst_candidates,
             "deviation_types": deviation_types,
+            "deviation_types_source": deviation_types_source,
             "condition_templates": list_workflow_templates(config.get("condition_template_type", "CREDIT_CONDITION"), record["product_code"])}
 
     @router.post("/cases/{application_id}/allocate")

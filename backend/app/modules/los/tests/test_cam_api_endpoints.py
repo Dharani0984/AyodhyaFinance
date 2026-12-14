@@ -5,7 +5,7 @@ from types import SimpleNamespace
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 import pytest
-from sqlalchemy import (Boolean, Column, DateTime, Integer, JSON, LargeBinary, MetaData,
+from sqlalchemy import (Boolean, Column, Date, DateTime, Integer, JSON, LargeBinary, MetaData,
                         String, Table, create_engine, select)
 
 from app.modules.los.api import credit_workflow as cam_api
@@ -21,7 +21,7 @@ def _test_api(monkeypatch, eligibility_pass=True, database_path=None):
         ("los", "loan_requirement"): [Column("application_id", Integer), Column("product_version_id", Integer), Column("requested_amount", String), Column("tenure_months", Integer), Column("sub_product_code", String)],
         ("los", "los_summary"): [Column("application_id", Integer), Column("stage", String), Column("sub_stage", String), Column("status", String), Column("stage_entered_at", DateTime), Column("created_at", DateTime)],
         ("los", "product_versions"): [Column("id", Integer, primary_key=True), Column("product_code", String), Column("sub_product_code", String), Column("product_name", String)],
-        ("los", "credit_workflow_state"): [Column("application_id", Integer, primary_key=True), Column("assigned_analyst_id", Integer), Column("step_state", JSON), Column("priority", String), Column("tat_started_at", DateTime), Column("tat_due_at", DateTime), Column("tat_paused_at", DateTime), Column("updated_at", DateTime)],
+        ("los", "credit_workflow_state"): [Column("application_id", Integer, primary_key=True), Column("assigned_analyst_id", Integer), Column("step_state", JSON), Column("priority", String), Column("tat_started_at", DateTime), Column("tat_due_at", DateTime), Column("tat_paused_at", DateTime), Column("decision_locked_at", DateTime), Column("tat_breached", Boolean), Column("updated_at", DateTime)],
         ("los", "application_sections"): [Column("id", Integer, primary_key=True), Column("application_id", Integer), Column("section_code", String), Column("payload", JSON)],
         ("los", "credit_appraisal_drafts"): [Column("application_id", Integer, primary_key=True), Column("payload", JSON), Column("completed_tabs", JSON), Column("updated_by", Integer), Column("updated_at", DateTime)],
         ("los", "credit_appraisal_draft_heads"): [Column("application_id", Integer, primary_key=True), Column("current_version", Integer), Column("status", String), Column("updated_at", DateTime), Column("updated_by", Integer), Column("reopen_reason", String)],
@@ -30,13 +30,23 @@ def _test_api(monkeypatch, eligibility_pass=True, database_path=None):
         ("los", "credit_deviations"): [Column("id", Integer, primary_key=True), Column("application_id", Integer), Column("appraisal_id", Integer), Column("rule_code", String), Column("deviation_type", String), Column("actual_value", JSON), Column("policy_value", JSON), Column("reason_code", String), Column("mitigant", String), Column("approver_role", String), Column("status", String), Column("maker_id", Integer), Column("checker_id", Integer), Column("checker_comment", String), Column("created_at", DateTime), Column("updated_at", DateTime)],
         ("los", "stage_history"): [Column("id", Integer, primary_key=True), Column("application_id", Integer), Column("actor_id", Integer), Column("from_stage", String), Column("to_stage", String), Column("from_sub_stage", String), Column("to_sub_stage", String), Column("from_status", String), Column("to_status", String), Column("remarks", String), Column("elapsed_seconds", Integer), Column("created_at", DateTime)],
         ("los", "workflow_master"): [Column("id", Integer, primary_key=True), Column("configuration", JSON)],
+        ("los", "policy_master"): [Column("id", Integer, primary_key=True), Column("product_code", String),
+            Column("policy_key", String), Column("version", Integer), Column("policy_value", JSON),
+            Column("description", String), Column("status", String), Column("effective_from", Date),
+            Column("effective_to", Date), Column("change_reason", String), Column("created_by", Integer),
+            Column("approved_by", Integer), Column("created_at", DateTime), Column("approved_at", DateTime)],
     }
-    names = [
-        "credit_assignments", "credit_conditions", "loan_numbers",
-        "loan_number_counters", "credit_approval_chain", "credit_approval_delegations", "application_queries",
-    ]
-    for name in names:
-        schemas[("los", name)] = [Column("id", Integer, primary_key=True)]
+    schemas[("los", "credit_assignments")] = [Column("id", Integer, primary_key=True), Column("application_id", Integer),
+        Column("analyst_id", Integer), Column("released_at", DateTime)]
+    schemas[("los", "credit_conditions")] = [Column("id", Integer, primary_key=True), Column("application_id", Integer)]
+    schemas[("los", "loan_numbers")] = [Column("id", Integer, primary_key=True), Column("application_id", Integer)]
+    schemas[("los", "loan_number_counters")] = [Column("id", Integer, primary_key=True)]
+    schemas[("los", "credit_approval_chain")] = [Column("id", Integer, primary_key=True), Column("application_id", Integer),
+        Column("chain_version", Integer), Column("level_order", Integer), Column("status", String),
+        Column("assigned_to", Integer), Column("decided_by", Integer), Column("role_code", String),
+        Column("started_at", DateTime)]
+    schemas[("los", "credit_approval_delegations")] = [Column("id", Integer, primary_key=True)]
+    schemas[("los", "application_queries")] = [Column("id", Integer, primary_key=True)]
     schemas[("los", "credit_decisions")] = [Column("id", Integer, primary_key=True),
         Column("application_id", Integer), Column("decision_type", String), Column("decision", String),
         Column("status", String), Column("version", Integer)]
@@ -245,6 +255,44 @@ def test_cam_real_routes_preview_save_each_tab_submit_and_download_pdf(monkeypat
     assert next_draft.json()["completed_tabs"] == expected_completed
 
 
+def test_cam_case_returns_deviation_types_from_draft_only_for_development(monkeypatch, tmp_path):
+    from datetime import date
+
+    client, tables, _, _, engine = _test_api(monkeypatch, database_path=tmp_path / "cam-dropdown.sqlite")
+    monkeypatch.setenv("ENVIRONMENT", "development")
+    monkeypatch.setattr(cam_api, "list_workflow_templates", lambda *_args: [])
+    matrix = {"rules": [
+        {"deviation_type": "BUREAU", "max_amount": 300000, "max_count": 3, "role": "CREDIT_MANAGER"},
+        {"deviation_type": "FOIR", "max_amount": 1000000, "max_count": 5, "role": "REGIONAL_CREDIT"},
+    ]}
+    with engine.begin() as connection:
+        connection.execute(tables[("los", "policy_master")].insert().values(
+            product_code="PERSONAL_EMPLOYEE", policy_key="credit_deviation_approval_matrix",
+            version=1, policy_value=matrix, description="Local draft options",
+            status="DRAFT_PENDING_APPROVAL", effective_from=date.today(), effective_to=None,
+            change_reason="Test-only sample", created_by=None, approved_by=None,
+            created_at=datetime.now(timezone.utc).replace(tzinfo=None), approved_at=None))
+
+    response = client.get("/api/los/credit/cases/8")
+    assert response.status_code == 200, response.text
+    assert response.json()["deviation_types"] == ["BUREAU", "FOIR"]
+    assert response.json()["deviation_types_source"] == "DEVELOPMENT_SAMPLE_PENDING_APPROVAL"
+
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    production_response = client.get("/api/los/credit/cases/8")
+    assert production_response.status_code == 200, production_response.text
+    assert production_response.json()["deviation_types"] == ["FOIR"]
+    assert production_response.json()["deviation_types_source"] == "APPROVED"
+
+
+def test_credit_options_api_returns_readable_active_deviation_reasons(monkeypatch, tmp_path):
+    client, _tables, _, _, _engine = _test_api(monkeypatch, database_path=tmp_path / "cam-options.sqlite")
+    reasons = [{"code": "INCOME_STABILITY", "text": "Income stability supported by verified records", "status": "ACTIVE"}]
+    monkeypatch.setattr(cam_api, "list_reason_codes", lambda reason_type, stage: reasons
+        if (reason_type, stage) == ("DEVIATION", "Credit") else [])
+    response = client.get("/api/los/credit/options")
+    assert response.status_code == 200, response.text
+    assert response.json()["deviation_reasons"] == reasons
 def test_cam_tab_saves_reject_stale_writer_and_failed_submit_keeps_saved_values(monkeypatch, tmp_path):
     client, tables, _fees, _schedule, _engine = _test_api(monkeypatch, eligibility_pass=True,
         database_path=tmp_path / "cam-stale.sqlite")

@@ -624,6 +624,15 @@ code `CREDITANALYST001` and the local `DEMO_EMPLOYEE_PASSWORD` value. The local
 password is set in `backend/.env`; do not commit it. Production seeding is
 rejected, and existing applications are never overwritten.
 
+The same development/test seed adds active Credit deviation reason labels and
+draft sample types (`BUREAU`, `EMPLOYMENT`, `FOIR`) so failed Eligibility rules
+have complete dropdown choices. If an approved matrix already exists, the seed
+adds only missing sample types as a separate draft version. These samples are
+display-only and cannot authorize a decision; a different checker must approve
+the product deviation matrix in Masters before CAM submission can use it. After
+pulling these changes, rerun `.\scripts\seed.ps1` from the repository root,
+then restart the API.
+
 | CAM tab | Required input or check | Saved data |
 | --- | --- | --- |
 | Applicant | Analyst remarks; name, age, employer, employment date, residence, product, amount and tenure are shown | Draft tab `applicant` |

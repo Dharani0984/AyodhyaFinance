@@ -2,9 +2,9 @@
 
 import os
 import hashlib
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 PROJECT_CHECKLIST = [
     ("scope_product_catalog", "Foundation", "Confirm complete product and sub-product catalog", "Business signs off every product, sub-product, loan purpose and applicable product variation.", "PENDING", True),
@@ -57,6 +57,63 @@ PROJECT_CHECKLIST = [
 ]
 
 SEED_COUNTS = {"created": 0, "updated": 0, "skipped": 0}
+
+DEMO_CREDIT_DEVIATION_TYPES = ("BUREAU", "EMPLOYMENT", "FOIR")
+DEMO_CREDIT_DEVIATION_REASONS = (
+    ("INCOME_STABILITY", "Income stability supported by verified records"),
+    ("EMPLOYMENT_STABILITY", "Employment stability supported by verified records"),
+    ("STRONG_REPAYMENT_HISTORY", "Repayment history supports review"),
+    ("BANKING_STRENGTH", "Banking activity supports review"),
+    ("DOCUMENTED_EXCEPTION", "Documented exception with supporting evidence"),
+)
+
+
+def seed_credit_dropdown_data(masters_connection, los_connection, reason_rows, policy_rows, created_at):
+    """Add safe local Credit dropdown choices without approving policy routing."""
+    for code, label in DEMO_CREDIT_DEVIATION_REASONS:
+        existing = masters_connection.execute(select(reason_rows.c.id).where(
+            reason_rows.c.code == code, reason_rows.c.reason_type == "DEVIATION",
+            reason_rows.c.stage == "Credit", reason_rows.c.deleted_at.is_(None)).limit(1)).first()
+        if existing:
+            SEED_COUNTS["skipped"] += 1
+            continue
+        masters_connection.execute(reason_rows.insert().values(code=code, reason_type="DEVIATION", text=label,
+            stage="Credit", status="ACTIVE", needs_review=False, created_by=None, updated_by=None,
+            created_at=created_at, updated_at=created_at))
+        SEED_COUNTS["created"] += 1
+
+    existing_values = los_connection.execute(select(policy_rows.c.policy_value).where(
+        policy_rows.c.product_code == "PERSONAL_EMPLOYEE",
+        policy_rows.c.policy_key == "credit_deviation_approval_matrix",
+        policy_rows.c.status.in_(("DRAFT_PENDING_APPROVAL", "PENDING_APPROVAL", "APPROVED"))
+    ).order_by(policy_rows.c.version.desc())).scalars().all()
+    from app.modules.los.services.credit_rules import credit_case_deviation_data
+    configured_types = {kind for value in existing_values for kind in credit_case_deviation_data([], value)[1]}
+    missing_types = sorted(set(DEMO_CREDIT_DEVIATION_TYPES) - configured_types)
+    if not missing_types:
+        SEED_COUNTS["skipped"] += 1
+        return
+
+    version = (los_connection.scalar(select(func.max(policy_rows.c.version)).where(
+        policy_rows.c.product_code == "PERSONAL_EMPLOYEE",
+        policy_rows.c.policy_key == "credit_deviation_approval_matrix")) or 0) + 1
+    draft_matrix = {"rules": [
+        {"deviation_type": kind, "max_amount": 300000, "max_count": 3, "role": "CREDIT_MANAGER"}
+        for kind in missing_types
+    ] + [
+        {"deviation_type": kind, "max_amount": 1000000, "max_count": 5, "role": "REGIONAL_CREDIT"}
+        for kind in missing_types
+    ] + [
+        {"deviation_type": kind, "max_amount": None, "max_count": 10, "role": "CHIEF_CREDIT_OFFICER"}
+        for kind in missing_types
+    ]}
+    los_connection.execute(policy_rows.insert().values(product_code="PERSONAL_EMPLOYEE",
+        policy_key="credit_deviation_approval_matrix", version=version,
+        policy_value=draft_matrix, description="Development sample deviation routing options",
+        status="DRAFT_PENDING_APPROVAL", effective_from=date.today(), effective_to=None,
+        change_reason="Development/test dropdown sample; business approval required before use",
+        created_by=None, approved_by=None, created_at=created_at, approved_at=None))
+    SEED_COUNTS["created"] += 1
 
 
 def deterministic_employee_contact(employee_code, salt=0):
@@ -156,6 +213,13 @@ def _seed_all():
     if len(password) < 12:
         raise ValueError("Choose a development password with at least 12 characters")
     now = datetime.now(timezone.utc).replace(tzinfo=None)
+
+    reason_rows = table("masters", "reason_codes")
+    policy_rows = table("los", "policy_master")
+    # The matrix is only a DRAFT; decision APIs continue to require an approved version.
+    with database("masters").begin() as masters_db, database("los").begin() as los_db:
+        seed_credit_dropdown_data(masters_db, los_db, reason_rows, policy_rows, now)
+
     employees = {}
     with database("identity").begin() as db:
         users, roles, assignments = (table("identity", name) for name in ("users", "roles", "user_branch_roles"))
