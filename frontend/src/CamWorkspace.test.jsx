@@ -143,6 +143,38 @@ describe('CAM tab checklist',()=>{
     expect(request).toHaveBeenCalledWith('/los/credit/cases/44/appraisal',{draft_version:'draft-version-7'},'POST');
   });
 
+  it('refreshes and retries submit once when the saved CAM is unchanged',async()=>{
+    const conflict=Object.assign(new Error('The saved CAM changed. Refresh the case and submit the latest version.'),{status:409});
+    const savedPayload={applicant:{analyst_remarks:'Reviewed'}};
+    const request=vi.fn()
+      .mockRejectedValueOnce(conflict)
+      .mockResolvedValueOnce({payload:savedPayload,completed_tabs:allTabs,cam_version:1,status:'DRAFT',draft_version:'fresh-v2'})
+      .mockResolvedValueOnce({version:1,next_step:'Recommendation',memo_pdf_url:'/memo.pdf'});
+    const onNavigateStep=vi.fn();
+    render(<CamWorkspace request={request} data={{...baseData,cam_readiness:{items:readyItems,required:7,complete:7,ready:true},
+      appraisal_draft:{payload:savedPayload,completed_tabs:allTabs,cam_version:1,draft_version:'old-v1'}}}
+      session={analyst} stage="Credit" step="Credit Appraisal" onNavigateStep={onNavigateStep}/>);
+    fireEvent.click(screen.getByRole('button',{name:'Submit CAM'}));
+    await waitFor(()=>expect(onNavigateStep).toHaveBeenCalledWith('Recommendation'));
+    expect(request).toHaveBeenNthCalledWith(2,'/los/credit/cases/44/appraisal/draft',undefined,'GET');
+    expect(request).toHaveBeenNthCalledWith(3,'/los/credit/cases/44/appraisal',{draft_version:'fresh-v2'},'POST');
+  });
+
+  it('loads changed server values for review instead of silently submitting them',async()=>{
+    const conflict=Object.assign(new Error('The saved CAM changed. Refresh the case and submit the latest version.'),{status:409});
+    const request=vi.fn().mockRejectedValueOnce(conflict).mockResolvedValueOnce({
+      payload:{applicant:{analyst_remarks:'Updated on server'}},completed_tabs:allTabs,cam_version:1,
+      status:'DRAFT',draft_version:'fresh-v2',updated_at:'2026-12-14T10:00:00',
+      readiness:{items:readyItems,required:7,complete:7,ready:true}
+    });
+    render(<CamWorkspace request={request} data={{...baseData,cam_readiness:{items:readyItems,required:7,complete:7,ready:true},
+      appraisal_draft:{payload:{applicant:{analyst_remarks:'Old value'}},completed_tabs:allTabs,cam_version:1,draft_version:'old-v1'}}}
+      session={analyst} stage="Credit" step="Credit Appraisal"/>);
+    fireEvent.click(screen.getByRole('button',{name:'Submit CAM'}));
+    expect(await screen.findByText(/Latest saved values are loaded; review them before submitting again/)).toBeTruthy();
+    expect(request).toHaveBeenCalledTimes(2);
+  });
+
   it('shows field errors returned by the server and submits only the saved draft version',async()=>{
     const failure=Object.assign(new Error('Complete the CAM fields listed below.'),{status:422,
       validationErrors:[{tab_code:'eligibility',field_id:'cam-deviation-FOIR-reason',field:'reason_code',rule_code:'FOIR',message:'Eligibility tab - Choose an active reason for FOIR'}]});

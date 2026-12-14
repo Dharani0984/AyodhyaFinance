@@ -230,7 +230,32 @@ export default function CamWorkspace({request, data, session, stage, step, devia
     if(!draftVersion){setError('Saved CAM version is unavailable. Reload the case before submitting.');return;}
     setBusy(true);setError('');setRetryKind('');setNotice('');
     try{
-      const response=await request(`/los/credit/cases/${data.application_id}/appraisal`,{draft_version:draftVersion},'POST');
+      let response;
+      try{
+        response=await request(`/los/credit/cases/${data.application_id}/appraisal`,{draft_version:draftVersion},'POST');
+      }catch(failure){
+        const versionConflict=failure.status===409&&/saved CAM changed|changed before submission/i.test(failure.message||'');
+        if(!versionConflict)throw failure;
+        const latest=await request(`/los/credit/cases/${data.application_id}/appraisal/draft`,undefined,'GET');
+        const latestPayload=latest.payload||{};
+        const sameSavedDraft=stableJson(latestPayload)===stableJson(persistedPayload.current||{})&&
+          stableJson(latest.completed_tabs||[])===stableJson(completed)&&
+          Number(latest.cam_version||1)===Number(camVersion)&&latest.status==='DRAFT';
+        if(sameSavedDraft&&latest.draft_version){
+          response=await request(`/los/credit/cases/${data.application_id}/appraisal`,
+            {draft_version:latest.draft_version},'POST');
+        }else{
+          persistedPayload.current=latestPayload;
+          setPayload(initializedPayload({...data,appraisal_draft:latest}));
+          setCompleted(latest.completed_tabs||[]);setDraftVersion(latest.draft_version||'');
+          setCamVersion(latest.cam_version||1);setSavedAt(latest.updated_at||'');
+          setReadiness(latest.readiness||null);setExpanded(true);
+          setActive(TABS.find(tab=>!(latest.completed_tabs||[]).includes(tab.code))?.code||'applicant');
+          setError('The saved CAM changed. Latest saved values are loaded; review them before submitting again.');
+          setTechnicalFailure(null);
+          return;
+        }
+      }
       setNotice(`CAM submitted · version ${response.version}`);onUpdated?.();
       onNavigateStep?.(response.next_step||'Deviations');
     }catch(failure){
