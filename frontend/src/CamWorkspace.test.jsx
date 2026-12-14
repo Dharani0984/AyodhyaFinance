@@ -44,6 +44,34 @@ describe('CAM tab checklist',()=>{
     await waitFor(()=>expect(screen.getByRole('heading',{name:'Income and obligations'})).toBeTruthy());
   });
 
+  it('refreshes a stale draft token and retries when the active tab is unchanged on the server',async()=>{
+    const conflict=Object.assign(new Error('stale version'),{status:409});
+    const request=vi.fn()
+      .mockRejectedValueOnce(conflict)
+      .mockResolvedValueOnce({payload:{},completed_tabs:[],draft_version:'latest-v2'})
+      .mockResolvedValueOnce({payload:{applicant:{analyst_remarks:'Reviewed'}},completed_tabs:['applicant'],draft_version:'latest-v3'});
+    render(<CamWorkspace request={request} data={baseData} session={analyst} stage="Credit" step="Credit Appraisal"/>);
+    fireEvent.change(screen.getByLabelText('Analyst remarks'),{target:{value:'Reviewed'}});
+    fireEvent.click(screen.getByRole('button',{name:'Save and go to next tab'}));
+    await waitFor(()=>expect(screen.getByRole('heading',{name:'Income and obligations'})).toBeTruthy());
+    expect(request).toHaveBeenNthCalledWith(2,'/los/credit/cases/44/appraisal/draft',undefined,'GET');
+    expect(request).toHaveBeenNthCalledWith(3,'/los/credit/cases/44/appraisal/draft',expect.objectContaining({
+      tab_code:'applicant',draft_version:'latest-v2',values:expect.objectContaining({analyst_remarks:'Reviewed'})
+    }),'POST');
+  });
+
+  it('does not retry over a same-tab change made on the server',async()=>{
+    const conflict=Object.assign(new Error('stale version'),{status:409});
+    const request=vi.fn().mockRejectedValueOnce(conflict).mockResolvedValueOnce({
+      payload:{applicant:{analyst_remarks:'Other saved review'}},completed_tabs:['applicant'],draft_version:'latest-v2'
+    });
+    render(<CamWorkspace request={request} data={baseData} session={analyst} stage="Credit" step="Credit Appraisal"/>);
+    fireEvent.change(screen.getByLabelText('Analyst remarks'),{target:{value:'My review'}});
+    fireEvent.click(screen.getByRole('button',{name:'Save and go to next tab'}));
+    expect(await screen.findByText(/saved Applicant tab changed on the server/i)).toBeTruthy();
+    expect(request).toHaveBeenCalledTimes(2);
+  });
+
   it('saves eligibility rules with complete deviation details and advances',async()=>{
     const preview={rules:[{rule_code:'FOIR',label:'FOIR',actual_value:'55',threshold:'50',passed:false}],policy_versions:{FOIR:'P1'}};
     const request=vi.fn()

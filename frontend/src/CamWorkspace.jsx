@@ -1,4 +1,4 @@
-import React, {useEffect, useState} from 'react';
+import React, {useEffect, useRef, useState} from 'react';
 import {formatIndianAmount} from './formatters';
 import TechnicalErrorDetails from './TechnicalErrorDetails.jsx';
 
@@ -13,6 +13,11 @@ const TABS = [
 ];
 
 const amount = value => value === '' || value == null ? '' : String(value);
+const stableJson = value => {
+  if(Array.isArray(value))return `[${value.map(stableJson).join(',')}]`;
+  if(value&&typeof value==='object')return `{${Object.keys(value).sort().map(key=>`${JSON.stringify(key)}:${stableJson(value[key])}`).join(',')}}`;
+  return JSON.stringify(value??null);
+};
 const ageOn = value => {
   if(!value)return '—';
   const birth=new Date(value);if(Number.isNaN(birth.getTime()))return '—';
@@ -37,6 +42,7 @@ function initializedPayload(data){
 
 export default function CamWorkspace({request, data, session, stage, step, deviationOptions=[], onUpdated, onNavigateStep}) {
   const [payload,setPayload]=useState(()=>initializedPayload(data));
+  const persistedPayload=useRef(data.appraisal_draft?.payload||{});
   const [completed,setCompleted]=useState(data.appraisal_draft?.completed_tabs||[]);
   const [draftVersion,setDraftVersion]=useState(data.appraisal_draft?.draft_version||'');
   const [camVersion,setCamVersion]=useState(data.appraisal_draft?.cam_version||1);
@@ -98,26 +104,49 @@ export default function CamWorkspace({request, data, session, stage, step, devia
     if(!canEdit){setActive(nextCode);return;}
     setBusy(true);setError('');setTechnicalFailure(null);
     try{
-      const result=await request(`/los/credit/cases/${data.application_id}/appraisal/draft`,{
-        tab_code:active,values:payload[active]||{},draft_version:draftVersion||undefined,mark_complete:false
-      },'POST');
+      const result=await saveDraftWithRecovery(active,payload[active]||{},false,draftVersion);
+      persistedPayload.current=result.payload||{};
       setPayload(result.payload||{});setCompleted(result.completed_tabs||[]);
       setDraftVersion(result.draft_version||'');setCamVersion(result.cam_version||1);
       setSavedAt(result.updated_at||'');setReadiness(result.readiness||null);
       setActive(nextCode);
     }catch(failure){
       setTechnicalFailure(failure);
-      setError(failure.status===409?'This CAM changed in another session. Reload before continuing.':'Your changes could not be saved. Retry before leaving this tab.');
+      setError(failure.status===409?(failure.message||'The saved CAM changed. Reload before continuing.'):'Your changes could not be saved. Retry before leaving this tab.');
     }finally{setBusy(false);}
   }
 
   useEffect(()=>{
     const saved=data.appraisal_draft?.payload||{};
     const done=data.appraisal_draft?.completed_tabs||[];
+    persistedPayload.current=saved;
     setPayload(initializedPayload(data));setCompleted(done);setDraftVersion(data.appraisal_draft?.draft_version||'');setCamVersion(data.appraisal_draft?.cam_version||1);setSavedAt(data.appraisal_draft?.updated_at||'');setReadiness(data.cam_readiness||null);setExpanded(done.length<TABS.length);
     setActive(TABS.find(tab=>!done.includes(tab.code))?.code||'applicant');
     setError('');setTechnicalFailure(null);setNotice('');
   },[data.application_id,data.appraisal_draft?.updated_at]);
+
+  async function saveDraftWithRecovery(tab, values, complete, version){
+    const path=`/los/credit/cases/${data.application_id}/appraisal/draft`;
+    const body={tab_code:tab,values,draft_version:version||undefined,mark_complete:complete};
+    try{return await request(path,body,'POST');}
+    catch(failure){
+      if(failure.status!==409)throw failure;
+      // Refresh a stale token only if this tab is unchanged on the server.
+      // Other saved tabs are retained, and a same-tab edit remains protected.
+      const latest=await request(path,undefined,'GET');
+      const savedTab=latest.payload?.[tab]||{};
+      const baselineTab=persistedPayload.current?.[tab]||{};
+      if(stableJson(savedTab)!==stableJson(baselineTab)){
+        const conflict=new Error(`The saved ${TABS.find(item=>item.code===tab)?.label||'CAM'} tab changed on the server. Reload it before saving your edits.`);
+        conflict.status=409;
+        throw conflict;
+      }
+      const retryBody={...body,draft_version:latest.draft_version||undefined};
+      const result=await request(path,retryBody,'POST');
+      persistedPayload.current=result.payload||latest.payload||{};
+      return result;
+    }
+  }
 
   useEffect(()=>{
     if(active!=='proposed_terms'||!canEdit)return;
@@ -159,6 +188,7 @@ export default function CamWorkspace({request, data, session, stage, step, devia
             draft_version:currentDraftVersion||undefined
           },'POST');
           currentDraftVersion=preview.draft_version||currentDraftVersion;setDraftVersion(currentDraftVersion);
+          persistedPayload.current={...(persistedPayload.current||{}),eligibility:{preview,deviations:[]}};
           const existing=tabValues.deviations||[];
           const failures=(preview.rules||[]).filter(rule=>!rule.passed);
           const deviations=failures.map(rule=>existing.find(item=>item.rule_code===rule.rule_code)||{
@@ -170,9 +200,8 @@ export default function CamWorkspace({request, data, session, stage, step, devia
           // mitigant are completed on the later Deviations step.
         }
       }
-      const result=await request(`/los/credit/cases/${data.application_id}/appraisal/draft`,{
-        tab_code:active,values:tabValues,draft_version:currentDraftVersion||undefined,mark_complete:true
-      },'POST');
+      const result=await saveDraftWithRecovery(active,tabValues,true,currentDraftVersion);
+      persistedPayload.current=result.payload||{};
       setPayload(result.payload||{});setCompleted(result.completed_tabs||[]);setDraftVersion(result.draft_version||'');setCamVersion(result.cam_version||1);setSavedAt(result.updated_at||'');setReadiness(result.readiness||null);
       const next=TABS.find(tab=>!(result.completed_tabs||[]).includes(tab.code));
       if(next){setActive(next.code);setExpanded(true);}else{setExpanded(false);setNotice('CAM complete. Submit it to create the versioned memo PDF.');}
