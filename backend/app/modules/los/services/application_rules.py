@@ -1,5 +1,4 @@
 """Pure validation helpers used by Application-stage lead intake."""
-from datetime import date
 from decimal import Decimal
 from app.modules.los.services.rule_registry import check_registered_rule
 

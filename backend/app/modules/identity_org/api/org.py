@@ -8,8 +8,8 @@ import uuid
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from fastapi.responses import StreamingResponse
 from openpyxl import Workbook, load_workbook
-from pydantic import BaseModel, Field, ValidationError
-from sqlalchemy import and_, or_, select
+from pydantic import BaseModel, Field
+from sqlalchemy import or_, select
 
 from app.modules.identity_org.events.branch_events import (
     BRANCH_CHANGED, BRANCH_CHANGED_VERSION, BranchChangedV1,
@@ -709,9 +709,16 @@ class RoleAssignment(BaseModel):
     grant: bool
 
 
-def create_employee_access_router(database, table, actor_dependency, branch_access):
+def create_employee_access_router(database, table, actor_dependency, branch_access, identify):
     """Build the existing employee-access endpoints at their original URL paths."""
     router = APIRouter(tags=["Employee Access"])
+
+    def maker_context(user_id):
+        users = table("identity", "users")
+        with database("identity").connect() as connection:
+            name = connection.scalar(select(users.c.full_name).where(users.c.id == user_id))
+        roles = sorted(row["code"] for row in identify(user_id))
+        return name or f"Employee {user_id}", ",".join(roles) or "UNKNOWN"
 
     @router.get("/api/branches/{branch}/employee-access")
     def employee_access(branch: int, user: int = Depends(actor_dependency)):

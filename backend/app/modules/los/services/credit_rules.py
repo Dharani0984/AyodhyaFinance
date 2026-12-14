@@ -114,13 +114,6 @@ def validate_cam_tab(tab, values, *, declared=None, saved_policy_preview=None):
             raise ValueError("Eligibility tab: run the policy check before continuing")
         if not saved_policy_preview or saved_policy_preview.get("rules") != preview.get("rules"):
             raise ValueError("Eligibility tab: refresh the approved policy result before saving")
-        by_code = {str(item.get("rule_code")): item for item in values.get("deviations", [])}
-        missing = [rule.get("rule_code") for rule in preview["rules"] if not rule.get("passed") and (
-            not by_code.get(str(rule.get("rule_code")), {}).get("deviation_type") or
-            not by_code.get(str(rule.get("rule_code")), {}).get("reason_code") or
-            len(str(by_code.get(str(rule.get("rule_code")), {}).get("mitigant", "")).strip()) < 2)]
-        if missing:
-            raise ValueError("Eligibility tab: explain each failed rule with an approval type, reason and mitigant")
     if tab == "proposed_terms":
         quote = values.get("quote") or {}
         terms = values.get("terms") or {}
@@ -135,6 +128,8 @@ def validate_cam_tab(tab, values, *, declared=None, saved_policy_preview=None):
     if tab == "risks" and (len(str(values.get("risks", "")).strip()) < 10 or
                             len(str(values.get("mitigants", "")).strip()) < 10):
         raise ValueError("Risks and mitigants must each contain at least 10 characters")
+    if tab == "risks" and len(str(values.get("strengths", ""))) > 2000:
+        raise ValueError("Strengths must be 2,000 characters or fewer")
     return True
 
 

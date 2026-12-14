@@ -1,5 +1,6 @@
 """Pre-Ops workspaces and readiness endpoints for the LOS case page."""
 from datetime import datetime, timezone
+from decimal import Decimal
 import hashlib
 import json
 import os

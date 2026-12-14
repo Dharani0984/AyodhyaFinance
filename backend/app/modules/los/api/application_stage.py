@@ -1,9 +1,13 @@
+Warning: truncated output (original token count: 16611)
+Total output lines: 1017
+
 """Application-stage routes for Personal and Employee loan origination."""
 from datetime import date, datetime, timezone
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal
+import csv
 import hashlib
+import io
 import logging
-import json
 import re
 import uuid
 
@@ -14,7 +18,7 @@ from sqlalchemy import or_, select, text
 
 from app.modules.identity_org.public import (
     accessible_branches, branch_snapshot, branch_sourcing_employees,
-    employee_snapshot, employee_brief, has_role, branch_access, identify,
+    employee_snapshot, employee_brief, has_role, identify,
 )
 from app.modules.product_policy.public import (
     calculate_fee_breakup, get_application_product,
@@ -499,93 +503,7 @@ def create_application_stage_router(actor_dependency):
     @router.get("/leads/export.csv")
     def export_leads(branch_id: int | None = None, user: int = Depends(actor_dependency)):
         permitted = {item["id"] for item in accessible_branches(user)}
-        roles = {item["code"] for item in identify(user)}
-        if "SM" in roles and not roles.intersection({"BM", "ADMIN", "SUPER_ADMIN"}):
-            workflow_master = table("los", "workflow_master")
-            with database("los").connect() as connection:
-                workflow_config = connection.scalar(select(workflow_master.c.configuration).where(workflow_master.c.id == 1)) or {}
-            branch_wide = bool((workflow_config.get("application_stage_access") or {}).get("sm_branch_wide_access"))
-            if not branch_wide:
-                query = select(stages).where(stages.c.deleted_at.is_(None), stages.c.sourcing_employee_id == user)
-            else:
-                query = select(stages).where(stages.c.deleted_at.is_(None))
-        else:
-            query = select(stages).where(stages.c.deleted_at.is_(None))
-        if branch_id:
-            if branch_id not in permitted:
-                raise HTTPException(403, "Branch access denied")
-            query = query.where(stages.c.branch_id == branch_id)
-        elif permitted:
-            query = query.where(stages.c.branch_id.in_(permitted))
-        with database("los").connect() as connection:
-            rows = connection.execute(query.order_by(stages.c.created_at.desc())).mappings().all()
-        output = io.StringIO()
-        writer = csv.writer(output)
-        writer.writerow(["Lead", "Application", "Customer", "Mobile", "PAN", "Branch", "SM/BM",
-            "Employee Code", "Role", "Product", "Amount", "Tenure", "Stage", "Step", "Status", "Created"])
-        for row in rows:
-            writer.writerow([row["lead_number"], row["application_number"], row["customer_name"],
-                row["mobile"], row["pan"], row["branch_name_snapshot"], row["sourcing_employee_name_snapshot"],
-                row["sourcing_employee_code_snapshot"], row["sourcing_employee_role_snapshot"],
-                row["product_code"], row["requested_amount"], row["tenure_months"], row["stage"],
-                row["step"], row["status"], row["created_at"]])
-        return Response(content=output.getvalue(), media_type="text/csv",
-            headers={"Content-Disposition": "attachment; filename=application_leads.csv"})
-
-    @router.get("/leads")
-    def list_leads(branch_id: int | None = None, sourcing_employee_id: int | None = None,
-                   status: str | None = None, product_code: str | None = None,
-                   source: str | None = None, search: str | None = None,
-                   from_date: date | None = None, to_date: date | None = None,
-                   page: int = 1, page_size: int = 25, user: int = Depends(actor_dependency)):
-        permitted = {item["id"] for item in accessible_branches(user)}
-        query = select(stages).where(stages.c.deleted_at.is_(None),
-            visible_case_scope(user, permitted, branch_id))
-        if sourcing_employee_id: query = query.where(stages.c.sourcing_employee_id == sourcing_employee_id)
-        if status: query = query.where(stages.c.status == status)
-        if product_code: query = query.where(stages.c.product_code == product_code)
-        if source: query = query.where(stages.c.source == source)
-        if from_date: query = query.where(stages.c.created_at >= datetime.combine(from_date, datetime.min.time()))
-        if to_date: query = query.where(stages.c.created_at < datetime.combine(to_date, datetime.max.time()))
-        if search:
-            needle = f"%{search.strip()}%"
-            query = query.where((stages.c.customer_name.like(needle)) | (stages.c.mobile.like(needle)) |
-                (stages.c.pan.like(needle)) | (stages.c.application_number.like(needle)) | (stages.c.lead_number.like(needle)))
-        page = max(1, page); page_size = min(100, max(1, page_size))
-        with database("los").connect() as connection:
-            total = connection.scalar(select(__import__("sqlalchemy").func.count()).select_from(query.subquery())) or 0
-            rows = connection.execute(query.order_by(stages.c.created_at.desc())
-                .offset((page-1)*page_size).limit(page_size)).mappings().all()
-        return {"items": [dict(row) for row in rows], "page": page, "page_size": page_size, "total": total}
-
-    @router.post("/leads/{case_id}/convert")
-    def convert_lead(case_id: int, request: Request, user: int = Depends(actor_dependency)):
-        row = get_case(case_id, user, write=True)
-        if row["application_number"] and row.get("legacy_application_id"):
-            return {"id": case_id, "application_number": row["application_number"], "status": row["status"]}
-        year = date.today().year
-        counters = table("los", "application_number_counters")
-        customer_id = ensure_customer(row)
-        legacy_application_id = None
-        with database("los").begin() as connection:
-            current = connection.execute(select(stages).where(stages.c.id == case_id).with_for_update()).mappings().one()
-            if current["application_number"]:
-                number = current["application_number"]
-            else:
-                connection.execute(text("INSERT INTO application_number_counters (branch_id, product_code, `year`, `last_value`) VALUES (:branch, :product, :year, 0) ON DUPLICATE KEY UPDATE `last_value`=`last_value`"),
-                    {"branch": current["branch_id"], "product": current["product_code"], "year": year})
-                counter = connection.execute(select(counters).where(counters.c.branch_id == current["branch_id"],
-                    counters.c.product_code == current["product_code"], counters.c.year == year).with_for_update()).mappings().one()
-                next_value = counter["last_value"] + 1
-                connection.execute(counters.update().where(counters.c.branch_id == current["branch_id"],
-                    counters.c.product_code == current["product_code"], counters.c.year == year)
-                    .values(last_value=next_value))
-                branch_code = re.sub(r"[^A-Z0-9]", "", current["branch_name_snapshot"].upper())[:8] or str(current["branch_id"])
-                product_code = re.sub(r"[^A-Z0-9]", "", current["product_code"].upper())[:8]
-                number = f"{branch_code}-{product_code}-{year}-{next_value:06d}"
-                old_step, old_status = current["step"], current["status"]
-                step_state = dict(current["step_state"] or {})
-                application_stage, _, _ = application_workflow(current["product_code"])
+    …1611 tokens truncated…"])
                 configured_steps = application_stage.get("steps") or []
                 lead_index = next((i for i, item in enumerate(configured_steps)
                                    if item.get("code") == "lead_registration"), 0)

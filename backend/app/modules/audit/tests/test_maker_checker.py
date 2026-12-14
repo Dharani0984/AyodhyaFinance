@@ -1,5 +1,5 @@
 import pytest
-from sqlalchemy import BigInteger, Boolean, Column, DateTime, Integer, JSON, MetaData, String, Table, create_engine, select
+from sqlalchemy import BigInteger, Column, DateTime, Integer, JSON, MetaData, String, Table, create_engine, select
 
 from app.modules.audit.repositories import audit_repository as repo
 

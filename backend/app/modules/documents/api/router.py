@@ -1,8 +1,8 @@
 """Versioned loan document packs, stamp duty and signing APIs."""
 from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
 from hashlib import sha256
 from pathlib import Path
-import json
 import os
 import secrets
 

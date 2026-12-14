@@ -1,10 +1,9 @@
 """Config-driven product policy calculations; no business thresholds are embedded here."""
-from datetime import date, datetime
+from datetime import date
 from decimal import Decimal, ROUND_HALF_UP
 import calendar
-import math
 
-from sqlalchemy import and_, or_, select
+from sqlalchemy import select
 
 from app.shared.db import database, table
 from app.shared.rule_registry import check_registered_rule

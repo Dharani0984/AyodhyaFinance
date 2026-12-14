@@ -115,10 +115,10 @@ def test_eligibility_requires_server_saved_policy_result_and_routes_each_failure
         "reason_code": "EXCEPTION", "mitigant": "Stable additional income"}]}
     with pytest.raises(ValueError, match="refresh"):
         validate_cam_tab("eligibility", values)
+    # A failed check is saved as a deviation record; its reason and mitigant
+    # are completed later on the Deviation step.
+    assert validate_cam_tab("eligibility", {"preview": preview, "deviations": []}, saved_policy_preview=preview)
     assert validate_cam_tab("eligibility", values, saved_policy_preview=preview)
-    values["deviations"] = []
-    with pytest.raises(ValueError, match="approval type, reason and mitigant"):
-        validate_cam_tab("eligibility", values, saved_policy_preview=preview)
 
 
 @pytest.mark.parametrize("values", [
@@ -148,3 +148,11 @@ def test_risks_tab_accepts_both_required_texts_and_unknown_tabs_fail_closed():
     assert validate_cam_tab("risks", {"risks": "Income variance identified", "mitigants": "Salary history reviewed"})
     with pytest.raises(ValueError, match="valid Credit Appraisal tab"):
         validate_cam_tab("not_a_tab", {})
+
+
+def test_strengths_are_optional_and_have_a_sensible_size_limit():
+    assert validate_cam_tab("risks", {"risks": "Income variance identified",
+        "mitigants": "Salary history reviewed", "strengths": ""})
+    with pytest.raises(ValueError, match="2,000 characters"):
+        validate_cam_tab("risks", {"risks": "Income variance identified",
+            "mitigants": "Salary history reviewed", "strengths": "x" * 2001})

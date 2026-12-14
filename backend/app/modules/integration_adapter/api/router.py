@@ -48,6 +48,10 @@ def create_router(actor_dependency, identify):
         if not roles(user).intersection({"PREOPS", "ADMIN", "SUPER_ADMIN"}):
             raise HTTPException(403, "Pre-Ops or Admin access is required")
 
+    def require_admin(user):
+        if not roles(user).intersection({"ADMIN", "SUPER_ADMIN"}):
+            raise HTTPException(403, "Administrator access is required")
+
     def adapter_table(name):
         """Return adapter storage with a safe, actionable setup error."""
         try:

@@ -35,7 +35,7 @@ def create_router(database, table, password_hash):
     router = APIRouter()
     router.include_router(auth_router)
     router.include_router(create_org_router(database, table, current_actor, identify, password_hash))
-    router.include_router(create_employee_access_router(database, table, current_actor, branch_access))
+    router.include_router(create_employee_access_router(database, table, current_actor, branch_access, identify))
     return router
 
 

@@ -1,5 +1,4 @@
 """Mark the configured salary account flag as a required true value."""
-from datetime import datetime, timezone
 
 import sqlalchemy as sa
 from alembic import op

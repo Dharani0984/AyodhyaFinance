@@ -43,6 +43,37 @@ describe('CAM tab checklist',()=>{
     await waitFor(()=>expect(screen.getByRole('heading',{name:'Income and obligations'})).toBeTruthy());
   });
 
+  it('saves eligibility rules as done even when a rule fails and the deviation will be reviewed later',async()=>{
+    const preview={rules:[{rule_code:'FOIR',label:'FOIR',actual_value:'55',threshold:'50',passed:false}],policy_versions:{FOIR:'P1'}};
+    const request=vi.fn()
+      .mockResolvedValueOnce(preview)
+      .mockResolvedValueOnce({payload:{eligibility:{preview,deviations:[{rule_code:'FOIR',actual_value:'55',policy_value:'50',status:'PENDING'}]}},completed_tabs:['applicant','income','bureau','bank_analysis','eligibility'],readiness:{items:readyItems,complete:5,required:7,ready:false}});
+    const data={...baseData,appraisal_draft:{payload:{},completed_tabs:['applicant','income','bureau','bank_analysis']}};
+    render(<CamWorkspace request={request} data={data} session={analyst} stage="Credit" step="Credit Appraisal"/>);
+    fireEvent.click(screen.getByRole('button',{name:'Save and go to next tab'}));
+    await waitFor(()=>expect(screen.getByRole('heading',{name:'Proposed terms'})).toBeTruthy());
+    expect(request).toHaveBeenNthCalledWith(1,'/los/credit/cases/44/appraisal/eligibility-preview',expect.any(Object),'POST');
+    expect(request).toHaveBeenNthCalledWith(2,'/los/credit/cases/44/appraisal/draft',expect.objectContaining({
+      tab_code:'eligibility',values:expect.objectContaining({preview,deviations:expect.arrayContaining([expect.objectContaining({rule_code:'FOIR'})])})
+    }),'POST');
+  });
+
+  it('shows the mitigants rule beside its field and lets empty optional strengths save',async()=>{
+    const request=vi.fn();
+    render(<CamWorkspace request={request} data={{...baseData,appraisal_draft:{payload:{},completed_tabs:allTabs}}} session={analyst} stage="Credit" step="Credit Appraisal"/>);
+    fireEvent.click(screen.getByRole('button',{name:'View details'}));
+    fireEvent.click(screen.getByRole('button',{name:/Risks and mitigants/}));
+    fireEvent.change(screen.getByLabelText('Risks'),{target:{value:'Income variation is observed'}});
+    fireEvent.change(screen.getByLabelText(/Mitigants/),{target:{value:'short'}});
+    fireEvent.click(screen.getByRole('button',{name:'Save and go to next tab'}));
+    expect(await screen.findByText('Write at least 10 characters about the mitigants.')).toBeTruthy();
+    expect(request).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText(/Mitigants/),{target:{value:'Salary history reviewed'}});
+    fireEvent.change(screen.getByLabelText(/Strengths/),{target:{value:''}});
+    fireEvent.click(screen.getByRole('button',{name:'Save and go to next tab'}));
+    await waitFor(()=>expect(request).toHaveBeenCalledWith('/los/credit/cases/44/appraisal/draft',expect.objectContaining({tab_code:'risks'}),'POST'));
+  });
+
   it('lets the assigned analyst submit a completed memo and navigates to Deviations',async()=>{
     const request=vi.fn().mockResolvedValue({version:1,next_step:'Deviations',memo_pdf_url:'/api/los/credit/cases/44/memo.pdf'});
     const onNavigateStep=vi.fn();

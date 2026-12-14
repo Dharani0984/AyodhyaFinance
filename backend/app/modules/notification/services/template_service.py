@@ -1,5 +1,5 @@
 """Versioning, maker-checker, audit and event-consumer logic."""
-from datetime import date, datetime, timezone
+from datetime import datetime, timezone
 import re
 
 from fastapi import HTTPException

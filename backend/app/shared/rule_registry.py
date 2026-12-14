@@ -6,7 +6,6 @@ module owns the executable rule shape, field mapping, labels and failure format.
 from __future__ import annotations
 
 import json
-from datetime import date
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 

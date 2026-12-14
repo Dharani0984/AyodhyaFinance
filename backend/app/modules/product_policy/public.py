@@ -1,5 +1,6 @@
 """Supported product-policy queries and decisions for other modules."""
 from datetime import datetime, timezone
+from decimal import Decimal
 
 from sqlalchemy import select
 

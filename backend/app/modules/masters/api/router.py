@@ -7,12 +7,12 @@ import uuid
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from fastapi.responses import StreamingResponse
 from openpyxl import Workbook, load_workbook
-from sqlalchemy import and_, select
+from sqlalchemy import select
 
 from app.modules.identity_org.public import require_master_role
 from app.modules.masters.services.calendar_service import add_working_hours, is_working_day
 from app.modules.masters.services.master_service import (
-    RESOURCE_FIELDS, _coerce, create_master, create_masters_bulk, delete_master, get_master, list_master, update_master,
+    _coerce, create_master, create_masters_bulk, delete_master, get_master, list_master, update_master,
 )
 from app.shared.db import database, table
 

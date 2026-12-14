@@ -27,6 +27,10 @@ try {
     & $pythonPath -m compileall -q backend
     if ($LASTEXITCODE -ne 0) { throw "Backend compileall failed with exit code $LASTEXITCODE" }
 
+    Write-Host "Checking Python undefined names and imports with Ruff..."
+    & $pythonPath -m ruff check backend --select F821,F401
+    if ($LASTEXITCODE -ne 0) { throw "Python static analysis failed with exit code $LASTEXITCODE" }
+
     Write-Host "Running backend, API, migration, policy, architecture and security tests..."
     & $pythonPath -m pytest -q
     if ($LASTEXITCODE -ne 0) { throw "Backend test suite failed with exit code $LASTEXITCODE" }

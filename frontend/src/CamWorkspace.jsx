@@ -43,6 +43,7 @@ export default function CamWorkspace({request, data, session, stage, step, devia
   const [expanded,setExpanded]=useState((data.appraisal_draft?.completed_tabs||[]).length<TABS.length);
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState('');
+  const [fieldErrors,setFieldErrors]=useState({});
   const [technicalFailure,setTechnicalFailure]=useState(null);
   const [retryKind,setRetryKind]=useState('');
   const [notice,setNotice]=useState('');
@@ -101,8 +102,18 @@ export default function CamWorkspace({request, data, session, stage, step, devia
   async function saveAndNext(){
     if(!canEdit){setError('Only the assigned Credit Analyst can edit this CAM.');return;}
     setBusy(true);setError('');setTechnicalFailure(null);setRetryKind('');setNotice('');
+    setFieldErrors({});
     try{
       let tabValues=payload[active]||{};
+      if(active==='risks'){
+        const risks=String(tabValues.risks||'').trim();
+        const mitigants=String(tabValues.mitigants||'').trim();
+        const nextErrors={};
+        if(risks.length<10)nextErrors.risks='Write at least 10 characters about the risks.';
+        if(mitigants.length<10)nextErrors.mitigants='Write at least 10 characters about the mitigants.';
+        if(String(tabValues.strengths||'').length>2000)nextErrors.strengths='Strengths must be 2,000 characters or fewer.';
+        if(Object.keys(nextErrors).length){setFieldErrors(nextErrors);setBusy(false);return;}
+      }
       if(active==='eligibility'){
         let preview=tabValues.preview;
         if(!preview){
@@ -118,12 +129,8 @@ export default function CamWorkspace({request, data, session, stage, step, devia
             actual_value:rule.actual_value,policy_value:rule.threshold,reason_code:'',mitigant:''
           });
           tabValues={...tabValues,preview,deviations};updateTab('eligibility',tabValues);
-          if(failures.length){setError('Failed eligibility rules need a reason and mitigant before continuing.');return;}
-        }
-        const failures=(preview.rules||[]).filter(rule=>!rule.passed);
-        const deviations=tabValues.deviations||[];
-        if(failures.some(rule=>{const item=deviations.find(row=>row.rule_code===rule.rule_code);return !item?.reason_code||!String(item?.mitigant||'').trim();})){
-          setError('Complete a reason and mitigant for each failed rule.');return;
+          // A failed rule is captured as a deviation record. The reason and
+          // mitigant are completed on the later Deviations step.
         }
       }
       const result=await request(`/los/credit/cases/${data.application_id}/appraisal/draft`,{
@@ -133,7 +140,7 @@ export default function CamWorkspace({request, data, session, stage, step, devia
       const next=TABS.find(tab=>!(result.completed_tabs||[]).includes(tab.code));
       if(next){setActive(next.code);setExpanded(true);}else{setExpanded(false);setNotice('CAM complete. Submit it to create the versioned memo PDF.');}
       onUpdated?.();
-    }catch(failure){setTechnicalFailure(failure);setError(failure.status>=500?'This CAM tab could not be saved right now. Please retry.':(failure.message||'This CAM tab could not be saved. Please retry.'));setRetryKind('save');}
+    }catch(failure){setTechnicalFailure(failure);if(failure.status===422&&active==='risks'){const field=failure.field||(/mitigant/i.test(failure.message||'')?'mitigants':'risks');setFieldErrors({[field]:field==='mitigants'?'Write at least 10 characters about the mitigants.':'Write at least 10 characters about the risks.'});}else setError(failure.status>=500?'This CAM tab could not be saved right now. Please retry.':(failure.message||'This CAM tab could not be saved. Please retry.'));setRetryKind('save');}
     finally{setBusy(false);}
   }
 
@@ -213,7 +220,7 @@ export default function CamWorkspace({request, data, session, stage, step, devia
         {quote&&<><div className="cam-summary-grid"><p><span>Monthly EMI</span><strong>{money(quote.emi)}</strong></p><p><span>Net disbursal</span><strong>{money(quote.fees?.net_disbursal)}</strong></p><p><span>Total fees</span><strong>{money(quote.fees?.total_fees)}</strong></p><p><span>APR</span><strong>{quote.apr_pct??quote.fees?.apr_pct??'—'}%</strong></p></div>{quote.fees?.charges?.length>0&&<div className="table-scroll"><table><thead><tr><th>Fee</th><th>Amount</th></tr></thead><tbody>{quote.fees.charges.map((fee,index)=><tr key={`${fee.charge_code||fee.name}-${index}`}><td>{fee.name||fee.charge_code}</td><td>{money(fee.total??fee.amount)}</td></tr>)}</tbody></table></div>}</>}
       </>;
     }
-    return <div id="cam-risks" className="form-grid"><label>Risks<textarea rows="4" minLength="10" value={payload.risks?.risks||''} disabled={!canEdit} onChange={event=>updateTab('risks',{risks:event.target.value})}/></label><label>Mitigants<textarea rows="4" minLength="10" value={payload.risks?.mitigants||''} disabled={!canEdit} onChange={event=>updateTab('risks',{mitigants:event.target.value})}/></label><label>Strengths (optional)<textarea rows="3" value={payload.risks?.strengths||''} disabled={!canEdit} onChange={event=>updateTab('risks',{strengths:event.target.value})}/></label></div>;
+    return <div id="cam-risks" className="form-grid"><label>Risks<textarea rows="4" minLength="10" value={payload.risks?.risks||''} disabled={!canEdit} aria-invalid={Boolean(fieldErrors.risks)} onChange={event=>updateTab('risks',{risks:event.target.value})}/>{fieldErrors.risks&&<small className="field-error" role="alert">{fieldErrors.risks}</small>}</label><label>Mitigants<textarea rows="4" minLength="10" value={payload.risks?.mitigants||''} disabled={!canEdit} aria-invalid={Boolean(fieldErrors.mitigants)} onChange={event=>updateTab('risks',{mitigants:event.target.value})}/>{fieldErrors.mitigants&&<small className="field-error" role="alert">{fieldErrors.mitigants}</small>}</label><label>Strengths (optional)<textarea rows="3" maxLength="2000" value={payload.risks?.strengths||''} disabled={!canEdit} aria-invalid={Boolean(fieldErrors.strengths)} onChange={event=>updateTab('risks',{strengths:event.target.value})}/>{fieldErrors.strengths&&<small className="field-error" role="alert">{fieldErrors.strengths}</small>}</label></div>;
   }
 
   if(!data.assigned_analyst_id&&!completedStep&&!data.appraisals?.length)return <div className="cam-workspace"><section className="panel"><h2>Credit Appraisal Memo</h2><p className="muted-copy">Assign an analyst first.</p><button type="button" className="secondary" onClick={()=>onNavigateStep?.('Credit Allocation')}>Open Credit Allocation</button></section></div>;
@@ -225,7 +232,7 @@ export default function CamWorkspace({request, data, session, stage, step, devia
     {completedStep&&(data.roles||[]).includes('CREDIT_MANAGER')&&<section className="panel cam-reopen"><label>Reason to reopen this CAM<input aria-label="Reason to reopen CAM" value={reopenReason} onChange={event=>setReopenReason(event.target.value)}/></label><button type="button" className="secondary" disabled={busy||reopenReason.trim().length<3} onClick={reopenCam}>{busy?'Reopening…':'Reopen CAM'}</button></section>}
     {data.appraisals?.[0]?.memo_pdf_sha256&&<p><a href={`/api/los/credit/cases/${data.application_id}/memo.pdf`} target="_blank" rel="noreferrer">Download submitted CAM · Version {data.appraisals[0].version}</a></p>}
     {error&&<div className="error-banner" role="alert"><span>{error}</span>{retryKind&&<button type="button" className="secondary" disabled={busy} onClick={retryKind==='submit'?submitCam:retryKind==='reopen'?reopenCam:saveAndNext}>{busy?'Retrying…':'Retry'}</button>}<TechnicalErrorDetails failure={technicalFailure}/></div>}{notice&&<p className="success-banner" role="status">{notice}</p>}
-    <section className="panel cam-readiness" aria-label="CAM readiness"><strong>{readinessItems.length===TABS.length?(allDone?'All set':`${missingCount} items pending`):'Readiness unavailable'}</strong>{readinessItems.length===TABS.length&&!allDone&&readinessItems.filter(item=>!item.done).map(item=><button type="button" className="secondary" key={item.rule_code} onClick={()=>{setExpanded(true);setActive(item.tab_code);window.requestAnimationFrame(()=>document.getElementById(item.field)?.focus());}}>{item.label} · Go to {item.tab}</button>)}{readinessItems.length!==TABS.length&&<span>CAM checks could not be confirmed. Reload the case and retry.</span>}</section>
+    <section className="panel cam-readiness" aria-label="CAM readiness"><strong>{readinessItems.length===TABS.length?(allDone?'All set':`${missingCount} items pending`):'Readiness unavailable'}</strong>{readinessItems.length===TABS.length&&!allDone&&readinessItems.filter(item=>!item.done).map(item=><button type="button" className="secondary" key={item.rule_code} onClick={()=>{setExpanded(true);setActive(item.tab_code);window.requestAnimationFrame(()=>document.getElementById(item.field)?.focus());}}>Missing: {item.tab==='Eligibility'?'Eligibility check':item.tab} - Go to</button>)}{readinessItems.length!==TABS.length&&<span>CAM checks could not be confirmed. Reload the case and retry.</span>}</section>
     {allDone&&!expanded?<section className="panel cam-done-line"><strong>CAM complete (7 of 7)</strong><button type="button" className="secondary" onClick={()=>setExpanded(true)}>View details</button></section>:<section className="panel cam-checklist">
       <nav className="cam-tabs" aria-label="CAM checklist">{TABS.map((tab,index)=><button type="button" key={tab.code} className={`${active===tab.code?'current':''} ${completed.includes(tab.code)?'done':''}`} aria-current={active===tab.code?'step':undefined} onClick={()=>setActive(tab.code)}><span>{completed.includes(tab.code)?'✓':active===tab.code?'●':'○'}</span>{tab.label}</button>)}</nav>
       <article className="cam-tab-content"><h3>{activeTab.label}</h3>{renderTab()}</article>

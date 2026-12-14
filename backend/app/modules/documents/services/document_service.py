@@ -134,7 +134,6 @@ def merge_html_templates(templates: list[dict], template_values: dict, *, font_p
             return HTML(string=html, base_url=None, url_fetcher=lambda url: (_ for _ in ()).throw(ValueError("Remote assets are disabled"))).write_pdf()
 
     from pypdf import PdfReader, PdfWriter
-    from reportlab.lib.pagesizes import letter
     from reportlab.pdfbase import pdfmetrics
     from reportlab.pdfbase.ttfonts import TTFont
     from reportlab.pdfgen import canvas

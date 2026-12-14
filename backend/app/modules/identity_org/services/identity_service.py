@@ -96,7 +96,6 @@ def current_actor(ay_session: str | None = Cookie(default=None), ay_view_as: str
                 connection.execute(users.update().where(users.c.id == user_id).values(status="inactive"))
                 raise HTTPException(401, "Employee exit date has passed; login is deactivated")
         if ay_view_as:
-            import os
             if not view_as_allowed():
                 raise HTTPException(403, "View as user is disabled outside development and test")
             claims = jwt.decode(ay_view_as, session_secret(), algorithms=["HS256"], options={"require": ["exp", "sub", "admin"]})
