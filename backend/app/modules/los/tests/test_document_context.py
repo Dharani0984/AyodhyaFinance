@@ -1,4 +1,16 @@
-from app.modules.los.public import _document_borrower_values
+from decimal import Decimal
+
+from app.modules.los.public import _document_borrower_values, _document_credit_terms
+
+
+def test_document_credit_terms_treats_missing_or_invalid_amount_as_missing_instead_of_crashing():
+    assert _document_credit_terms("", 24, "20") == (None, 24, Decimal("20"))
+    assert _document_credit_terms("APPROVED_POLICY_REQUIRED", 24, "20") == (
+        None, 24, Decimal("20")
+    )
+    assert _document_credit_terms("300000", 24, "20") == (
+        Decimal("300000"), 24, Decimal("20")
+    )
 
 
 def test_document_identity_normalizes_saved_borrower_aliases_and_requires_verified_kyc():
@@ -33,4 +45,3 @@ def test_document_identity_does_not_mark_one_failed_kyc_check_as_verified():
     })
 
     assert identity == {"full_name": None, "pan": None, "current_address": "10 Example Road"}
-
