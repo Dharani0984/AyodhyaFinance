@@ -47,7 +47,7 @@ from app.modules.notification.public import consume_notification_requested
 from app.modules.audit.public import create_router as create_audit_router, subscribe_audit_consumer, make_event, publish_event
 from app.modules.product_policy.public import (
     calculate_application_fees, calculate_fee_breakup, fee_breakups_match, validate_net_payout, calculate_schedule, check_eligibility, get_application_product, create_router as create_policy_engine_router,
-    subscribe_snapshot_consumer,
+    reconcile_policy_snapshots, subscribe_snapshot_consumer,
 )
 from app.shared.maker_checker import register_approval_handler, request_change
 
@@ -71,6 +71,14 @@ async def _allocation_maintenance_loop():
 @app.on_event("startup")
 async def start_allocation_maintenance():
     global _allocation_maintenance_task
+    try:
+        result = await asyncio.to_thread(reconcile_policy_snapshots)
+        logger.info("Reconciled product policy snapshots source_rows=%s inserted=%s updated=%s",
+            result["source_rows"], result["inserted"], result["updated"])
+    except Exception:
+        # Keep the API available for non-credit work, but CAM's approved-policy
+        # guard remains fail-closed until the snapshot store is repaired.
+        logger.exception("Could not reconcile product policy snapshots at startup")
     if _allocation_maintenance_task is None or _allocation_maintenance_task.done():
         _allocation_maintenance_task = asyncio.create_task(_allocation_maintenance_loop())
 

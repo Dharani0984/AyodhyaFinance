@@ -127,18 +127,75 @@ def consume_snapshot(event):
     values = {key: value for key, value in payload.items() if key in target.c}
     if not values:
         return
-    if resource == "product": lookup = target.c.id == values["id"]
-    elif resource == "charge": lookup = target.c.id == values["id"]
-    else: lookup = target.c.id == values["id"]
+    identity = {
+        "product": ("product_code", "sub_product_code", "version"),
+        "charge": ("charge_code", "version"),
+        "policy": ("product_code", "policy_key", "version"),
+    }[resource]
     with database("product_policy").begin() as connection:
-        exists = connection.scalar(select(target.c.id).where(lookup))
-        if exists:
-            connection.execute(target.update().where(lookup).values(**{key:value for key,value in values.items() if key != "id"}))
+        existing_id = None
+        if all(key in values for key in identity):
+            existing_id = connection.scalar(select(target.c.id).where(*(
+                getattr(target.c, key) == values[key] for key in identity)))
+        if existing_id is None and values.get("id") is not None:
+            existing_id = connection.scalar(select(target.c.id).where(target.c.id == values["id"]))
+        if existing_id is not None:
+            connection.execute(target.update().where(target.c.id == existing_id).values(
+                **{key: value for key, value in values.items() if key != "id"}))
         else:
-            connection.execute(target.insert().values(**values))
+            # Preserve the owner's id when available. If independently created
+            # read-store rows already occupy it, let the local sequence allocate
+            # a safe id; the natural key remains the stable identity.
+            id_taken = values.get("id") is not None and connection.scalar(
+                select(target.c.id).where(target.c.id == values["id"])) is not None
+            insert_values = dict(values)
+            if id_taken:
+                insert_values.pop("id", None)
+            connection.execute(target.insert().values(**insert_values))
 
 def subscribe_snapshot_consumer():
     event_bus.subscribe(PRODUCT_POLICY_SNAPSHOT_UPDATED, PRODUCT_POLICY_SNAPSHOT_UPDATED_VERSION, consume_snapshot)
+
+
+def reconcile_policy_snapshots():
+    """Repair policy rows missed by the in-process snapshot event bus.
+
+    Policy Master owns ``policy_master`` in the LOS database, while the policy
+    engine reads ``product_policy_policies``. Events keep those tables current
+    during normal operation, but an event can be lost across a process restart
+    or if its consumer fails after the owner transaction commits. Replaying the
+    authoritative rows on startup is idempotent and preserves policy status and
+    maker-checker metadata; it never approves or deletes a policy.
+    """
+    source = table("los", "policy_master")
+    target = table("product_policy", "policies")
+    with database("los").connect() as connection:
+        source_rows = connection.execute(select(source)).mappings().all()
+
+    inserted = updated = 0
+    with database("product_policy").begin() as connection:
+        for source_row in source_rows:
+            source_values = dict(source_row)
+            values = {key: value for key, value in source_values.items() if key in target.c}
+            row = connection.execute(select(target.c.id).where(
+                target.c.product_code == source_values["product_code"],
+                target.c.policy_key == source_values["policy_key"],
+                target.c.version == source_values["version"])).first()
+            if row is None:
+                id_taken = connection.scalar(select(target.c.id).where(
+                    target.c.id == source_values["id"])) is not None
+                if id_taken:
+                    values.pop("id", None)
+                connection.execute(target.insert().values(**values))
+                inserted += 1
+            else:
+                # Preserve a read-store id if it differs; policy decisions may
+                # already refer to that id.
+                target_id = row[0]
+                connection.execute(target.update().where(target.c.id == target_id).values(
+                    **{key: value for key, value in values.items() if key != "id"}))
+                updated += 1
+    return {"source_rows": len(source_rows), "inserted": inserted, "updated": updated}
 
 def get_product(product_code, sub_product_code="STANDARD", version=None):
     products = table("product_policy", "products")
