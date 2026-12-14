@@ -86,6 +86,22 @@ describe('CAM tab checklist',()=>{
     }),'POST');
   });
 
+  it('shows deviation field errors and blocks submit when a failed rule lacks approval details',async()=>{
+    const request=vi.fn();
+    const failedEligibility={preview:{rules:[{rule_code:'FOIR',label:'FOIR',actual_value:'70',threshold:'60',passed:false}]},
+      deviations:[{rule_code:'FOIR',deviation_type:'',reason_code:'',mitigant:''}]};
+    render(<CamWorkspace request={request} data={{...baseData,cam_readiness:{items:readyItems,required:7,complete:7,ready:true},
+      deviation_types:['FOIR'],appraisal_draft:{payload:{eligibility:failedEligibility},completed_tabs:allTabs}}}
+      session={analyst} stage="Credit" step="Credit Appraisal" deviationOptions={[{code:'EXCEPTION',label:'Approved exception'}]}/>);
+    fireEvent.click(screen.getByRole('button',{name:'Submit CAM'}));
+    expect(await screen.findByText('Complete the deviation details for each failed policy rule before submitting the CAM.')).toBeTruthy();
+    expect(await screen.findByText('Choose an approval type for this failed rule.')).toBeTruthy();
+    expect(screen.getByText('Choose an active reason for this failed rule.')).toBeTruthy();
+    expect(screen.getByText('Add at least 2 characters explaining how this risk is covered.')).toBeTruthy();
+    expect(screen.getByRole('navigation',{name:'CAM checklist'})).toBeTruthy();
+    expect(request).not.toHaveBeenCalled();
+  });
+
   it('keeps completed CAM read-only and allows viewing its checklist',()=>{
     render(<CamWorkspace request={vi.fn()} data={{...baseData,cam_readiness:{items:readyItems,required:7,complete:7,ready:true},step:'Deviations',
       step_state:{'Credit Appraisal':'Completed'},appraisal_draft:{payload:{},completed_tabs:allTabs},

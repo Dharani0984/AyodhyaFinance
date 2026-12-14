@@ -44,6 +44,7 @@ export default function CamWorkspace({request, data, session, stage, step, devia
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState('');
   const [fieldErrors,setFieldErrors]=useState({});
+  const [deviationErrors,setDeviationErrors]=useState({});
   const [technicalFailure,setTechnicalFailure]=useState(null);
   const [retryKind,setRetryKind]=useState('');
   const [notice,setNotice]=useState('');
@@ -147,6 +148,26 @@ export default function CamWorkspace({request, data, session, stage, step, devia
   async function submitCam(){
     if(!readinessItems.length||!allDone){setError('CAM readiness could not be confirmed. Retry the case load before submitting.');return;}
     if(!canEdit){setError('Only the assigned Credit Analyst or Credit Manager can submit this CAM.');return;}
+    const failedRules=(payload.eligibility?.preview?.rules||[]).filter(rule=>!rule.passed);
+    const savedDeviations=payload.eligibility?.deviations||[];
+    const nextDeviationErrors={};
+    for(const rule of failedRules){
+      const item=savedDeviations.find(deviation=>deviation.rule_code===rule.rule_code)||{};
+      const errors={};
+      if(!String(item.deviation_type||'').trim())errors.deviation_type='Choose an approval type for this failed rule.';
+      if(!String(item.reason_code||'').trim())errors.reason_code='Choose an active reason for this failed rule.';
+      if(String(item.mitigant||'').trim().length<2)errors.mitigant='Add at least 2 characters explaining how this risk is covered.';
+      if(Object.keys(errors).length)nextDeviationErrors[rule.rule_code]=errors;
+    }
+    if(Object.keys(nextDeviationErrors).length){
+      setDeviationErrors(nextDeviationErrors);
+      setExpanded(true);setActive('eligibility');
+      setError('Complete the deviation details for each failed policy rule before submitting the CAM.');
+      setRetryKind('');
+      window.requestAnimationFrame(()=>document.querySelector('.cam-deviation-item select[aria-invalid="true"], .cam-deviation-item textarea[aria-invalid="true"]')?.focus());
+      return;
+    }
+    setDeviationErrors({});
     setBusy(true);setError('');setRetryKind('');setNotice('');
     try{
       const response=await request(`/los/credit/cases/${data.application_id}/appraisal`,{
@@ -209,7 +230,7 @@ export default function CamWorkspace({request, data, session, stage, step, devia
       return <>
         {!preview&&<p className="muted-copy">Save and go to next tab will run the approved policy checks.</p>}
         {preview&&<div id="cam-eligibility-preview" className="table-scroll"><p className="muted-copy">Using approved policy values{preview.is_draft?' · Draft values are enabled for this test environment':''}</p><table><thead><tr><th>Rule</th><th>Actual</th><th>Policy value</th><th>Result</th><th>Policy version</th></tr></thead><tbody>{(preview.rules||[]).map(rule=><tr key={rule.rule_code}><td>{rule.label||rule.rule_code}</td><td>{rule.actual_value??'—'}</td><td>{rule.threshold??'—'}</td><td>{rule.passed?'Pass':'Fail · deviation required'}</td><td>{preview.policy_versions?.[rule.policy_key]||Object.values(preview.policy_versions||{}).join(', ')||'Approved policy'}</td></tr>)}</tbody></table></div>}
-        {failures.map(rule=>{const deviation=(payload.eligibility?.deviations||[]).find(item=>item.rule_code===rule.rule_code)||{};const setDeviation=(key,value)=>updateTab('eligibility',{deviations:(payload.eligibility?.deviations||[]).map(item=>item.rule_code===rule.rule_code?{...item,[key]:value}:item)});return <section className="cam-deviation-item" key={rule.rule_code}><strong>{rule.rule_code} · {rule.actual_value??'—'} vs {rule.threshold??'—'}</strong><div className="form-grid"><label>Deviation type<select value={deviation.deviation_type||''} disabled={!canEdit} onChange={event=>setDeviation('deviation_type',event.target.value)}><option value="">Choose approval type</option>{(data.deviation_types||[]).map(type=><option key={type} value={type}>{type}</option>)}</select></label><label>Reason<select value={deviation.reason_code||''} disabled={!canEdit} onChange={event=>setDeviation('reason_code',event.target.value)}><option value="">Choose active reason</option>{deviationOptions.map(item=><option key={item.code} value={item.code}>{item.label||item.description||item.code}</option>)}</select></label><label>Mitigant<textarea rows="2" value={deviation.mitigant||''} disabled={!canEdit} onChange={event=>setDeviation('mitigant',event.target.value)}/></label></div></section>;})}
+        {failures.map(rule=>{const deviation=(payload.eligibility?.deviations||[]).find(item=>item.rule_code===rule.rule_code)||{};const setDeviation=(key,value)=>{updateTab('eligibility',{deviations:(payload.eligibility?.deviations||[]).map(item=>item.rule_code===rule.rule_code?{...item,[key]:value}:item)});setDeviationErrors(current=>({...current,[rule.rule_code]:{...(current[rule.rule_code]||{}),[key]:''}}));};const errors=deviationErrors[rule.rule_code]||{};return <section className="cam-deviation-item" key={rule.rule_code}><strong>{rule.rule_code} · {rule.actual_value??'—'} vs {rule.threshold??'—'}</strong><div className="form-grid"><label>Deviation type<select aria-invalid={Boolean(errors.deviation_type)} value={deviation.deviation_type||''} disabled={!canEdit} onChange={event=>setDeviation('deviation_type',event.target.value)}><option value="">Choose approval type</option>{(data.deviation_types||[]).map(type=><option key={type} value={type}>{type}</option>)}</select>{errors.deviation_type&&<small className="field-error" role="alert">{errors.deviation_type}</small>}</label><label>Reason<select aria-invalid={Boolean(errors.reason_code)} value={deviation.reason_code||''} disabled={!canEdit} onChange={event=>setDeviation('reason_code',event.target.value)}><option value="">Choose active reason</option>{deviationOptions.map(item=><option key={item.code} value={item.code}>{item.label||item.description||item.code}</option>)}</select>{errors.reason_code&&<small className="field-error" role="alert">{errors.reason_code}</small>}</label><label>Mitigant<textarea aria-invalid={Boolean(errors.mitigant)} rows="2" value={deviation.mitigant||''} disabled={!canEdit} onChange={event=>setDeviation('mitigant',event.target.value)}/>{errors.mitigant&&<small className="field-error" role="alert">{errors.mitigant}</small>}</label></div></section>;})}
       </>;
     }
     if(active==='proposed_terms'){
