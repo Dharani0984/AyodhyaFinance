@@ -38,6 +38,7 @@ function initializedPayload(data){
 export default function CamWorkspace({request, data, session, stage, step, deviationOptions=[], onUpdated, onNavigateStep}) {
   const [payload,setPayload]=useState(()=>initializedPayload(data));
   const [completed,setCompleted]=useState(data.appraisal_draft?.completed_tabs||[]);
+  const [draftVersion,setDraftVersion]=useState(data.appraisal_draft?.draft_version||'');
   const [readiness,setReadiness]=useState(data.cam_readiness||null);
   const [active,setActive]=useState((data.appraisal_draft?.completed_tabs||[]).length<TABS.length?TABS.find(tab=>!(data.appraisal_draft?.completed_tabs||[]).includes(tab.code))?.code:'applicant');
   const [expanded,setExpanded]=useState((data.appraisal_draft?.completed_tabs||[]).length<TABS.length);
@@ -75,13 +76,25 @@ export default function CamWorkspace({request, data, session, stage, step, devia
   const bankEmi=Number(payload.bank_analysis?.emi_debits||0);
   const foir=monthlyIncome>0?((monthlyObligations+proposedEmi+bankEmi)*100/monthlyIncome).toFixed(2):'—';
   const updateTab=(tab,patch)=>setPayload(current=>({...current,[tab]:{...(current[tab]||{}),...patch}}));
+  const fieldError=id=>fieldErrors[id]?<small className="field-error" role="alert">{fieldErrors[id]}</small>:null;
+  function applyValidationIssues(issues){
+    if(!issues?.length)return;
+    setReadiness(current=>{
+      const currentItems=Array.isArray(current?.items)?current.items:[];
+      const items=currentItems.map(item=>{
+        const tabIssues=issues.filter(issue=>issue.tab_code===item.tab_code);
+        return tabIssues.length?{...item,done:false,status:'Missing',error:tabIssues.map(issue=>issue.message).join(' · '),errors:tabIssues}:item;
+      });
+      return {...(current||{}),items,required:items.length||TABS.length,complete:items.filter(item=>item.done).length,ready:false,missing_fields:issues};
+    });
+  }
   const updateIncome=(key,value)=>updateTab('income',{assessed_values:{...(payload.income?.assessed_values||{}),[key]:value}});
   const updateTerms=(key,value)=>updateTab('proposed_terms',{terms:{...(payload.proposed_terms?.terms||{}),[key]:value},quote:null});
 
   useEffect(()=>{
     const saved=data.appraisal_draft?.payload||{};
     const done=data.appraisal_draft?.completed_tabs||[];
-    setPayload(initializedPayload(data));setCompleted(done);setReadiness(data.cam_readiness||null);setExpanded(done.length<TABS.length);
+    setPayload(initializedPayload(data));setCompleted(done);setDraftVersion(data.appraisal_draft?.draft_version||'');setReadiness(data.cam_readiness||null);setExpanded(done.length<TABS.length);
     setActive(TABS.find(tab=>!done.includes(tab.code))?.code||'applicant');
     setError('');setTechnicalFailure(null);setNotice('');
   },[data.application_id,data.appraisal_draft?.updated_at]);
@@ -123,6 +136,7 @@ export default function CamWorkspace({request, data, session, stage, step, devia
             manual_bank_summary:payload.bank_analysis||{},
             bureau_summary:payload.bureau?.source==='MANUAL'?payload.bureau:(data.bureau_summary||{})
           },'POST');
+          setDraftVersion(preview.draft_version||'');
           const existing=tabValues.deviations||[];
           const failures=(preview.rules||[]).filter(rule=>!rule.passed);
           const deviations=failures.map(rule=>existing.find(item=>item.rule_code===rule.rule_code)||{
@@ -137,59 +151,50 @@ export default function CamWorkspace({request, data, session, stage, step, devia
       const result=await request(`/los/credit/cases/${data.application_id}/appraisal/draft`,{
         tab_code:active,values:tabValues
       },'POST');
-      setPayload(result.payload||{});setCompleted(result.completed_tabs||[]);setReadiness(result.readiness||null);
+      setPayload(result.payload||{});setCompleted(result.completed_tabs||[]);setDraftVersion(result.draft_version||'');setReadiness(result.readiness||null);
       const next=TABS.find(tab=>!(result.completed_tabs||[]).includes(tab.code));
       if(next){setActive(next.code);setExpanded(true);}else{setExpanded(false);setNotice('CAM complete. Submit it to create the versioned memo PDF.');}
       onUpdated?.();
-    }catch(failure){setTechnicalFailure(failure);if(failure.status===422&&active==='risks'){const field=failure.field||(/mitigant/i.test(failure.message||'')?'mitigants':'risks');setFieldErrors({[field]:field==='mitigants'?'Write at least 10 characters about the mitigants.':'Write at least 10 characters about the risks.'});}else setError(failure.status>=500?'This CAM tab could not be saved right now. Please retry.':(failure.message||'This CAM tab could not be saved. Please retry.'));setRetryKind('save');}
+    }catch(failure){
+      setTechnicalFailure(failure);
+      const issues=failure.validationErrors||[];
+      if(issues.length){
+        applyValidationIssues(issues);
+        const byId=Object.fromEntries(issues.map(issue=>[issue.field_id,issue.message]));
+        setFieldErrors(byId);
+        if(active==='eligibility'){
+          const byRule={};
+          issues.forEach(issue=>{if(issue.rule_code){byRule[issue.rule_code]??={};byRule[issue.rule_code][issue.field]=issue.message;}});
+          setDeviationErrors(byRule);
+        }
+        setError(issues.map(issue=>issue.message).join(' · '));
+      }else setError(failure.status>=500?'This CAM tab could not be saved right now. Please retry.':(failure.message||'This CAM tab could not be saved. Please retry.'));
+      setRetryKind(failure.status>=500?'save':'');
+    }
     finally{setBusy(false);}
   }
 
   async function submitCam(){
     if(!readinessItems.length||!allDone){setError('CAM readiness could not be confirmed. Retry the case load before submitting.');return;}
     if(!canEdit){setError('Only the assigned Credit Analyst or Credit Manager can submit this CAM.');return;}
-    const failedRules=(payload.eligibility?.preview?.rules||[]).filter(rule=>!rule.passed);
-    const savedDeviations=payload.eligibility?.deviations||[];
-    const nextDeviationErrors={};
-    for(const rule of failedRules){
-      const item=savedDeviations.find(deviation=>deviation.rule_code===rule.rule_code)||{};
-      const errors={};
-      if(!String(item.deviation_type||'').trim())errors.deviation_type='Choose an approval type for this failed rule.';
-      if(!String(item.reason_code||'').trim())errors.reason_code='Choose an active reason for this failed rule.';
-      if(String(item.mitigant||'').trim().length<2)errors.mitigant='Add at least 2 characters explaining how this risk is covered.';
-      if(Object.keys(errors).length)nextDeviationErrors[rule.rule_code]=errors;
-    }
-    if(Object.keys(nextDeviationErrors).length){
-      setDeviationErrors(nextDeviationErrors);
-      setExpanded(true);setActive('eligibility');
-      setError('Complete the deviation details for each failed policy rule before submitting the CAM.');
-      setRetryKind('');
-      window.requestAnimationFrame(()=>document.querySelector('.cam-deviation-item select[aria-invalid="true"], .cam-deviation-item textarea[aria-invalid="true"]')?.focus());
-      return;
-    }
-    setDeviationErrors({});
+    if(!draftVersion){setError('Saved CAM version is unavailable. Reload the case before submitting.');return;}
     setBusy(true);setError('');setRetryKind('');setNotice('');
     try{
-      const response=await request(`/los/credit/cases/${data.application_id}/appraisal`,{
-        assessed_values:payload.income?.assessed_values||{},
-        adjustment_reason:payload.income?.adjustment_reason||null,
-        manual_bank_summary:payload.bank_analysis||{},
-        bank_statement:{transactions:[],monthly_balances:[]},
-        bureau_summary:bureau.score==null?{...payload.bureau,source:'MANUAL'}:bureau,
-        proposal:payload.proposed_terms?.terms||{},
-        risks:String(payload.risks?.risks||'').split(/\n+/).map(item=>item.trim()).filter(Boolean),
-        mitigants:String(payload.risks?.mitigants||'').split(/\n+/).map(item=>item.trim()).filter(Boolean),
-        strengths:String(payload.risks?.strengths||'').split(/\n+/).map(item=>item.trim()).filter(Boolean),
-        comments:[payload.applicant?.analyst_remarks||''],
-        deviations:(payload.eligibility?.deviations||[]).map(item=>({
-          rule_code:item.rule_code,deviation_type:item.deviation_type||'',
-          actual_value:item.actual_value,policy_value:item.policy_value,
-          reason_code:item.reason_code,mitigant:item.mitigant
-        }))
-      },'POST');
+      const response=await request(`/los/credit/cases/${data.application_id}/appraisal`,{draft_version:draftVersion},'POST');
       setNotice(`CAM submitted · version ${response.version}`);onUpdated?.();
       onNavigateStep?.(response.next_step||'Deviations');
-    }catch(failure){setTechnicalFailure(failure);setError(failure.status>=500?'CAM could not be submitted right now. Please retry.':(failure.message||'CAM submission failed. Please retry.'));setRetryKind('submit');}
+    }catch(failure){
+      setTechnicalFailure(failure);
+      const issues=failure.validationErrors||[];
+      if(issues.length){
+        applyValidationIssues(issues);
+        setFieldErrors(Object.fromEntries(issues.map(issue=>[issue.field_id,issue.message])));
+        setError(issues.map(issue=>issue.message).join(' · '));
+        setExpanded(true);setActive(issues[0].tab_code||'applicant');
+        window.requestAnimationFrame(()=>document.getElementById(issues[0].field_id)?.focus());
+      }else setError(failure.status>=500?'CAM could not be submitted right now. Please retry.':(failure.message||'CAM submission failed. Please retry.'));
+      setRetryKind(failure.status>=500?'submit':'');
+    }
     finally{setBusy(false);}
   }
 
@@ -208,17 +213,17 @@ export default function CamWorkspace({request, data, session, stage, step, devia
   function renderTab(){
     if(active==='applicant')return <>
       <div className="cam-summary-grid"><p><span>Applicant</span><strong>{applicant.full_name||applicant.name||'—'}</strong></p><p><span>Age</span><strong>{ageOn(applicant.date_of_birth||applicant.dob)}{ageOn(applicant.date_of_birth||applicant.dob)!=='—'?' years':''}</strong></p><p><span>Employer</span><strong>{financial.employer_name||financial.employer||'—'}</strong></p><p><span>Employed since</span><strong>{financial.employment_since||financial.employed_since||'—'}</strong></p><p><span>Residence</span><strong>{applicant.residential_address||applicant.address||data.sections?.residence?.address||'—'}</strong></p><p><span>Product</span><strong>{data.product_name||'—'}</strong></p><p><span>Amount</span><strong>{money(data.requested_amount)}</strong></p><p><span>Tenure</span><strong>{data.tenure_months||'—'} months</strong></p></div>
-      <label>Analyst remarks<textarea id="cam-applicant-remarks" rows="4" value={payload.applicant?.analyst_remarks||''} disabled={!canEdit} onChange={event=>updateTab('applicant',{analyst_remarks:event.target.value})}/></label>
+      <label>Analyst remarks<textarea id="cam-applicant-remarks" rows="4" value={payload.applicant?.analyst_remarks||''} disabled={!canEdit} aria-invalid={Boolean(fieldErrors['cam-applicant-remarks'])} onChange={event=>updateTab('applicant',{analyst_remarks:event.target.value})}/>{fieldError('cam-applicant-remarks')}</label>
     </>;
     if(active==='income')return <>
       <div className="table-scroll"><table><thead><tr><th>Income or obligation</th><th>Declared</th><th>Assessed</th></tr></thead><tbody>
         {[["Monthly salary","monthly_salary",financial.net_salary||financial.monthly_salary],["Other monthly income","other_income",financial.other_income||0],["Monthly obligations","declared_obligations",financial.existing_emis??financial.existing_obligations],["Employment type","employment_type",financial.employer_type||financial.employment_type],["Months with employer","months_with_current_employer",financial.employment_months]].map(([label,key,declared])=><tr key={key}><td>{label}</td><td>{key==='employment_type'||key==='months_with_current_employer'?(declared??'—'):money(declared)}</td><td><input id={key==='monthly_salary'?'cam-assessed-monthly-salary':undefined} aria-label={`Assessed ${label}`} type={key==='employment_type'?'text':'number'} min="0" value={amount(incomeValues[key])} disabled={!canEdit} onChange={event=>updateIncome(key,event.target.value)}/></td></tr>)}
       </tbody></table></div>
-      <label>Reason for changed assessment<input value={payload.income?.adjustment_reason||''} disabled={!canEdit} onChange={event=>updateTab('income',{adjustment_reason:event.target.value})}/></label>
+      <label>Reason for changed assessment<input id="cam-assessment-reason" value={payload.income?.adjustment_reason||''} disabled={!canEdit} aria-invalid={Boolean(fieldErrors['cam-assessment-reason'])} onChange={event=>updateTab('income',{adjustment_reason:event.target.value})}/>{fieldError('cam-assessment-reason')}</label>
       <p className="cam-calculated">Monthly income {money(monthlyIncome)} · Monthly obligations {money(monthlyObligations)} · FOIR {foir}{foir!=='—'?'%':''}</p>
     </>;
     if(active==='bureau')return <>
-      {bureau.score==null?<><p className="muted-copy">No bureau result is available. Enter the report values reviewed by the analyst.</p><span className="status-pill">Entered manually</span><div className="form-grid"><label>Bureau score<input id="cam-bureau-score" aria-label="Bureau score" type="number" min="300" max="900" value={amount(payload.bureau?.score)} disabled={!canEdit} onChange={event=>updateTab('bureau',{source:'MANUAL',score:event.target.value})}/></label><label>Active loans<input aria-label="Active loans" type="number" min="0" max="50" value={amount(payload.bureau?.active_loan_count)} disabled={!canEdit} onChange={event=>updateTab('bureau',{source:'MANUAL',active_loan_count:event.target.value})}/></label><label>Overdue amount<input aria-label="Overdue amount" type="number" min="0" step="0.01" value={amount(payload.bureau?.overdue_amount)} disabled={!canEdit} onChange={event=>updateTab('bureau',{source:'MANUAL',overdue_amount:event.target.value})}/></label><label>Report date<input aria-label="Report date" type="date" max={new Date().toISOString().slice(0,10)} value={payload.bureau?.report_date||''} disabled={!canEdit} onChange={event=>updateTab('bureau',{source:'MANUAL',report_date:event.target.value})}/></label><label>Active loan details<textarea aria-label="Active loan details" value={payload.bureau?.active_loan_details||''} disabled={!canEdit} onChange={event=>updateTab('bureau',{source:'MANUAL',active_loan_details:event.target.value})}/></label></div></>:<div className="cam-summary-grid"><p><span>Score</span><strong>{bureau.score}</strong></p><p><span>Active loans</span><strong>{bureau.active_loans?.length||0}</strong></p><p><span>DPD records</span><strong>{bureau.dpd?.length||0}</strong></p><p><span>Recent enquiries</span><strong>{bureau.enquiries?.length||0}</strong></p><p><span>Written off</span><strong>{bureau.written_off?'Yes':'No'}</strong></p><p><span>Settled</span><strong>{bureau.settled?'Yes':'No'}</strong></p></div>}
+      {bureau.score==null?<><p className="muted-copy">No bureau result is available. Enter the report values reviewed by the analyst.</p><span className="status-pill">Entered manually</span><div className="form-grid"><label>Bureau score<input id="cam-bureau-score" aria-label="Bureau score" type="number" min="300" max="900" value={amount(payload.bureau?.score)} disabled={!canEdit} aria-invalid={Boolean(fieldErrors['cam-bureau-score'])} onChange={event=>updateTab('bureau',{source:'MANUAL',score:event.target.value})}/>{fieldError('cam-bureau-score')}</label><label>Active loans<input id="cam-active-loan-count" aria-label="Active loans" type="number" min="0" max="50" value={amount(payload.bureau?.active_loan_count)} disabled={!canEdit} aria-invalid={Boolean(fieldErrors['cam-active-loan-count'])} onChange={event=>updateTab('bureau',{source:'MANUAL',active_loan_count:event.target.value})}/>{fieldError('cam-active-loan-count')}</label><label>Overdue amount<input id="cam-overdue-amount" aria-label="Overdue amount" type="number" min="0" step="0.01" value={amount(payload.bureau?.overdue_amount)} disabled={!canEdit} aria-invalid={Boolean(fieldErrors['cam-overdue-amount'])} onChange={event=>updateTab('bureau',{source:'MANUAL',overdue_amount:event.target.value})}/>{fieldError('cam-overdue-amount')}</label><label>Report date<input id="cam-bureau-report-date" aria-label="Report date" type="date" max={new Date().toISOString().slice(0,10)} value={payload.bureau?.report_date||''} disabled={!canEdit} aria-invalid={Boolean(fieldErrors['cam-bureau-report-date'])} onChange={event=>updateTab('bureau',{source:'MANUAL',report_date:event.target.value})}/>{fieldError('cam-bureau-report-date')}</label><label>Active loan details<textarea id="cam-active-loan-details" aria-label="Active loan details" value={payload.bureau?.active_loan_details||''} disabled={!canEdit} aria-invalid={Boolean(fieldErrors['cam-active-loan-details'])} onChange={event=>updateTab('bureau',{source:'MANUAL',active_loan_details:event.target.value})}/>{fieldError('cam-active-loan-details')}</label></div></>:<div className="cam-summary-grid"><p><span>Score</span><strong>{bureau.score}</strong></p><p><span>Active loans</span><strong>{bureau.active_loans?.length||0}</strong></p><p><span>DPD records</span><strong>{bureau.dpd?.length||0}</strong></p><p><span>Recent enquiries</span><strong>{bureau.enquiries?.length||0}</strong></p><p><span>Written off</span><strong>{bureau.written_off?'Yes':'No'}</strong></p><p><span>Settled</span><strong>{bureau.settled?'Yes':'No'}</strong></p></div>}
       <label className="cam-check"><input type="checkbox" checked={Boolean(payload.bureau?.reviewed)} disabled={!canEdit} onChange={event=>updateTab('bureau',{reviewed:event.target.checked})}/> I reviewed the bureau values</label>
     </>;
     if(active==='bank_analysis')return <>
@@ -230,7 +235,7 @@ export default function CamWorkspace({request, data, session, stage, step, devia
       return <>
         {!preview&&<p className="muted-copy">Save and go to next tab will run the approved policy checks.</p>}
         {preview&&<div id="cam-eligibility-preview" className="table-scroll"><p className="muted-copy">Using approved policy values{preview.is_draft?' · Draft values are enabled for this test environment':''}</p><table><thead><tr><th>Rule</th><th>Actual</th><th>Policy value</th><th>Result</th><th>Policy version</th></tr></thead><tbody>{(preview.rules||[]).map(rule=><tr key={rule.rule_code}><td>{rule.label||rule.rule_code}</td><td>{rule.actual_value??'—'}</td><td>{rule.threshold??'—'}</td><td>{rule.passed?'Pass':'Fail · deviation required'}</td><td>{preview.policy_versions?.[rule.policy_key]||Object.values(preview.policy_versions||{}).join(', ')||'Approved policy'}</td></tr>)}</tbody></table></div>}
-        {failures.map(rule=>{const deviation=(payload.eligibility?.deviations||[]).find(item=>item.rule_code===rule.rule_code)||{};const setDeviation=(key,value)=>{updateTab('eligibility',{deviations:(payload.eligibility?.deviations||[]).map(item=>item.rule_code===rule.rule_code?{...item,[key]:value}:item)});setDeviationErrors(current=>({...current,[rule.rule_code]:{...(current[rule.rule_code]||{}),[key]:''}}));};const errors=deviationErrors[rule.rule_code]||{};return <section className="cam-deviation-item" key={rule.rule_code}><strong>{rule.rule_code} · {rule.actual_value??'—'} vs {rule.threshold??'—'}</strong><div className="form-grid"><label>Deviation type<select aria-invalid={Boolean(errors.deviation_type)} value={deviation.deviation_type||''} disabled={!canEdit} onChange={event=>setDeviation('deviation_type',event.target.value)}><option value="">Choose approval type</option>{(data.deviation_types||[]).map(type=><option key={type} value={type}>{type}</option>)}</select>{errors.deviation_type&&<small className="field-error" role="alert">{errors.deviation_type}</small>}</label><label>Reason<select aria-invalid={Boolean(errors.reason_code)} value={deviation.reason_code||''} disabled={!canEdit} onChange={event=>setDeviation('reason_code',event.target.value)}><option value="">Choose active reason</option>{deviationOptions.map(item=><option key={item.code} value={item.code}>{item.label||item.description||item.code}</option>)}</select>{errors.reason_code&&<small className="field-error" role="alert">{errors.reason_code}</small>}</label><label>Mitigant<textarea aria-invalid={Boolean(errors.mitigant)} rows="2" value={deviation.mitigant||''} disabled={!canEdit} onChange={event=>setDeviation('mitigant',event.target.value)}/>{errors.mitigant&&<small className="field-error" role="alert">{errors.mitigant}</small>}</label></div></section>;})}
+        {failures.map(rule=>{const deviation=(payload.eligibility?.deviations||[]).find(item=>item.rule_code===rule.rule_code)||{};const setDeviation=(key,value)=>{updateTab('eligibility',{deviations:(payload.eligibility?.deviations||[]).map(item=>item.rule_code===rule.rule_code?{...item,[key]:value}:item)});setDeviationErrors(current=>({...current,[rule.rule_code]:{...(current[rule.rule_code]||{}),[key]:''}}));};const errors=deviationErrors[rule.rule_code]||{};const typeId=`cam-deviation-${rule.rule_code}-type`,reasonId=`cam-deviation-${rule.rule_code}-reason`,mitigantId=`cam-deviation-${rule.rule_code}-mitigant`;return <section className="cam-deviation-item" key={rule.rule_code}><strong>{rule.rule_code} · {rule.actual_value??'—'} vs {rule.threshold??'—'}</strong><div className="form-grid"><label>Deviation type<select id={typeId} aria-invalid={Boolean(errors.deviation_type||fieldErrors[typeId])} value={deviation.deviation_type||''} disabled={!canEdit} onChange={event=>setDeviation('deviation_type',event.target.value)}><option value="">Choose approval type</option>{(data.deviation_types||[]).map(type=><option key={type} value={type}>{type}</option>)}</select>{(errors.deviation_type||fieldErrors[typeId])&&<small className="field-error" role="alert">{errors.deviation_type||fieldErrors[typeId]}</small>}</label><label>Reason<select id={reasonId} aria-invalid={Boolean(errors.reason_code||fieldErrors[reasonId])} value={deviation.reason_code||''} disabled={!canEdit} onChange={event=>setDeviation('reason_code',event.target.value)}><option value="">Choose active reason</option>{deviationOptions.map(item=><option key={item.code} value={item.code}>{item.label||item.description||item.code}</option>)}</select>{(errors.reason_code||fieldErrors[reasonId])&&<small className="field-error" role="alert">{errors.reason_code||fieldErrors[reasonId]}</small>}</label><label>Mitigant<textarea id={mitigantId} aria-invalid={Boolean(errors.mitigant||fieldErrors[mitigantId])} rows="2" value={deviation.mitigant||''} disabled={!canEdit} onChange={event=>setDeviation('mitigant',event.target.value)}/>{(errors.mitigant||fieldErrors[mitigantId])&&<small className="field-error" role="alert">{errors.mitigant||fieldErrors[mitigantId]}</small>}</label></div></section>;})}
       </>;
     }
     if(active==='proposed_terms'){
@@ -253,7 +258,7 @@ export default function CamWorkspace({request, data, session, stage, step, devia
     {completedStep&&(data.roles||[]).includes('CREDIT_MANAGER')&&<section className="panel cam-reopen"><label>Reason to reopen this CAM<input aria-label="Reason to reopen CAM" value={reopenReason} onChange={event=>setReopenReason(event.target.value)}/></label><button type="button" className="secondary" disabled={busy||reopenReason.trim().length<3} onClick={reopenCam}>{busy?'Reopening…':'Reopen CAM'}</button></section>}
     {data.appraisals?.[0]?.memo_pdf_sha256&&<p><a href={`/api/los/credit/cases/${data.application_id}/memo.pdf`} target="_blank" rel="noreferrer">Download submitted CAM · Version {data.appraisals[0].version}</a></p>}
     {error&&<div className="error-banner" role="alert"><span>{error}</span>{retryKind&&<button type="button" className="secondary" disabled={busy} onClick={retryKind==='submit'?submitCam:retryKind==='reopen'?reopenCam:saveAndNext}>{busy?'Retrying…':'Retry'}</button>}<TechnicalErrorDetails failure={technicalFailure}/></div>}{notice&&<p className="success-banner" role="status">{notice}</p>}
-    <section className="panel cam-readiness" aria-label="CAM readiness"><strong>{readinessItems.length===TABS.length?(allDone?'All set':`${missingCount} items pending`):'Readiness unavailable'}</strong>{readinessItems.length===TABS.length&&!allDone&&readinessItems.filter(item=>!item.done).map(item=><button type="button" className="secondary" key={item.rule_code} onClick={()=>{setExpanded(true);setActive(item.tab_code);window.requestAnimationFrame(()=>document.getElementById(item.field)?.focus());}}>Missing: {item.tab==='Eligibility'?'Eligibility check':item.tab} - Go to</button>)}{readinessItems.length!==TABS.length&&<span>CAM checks could not be confirmed. Reload the case and retry.</span>}</section>
+    <section className="panel cam-readiness" aria-label="CAM readiness"><strong>{readinessItems.length===TABS.length?(allDone?'All set':`${missingCount} items pending`):'Readiness unavailable'}</strong>{readinessItems.length===TABS.length&&!allDone&&(readiness?.missing_fields?.length?readiness.missing_fields:readinessItems.filter(item=>!item.done).map(item=>({tab_code:item.tab_code,tab:item.tab,field_id:item.field,label:item.label,message:`${item.tab} tab must be saved`}))).map((item,index)=><button type="button" className="secondary" key={`${item.field_id}-${index}`} onClick={()=>{setExpanded(true);setActive(item.tab_code);window.requestAnimationFrame(()=>document.getElementById(item.field_id)?.focus());}}>Missing: {item.field_label||item.label} - Go to</button>)}{readinessItems.length!==TABS.length&&<span>CAM checks could not be confirmed. Reload the case and retry.</span>}</section>
     {allDone&&!expanded?<section className="panel cam-done-line"><strong>CAM complete (7 of 7)</strong><button type="button" className="secondary" onClick={()=>setExpanded(true)}>View details</button></section>:<section className="panel cam-checklist">
       <nav className="cam-tabs" aria-label="CAM checklist">{TABS.map((tab,index)=><button type="button" key={tab.code} className={`${active===tab.code?'current':''} ${completed.includes(tab.code)?'done':''}`} aria-current={active===tab.code?'step':undefined} onClick={()=>setActive(tab.code)}><span>{completed.includes(tab.code)?'✓':active===tab.code?'●':'○'}</span>{tab.label}</button>)}</nav>
       <article className="cam-tab-content"><h3>{activeTab.label}</h3>{renderTab()}</article>
