@@ -8,6 +8,7 @@ from app.shared.db import database, table
 from app.shared.security import session_secret
 from app.modules.audit.public import make_event, publish_event
 from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 import uuid
 import os
 
