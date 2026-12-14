@@ -135,7 +135,8 @@ def load_document_context(application_id, user_id):
         "product": {"name": record.get("product_name")}}
     source_hashes = {"application": str(record.get("updated_at") or ""), "credit_decision": str(decision["id"] if decision else ""),
         "fee_snapshot": str(fee.get("total_fees", "")), "schedule_apr": str(schedule.get("apr_pct", ""))}
-    context = {"application": {"application_number": record.get("application_number"), **{key: borrower.get(key) for key in ("full_name", "pan", "current_address")}},
+    context = {"case_stage": record.get("stage"), "case_sub_stage": record.get("sub_stage"),
+        "application": {"application_number": record.get("application_number"), **{key: borrower.get(key) for key in ("full_name", "pan", "current_address")}},
         "approved_credit": {"amount": approved_payload.get("approved_amount"), "tenure_months": approved_payload.get("approved_tenure_months"),
             "annual_interest_rate": approved_payload.get("annual_rate_pct"), "emi": schedule.get("emi")},
         "locked_fee_breakup": fee, "approved_fee_breakup": (record.get("product_fields") or {}).get("sanction_fee_breakup") or fee,
