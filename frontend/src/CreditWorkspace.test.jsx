@@ -79,6 +79,19 @@ describe('CreditWorkspace loading errors',()=>{
     expect(screen.queryByText(/This screen is coming next/)).toBeNull();
   });
 
+  it('enables recommendation remarks for the assigned analyst employee id',async()=>{
+    const request=vi.fn(async path=>path==='/los/credit/cases/7'
+      ?{...caseDetails,application_id:7,assigned_analyst_id:16,assigned_analyst_name:'Credit Analyst One',
+        stage:'Credit',step:'Recommendation',appraisals:[{id:5,version:2,created_by:99}],deviations:[]}
+      :{deviation_reasons:[],rejection_reasons:[]});
+    render(<CreditWorkspace request={request} applicationId={7} stage="Credit" step="Recommendation"
+      session={{employee_id:16,role_codes:['CREDIT_ANALYST']}}/>);
+    const remarks=await screen.findByLabelText('Remarks');
+    expect(remarks.disabled).toBe(false);
+    fireEvent.change(remarks,{target:{value:'Stable income and acceptable repayment capacity.'}});
+    expect(screen.getByRole('button',{name:'Send to Credit Approval'}).disabled).toBe(false);
+  });
+
   it('gates Deviations until CAM is complete and links to CAM',async()=>{
     const request=vi.fn(async path=>path==='/los/credit/cases/1'
       ?{...caseDetails,step:'Deviations',appraisals:[],deviations:[{id:7,status:'PENDING',rule_code:'FOIR',maker_id:4,approver_role:'CREDIT_MANAGER'}]}
