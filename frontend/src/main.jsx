@@ -119,6 +119,7 @@ async function request(path, payload, method = payload === undefined ? 'GET' : '
       ? 'Check the entered values.'
       : typeof data?.detail==='string' ? data.detail : data?.detail ? [data.detail.message,
           ...((data.detail.missing_fields||data.detail.errors||[]).map(item=>item?.message||item?.field_label||'')),
+          ...((data.detail.failures||[]).map(item=>item?.field?`${item.field}: ${item.message||''}`:item?.message||'')),
           ...(data.detail.missing_sections||[]),...(data.detail.missing_documents||[])]
           .filter(Boolean).join(' · ')||'Check the entered values.' : null;
     const message = response.status >= 500
