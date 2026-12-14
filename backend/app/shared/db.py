@@ -12,7 +12,7 @@ IDENTITY_TABLES = {
     name: f"identity_{name}"
     for name in (
         "users", "roles", "user_branch_roles", "branches", "role_permission",
-        "org_bulk_imports",
+        "org_bulk_imports", "allocation_teams", "team_members", "stage_team_map",
     )
 }
 
