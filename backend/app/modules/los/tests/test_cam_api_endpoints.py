@@ -49,7 +49,8 @@ def _test_api(monkeypatch, eligibility_pass=True, database_path=None):
     schemas[("los", "application_queries")] = [Column("id", Integer, primary_key=True)]
     schemas[("los", "credit_decisions")] = [Column("id", Integer, primary_key=True),
         Column("application_id", Integer), Column("decision_type", String), Column("decision", String),
-        Column("status", String), Column("version", Integer)]
+        Column("payload", JSON), Column("status", String), Column("version", Integer),
+        Column("maker_id", Integer), Column("reason_code", String), Column("created_at", DateTime)]
     for (service, name), columns in schemas.items():
         Table(name, metadata, *columns)
     tables = {key: metadata.tables[key[1]] for key in schemas}
@@ -368,3 +369,26 @@ def test_cam_submit_returns_tab_and_field_for_missing_saved_value(monkeypatch, t
     assert issue["field_label"] == "Analyst remarks"
     assert issue["message"] == "Applicant tab - Analyst remarks must contain at least 2 characters"
     assert "String should have at least" not in response.text
+
+
+def test_assigned_credit_analyst_can_submit_recommendation(monkeypatch, tmp_path):
+    client, tables, _fees, _schedule, engine = _test_api(
+        monkeypatch, database_path=tmp_path / "credit-analyst-recommendation.sqlite")
+    stamp = datetime.now(timezone.utc).replace(tzinfo=None)
+    with engine.begin() as connection:
+        connection.execute(tables[("los", "los_summary")].update().where(
+            tables[("los", "los_summary")].c.application_id == 8).values(sub_stage="Recommendation"))
+        connection.execute(tables[("los", "credit_appraisals")].insert().values(
+            application_id=8, version=2, recommendation={"amount": "300000", "tenure_months": 24,
+                "annual_rate_pct": "24"}, status="SUBMITTED", created_by=7, created_at=stamp))
+    monkeypatch.setattr(cam_api, "required_approval", lambda *_args: (None, {"roles": ["CREDIT_MANAGER"]}))
+    monkeypatch.setattr(cam_api, "seed_approval_chain", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(cam_api, "history_row", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(cam_api, "audit", lambda *_args, **_kwargs: None)
+
+    response = client.post("/api/los/credit/cases/8/recommendation", json={
+        "decision": "APPROVE", "remarks": "Stable income and acceptable repayment capacity."})
+
+    assert response.status_code == 200, response.text
+    assert response.json()["decision"] == "APPROVE"
+    assert response.json()["status"] == "APPROVED"
