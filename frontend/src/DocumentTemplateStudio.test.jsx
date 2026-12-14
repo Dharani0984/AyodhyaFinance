@@ -41,4 +41,17 @@ describe('Document template studio',()=>{
     expect(approve.title).toMatch(/different Admin/i);
     expect(request).not.toHaveBeenCalledWith('/documents/templates/4/approve',{},'POST');
   });
+
+  it('blocks approval of an empty seeded catalogue template and explains how to fix it',async()=>{
+    const draft={id:1,doc_code:'ABFPL/PL/LD-01',title:'Sanction Letter',product_code:'*',
+      stage:'PRE_DISBURSAL',language:'EN',version:1,approval_status:'DRAFT',maker_id:5,html_body:'',
+      signers:['borrower'],required_fields:[],condition_json:{},sort_order:1};
+    const request=vi.fn(()=>Promise.resolve({items:[draft]}));
+    render(<DocumentTemplateStudio request={request} products={[{product_code:'PERSONAL_EMPLOYEE',is_active:true}]} session={admin}/>);
+    const approve=await screen.findByRole('button',{name:'Approve'});
+    expect(approve.disabled).toBe(true);
+    expect(approve.title).toMatch(/Import the approved HTML wording/i);
+    expect(screen.getByText(/Import approved HTML wording before approval/i)).toBeTruthy();
+    expect(request).not.toHaveBeenCalledWith('/documents/templates/1/approve',{},'POST');
+  });
 });
