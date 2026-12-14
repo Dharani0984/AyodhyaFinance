@@ -6,6 +6,7 @@ import hashlib
 import logging
 import textwrap
 import uuid
+from types import SimpleNamespace
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import Response
@@ -39,7 +40,7 @@ from app.modules.los.services.credit_rules import (
     deviation_authority, elapsed_tat_hours,
     maximum_eligible_amount, resolve_pricing_band, workflow_credit_settings,
     evaluate_cam_readiness, validate_cam_tab, credit_approval_inbox_query,
-    cam_decimal, super_admin_decision_denied,
+    cam_decimal, cam_draft_version, CamValidationError, super_admin_decision_denied,
 )
 
 
@@ -341,26 +342,8 @@ def create_credit_workflow_router(actor_dependency):
         reason: str | None = Field(default=None, max_length=500)
         priority: str = "NORMAL"
 
-    class DeviationInput(BaseModel):
-        rule_code: str = Field(min_length=1, max_length=80)
-        deviation_type: str = Field(min_length=1, max_length=48)
-        actual_value: object = None
-        policy_value: object = None
-        reason_code: str = Field(min_length=1, max_length=60)
-        mitigant: str = Field(min_length=2, max_length=2000)
-
-    class AppraisalInput(BaseModel):
-        assessed_values: dict
-        adjustment_reason: str | None = Field(default=None, max_length=1000)
-        bank_statement: dict = Field(default_factory=dict)
-        manual_bank_summary: dict = Field(default_factory=dict)
-        bureau_summary: dict = Field(default_factory=dict)
-        proposal: dict
-        risks: list[str] = Field(default_factory=list)
-        mitigants: list[str] = Field(default_factory=list)
-        strengths: list[str] = Field(default_factory=list)
-        comments: list[str] = Field(default_factory=list)
-        deviations: list[DeviationInput] = Field(default_factory=list)
+    class AppraisalSubmitInput(BaseModel):
+        draft_version: str | None = None
 
     class AppraisalDraftInput(BaseModel):
         tab_code: str = Field(pattern="^(applicant|income|bureau|bank_analysis|eligibility|proposed_terms|risks)$")
@@ -602,7 +585,9 @@ def create_credit_workflow_router(actor_dependency):
             "final_approval": dict(final_approval_row) if final_approval_row else None,
             "appraisal_draft": ({"payload": dict(appraisal_draft_row["payload"] or {}),
                 "completed_tabs": list(appraisal_draft_row["completed_tabs"] or []),
-                "updated_at": appraisal_draft_row["updated_at"].isoformat() if appraisal_draft_row["updated_at"] else None}
+                "updated_at": appraisal_draft_row["updated_at"].isoformat() if appraisal_draft_row["updated_at"] else None,
+                "draft_version": cam_draft_version(appraisal_draft_row["payload"],
+                    appraisal_draft_row["completed_tabs"], appraisal_draft_row["updated_at"])}
                 if appraisal_draft_row else {"payload": {}, "completed_tabs": []}),
             "cam_readiness": cam_readiness,
             "analyst_candidates": analyst_candidates,
@@ -720,7 +705,13 @@ def create_credit_workflow_router(actor_dependency):
             elif "mitigants" in message.lower():
                 field_name = "mitigants"
                 message = "Write at least 10 characters about the mitigants."
-            raise HTTPException(422, detail={"field": field_name, "message": message}) from exc
+            if isinstance(exc, CamValidationError):
+                errors = exc.issues
+            else:
+                # Convert legacy validator messages to a safe label and field target.
+                from app.modules.los.services.credit_rules import cam_field_issue
+                errors = [cam_field_issue(tab, field_name, message)]
+            raise HTTPException(422, detail={"message": message, "errors": errors}) from exc
 
         with database("los").begin() as connection:
             existing = connection.execute(select(appraisal_drafts).where(
@@ -757,17 +748,20 @@ def create_credit_workflow_router(actor_dependency):
                 payload.pop("eligibility", None)
             completed = [code for code in completed if code != tab]
             completed.append(tab)
+            saved_at = now()
             if existing:
                 connection.execute(appraisal_drafts.update().where(
                     appraisal_drafts.c.application_id == application_id).values(
-                        payload=payload, completed_tabs=completed, updated_by=user, updated_at=now()))
+                        payload=payload, completed_tabs=completed, updated_by=user, updated_at=saved_at))
             else:
                 connection.execute(appraisal_drafts.insert().values(application_id=application_id,
-                    payload=payload, completed_tabs=completed, updated_by=user, updated_at=now()))
+                    payload=payload, completed_tabs=completed, updated_by=user, updated_at=saved_at))
         audit(user, record, "CAM_TAB_SAVED", new_value={"tab": tab, "completed_tabs": completed},
               request=request)
+        readiness = evaluate_cam_readiness(payload, completed, declared=declared)
         return {"payload": payload, "completed_tabs": completed,
-            "readiness": evaluate_cam_readiness(payload, completed, declared=declared)}
+            "draft_version": cam_draft_version(payload, completed, saved_at),
+            "readiness": readiness}
 
     @router.post("/cases/{application_id}/appraisal/eligibility-preview")
     def preview_appraisal_eligibility(application_id: int, data: EligibilityPreviewInput,
@@ -820,17 +814,19 @@ def create_credit_workflow_router(actor_dependency):
             payload = dict(draft["payload"] or {}) if draft else {}
             payload["eligibility"] = {"preview": eligibility, "deviations": []}
             completed = list(draft["completed_tabs"] or []) if draft else []
+            saved_at = now()
             if draft:
                 connection.execute(appraisal_drafts.update().where(
                     appraisal_drafts.c.application_id == application_id).values(
-                        payload=payload, updated_by=user, updated_at=now()))
+                        payload=payload, updated_by=user, updated_at=saved_at))
             else:
                 connection.execute(appraisal_drafts.insert().values(application_id=application_id,
-                    payload=payload, completed_tabs=completed, updated_by=user, updated_at=now()))
+                    payload=payload, completed_tabs=completed, updated_by=user, updated_at=saved_at))
         audit(user, record, "CAM_ELIGIBILITY_PREVIEWED", new_value={"rule_count": len(eligibility.get("rules", [])),
             "failed_rule_count": sum(1 for rule in eligibility.get("rules", []) if not rule.get("passed"))},
             request=request)
-        return {"foir_pct": str(foir) if foir is not None else None, **eligibility}
+        return {"foir_pct": str(foir) if foir is not None else None,
+            "draft_version": cam_draft_version(payload, completed, saved_at), **eligibility}
 
     @router.post("/cases/{application_id}/appraisal/terms-preview")
     def preview_appraisal_terms(application_id: int, data: TermsPreviewInput,
@@ -872,38 +868,22 @@ def create_credit_workflow_router(actor_dependency):
                 "policy_versions": schedule.get("policy_versions") or fees.get("policy_versions")}
 
     @router.post("/cases/{application_id}/appraisal")
-    def save_appraisal(application_id: int, data: AppraisalInput, request: Request,
+    def save_appraisal(application_id: int, data: AppraisalSubmitInput, request: Request,
                        user: int = Depends(actor_dependency)):
         record = case_record(application_id, user, {"CREDIT", "CREDIT_MANAGER", "CREDIT_ANALYST"}, write=True)
         require_assigned_appraiser(record, user)
+        if not data.draft_version:
+            raise HTTPException(422, detail={"message": "Save the CAM tabs and refresh the case before submitting."})
         config = credit_config(record)
         with database("los").connect() as connection:
             saved_draft = connection.execute(select(appraisal_drafts).where(
                 appraisal_drafts.c.application_id == application_id)).mappings().one_or_none()
-        required_tabs = {"applicant", "income", "bureau", "bank_analysis", "eligibility", "proposed_terms", "risks"}
-        if not saved_draft or not required_tabs.issubset(set(saved_draft["completed_tabs"] or [])):
-            raise HTTPException(409, "Complete all seven CAM tabs before submitting")
+        if not saved_draft:
+            raise HTTPException(409, detail={"message": "Save the CAM tabs before submitting.", "missing_fields": []})
         draft_payload = dict(saved_draft["payload"] or {})
-        # Submission consumes the validated saved tabs. Caller fields cannot
-        # replace a value after its checklist tab has been completed.
-        data.assessed_values = dict((draft_payload.get("income") or {}).get("assessed_values") or {})
-        data.adjustment_reason = (draft_payload.get("income") or {}).get("adjustment_reason")
-        data.manual_bank_summary = dict(draft_payload.get("bank_analysis") or {})
-        saved_bureau = dict(draft_payload.get("bureau") or {})
-        if saved_bureau.get("source") == "MANUAL":
-            data.bureau_summary = saved_bureau
-        data.proposal = dict((draft_payload.get("proposed_terms") or {}).get("terms") or {})
-        saved_risks = draft_payload.get("risks") or {}
-        data.risks = [item.strip() for item in str(saved_risks.get("risks") or "").splitlines() if item.strip()]
-        data.mitigants = [item.strip() for item in str(saved_risks.get("mitigants") or "").splitlines() if item.strip()]
-        data.strengths = [item.strip() for item in str(saved_risks.get("strengths") or "").splitlines() if item.strip()]
-        data.comments = [str((draft_payload.get("applicant") or {}).get("analyst_remarks") or "")]
-        failed_eligibility = [rule for rule in (draft_payload.get("eligibility", {}).get("preview", {}).get("rules") or [])
-                              if not rule.get("passed")]
-        draft_deviations = {item.get("rule_code"): item for item in
-                            draft_payload.get("eligibility", {}).get("deviations", [])}
-        if any(rule.get("rule_code") not in draft_deviations for rule in failed_eligibility):
-            raise HTTPException(422, "Every failed eligibility rule needs a reason and mitigant")
+        current_version = cam_draft_version(draft_payload, saved_draft["completed_tabs"], saved_draft["updated_at"])
+        if data.draft_version != current_version:
+            raise HTTPException(409, detail={"message": "The saved CAM changed. Refresh the case and submit the latest version."})
         source = read_sections(application_id)
         financial = source.get("employment_income", source.get("financial", {}))
         declared = {
@@ -913,6 +893,42 @@ def create_credit_workflow_router(actor_dependency):
             "employment_type": financial.get("employer_type") or financial.get("employment_type"),
             "months_with_current_employer": financial.get("employment_months"),
         }
+        readiness = evaluate_cam_readiness(draft_payload, saved_draft["completed_tabs"], declared=declared)
+        if not readiness["ready"]:
+            missing_fields = readiness.get("missing_fields", [])
+            if not missing_fields:
+                missing_fields = [{"tab_code": item["tab_code"], "tab": item["tab"],
+                    "field": item["field"], "field_id": item["field"], "field_label": item["label"],
+                    "message": f"{item['tab']} tab must be saved"}
+                    for item in readiness["items"] if not item["done"]]
+            raise HTTPException(422, detail={"message": "Complete the CAM fields listed below.",
+                "missing_fields": missing_fields, "errors": missing_fields})
+        # The request contains only an optimistic draft version. Build all CAM
+        # input from the server's saved tab values to prevent payload drift.
+        saved_bureau = dict(draft_payload.get("bureau") or {})
+        bureau_summary = saved_bureau if saved_bureau.get("source") == "MANUAL" else {}
+        proposal = dict((draft_payload.get("proposed_terms") or {}).get("terms") or {})
+        saved_risks = draft_payload.get("risks") or {}
+        risks = [item.strip() for item in str(saved_risks.get("risks") or "").splitlines() if item.strip()]
+        mitigants = [item.strip() for item in str(saved_risks.get("mitigants") or "").splitlines() if item.strip()]
+        strengths = [item.strip() for item in str(saved_risks.get("strengths") or "").splitlines() if item.strip()]
+        comments = [str((draft_payload.get("applicant") or {}).get("analyst_remarks") or "")]
+        manual_bank_summary = dict(draft_payload.get("bank_analysis") or {})
+        assessed_values = dict((draft_payload.get("income") or {}).get("assessed_values") or {})
+        adjustment_reason = (draft_payload.get("income") or {}).get("adjustment_reason")
+        deviations_data = [SimpleNamespace(**item) for item in
+            (draft_payload.get("eligibility", {}).get("deviations") or [])]
+        data = SimpleNamespace(assessed_values=assessed_values, adjustment_reason=adjustment_reason,
+            manual_bank_summary=manual_bank_summary,
+            bank_statement={"transactions": [], "monthly_balances": []},
+            bureau_summary=bureau_summary, proposal=proposal, risks=risks, mitigants=mitigants,
+            strengths=strengths, comments=comments, deviations=deviations_data)
+        failed_eligibility = [rule for rule in (draft_payload.get("eligibility", {}).get("preview", {}).get("rules") or [])
+                              if not rule.get("passed")]
+        draft_deviations = {item.get("rule_code"): item for item in
+                            draft_payload.get("eligibility", {}).get("deviations", [])}
+        if any(rule.get("rule_code") not in draft_deviations for rule in failed_eligibility):
+            raise HTTPException(422, "Every failed eligibility rule needs a reason and mitigant")
         def numeric(value):
             if value in (None, ""):
                 return Decimal("0")
