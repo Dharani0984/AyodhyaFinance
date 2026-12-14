@@ -301,6 +301,16 @@ def create_router(actor_dependency, identify, context_loader):
                 configured = [role for role in configured if role != "guarantor"]
             template["signers"] = configured
         failures = validate_document_pack(context, templates)
+        if not templates:
+            for failure in failures:
+                if failure.get("code") == "TEMPLATES_MISSING":
+                    failure["message"] = (
+                        "No approved document templates match product "
+                        f"{context.get('product_code') or 'unknown'}, stage {data.stage}, language {data.language}. "
+                        "In Masters > Products > PDF templates, configure this product (or All products), "
+                        "use the same stage and language, enable Include in PDF pack, save the HTML, "
+                        "and have a different Admin approve the saved version."
+                    )
         if failures:
             with database("documents").begin() as conn:
                 conn.execute(table("documents", "pack_versions").insert().values(
