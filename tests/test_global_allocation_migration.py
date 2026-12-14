@@ -3,7 +3,7 @@ from pathlib import Path
 
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.exc import IntegrityError
 from concurrent.futures import ThreadPoolExecutor
 
@@ -41,6 +41,33 @@ def test_migration_removes_credit_allocation_step_and_preserves_case_and_cam_sta
     assert "Credit Allocation" not in parsed
     assert parsed["CAM (Credit Appraisal Memo)"] == "In Progress"
     assert assignment_rows == 0
+
+
+def test_migration_resumes_after_partial_ddl_and_preserves_existing_assignment():
+    engine = create_engine("sqlite://")
+    with engine.begin() as connection:
+        connection.execute(text("CREATE TABLE application_details (id INTEGER PRIMARY KEY)"))
+        connection.execute(text("INSERT INTO application_details VALUES (92)"))
+        # Simulate MySQL having committed the first table before a prior upgrade
+        # stopped. Keep a row to prove recovery does not drop existing data.
+        connection.execute(text("""CREATE TABLE allocation_assignments (
+            id INTEGER PRIMARY KEY, application_id INTEGER NOT NULL, stage_code VARCHAR(40) NOT NULL,
+            team_id INTEGER NOT NULL, assigned_user_id INTEGER, assigned_at DATETIME NOT NULL,
+            released_at DATETIME, status VARCHAR(16) NOT NULL DEFAULT 'OPEN',
+            assignment_kind VARCHAR(24) NOT NULL DEFAULT 'AUTO', previous_owner_id INTEGER,
+            source_event_id INTEGER, remarks VARCHAR(500)
+        )"""))
+        connection.execute(text("INSERT INTO allocation_assignments (id, application_id, stage_code, team_id, assigned_at) VALUES (1, 92, 'Credit', 3, CURRENT_TIMESTAMP)"))
+        connection.execute(text("CREATE INDEX ix_allocation_assignments_workload ON allocation_assignments (assigned_user_id, status, stage_code)"))
+        with Operations.context(MigrationContext.configure(connection)):
+            MIGRATION.upgrade()
+        preserved = connection.scalar(text("SELECT application_id FROM allocation_assignments WHERE id=1"))
+        tables = set(inspect(connection).get_table_names())
+        indexes = {item["name"] for item in inspect(connection).get_indexes("allocation_assignments")}
+
+    assert preserved == 92
+    assert {"allocation_assignments", "allocation_stage_events", "allocation_alerts"} <= tables
+    assert {"ix_allocation_assignments_workload", "ix_allocation_assignments_case_stage"} <= indexes
 
 
 def test_stage_entry_event_key_is_unique_under_parallel_requests(tmp_path):
