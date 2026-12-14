@@ -1,5 +1,6 @@
 import React, {useCallback, useEffect, useMemo, useState} from 'react';
 import VerificationChecklist from './VerificationChecklist';
+import DocumentFieldCapture from './DocumentFieldCapture';
 
 const PREOPS_STEPS = ['Document Scrutiny', 'KYC Verification', 'Screening (dedupe, bureau, CERSAI)', 'Query Clearance'];
 const KYC_CHECKS = [{id:'pan',label:'PAN',field:'preops-pan'},{id:'aadhaar',label:'Aadhaar',field:'preops-aadhaar'},{id:'address',label:'Address',field:'preops-address'},{id:'bank_account',label:'Bank account',field:'preops-bank-account'}];
@@ -66,6 +67,8 @@ export default function PreOpsWorkspace({ request, base, number, branch, detail,
   const raiseQuery=async event=>{event.preventDefault();const form=event.currentTarget;const values=Object.fromEntries(new FormData(form));values.due_at=new Date(values.due_at).toISOString();const result=await action(`${base}/cases/${encodeURIComponent(number)}/queries`,values);if(result)form.reset();};
 
   return <div className="preops-workspace">
+    {ops&&<DocumentFieldCapture request={request} applicationId={detail?.id} source="preops"
+      active={isCurrent&&!state?.completed_steps?.includes(step)}/>}
     {readiness?.error&&<p className="field-error" role="alert">Readiness unavailable. Actions are disabled. {readiness.error}</p>}{error&&<p className="field-error" role="alert">{error}</p>}{message&&<p role="status">{message}</p>}
     {step==='Document Scrutiny'&&<>
       {!docChecks.length&&<section className="panel"><p className="field-error">No required document groups are configured for this product. Configure the document master first.</p></section>}

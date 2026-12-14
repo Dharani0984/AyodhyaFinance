@@ -80,6 +80,7 @@ describe('CAM tab checklist',()=>{
         validationErrors:[{tab_code:'eligibility',field_id:'cam-deviation-FOIR-type',field:'deviation_type',rule_code:'FOIR',message:'Eligibility tab - Choose an approval type for FOIR'},
           {tab_code:'eligibility',field_id:'cam-deviation-FOIR-reason',field:'reason_code',rule_code:'FOIR',message:'Eligibility tab - Choose an active reason for FOIR'},
           {tab_code:'eligibility',field_id:'cam-deviation-FOIR-mitigant',field:'mitigant',rule_code:'FOIR',message:'Eligibility tab - Add at least 2 characters explaining FOIR'}]}))
+      .mockResolvedValueOnce({...preview,draft_version:'preview-version-2'})
       .mockResolvedValueOnce({draft_version:'saved-version',payload:{eligibility:{preview,deviations:[{rule_code:'FOIR',deviation_type:'FOIR',reason_code:'EXCEPTION',mitigant:'Stable repayment record',actual_value:'55',policy_value:'50',status:'PENDING'}]}},completed_tabs:['applicant','income','bureau','bank_analysis','eligibility'],readiness:{items:readyItems,complete:5,required:7,ready:false}});
     const data={...baseData,deviation_types:['FOIR'],appraisal_draft:{payload:{},completed_tabs:['applicant','income','bureau','bank_analysis']}};
     render(<CamWorkspace request={request} data={data} session={analyst} stage="Credit" step="Credit Appraisal" deviationOptions={[{code:'EXCEPTION',label:'Exception'}]}/>);
@@ -92,7 +93,7 @@ describe('CAM tab checklist',()=>{
     fireEvent.click(screen.getByRole('button',{name:'Save and go to next tab'}));
     await waitFor(()=>expect(screen.getByRole('heading',{name:'Proposed terms'})).toBeTruthy());
     expect(request).toHaveBeenNthCalledWith(1,'/los/credit/cases/44/appraisal/eligibility-preview',expect.any(Object),'POST');
-    expect(request).toHaveBeenNthCalledWith(3,'/los/credit/cases/44/appraisal/draft',expect.objectContaining({
+    expect(request).toHaveBeenNthCalledWith(4,'/los/credit/cases/44/appraisal/draft',expect.objectContaining({
       tab_code:'eligibility',values:expect.objectContaining({preview:expect.objectContaining(preview),deviations:expect.arrayContaining([expect.objectContaining({rule_code:'FOIR',reason_code:'EXCEPTION'})])})
     }),'POST');
   });
@@ -103,6 +104,10 @@ describe('CAM tab checklist',()=>{
       .mockResolvedValueOnce({...freshPreview,draft_version:'fresh-preview-v2'})
       .mockResolvedValueOnce({draft_version:'saved-v3',cam_version:1,updated_at:'2026-12-14T12:00:00',
         payload:{eligibility:{preview:freshPreview,deviations:[]}},completed_tabs:['applicant','income','bureau','bank_analysis','eligibility'],
+        readiness:{items:readyItems,complete:5,required:7,ready:false}})
+      .mockResolvedValueOnce({draft_version:'saved-v4',cam_version:1,updated_at:'2026-12-14T12:01:00',
+        payload:{eligibility:{preview:freshPreview,deviations:[]},proposed_terms:{}},
+        completed_tabs:['applicant','income','bureau','bank_analysis','eligibility'],
         readiness:{items:readyItems,complete:5,required:7,ready:false}});
     const stalePreview={rules:[{rule_code:'POLICY_REQUIRED_FOIR_MAX_PCT',actual_value:null,
       threshold:'APPROVED_POLICY_REQUIRED',passed:false}]};
@@ -115,7 +120,8 @@ describe('CAM tab checklist',()=>{
     expect(request).toHaveBeenNthCalledWith(2,'/los/credit/cases/44/appraisal/draft',expect.objectContaining({
       tab_code:'eligibility',values:expect.objectContaining({preview:expect.objectContaining(freshPreview)})
     }),'POST');
-    expect(await screen.findByText(/70.49/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button',{name:/Eligibility/}));
+    expect((await screen.findAllByText(/70.49/)).length).toBeGreaterThan(0);
   });
 
   it('shows seeded deviation type and readable reason choices with a draft warning',()=>{

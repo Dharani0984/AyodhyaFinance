@@ -1,0 +1,152 @@
+import React, {useEffect, useMemo, useRef, useState} from 'react';
+import {DataTable,StatusChip} from './admin/SharedComponents';
+
+const FIELDS = [
+  ['application.application_number','Application number','Application'],
+  ['application.loan_account_number','Loan account number','Application'],
+  ['application.execution_state','Execution state','Application'],
+  ['branch.name','Branch name','Application'],
+  ['product.name','Product name','Application'],
+  ['borrower.full_name','Borrower name','Application'],
+  ['borrower.pan','Borrower PAN','Application'],
+  ['borrower.date_of_birth','Borrower date of birth','Application'],
+  ['borrower.mobile_number','Borrower mobile','Application'],
+  ['borrower.email_address','Borrower email','Application'],
+  ['borrower.current_address','Borrower address','Application'],
+  ['co_borrower.full_name','Co-borrower name','Application'],
+  ['guarantor.full_name','Guarantor name','Application'],
+  ['approved_credit.amount','Approved loan amount','Credit'],
+  ['approved_credit.tenure_months','Approved tenure in months','Credit'],
+  ['approved_credit.annual_interest_rate','Approved interest rate','Credit'],
+  ['approved_credit.emi','EMI','Credit'],
+  ['fee_breakup.total_fees','Total fees','Credit'],
+  ['schedule.apr_pct','APR','Credit'],
+  ['schedule.emi','Schedule EMI','Credit'],
+  ['insurance.election','Insurance election','Insurance'],
+  ['insurance.premium_total','Insurance premium','Insurance'],
+  ['insurance.sum_assured','Insurance sum assured','Insurance'],
+  ['insurance.cover_term_months','Insurance cover term','Insurance'],
+  ['insurance.nominee','Insurance nominee','Insurance'],
+];
+
+const blankTemplate = (productCode='PERSONAL_EMPLOYEE') => ({
+  id:null,doc_code:'',title:'',product_code:productCode,stage:'PRE_DISBURSAL',language:'EN',
+  signers:'borrower',required:true,customer_facing:true,include_in_pack:true,
+  condition_json:'{}',sort_order:'10',required_fields:'[]',html_body:'',
+  change_reason:'Configure product document template',
+});
+const parseJson = (value,label) => {
+  try {return JSON.parse(value||'{}');}
+  catch {throw new Error(`${label} must be valid JSON.`);}
+};
+const previewHtml = body => {
+  const samples=Object.fromEntries(FIELDS.map(([key,label])=>[key,`[${label}]`]));
+  return String(body||'').replace(/{{\s*([a-zA-Z0-9_.-]+)\s*}}/g,(match,key)=>samples[key]||`[Missing value: ${key}]`);
+};
+
+export default function DocumentTemplateStudio({request,products=[],session}) {
+  const [rows,setRows]=useState([]);const [productCode,setProductCode]=useState('*');
+  const [editor,setEditor]=useState(null);const [busy,setBusy]=useState(false);const [error,setError]=useState('');const [notice,setNotice]=useState('');
+  const [customPath,setCustomPath]=useState('credit.');
+  const bodyRef=useRef(null);
+  const productCodes=useMemo(()=>['*',...new Set(products.filter(row=>row.is_active!==false).map(row=>row.product_code).filter(Boolean))],[products]);
+  const isAdmin=Boolean(session?.access_admin||session?.role_codes?.some(role=>['ADMIN','SUPER_ADMIN'].includes(role)));
+  async function reload(code=productCode) {
+    const result=await request(`/documents/templates${code==='*'?'':`?product_code=${encodeURIComponent(code)}`}`);
+    setRows(result.items||[]);
+  }
+  useEffect(()=>{reload().catch(failure=>setError(failure.message));},[productCode]);
+  function openEditor(row=null) {
+    setError('');setNotice('');
+    if(!row){setEditor(blankTemplate(productCode==='*'?(productCodes[1]||'PERSONAL_EMPLOYEE'):productCode));return;}
+    setEditor({...row,id:null,signers:(row.signers||[]).join(', '),condition_json:JSON.stringify(row.condition_json||{},null,2),
+      required_fields:JSON.stringify(row.required_fields||[],null,2),sort_order:String(row.sort_order||10),
+      change_reason:`Create version ${Number(row.version||0)+1} using approved source ${row.doc_code} v${row.version}`});
+  }
+  function insertField(key) {
+    const target=bodyRef.current;
+    const token=`{{${key}}}`;
+    if(!target){setEditor(current=>({...current,html_body:`${current.html_body}${token}`}));return;}
+    const start=target.selectionStart,end=target.selectionEnd;
+    const next=`${editor.html_body.slice(0,start)}${token}${editor.html_body.slice(end)}`;
+    setEditor(current=>({...current,html_body:next}));
+    requestAnimationFrame(()=>{target.focus();target.setSelectionRange(start+token.length,start+token.length);});
+  }
+  function insertCustomField() {
+    const requiredFields=parseJson(editor.required_fields,'Required fields');
+    if(!Array.isArray(requiredFields))throw new Error('Required fields must be a JSON array of variable names.');
+    if(!requiredFields.includes(customPath))setEditor(current=>({...current,
+      required_fields:JSON.stringify([...requiredFields,customPath],null,2)}));
+    insertField(customPath);
+  }
+  async function save(event) {
+    event.preventDefault();setBusy(true);setError('');setNotice('');
+    try {
+      const signers=editor.signers.split(',').map(value=>value.trim()).filter(Boolean);
+      let requiredFields=parseJson(editor.required_fields,'Required fields');
+      const condition=parseJson(editor.condition_json,'Condition');
+      if(!Array.isArray(requiredFields))throw new Error('Required fields must be a JSON array of variable names.');
+      if(!editor.html_body.trim())throw new Error('Paste the approved HTML document content before saving.');
+      const customFields=[...editor.html_body.matchAll(/{{\s*((?:preops|credit)\.[a-zA-Z0-9_.-]+)\s*}}/g)].map(match=>match[1]);
+      requiredFields=[...new Set([...requiredFields,...customFields])];
+      const payload={doc_code:editor.doc_code.trim(),title:editor.title.trim(),product_code:editor.product_code.trim(),stage:editor.stage,
+        language:editor.language,signers,required:Boolean(editor.required),customer_facing:Boolean(editor.customer_facing),
+        include_in_pack:Boolean(editor.include_in_pack),condition_json:condition,sort_order:Number(editor.sort_order),
+        required_fields:requiredFields,html_body:editor.html_body,change_reason:editor.change_reason.trim()};
+      await request('/documents/templates',payload,'POST');
+      setEditor(null);setNotice('Draft template saved. A different Admin must approve it before it can appear in a PDF pack.');
+      await reload();
+    } catch(failure) {setError(failure.message);} finally {setBusy(false);}
+  }
+  async function approve(row) {
+    setBusy(true);setError('');setNotice('');
+    try {await request(`/documents/templates/${row.id}/approve`,{},'POST');setNotice(`${row.title} v${row.version} approved.`);await reload();}
+    catch(failure) {setError(failure.message);} finally {setBusy(false);}
+  }
+  const codeChoices=productCodes.filter(code=>code!=='*');
+  return <section className="document-template-studio">
+    <section className="panel document-template-intro">
+      <div><span className="eyebrow">PRODUCT DOCUMENTS · HTML TO PDF</span><h2>Document templates</h2>
+        <p>Configure a separate version per product, stage and language. Import or paste HTML, then insert values from Application, Pre-Ops, Credit and Insurance data. PDF or Word samples must first be converted to HTML; review and preserve approved legal wording.</p></div>
+      <label>Product filter<select value={productCode} onChange={event=>setProductCode(event.target.value)}>{productCodes.map(code=><option key={code} value={code}>{code==='*'?'All products':code}</option>)}</select></label>
+      <button className="accent" type="button" disabled={!isAdmin} onClick={()=>openEditor()}>New HTML template</button>
+    </section>
+    {error&&<p className="policy-error" role="alert">{error}</p>}{notice&&<p className="catalog-notice" role="status">{notice}</p>}
+    <section className="panel document-template-help"><strong>Dynamic values</strong><span>Use the exact token shown, for example <code>{'{{borrower.full_name}}'}</code>. Values are read from the saved application, Credit decision and insurance election. A missing mandatory value blocks generation and is reported by field name.</span></section>
+    <section className="panel catalog-table"><div className="section-title"><div><span className="eyebrow">VERSIONED CONTENT</span><h2>{rows.length} template versions</h2></div><small>Drafts never enter a generated pack.</small></div>
+      <DataTable rows={rows} initialSortKey="sort_order" columns={[
+        {key:'title',label:'Document',render:row=><><strong>{row.title}</strong><small>{row.doc_code} · {row.product_code} · {row.stage?.replaceAll('_',' ')}</small></>},
+        {key:'language',label:'Language'},
+        {key:'version',label:'Version',render:row=>`v${row.version}`},
+        {key:'approval_status',label:'Status',render:row=><StatusChip value={row.approval_status}/>},
+        {key:'actions',label:'Actions',render:row=><span className="document-template-actions"><button type="button" className="secondary" onClick={()=>openEditor(row)}>New version</button>{isAdmin&&row.approval_status==='DRAFT'&&<button type="button" className="accent" disabled={busy||Number(row.maker_id)===Number(session?.employee_id)} title={Number(row.maker_id)===Number(session?.employee_id)?'A different Admin must approve this template':''} onClick={()=>approve(row)}>Approve</button>}</span>},
+      ]} pageSize={10} emptyText="No HTML templates are configured for this product yet."/>
+    </section>
+    {editor&&<div className="master-editor-backdrop document-template-backdrop" role="presentation" onMouseDown={event=>event.target===event.currentTarget&&setEditor(null)}>
+      <form className="panel document-template-editor" role="dialog" aria-modal="true" aria-labelledby="template-editor-title" onSubmit={save} onMouseDown={event=>event.stopPropagation()}>
+        <div className="section-title"><div><span className="eyebrow">{editor.id?'EDIT DRAFT':'NEW VERSION · MAKER-CHECKER'}</span><h2 id="template-editor-title">Configure HTML template</h2></div><button type="button" className="secondary" onClick={()=>setEditor(null)}>Close</button></div>
+        {(error||notice)&&<p className={error?'policy-error':'catalog-notice'} role={error?'alert':'status'}>{error||notice}</p>}
+        <div className="document-template-fields">
+          <label>Document code<input required minLength="5" maxLength="48" pattern="[A-Za-z0-9/_-]+" value={editor.doc_code} onChange={event=>setEditor({...editor,doc_code:event.target.value})} placeholder="ABFPL/PL/LD-01"/></label>
+          <label>Document title<input required minLength="2" maxLength="180" value={editor.title} onChange={event=>setEditor({...editor,title:event.target.value})} placeholder="Sanction Letter"/></label>
+          <label>Product<select value={editor.product_code} onChange={event=>setEditor({...editor,product_code:event.target.value})}>{codeChoices.map(code=><option key={code}>{code}</option>)}<option value="*">All products</option></select></label>
+          <label>Stage<select value={editor.stage} onChange={event=>setEditor({...editor,stage:event.target.value})}><option value="PRE_DISBURSAL">Pre-disbursal</option><option value="POST_DISBURSAL">Post-disbursal</option></select></label>
+          <label>Language<select value={editor.language} onChange={event=>setEditor({...editor,language:event.target.value})}><option value="EN">English</option><option value="TE">Telugu</option></select></label>
+          <label>Order in PDF<input required type="number" min="1" value={editor.sort_order} onChange={event=>setEditor({...editor,sort_order:event.target.value})}/></label>
+          <label>Signer roles<input value={editor.signers} onChange={event=>setEditor({...editor,signers:event.target.value})} placeholder="borrower, guarantor, company"/><small>Comma-separated: borrower, co_borrower, guarantor, company</small></label>
+          <label>Condition JSON<input value={editor.condition_json} onChange={event=>setEditor({...editor,condition_json:event.target.value})} placeholder="{}"/><small>Optional pack condition, such as insurance_offered.</small></label>
+          <label className="document-template-wide">Required fields JSON<input value={editor.required_fields} onChange={event=>setEditor({...editor,required_fields:event.target.value})} placeholder={'["borrower.full_name"]'}/></label>
+          <div className="document-template-wide document-variable-picker"><strong>Insert dynamic value</strong><div>{FIELDS.map(([key,label,source])=><button key={key} type="button" className="secondary" title={`${source} · {{${key}}}`} onClick={()=>insertField(key)}>{label}</button>)}</div><label className="document-custom-variable">Add a custom Pre-Ops/Credit field path<input value={customPath} onChange={event=>setCustomPath(event.target.value)} placeholder="credit.employer_reference"/><button type="button" className="secondary" disabled={!/^(preops|credit)\.[A-Za-z0-9_.-]+$/.test(customPath)} onClick={()=>{try{insertCustomField();}catch(failure){setError(failure.message);}}}>Insert and collect this field</button><small>Fields under <code>preops.*</code> appear in Pre-Ops; <code>credit.*</code> appear in Credit. They are required and saved against the application.</small></label></div>
+          <label className="document-template-wide">Import HTML file<input type="file" accept=".html,.htm,text/html" onChange={async event=>{const file=event.target.files?.[0];if(!file)return;try{const body=await file.text();setEditor(current=>({...current,html_body:body}));setError('');}catch{setError('Could not read the selected HTML file.');}event.target.value='';}}/><small>Choose a locally saved .html or .htm template. Uploading a PDF or Word sample is not supported here.</small></label>
+          <label className="document-template-wide">HTML body<textarea ref={bodyRef} required rows="14" spellCheck="false" value={editor.html_body} onChange={event=>setEditor({...editor,html_body:event.target.value})} placeholder="Paste the approved document HTML here. Insert placeholders from the list above."/></label>
+          <div className="document-template-wide"><strong>Preview with sample values</strong><iframe className="document-template-preview" title="Template preview" sandbox="" srcDoc={previewHtml(editor.html_body)}/></div>
+          <label>Change reason<input required minLength="5" maxLength="500" value={editor.change_reason} onChange={event=>setEditor({...editor,change_reason:event.target.value})}/></label>
+          <label className="document-template-check"><input type="checkbox" checked={editor.required} onChange={event=>setEditor({...editor,required:event.target.checked})}/> Required document</label>
+          <label className="document-template-check"><input type="checkbox" checked={editor.customer_facing} onChange={event=>setEditor({...editor,customer_facing:event.target.checked})}/> Customer-facing</label>
+          <label className="document-template-check"><input type="checkbox" checked={editor.include_in_pack} onChange={event=>setEditor({...editor,include_in_pack:event.target.checked})}/> Include in PDF pack</label>
+        </div>
+        <div className="button-row"><button className="accent" disabled={busy||!isAdmin}>{busy?'Saving…':'Save draft version'}</button><small>Approval by a different Admin is required before PDF generation.</small></div>
+      </form>
+    </div>}
+  </section>;
+}

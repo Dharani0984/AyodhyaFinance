@@ -6,7 +6,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 import pytest
 from sqlalchemy import (Boolean, Column, Date, DateTime, Integer, JSON, LargeBinary, MetaData,
-                        String, Table, create_engine, select)
+                        String, Table, create_engine)
 
 from app.modules.los.api import credit_workflow as cam_api
 from app.modules.los.services.credit_rules import cam_draft_version
@@ -44,7 +44,8 @@ def _test_api(monkeypatch, eligibility_pass=True, database_path=None):
     schemas[("los", "credit_approval_chain")] = [Column("id", Integer, primary_key=True), Column("application_id", Integer),
         Column("chain_version", Integer), Column("level_order", Integer), Column("status", String),
         Column("assigned_to", Integer), Column("decided_by", Integer), Column("role_code", String),
-        Column("started_at", DateTime)]
+        Column("started_at", DateTime), Column("decided_at", DateTime), Column("decision", String),
+        Column("remarks", String), Column("details", JSON)]
     schemas[("los", "credit_approval_delegations")] = [Column("id", Integer, primary_key=True)]
     schemas[("los", "application_queries")] = [Column("id", Integer, primary_key=True)]
     schemas[("los", "credit_decisions")] = [Column("id", Integer, primary_key=True),
@@ -72,7 +73,9 @@ def _test_api(monkeypatch, eligibility_pass=True, database_path=None):
     product = {
         "amount_min": "10000", "amount_max": "500000", "tenure_min": 6, "tenure_max": 60,
         "rate_min_pa": "20", "rate_max_pa": "30", "configuration": {"rate_min_pa": "20", "rate_max_pa": "30"},
-        "policies": {"foir_max_pct": 60, "credit_rate_bands": {"bands": [{"min_amount": 0,
+        "policies": {"foir_max_pct": 60, "credit_approval_authority_matrix": {"bands": [
+            {"max_amount": 500000, "role": "CREDIT_MANAGER"}]},
+            "credit_rate_bands": {"bands": [{"min_amount": 0,
             "max_amount": 500000, "min_score": 300, "max_score": 900,
             "annual_rate_pct": 24, "rate_min_pa": 20, "rate_max_pa": 30}]},
             "credit_deviation_approval_matrix": {"rules": [{"role": "CREDIT_MANAGER",
@@ -381,11 +384,6 @@ def test_assigned_credit_analyst_can_submit_recommendation(monkeypatch, tmp_path
         connection.execute(tables[("los", "credit_appraisals")].insert().values(
             application_id=8, version=2, recommendation={"amount": "300000", "tenure_months": 24,
                 "annual_rate_pct": "24"}, status="SUBMITTED", created_by=7, created_at=stamp))
-    monkeypatch.setattr(cam_api, "required_approval", lambda *_args: (None, {"roles": ["CREDIT_MANAGER"]}))
-    monkeypatch.setattr(cam_api, "seed_approval_chain", lambda *_args, **_kwargs: None)
-    monkeypatch.setattr(cam_api, "history_row", lambda *_args, **_kwargs: None)
-    monkeypatch.setattr(cam_api, "audit", lambda *_args, **_kwargs: None)
-
     response = client.post("/api/los/credit/cases/8/recommendation", json={
         "decision": "APPROVE", "remarks": "Stable income and acceptable repayment capacity."})
 

@@ -2,6 +2,7 @@
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from hashlib import sha256
+import json
 from pathlib import Path
 import os
 import secrets
@@ -68,6 +69,10 @@ def create_router(actor_dependency, identify, context_loader):
     class GenerateInput(BaseModel):
         language: str = Field(default="EN", pattern="^(EN|TE)$")
         stage: str = Field(default="PRE_DISBURSAL", pattern="^(PRE_DISBURSAL|POST_DISBURSAL)$")
+
+    class TemplateValuesInput(BaseModel):
+        values: dict[str, str | int | float | bool | None]
+        expected_version: int = Field(ge=0)
 
     class StampRuleInput(BaseModel):
         state_code: str = Field(min_length=2, max_length=24)
@@ -161,6 +166,94 @@ def create_router(actor_dependency, identify, context_loader):
         audit(user, 0, "TEMPLATE_APPROVED", request, {"template_id": template_id})
         return {"id": template_id, "approval_status": "APPROVED"}
 
+    def template_field_definitions(product_code, source):
+        target = table("documents", "template_versions")
+        prefix = f"{source}."
+        with database("documents").connect() as conn:
+            rows = conn.execute(select(target.c.required_fields).where(
+                target.c.product_code.in_([product_code, "*"]),
+                target.c.approval_status == "APPROVED",
+            )).all()
+        keys = sorted({key for (fields,) in rows for key in (fields or [])
+                       if isinstance(key, str) and key.startswith(prefix)})
+        return [{"key": key, "label": key.removeprefix(prefix).replace("_", " ").replace(".", " · ").strip().title(),
+                 "required": True} for key in keys]
+
+    def require_template_field_access(user, context, source, *, write=False):
+        role_codes = roles(user)
+        if role_codes.intersection({"ADMIN", "SUPER_ADMIN"}):
+            return
+        allowed = {"PREOPS", "PRE_OPS"} if source == "preops" else {
+            "CREDIT", "CREDIT_ANALYST", "CREDIT_MANAGER", "REGIONAL_CREDIT", "RCM", "CCO",
+        }
+        if not role_codes.intersection(allowed):
+            raise HTTPException(403, f"{source.title()} access required to manage these document values")
+        if write:
+            expected_stage = "Pre-Ops" if source == "preops" else "Credit"
+            if context.get("case_stage") != expected_stage:
+                raise HTTPException(409, f"{source.title()} document values can only be edited during {expected_stage}")
+
+    @router.get("/applications/{application_id}/template-fields")
+    def get_application_template_fields(application_id: int, source: str, user: int = Depends(actor_dependency)):
+        source = source.lower()
+        if source not in {"preops", "credit"}:
+            raise HTTPException(422, "Source must be preops or credit")
+        try:
+            context = context_loader(application_id, user)
+        except (LookupError, PermissionError) as exc:
+            raise HTTPException(404 if isinstance(exc, LookupError) else 403, str(exc)) from exc
+        require_template_field_access(user, context, source)
+        target = table("documents", "application_template_values")
+        with database("documents").connect() as conn:
+            saved = conn.execute(select(target).where(target.c.application_id == application_id,
+                target.c.source == source)).mappings().one_or_none()
+        item = dict(saved) if saved else None
+        return {"source": source, "version": item["version"] if item else 0,
+                "values": (item.get("values_json") or {}) if item else {},
+                "fields": template_field_definitions(context.get("product_code", ""), source),
+                "updated_at": item["updated_at"].isoformat() if item and item.get("updated_at") else None}
+
+    @router.put("/applications/{application_id}/template-fields")
+    def save_application_template_fields(application_id: int, source: str, data: TemplateValuesInput,
+                                         request: Request, user: int = Depends(actor_dependency)):
+        source = source.lower()
+        if source not in {"preops", "credit"}:
+            raise HTTPException(422, "Source must be preops or credit")
+        try:
+            context = context_loader(application_id, user)
+        except (LookupError, PermissionError) as exc:
+            raise HTTPException(404 if isinstance(exc, LookupError) else 403, str(exc)) from exc
+        require_template_field_access(user, context, source, write=True)
+        fields = template_field_definitions(context.get("product_code", ""), source)
+        allowed = {item["key"] for item in fields}
+        unknown = sorted(set(data.values) - allowed)
+        if unknown:
+            raise HTTPException(422, {"message": "Remove fields not configured by an approved template", "fields": unknown})
+        values = {key: (str(value).strip() if value is not None else "") for key, value in data.values.items()}
+        missing = [item["label"] for item in fields if item["required"] and not values.get(item["key"], "").strip()]
+        if missing:
+            raise HTTPException(422, {"message": "Complete the required document fields", "missing_fields": missing})
+        target = table("documents", "application_template_values")
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
+        with database("documents").begin() as conn:
+            existing = conn.execute(select(target).where(target.c.application_id == application_id,
+                target.c.source == source).with_for_update()).mappings().one_or_none()
+            current_version = int(existing["version"]) if existing else 0
+            if data.expected_version != current_version:
+                raise HTTPException(409, {"message": "Document values changed since you opened this form. Reload before saving.",
+                                          "current_version": current_version})
+            next_version = current_version + 1
+            if existing:
+                conn.execute(target.update().where(target.c.id == existing["id"]).values(
+                    values_json=values, version=next_version, updated_by=user, updated_at=now))
+            else:
+                conn.execute(target.insert().values(application_id=application_id, source=source,
+                    values_json=values, version=next_version, updated_by=user, updated_at=now))
+        audit(user, application_id, "APPLICATION_TEMPLATE_VALUES_SAVED", request,
+              {"source": source, "version": next_version, "field_count": len(values)})
+        return {"application_id": application_id, "source": source, "version": next_version,
+                "values": values, "updated_at": now.isoformat()}
+
     @router.post("/applications/{application_id}/packs/generate", status_code=201)
     def generate_pack(application_id: int, data: GenerateInput, request: Request, user: int = Depends(actor_dependency)):
         try:
@@ -168,6 +261,18 @@ def create_router(actor_dependency, identify, context_loader):
         except (LookupError, PermissionError) as exc:
             raise HTTPException(404 if isinstance(exc, LookupError) else 403, str(exc)) from exc
         require_pack_generation(user, data.stage, context.get("case_stage"))
+        value_table = table("documents", "application_template_values")
+        with database("documents").connect() as conn:
+            collected = conn.execute(select(value_table.c.source, value_table.c.values_json).where(
+                value_table.c.application_id == application_id)).all()
+        template_values = dict(context.get("template_values") or {})
+        source_hashes = dict(context.get("source_hashes") or {})
+        for source, values in collected:
+            template_values.update(values or {})
+            source_hashes[f"{source}_document_fields"] = sha256(
+                json.dumps(values or {}, sort_keys=True, default=str).encode("utf-8")).hexdigest()
+        context["template_values"] = template_values
+        context["source_hashes"] = source_hashes
         pack_table = table("documents", "pack_versions")
         with database("documents").connect() as conn:
             started = conn.execute(select(pack_table.c.id).where(pack_table.c.application_id == application_id,

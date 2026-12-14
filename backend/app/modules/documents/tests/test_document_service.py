@@ -25,6 +25,18 @@ def test_pack_validator_accepts_approved_source_snapshots():
     assert validate_document_pack(_context(), templates) == []
 
 
+def test_pack_validator_resolves_nested_and_collected_dynamic_fields():
+    context = _context()
+    context["template_values"]["credit.review_reference"] = "CR-2026-17"
+    templates = [{"doc_code": "LD-01", "approval_status": "APPROVED",
+        "html_body": "{{borrower.full_name}} · {{credit.review_reference}}",
+        "required_fields": ["borrower.full_name", "credit.review_reference"]}]
+    assert validate_document_pack(context, templates) == []
+    context["template_values"]["credit.review_reference"] = ""
+    failures = validate_document_pack(context, templates)
+    assert any(item["code"] == "MANDATORY_FIELD_BLANK" and item["field"] == "credit.review_reference" for item in failures)
+
+
 def test_pack_validator_lists_all_relevant_failures():
     context = _context()
     context["approved_credit"]["annual_interest_rate"] = "30"

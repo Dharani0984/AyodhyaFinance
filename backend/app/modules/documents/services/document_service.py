@@ -52,7 +52,8 @@ def validate_document_pack(context: dict, templates: list[dict]) -> list[dict]:
         if template.get("approval_status") != "APPROVED":
             fail("TEMPLATE_NOT_APPROVED", f"Template {template.get('doc_code')} is not approved.", template.get("doc_code"))
         body = template.get("html_body") or ""
-        missing = sorted(set(PLACEHOLDER.findall(body)) - set(context.get("template_values") or {}))
+        values = context.get("template_values") or {}
+        missing = sorted(key for key in set(PLACEHOLDER.findall(body)) if _path(values, key) is None)
         if missing:
             fail("PLACEHOLDER_UNRESOLVED", f"Template {template.get('doc_code')} contains unresolved fields: {', '.join(missing)}.", template.get("doc_code"))
         required_fields = template.get("required_fields") or []

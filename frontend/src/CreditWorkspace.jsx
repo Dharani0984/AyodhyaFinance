@@ -4,6 +4,7 @@ import CamWorkspace from './CamWorkspace.jsx';
 import CreditApprovalWorkspace from './CreditApprovalWorkspace.jsx';
 import {creditStepState} from './creditStepState.js';
 import TechnicalErrorDetails from './TechnicalErrorDetails.jsx';
+import DocumentFieldCapture from './DocumentFieldCapture.jsx';
 
 function tatRemaining(value){if(!value)return 'TAT not started';const minutes=Math.floor((new Date(value).getTime()-Date.now())/60000);if(minutes<=0)return 'TAT breached';return `TAT ${Math.floor(minutes/60)}h ${minutes%60}m left`;}
 
@@ -43,6 +44,7 @@ export default function CreditWorkspace({request, applicationId, stage, step, se
   const canManageAllocation=roleCodes.some(role=>['CREDIT','CREDIT_MANAGER','ADMIN','SUPER_ADMIN'].includes(role));
   const canViewMyCases=roleCodes.includes('CREDIT_ANALYST')&&!canManageAllocation;
   const canCredit=canManageAllocation;
+  const canCaptureCreditFields=roleCodes.some(role=>['CREDIT','CREDIT_ANALYST','CREDIT_MANAGER','REGIONAL_CREDIT','RCM','CCO','ADMIN','SUPER_ADMIN'].includes(role));
   const canPre=(session?.role_codes||[]).some(role=>['PRESANCTION','ADMIN','SUPER_ADMIN'].includes(role));
   async function post(path,payload){setBusy(true);setError('');setLoadFailure(null);setNotice('');try{const result=await request(path,payload,'POST');setNotice('Saved successfully.');await load();onUpdated?.();return result;}catch(failure){setLoadFailure(failure);setError(failure.message);return null;}finally{setBusy(false);}}
   async function assignQueueCase(item,mode='MANUAL'){
@@ -87,7 +89,8 @@ export default function CreditWorkspace({request, applicationId, stage, step, se
     if(!data)return <section className="panel credit-workspace" aria-live="polite"><h2>Credit Appraisal Memo</h2><p>{loading?'Loading Credit details…':'Credit details are not available.'}</p></section>;
     return <div className="credit-workspace">{assignmentNotice&&<p className="success-banner" role="status">{assignmentNotice}</p>}<section className="panel credit-workspace-heading"><div><span className="eyebrow">CREDIT REVIEW</span><small className="credit-owner-banner">With: {data.assigned_analyst_name||'Credit Analyst'} since {data.stage_entered_at?formatDate(data.stage_entered_at):'—'} · {tatRemaining(data.tat_due_at)}</small></div></section><CamWorkspace request={request} data={data} session={session} stage={stage} step={step}
       deviationOptions={deviationOptions} onUpdated={async()=>{await load();onUpdated?.();}}
-      onNavigateStep={onNavigateStep} /></div>;
+      onNavigateStep={onNavigateStep} />{canCaptureCreditFields&&<DocumentFieldCapture request={request} applicationId={applicationId}
+        source="credit" active={isCurrent&&assignedToMe}/>}</div>;
   }
   if(stage==='Credit'&&step==='Credit Approval')return <div className="credit-workspace">
     {loadError&&<div className="error-banner credit-load-error" role="alert"><span>Credit details could not be loaded. Retry to open the approval screen.</span><TechnicalErrorDetails failure={loadFailure}/><button type="button" className="secondary" disabled={loading} onClick={load}>{loading?'Retrying…':'Retry'}</button></div>}
