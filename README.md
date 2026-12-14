@@ -211,5 +211,797 @@ New sample accounts use the password supplied via DEMO_EMPLOYEE_PASSWORD.
 | CREDITMGR002 | Credit Manager Two | 1 |
 | CREDITANALYST001 | Credit Analyst | 1 |
 | CREDITANALYST002 | Credit Analyst | 1 |
-| REGIONALCREDIT001 | Regional Credit Head | 15ï]ô¶‰Ëkºwµçvöâ6öçG&öÂÂ6öæf–wW&VB7F—fR&V6öâ6öFS²f–Æ&ÆRÆ–fV7–6ÆR6÷fW&vR&VÖ–ç2–æ6ö×ÆWFRÀ ¥F†R7W'&VçBW†V7WF–öâ&W÷'BÂW"×7FvRÖçVÂæBWFöÖFVB66W2À§G&6V&–Æ—G’ÖG&—‚Â÷Vâ6÷fW&vRv2æBTB6–vâÖöfb6†V6¶Æ—7B&R–à¦&W÷'G2÷VB÷W'6öæÂÖV×Æ÷–VRÖÆöâöâäõB%Tæ÷"TådU$”d”TF&W7VÇB—0¦æ÷B73²7FvR6†VWG2F—7F–æwV—6‚Væ—Bô’Wf–FVæ6Rg&öÒ‡VÖâTBW†V7WF–öâà ¥F†R7W'&VçBW†V7WF–öâ&W÷'BÂW"×7FvRÖçVÂæBWFöÖFVB66W2À§G&6V&–Æ—G’ÖG&—‚Â÷Vâ6÷fW&vRv2æBTB6–vâÖöfb6†V6¶Æ—7B&R–à¦&W÷'G2÷VB÷W'6öæÂÖV×Æ÷–VRÖÆöâöâäõB%Tæ÷"TådU$”d”TF&W7VÇB—0¦æ÷B72âF†R6²F—7F–æwV—6†W2Væ—Bô’6÷fW&vRg&öÒ‡VÖâTBW†V7WF–öâà ¢222fW&–f–6F–öâ6†V6¶Æ—7B67&VVç0 ¤µ”2fW&–f–6F–öâÂFö7VÖVçB67'WF–ç’Â67&VVæ–ærÂVW'’6ÆV&æ6RæBF—6'W'6Â&æ°¥fW&–f–6F–öâW6RöæRfW&–f–6F–öä6†V6¶Æ—7F6ö×öæVçBâ—B6†÷w2öæR6VÆV7FVB6†V6°¦BF–ÖRÂ¶VW2F†R&Vv—7G'’Ö&6¶VB&VF–æW72Æ–æ·2f—6–&ÆRÂ&WV—&W2&VÖ&·2f÷ ¦Ö—6ÖF6‚÷"6ææ÷B×fW&–g’&W7VÇG2ÂGfæ6W2gFW"6fVB&W7VÇBÂ6öÆÆ6W2gVÆÇ§&VG’6†V6¶Æ—7BÂæB&V6öÖW2&VBÖöæÇ’gFW"F†R7FW—26ö×ÆWFVBâµ”26öç6Vç@¦V'2&÷fRF†R6†V6·2æB&Æö6·2ÆÂµ”27F–öç2VçF–Â&V6÷&FVBâF†"–çW@§W6W2öæÇ’—G2Æ7Bf÷W"F–v—G2à ¥F†R&6¶VæB¶VW2F†RW†—7F–ær÷2W&Ö—76–öç2Â7F—fR&V6öâÖ6öFR6†V6·2ÂVW'¦Æ–fV7–6ÆRÂVF—BWfVçG2Â&÷f–FW"6ÆÇ2æB&æ²×fW&–f–6F–öâöÆ–7’F‡&W6†öÆBà¥&÷f–FW"÷WF6öÖW2&R6†÷vâ2Wf–FVæ6S²F†R÷2FV6—6–öâ—26fVB6W&FVÇ’æ@§F†R&÷f–FW"&VfW&Væ6RæBÖF6‚66÷&R&VÖ–â–âF†R&W7VÇBâW"×&öGV7B6WGF–æw0¦&R7F÷&VB–âv÷&¶fÆ÷uöÖ7FW"æ6öæf–wW&F–öâç&öGV7G5·&öGV7Eö6öFUÖ  ¦§6öà§°¢'fW&–f–6F–öåö6†V6·2#¢°¢$µ”2fW&–f–6F–öâ#¢²'â"Â&F†""Â&FG&W72"Â&&æµö66÷VçB%ÒÀ¢%67&VVæ–ær#¢²&FVGWR"Â&'W&VR"Â&æVvF—fUöÆ—7B%ÒÀ¢%VW'’6ÆV&æ6R#¢²'VW&–W2%ÒÀ¢$&æ²fW&–f–6F–öâ#¢²&&æµö66÷VçB%Ğ¢ÒÀ¢&·–5÷&÷f–FW'2#¢°¢'â#¢&Öö6²"Â&F†"#¢&Öö6²"Â&FG&W72#¢&æöæR"Â&&æµö66÷VçB#¢&Öö6² ¢Ğ§Ğ¦  ¤ÆÆ÷vVBµ”2&÷f–FW"fÇVW2&RæöæVÂÖö6¶æBFFW&âæöæVÆVfW2F†R÷0¦ÖçVÂ&Wf–Wrf–Æ&ÆRæBF—6&ÆW2F†R&÷f–FW"7F–öââF†Rv÷&¶fÆ÷rWFFR§&V¦V7G26öæf–wW&F–öç2F†BöÖ—B&WV—&VB6†V6·2âÖ–w&F–öà¦3U÷fW&–f–6F–öåö6†V6¶Æ—7E÷6WGF–æw6FG2F†W6RFVfVÇG2FòW†—7F–ær&öGV7@§v÷&¶fÆ÷r6æ6†÷G2æB&V6÷&G2â&÷fVBv÷&¶fÆ÷rfW'6–öââFö7VÖVçBF"w&÷W0¦6öçF–çVRFò6öÖRg&öÒF†R&öGV7BFö7VÖVçB6†V6¶Æ—7C²&WV—&VBÖFö7VÖVçB66WFæ6P§'VÆW2&RVæ6†ævVBà §Â7FWÂF"ö6†V6²Â&WV—&VB&W7VÇBÂ67&VVâæB6fVB&V6÷&BÀ§ÂÒÒÒÂÒÒÒÂÒÒÒÂÒÒÒÀ§ÂFö7VÖVçB67'WF–ç’ÂV6‚ÖæFF÷'’Fö7VÖVçBw&÷WÂ66WFVBõfW&–f–VC²&V¦V7FVBFö7VÖVçG2&VÖ–â÷WG7FæF–æræB&WV—&Râ7F—fR&V¦V7F–öâ&V6öâÂ&RÔ÷2(i"Fö7VÖVçB67'WF–ç“²Æ–6F–öåöFö7VÖVçG6&Wf–Wr7FGW2æBVF—BWfVçBÀ§Âµ”2fW&–f–6F–öâÂ6öç6VçBÂ7W7FöÖW"6öç6VçBÂW'÷6RÂÖöFRÂ7F÷"æBF–ÖW7F×Âµ”26†V6¶Æ—7B†VFW#²&V÷5ö66U÷7FFRæ·–5ö6öç6VçFÀ§Âµ”2fW&–f–6F–öâÂâÂF†"ÂFG&W72Â&æ²66÷VçBÂV6‚fW&–f–VB÷"VF—FVB÷fW'&–FS²Ö—6ÖF6‚ö6ææ÷BfW&–g’æVVG2&VÖ&·2æBVW'’÷"&V6öâÖ6öFVB÷fW'&–FRÂµ”26†V6¶Æ—7BF'3²&V÷5ö66U÷7FFRæ·–5÷&W7VÇG6ÂVW'’F&ÆRæBVF—BWfVçBÀ§Â67&VVæ–ærÂFVGWRÂ'W&VRÂæVvF—fRÆ—7BÂFVGWR6†V6¶VBÂ'W&VRöÆ–7’FV6—6–öâ&V6÷&FVBÂ6öæf–wW&VBæVvF—fRÖÆ—7B6†V6²6ö×ÆWFVC²4U%4’föÆÆ÷w2&öGV7B6WGF–ærÂ67&VVæ–ær6†V6¶Æ—7BF'3²&V÷5ö66U÷7FFRç67&VVæ–ævæBFFW"6ÆÂÆörÀ§ÂVW'’6ÆV&æ6RÂVW&–W2Âæò÷VâÂ&W7öæFVB÷"&V÷VæVBVW'’&VÖ–ç2ÂVW'’6ÆV&æ6R6†V6¶Æ—7C²Æ–6F–öå÷VW&–W6æBDBWfVçG2À§ÂF—6'W'6ÂÂ&æ²66÷VçBVæç’ÖG&÷Â&÷f–FW"F‡&W6†öÆBÖWB÷"&V6öâÖ6öFVB÷fW'&–FR&V6÷&FVBÂF—6'W'6Â(i"&æ²fW&–f–6F–öâ6†V6¶Æ—7C²÷7B×6æ7F–öâv÷&¶fÆ÷r7FFRæBVF—BWfVçBÀ ¥'Vâ6†V6·2–âv–æF÷w2÷vW%6†VÆÂg&öÒF†R&W÷6—F÷'’&ö÷Bv—F€¦åÇ67&—G5ÇFW7Bç3æBåÇ67&—G5ÆS&Rç3gFW"Ç––ærF†RÖ–w&F–öâà¥F†RÆ—w&–v‡B7V—FR6öçF–ç2F†RVæB×FòÖVæB&RÔ÷2fÆ÷rF‡&÷Vv‚Fö7VÖVç@¥67'WF–ç’Âµ”2Â67&VVæ–ærÂVW'’&W7öç6RæB7&VF—B†æFöfbà ¢2227&VF—BæÇ—7B66W70 ¤7&VF—BæÇ—7G2W6RF†V—"÷vâ76–væVBÖ66RÆ—7Bg&öÒF†RF6†&ö&C²F†W’Fòæ÷@¦æVVBÆ–6F–öâ×7FvRÆVB66W72â7&VF—BÖævW'26â76–vâ66RFòâ7F—fP¦æÇ—7B–â7&VF—BÆÆö6F–öââF†RæÇ—7BF†Vâ÷Vç2F†B66Rg&öÒ¢¤×’7&VF—@¦66W2¢¢æB6âVF—B4ÒöæÇ’v†–ÆRF†R76–væÖVçB—2F†V—'2â÷F†W"æÇ—7G26ææ÷@¦÷Vâ÷"VF—BF†B66RâF†RVWVR–æ6ÇVFW2F†R76–væVBæÇ—7Bw2F—7Æ’æÖRà¢2Æö6Âv–æF÷w2FWfVÆ÷ÖVçB6öÖÖæG0 ¥'VâÖ–w&F–öç2Â6VVBF†RÆö6ÂFWfVÆ÷ÖVçBFF&6RÂæB7F'BF†R’g&öÒF†R&W÷6—F÷'’&ö÷C  ¦÷vW'6†VÆÀ¢åÇ67&—G5ÆÖ–w&FRç3ÔFF&6T†÷7B#rãããÔFF&6U÷'B33bÔFF&6UW6W"&ö÷BÔFF&6U77v÷&B#Ç–÷W"ÖÆö6Â×77v÷&Câ ¢åÇ67&—G5Ç6VVBç3¢åÇ67&—G5Ç'VâÖ&6¶VæBç3¦  ¥F†R6VVB—2&W7G&–7FVBFòFWfVÆ÷ÖVçB÷FW7BVçf—&öæÖVçG2â6VVFVBV×Æ÷–VRVÖ–Ç2æBGVÖ×’Öö&–ÆRçVÖ&W'2&RFW&—fVBg&öÒV6‚V×Æ÷–VR6öFRÂ6òF†V—"–FVçF—F–W2Fòæ÷BFWVæBöâ—FW&F–öâ÷&FW"â&W'Vææ–ærF†R6VVB&V6öæ6–ÆW2W†—7F–ær&÷w2æB&W6W'fW277v÷&B†6†W2VæÆW72$U4UEôDTÔõõ55tõ$E3Ó—2W‡Æ–6—FÇ’6WBâÆVv7’&÷w2F†Bö67W’æWvÇ’&W6W'fVBFVÖòÖö&–ÆR&R&WF–æVBæB76–væVBF–ffW&VçB7–çF†WF–2Öö&–ÆRâFF&6Rv÷&²—26öÖÖ—GFVB–âW"ÖÖöGVÆRG&ç67F–öç3²&W'Vææ–ærgFW"f–ÆVBÖöGVÆRf–æ—6†W2ç’&VÖ–æ–ærÖöGVÆRFFâF†R6öÖÖæB&–çG27&VFVBÂWFFVBæB6¶—VB6÷VçG2ÇW2F†R6VVFVBV×Æ÷–VR6öFW2B6ö×ÆWF–öâà ¤4ÒÖ÷VçBfÆ–FF–öâG&VG2çVÆÆæB&Ææ²fÇVW22Ö—76–ærâF†R&÷÷6VBFW&×2’&WGW&ç2f–VÆB×7V6–f–2C#"f÷"Ö÷VçB&F†W"F†â76–ærâ–×Æ–6—B¦W&ò–çFòF†RfVR÷66†VGVÆR6Æ7VÆF÷"à ¢22vÆö&ÂÆÆö6F–öâ+r'B ¥F†R7&VF—B7FvRæ÷r7F'G2B¢¤4Ò„7&VF—B&—6ÂÖVÖò’¢£²F†RöÆB¢¤7&VF—BÆÆö6F–öâ¢¢v÷&¶fÆ÷r7FW—2&WF—&VB'’Äõ2Ö–w&F–öâCövÆö&ÅöÆÆö6F–öæâW†—7F–ær7&VF—B66W2¶VWF†V—"76–væVBæÇ—7BæB7FW†—7F÷'’âW†—7F–ær÷Vâ7FvR÷væW'2&R&WF–æVBv†VâF†RÆÆö6F–öâvR&V6öæ6–ÆW2ÆVv7’&÷w2à ¥F†R7F—fRFVfVÇB7FvRÖ—26VVFVBf÷"'&æ6‚¢Æ–6F–öâ(i"6ÆW2†ÆVB6÷W&6–ær¶VW2F†R6VÆV7FVB4Òô$ÒæB—2æ÷BWFòÖ76–væVB“²&RÔ÷2(i"&RÔ÷2FVÓ²7&VF—BæB&RÕ6æ7F–öâ(i"7&VF—BFVÓ²6æ7F–öâÂ÷7BÔ÷2æBF—6'W'6Â(i"÷7BÔ÷2FVÓ²2(i"2FVÒâv÷&¶ÆöBW6W2F†R7FvRÖvV–v‡BæB66—G’6âFVÒÂÖVÖ&W'6†—æB7FvRÖÖVF—G2&R7V&Ö—GFVBF‡&÷Vv‚¢¤Ö7FW'2(i"÷&væ—6F–öâ(i"FV×2¢¢æB7F’VæF–ærVçF–ÂF–ffW&VçBWF†÷&—¦VB6†V6¶W"&÷fW2F†VÒâVffV7F—fRFFW2&R&WF–æVBv†VâÆFW"ÖVÖ&W'6†—÷"7FvRÖÖfW'6–öâ—2&÷fVBà ¥7FvRVçG'’7&VFW2öæR–FV×÷FVçBÆÆö6F–öâWfVçBâVÆ–v–&ÆRW6W'2×W7B&R7F—fRÂ–ââVffV7F—fRFVÒÖVÖ&W'6†—æB66÷RÂf–Æ&ÆRFöF’ÂæB&VÆ÷r66—G’â–bæòöæRVÆ–f–W2ÂF†R66R&VÖ–ç2–âF†RFVÒVWVRæBÆW'G2&R&V6÷&FVBf÷"F†BFVÒÖævW"æB7WW"FÖ–ââF†R&VBÖöæÇ’¢¤ÆÆö6F–öâ¢¢vR—2f—6–&ÆRöæÇ’Fò5UU%ôDÔ”ââ—BÇ6ò&V6öæ6–ÆW2W†—7F–ær66W2æB66W2v†÷6R7W'&VçB÷væW"—2öâÆVfR÷"–æ7F—fS²F†R6W'fW"&6¶w&÷VæB6†V6²&WVG2F†—2WfW'’Ö–çWFRâ7FvRF–ÖRÖÆ–Ö—B'&V6†W27&VFRÖævW"ÆW'Bâf÷"7&VF—BÂF†R6VVFVBFVÒÖöæÇ’76–vç27&VF—BæÇ—7BÆWfVÂÖVÖ&W'3²†–v†W"7&VF—BFVÒÆWfVÇ2&RÖVÖ&W'2f÷"F†R&VÆFVB&Wf–Wr7FvRÂæ÷BF†RæÇ—7BVWVRà ¢222FWfVÆ÷ÖVçBæBFW7BÆöv–ç0 ¤ÆÂ7–çF†WF–266÷VçG2&VÆ÷rW6RF†RÆö6ÂDTÔõôTÕÄõ”TUõ55tõ$FfÇVRâF†W6R66÷VçG2&R7&VFVBöæÇ’v†VâTåd•$ôäÔTåF—2FWfVÆ÷ÖVçB÷"FW7BâW†×ÆS¢FVçc¤DTÔõôTÕÄõ”TUõ55tõ$BÒ$Æö6ÄFVÖõ77v÷&C#2&à §ÂFVÒò&öÆRÂV×Æ÷–VR6öFW2À§ÂÒÒ×ÂÒÒ×À§Â6ÆW2Â4ÓÂ4Ó6Â$ÓÀ§Â&RÔ÷2Â$Tõ3Â$Tõ3&Â$Tõ36À§Â7&VF—BæÇ—7G2Â5$TD•DäÅ•5CÂ5$TD•DäÅ•5C&Â5$TD•DäÅ•5C6À§Â7&VF—B&÷fW'2Â5$TD•DÔu#Â5$TD•DÔu#&Â$Tt”ôäÄ5$TD•CÂ$Tt”ôäÄ5$TD•C&Â44óÀ§Â6æ7F–öâÂ4ä5D”ôãÂ4ä5D”ôã&Â4ä5D”ôã6À§Â÷7BÔ÷2Âõ5Dõ3Âõ5Dõ3&Âõ5Dõ36À§Â2Â3Â3&À§Â7WW"FÖ–âÂ5UU#À ¥F†R6VVB&–çG2F†R6÷'&W7öæF–ærFWFW&Ö–æ—7F–26VVBæ–çfÆ–FVÖ–Ç2æB7&VFVB÷WFFVB÷6¶—VB6÷VçG2â—BFöW2æ÷B&–çBF†R77v÷&BâF†R'&æ6‚FVÖò7F'G2v—F‚&RÔ÷2v÷&¶ÆöBöâöæRÖVÖ&W"6òÆÆö6F–öâ&Ææ6–ær—2f—6–&ÆRà ¢222ÆÆö6F–öâfW&–f–6F–öà ¤g&öÒ÷vW%6†VÆÂBF†R&W÷6—F÷'’&ö÷BÂÇ’Ö–w&F–öç2æB6VVBW6–ærF†RW†—7F–ær&ö¦V7B67&—G2ÂF†Vâ'Vâ67&—G5ÅÇFW7Bç3æB67&—G5ÅÆS&Rç3à ¢22vÆö&ÂÆÆö6F–öâ+r'B  ¥F†R¢¤ÆÆö6F–öâ¢¢vR†2Væ76–væVBÂ76–væVBæBv÷&¶ÆöBF'2v—F‚FVÒÂ7FvRÀ¦'&æ6‚ÂW6W"ÂDBæBÆ–6F–öâÖçVÖ&W"f–ÇFW'2â7WW"FÖ–â6VW2ÆÂFV×3²FVĞ¦ÖævW"6VW2öæÇ’FV×2f÷"v†–6‚F†W’&RF†RVffV7F—fRÖævW"ââÆ–6F–öâ×7FvP¦66R¶VW2—G26VÆV7FVB4Òô$ÒæB—2æWfW"WFòÖ76–væVBà ¤ÖçVÂ76–vâÂWFòÖ76–vâÂ'VÆ²76–vâæB(	Ä&Ææ6R7&÷72FVŞ(	Ò÷W&FRöâF†R÷væ–æp§7FvRFVÒöæÇ’â6æF–FFRÆ—7G2W†6ÇVFR÷WBÖöb×66÷RÂVæf–Æ&ÆRÂgVÆÂÖ66—G’æ@¦6öæfÆ–7BÖ&÷VæBV×Æ÷–VW3²W†6ÇVFVB6öæfÆ–7G26†÷r6†÷'B&V6öâöâ†÷fW"â&V76–væÖVç@§&WV—&W2&V6öââV6‚7F–öâ&V6÷&G2âVF—BWfVçBæBV&Æ—6†W2â–âÖ76–væÖVç@¦æ÷F–f–6F–öââFVÒÖævW'26â6WBÆVfRFFW2f÷"F†V—"÷vâFVÓ²÷Vâ66W2&P§&V6öæ6–ÆVB–ÖÖVF–FVÇ’à ¥7WW"FÖ–â6â&WGW&â66RFò—G2&Wf–÷W2&V6÷&FVBv÷&¶fÆ÷r7FWv—F‚&V6öâà¤FV6—6–öâ—2&VÖ–â&W7G&–7FVBFòF†RÖF6†–ærWF†÷&—G’&öÆRÂæBF†R66RvR6†÷w0¦&VBÖöæÇ’&ææW"Fò7WW"FÖ–ââÆÆ÷u÷7WW%ö÷fW'&–FV—2ôdc²F†R6V6öæBÖ&÷fW ¦÷fW'&–FR7F–öâ—2æ÷BVæ&ÆVB–âF†—2'BÂ6òâFÖ–â6ææ÷B'—72FV6—6–öâ&öÆRà ¤–âFWfVÆ÷ÖVçBæBFW7BÂ7WW"FÖ–â6âW6R¢¥f–Wr2W6W"¢¢v—F‚6VVFV@¦6VVBæ–çfÆ–F66÷VçG2âF†R’fÆ–FFW2F†R÷&–v–æÂ7WW"FÖ–â6W76–öâæB6–væV@§f–Wr6öö¶–RÂ&V¦V7G2F†RfVGW&R–â&öGV7F–öâÂæBVF—G2&÷F‚VçG'’æBW†—BâF†R §6†÷w2W'6—7FVçB(	Åf–Wv–ær2(
-n(	Ò&ææW"v—F‚âW†—B7F–öâà
+| REGIONALCREDIT001 | Regional Credit Head | 1 |
+| REGIONALCREDIT002 | Regional Credit Head Two | 1 |
+| CCO001 | Chief Credit Officer | 1 |
+| PRESAN001 | Pre-Sanction | 1, 2 |
+| SANCTION001 | Sanction | 1, 2 |
+| POSTOPS001 | Post-Ops | 1, 2 |
+| DISBURSEMENT001 | Disbursement | 1, 2 |
+| QC001 | Quality Check | 1, 2 |
+
+The Loan Products workbook seeds all twelve products and keeps their versions
+unpublished. LAP Normal (EMI) and LAP Secured (Bullet) are separate LAP variants.
+The seed creates demo applications against these unpublished products for
+workflow testing; those products remain unavailable for new application intake
+until a checker approves the product and its mapped charge/document versions.
+
+Open Employee access as SUPER01 to assign or revoke existing employees' branch
+roles and view the audit log. Sign in again as the employee to reload their
+assigned branches. APIs enforce branch access separately on every request.
+All seeded employee accounts, including these Credit test users, use the local
+`DEMO_EMPLOYEE_PASSWORD` value. The seed command refuses to create synthetic
+accounts unless `ENVIRONMENT` is `dev`, `development`, `test`, or `testing`.
+SUPER01 also receives the Credit Manager role in Branch 1 in those environments.
+Credit Approval demo users are `CREDITMGR001`, `CREDITMGR002`,
+`REGIONALCREDIT001`, `REGIONALCREDIT002`, and `CCO001`; their documented local
+password is the value you set in `DEMO_EMPLOYEE_PASSWORD` (the same password is
+used for all seeded employees). The approval chain demos are
+`APP-CREDIT-APPROVAL-CM-001`, `APP-CREDIT-APPROVAL-REGIONAL-001`, and
+`APP-CREDIT-APPROVAL-CCO-001`. They are development/test-only synthetic records.
+
+### Credit Approval authority
+
+Open **Masters â†’ Policies** and select the Personal / Employee product. The
+`Credit Approval authority matrix` is an effective-dated product policy. The
+migration creates the requested Credit Manager (â‚¹3,00,000), Regional Credit
+Head (â‚¹10,00,000), and CCO (above â‚¹10,00,000) values as a draft. A different
+policy approver must approve a draft before it can route real cases. Saved
+deviation authority roles raise the required level when they are higher than
+the amount level. Every approval action is recorded in the approval-chain,
+decision, stage-history, and audit records. Final Credit Approval freezes the
+decision and moves to Conditions Review; loan-number generation is a later step.
+
+Super Admins can open **Workflow master** to assign the supported application
+sections to each workflow stage, change their display labels/order, configure
+PSR sub-menu labels, edit operational sub-stages, and create custom main menus,
+sub-menus, and form fields. Custom values are stored in the LOS master and custom
+form data is saved per application with the current stage role checks. The same
+stage ribbon and section menu design is used from Pre-Ops through QC. Workflow
+transitions, application filters and document stage selection read the saved LOS
+master. A save is rejected if it would remove a sub-stage still used by a live
+application. The supported main-stage/action codes remain fixed so role checks
+and approval controls cannot be bypassed by configuration. On an application,
+the ribbon quick actions show open-query/rejected-document notifications and an
+audit timeline from stage movements, section saves and document events. The gear
+menu links Super Admins to workflow, product and employee access/audit setup.
+
+Admins and policy makers/checkers can open **Product masters** to maintain
+versioned products, charges and document checklists. Product edits create a new
+version. Product intake remains closed until a different checker approves the
+product and every mapped charge and document version. Policy rows support
+product overrides with `GLOBAL_DEFAULT` fallback; the workbook values and known
+Personal/Employee policy values are drafts until separately approved.
+
+Sign in as PREOPS001 and open a submitted case. Enter review remarks and send
+it to Credit. Credit, Pre-Sanction and Sanction roles record their respective
+decisions. Post-Ops, Disbursement and QC roles can complete downstream actions.
+The application records transitions and elapsed stage time. Each uploaded file
+is linked to a workflow stage and sub-stage and can be verified by the assigned
+stage role.
+# Ayodhya Finance LOS Â· Phase 1 foundation
+
+A single staff dashboard and FastAPI runtime are being delivered in phases. Phase 1 establishes a monorepo layout, MySQL/Redis development infrastructure, authentication/RBAC compatibility, branch-scoped SM/BM administration, the 12-product catalog as unpublished drafts (including the Personal/Employee configuration), and a versioned policy master with maker-checker controls.
+
+## Monorepo map
+
+```text
+backend/                 Existing FastAPI runtime and database migrations
+frontend/                React/Vite staff dashboard
+services/identity_org/   Identity and organization ownership boundary
+services/product_config/ Product catalog ownership boundary
+services/policy_master/  Versioned policy ownership boundary
+gateway/                 Current ASGI gateway facade; service extraction target
+shared/python/           Shared event contracts and role vocabulary
+infra/                   Docker Compose, images and MySQL bootstrap
+```
+
+The gateway currently imports the compatible API runtime under `backend/ayodhya`. This lets the team ship useful functionality without breaking the existing screens while later phases extract services behind the same gateway routes.
+
+## Local start (Windows PowerShell)
+
+From repository root, use the repository virtual environment (create it if absent):
+
+```powershell
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r backend\requirements.txt -r backend\services\los\requirements.txt
+$env:IDENTITY_DATABASE_URL = "mysql+pymysql://root:YOUR_PASSWORD@127.0.0.1:3306/ayodhya_identity"
+$env:CUSTOMER_DATABASE_URL = "mysql+pymysql://root:YOUR_PASSWORD@127.0.0.1:3306/ayodhya_customer"
+$env:LOS_DATABASE_URL = "mysql+pymysql://root:YOUR_PASSWORD@127.0.0.1:3306/ayodhya_los"
+$env:AUDIT_DATABASE_URL = "mysql+pymysql://root:YOUR_PASSWORD@127.0.0.1:3306/ayodhya_audit"
+$env:PRODUCT_POLICY_DATABASE_URL = "mysql+pymysql://root:YOUR_PASSWORD@127.0.0.1:3306/ayodhya_product_policy"
+$env:INTEGRATION_ADAPTER_DATABASE_URL = "mysql+pymysql://root:YOUR_PASSWORD@127.0.0.1:3306/ayodhya_integration_adapter"
+$env:SESSION_SECRET = "replace-with-at-least-32-random-bytes-before-use"
+$env:DEMO_EMPLOYEE_PASSWORD = "ChooseADevPassword123!"
+.\.venv\Scripts\python.exe -m alembic -c backend\services\identity\alembic.ini upgrade head
+.\.venv\Scripts\python.exe -m alembic -c backend\services\customer\alembic.ini upgrade head
+.\.venv\Scripts\python.exe -m alembic -c backend\services\los\alembic.ini upgrade head
+.\.venv\Scripts\python.exe -m alembic -c backend\app\modules\audit\alembic.ini upgrade head
+.\.venv\Scripts\python.exe -m alembic -c backend\app\modules\product_policy\alembic.ini upgrade head
+.\.venv\Scripts\python.exe -m alembic -c backend\app\modules\integration_adapter\alembic.ini upgrade head
+Set-Location backend
+..\.venv\Scripts\python.exe -m ayodhya.seed
+..\.venv\Scripts\python.exe -m uvicorn ayodhya.api:app --reload --port 8000
+```
+
+The Integration Adapter uses its own `ayodhya_integration_adapter` database.
+Keep `INTEGRATION_ADAPTER_DATABASE_URL` in `backend/.env` for the API runtime;
+the migration script's process environment alone does not configure a separately
+started FastAPI process. Restart FastAPI after changing `.env` or applying its
+migration. If the negative-list API returns HTTP 503, check that URL and confirm
+the Integration Adapter migration is at head.
+
+In a second terminal:
+
+```powershell
+Set-Location frontend
+npm install
+npm run dev
+```
+
+Open `http://localhost:5173`. Demo employee passwords come from `DEMO_EMPLOYEE_PASSWORD`. Seeded policy-maker and policy-approver accounts are `POLICYMAKER01` and `POLICYAPPROVER01`; Super Admin is `SUPER01`. Do not use the local fallback secrets outside development.
+
+## Docker Compose
+
+From repository root: `docker compose -f infra/compose/docker-compose.yml up --build`. The API container applies identity, customer and LOS migrations, seeds local demo records, then serves port 8000. Vite is available at port 5173; MySQL 8.4 and Redis 7 are included. Set `MYSQL_ROOT_PASSWORD`, `SESSION_SECRET`, and `DEMO_EMPLOYEE_PASSWORD` in the shell or a local Compose `.env` before using a shared environment.
+
+## Phase 1 APIs
+
+All routes require the existing secure employee session cookie except login.
+
+| Area | Route | Purpose |
+|---|---|---|
+| Auth | `POST /api/login`, `POST /api/logout` | Employee JWT session and role capabilities |
+| Org | `GET /api/org/branches` | Branch selector scoped to employee access |
+| Org | `GET /api/org/branches/{branch_id}/source-users` | Active branch SM/BM selector values |
+| Org | `POST/PUT/DELETE /api/org/branches[/{branch_id}]` | Create, edit, or soft-delete effective-dated branches with region and cluster |
+| Org | `GET/POST/PUT/DELETE /api/org/roles[/{role_id}]` | List, create, edit, or deactivate roles |
+| Org | `PUT /api/org/roles/{role_id}/permissions` | Replace the configurable role permission matrix |
+| Org | `GET/POST/PUT/DELETE /api/org/employees[/{employee_id}]` | Admin employee directory and lifecycle; exit dates disable login automatically |
+| Org | `GET /api/org/bulk/{branch|employee}/template.xlsx` | Download the matching Excel template |
+| Org | `POST /api/org/bulk/{branches|employees}/dry-run` | Validate workbook rows without committing and return row-wise errors |
+| Org | `POST /api/org/bulk/{branches|employees}/commit` | Commit a previously validated import batch |
+| Product | `/api/product-versions` | Existing versioned product master; Personal/Employee Standard is seeded as unpublished draft |
+| Product master | `GET/POST /api/masters/products` | List/create full product versions |
+| Product master | `PUT/DELETE /api/masters/products/{version_id}` | Create the next product version or deactivate a version |
+| Product master | `GET /api/masters/products/{product_code}/{sub_product_code}/history` | Product version history |
+| Product master | `POST /api/masters/products/{version_id}/approve` or `/reject` | Maker-checker decision; maker cannot approve their own version |
+| Product master | `GET/PUT /api/masters/products/{version_id}/mappings`, plus `/charges` and `/documents` | View/manage product-wise charge and checklist mappings |
+| Charge master | `GET/POST /api/masters/charges` | List/create charge versions, including the draft GST rate |
+| Charge master | `PUT/DELETE /api/masters/charges/{version_id}` | Create a new charge version or deactivate a version |
+| Charge master | `GET /api/masters/charges/{charge_code}/history` | Charge version history |
+| Charge master | `POST /api/masters/charges/{version_id}/approve` or `/reject` | Maker-checker decision |
+| Document checklist | `GET/POST /api/masters/documents` | List/create checklist versions |
+| Document checklist | `PUT/DELETE /api/masters/documents/{version_id}` | Create a new checklist version or deactivate a version |
+| Document checklist | `GET /api/masters/documents/{document_type}/history` | Checklist version history |
+| Document checklist | `POST /api/masters/documents/{version_id}/approve` or `/reject` | Maker-checker decision |
+| Policy | `GET /api/policies?product_code=PERSONAL_EMPLOYEE` | Policy versions and maker/checker permissions |
+| Policy | `GET /api/policies/{product_code}/{policy_key}/history` | Policy version history |
+| Policy | `GET /api/policies/effective/{product_code}?as_of=YYYY-MM-DD` | Approved, effective policy values only |
+| Policy | `POST /api/policies` | Maker creates a policy version draft |
+| Policy | `POST /api/policies/{id}/draft`, `PUT /api/policies/{id}` | Maker starts or revises a version; edits create a new version |
+| Policy | `POST /api/policies/{id}/approve`, `/reject` | Approver decision; self-approval is rejected |
+
+Initial product, charge, checklist and policy master changes are seeded by LOS migration `0009` as `DRAFT_PENDING_APPROVAL`, with effective dates and version 1. The earlier Personal/Employee charge policy rows remain as `SUPERSEDED` history; charge terms are now in `charge_versions`. Personal/Employee eligibility values from migration `0007` remain as drafts. The effective policy API returns approved product-specific values first and falls back to approved `GLOBAL_DEFAULT` values.
+
+## Database ownership
+
+- Identity/org: `identity_users`, `identity_roles`, `identity_role_permission`, `identity_user_branch_roles`, `identity_branches`, employee and import tables.
+- Audit: `audit_events` (append-only) and `audit_pending_changes` in `ayodhya_audit`; `identity_access_audit` is copied/count-verified then dropped.
+- Product-policy: `product_policy_products`, `product_policy_charges`, `product_policy_charge_mappings`, `product_policy_policies`, and `product_policy_decisions` in `ayodhya_product_policy`. The original LOS catalog remains during the compatibility transition; new policy-engine reads use only the product-policy-owned snapshot.
+- Customer: `customers` in the customer database.
+- LOS: branch references, applications, sections, documents, queries, stage history, workflow, sanctions, and project checklist.
+- Masters and notification continue to own their reference and template tables in their configured databases.
+
+## Tests and Postman
+
+Run `python -m pytest -q` from repository root. The collection is `tests/postman/phase1.postman_collection.json`; set `baseUrl`, log in to receive `ay_session`, and use the Org, Product, Charge, Document, Policy, Audit and Policy Engine folders. Migration smoke tests cover the audit copy/drop and policy snapshot copy on temporary SQLite databases. Production migrations must still be applied against the target MySQL databases before use.
+
+## Audit, approvals and policy engine
+
+| Area | APIs | Behavior |
+|---|---|---|
+| Audit viewer | `GET /api/audit/events`; `GET /api/audit/events/export.csv` | Filters by user, module, entity, action and date; read-only CSV export |
+| Approval inbox | `GET /api/audit/pending-changes`; `POST /api/audit/pending-changes/{id}/decision` | Maker/checker records; self-approval is rejected; rejection requires a reason |
+| Eligibility | `POST /api/policy-engine/eligibility` | Age at application/maturity, amount, tenure, FOIR, bureau, employer and LTV checks against approved effective rows. `test_mode` is policy-admin-only and marks draft results |
+| Fees | `POST /api/policy-engine/fees` | Product-mapped approved charges, GST, actuals and net disbursal |
+| Schedule | `POST /api/policy-engine/schedule` | EMI, bullet, interest-only cash flows and annualized APR |
+| Workflow | Pre-Ops and Credit run eligibility; Sanction and Disbursement persist fee decisions | Each policy decision stores input, output and policy/product versions in `product_policy_decisions` |
+
+The shared maker-checker utility is used for role/permission/access and disbursement changes. Existing versioned product, charge, and policy master routes continue to enforce maker/checker separation in their owner flows. Disbursement now waits for an independent checker before moving the application to QC.
+
+## Admin dashboard masters
+
+The React dashboard reuses the Organization Masters, Product/Charge/Document
+Masters, Policy Master and Audit/Approvals screens inside a shared role-aware
+administration shell. The shell groups links under Organisation, Products,
+Vendors & Partners, Geography, Support, Governance and Settings. The authenticated
+login response now includes role codes and the union of granted permission-matrix
+codes; the API client sends the session cookie and an `X-Request-ID`, and returns
+expired sessions to the sign-in screen.
+
+Admin master screen inventory:
+
+- Organisation: Branches, Employees, Roles & Permissions, Branch/Employee Excel
+  import, and branch lead-form SM/BM preview.
+- Products: Products, Charges, Documents and Policies; selected product details
+  show charge/document mappings and product policy overrides beside global
+  defaults.
+- Vendors & Partners: Vendors, Banks and Lenders.
+- Geography: States, Cities, Pincodes and Branch serviceability.
+- Support: Reason Codes, Notification Templates, Holiday Calendar, Weekly Offs
+  and Working Hours.
+- Governance: Pending Approvals and read-only Audit Log with CSV export.
+- Vendor and Pincode pages provide template download, dry run with row errors,
+  and explicit commit. Branch and Employee Excel import remains in Organization.
+
+The shared admin components live under `frontend/src/admin/`: `DataTable`,
+`FormDrawer`, `StatusChip`, `ConfirmDialog`, `DiffViewer` and `FileUploader`.
+Support master forms validate mobile, PAN, GST, IFSC and Pincode formats before
+the API repeats server-side validation. Changes show effective dates, status,
+soft-delete reasons and available history. Vendor bank details remain masked.
+
+Run the React app from `frontend/` with `npm ci` and `npm run dev`. Run the
+component tests with `npm test`, menu-group browser smoke checks with
+`npm run test:e2e` (Chromium required), and produce the release bundle with
+`npm run build`.
+
+
+## LOS workflow redesign
+
+Workflow migration `0011_workflow_redesign` versions the new 8-stage layout in
+`workflow_master` and snapshots revisions in `workflow_master_versions`.
+Revision `0012_workflow_case_normalization` maps legacy stage and step labels,
+including submitted Sales cases into Pre-Ops and already disbursed QC cases
+into Disbursal/Payout. Revision `0013_product_workflow_snapshots` stores the
+stage and step definitions per product, and `0014_workflow_transition_matrix`
+adds the permitted stage transitions. Existing application IDs and stage-history
+row IDs are retained; history values are normalized in place. Downgrades keep
+these workflow records to protect cases that have progressed under the new flow.
+
+Apply the LOS migrations from the repository root:
+
+```powershell
+.\.venv\Scripts\python.exe -m alembic -c backend\services\los\alembic.ini upgrade head
+```
+
+The case detail layout keeps workflow stages and steps in the case sidebar. Case
+section links appear under **Applications** and are read from the active menu
+assignments for the selected stage in `workflow_master`; there is no duplicate
+horizontal section ribbon or hardcoded menu fallback. Configure menu and submenu
+visibility in Workflow master. Valuation and Legal (TSR) are parallel and only
+shown for products configured for those steps. The Documents section includes
+an All documents / Rejected Docs filter. Unimplemented configured sections render
+a placeholder. LMS boarding is published after payout as the
+`lms.boarding.requested` v1 event.
+
+Workflow master APIs: `GET /api/workflow-master`, `PUT /api/workflow-master`
+(create a pending version), and
+`POST /api/workflow-master/versions/{version_id}/approve|reject`. Approver
+must differ from maker. Case movement history remains available at
+`GET /api/branches/{branch}/cases/{number}/history`.
+
+Workflow tests: `python -m pytest -q tests/test_workflow_redesign.py`.
+
+## Personal / Employee Application stage
+
+The Application-stage dashboard is available from the LOS workspace as **New Lead**. It supports lead intake, branch and active SM/BM assignment snapshots, duplicate checking, conversion, application sections, checklist documents, PSR visit evidence, fee breakup estimates, timeline, tasks, and Sales Submission. The flow is product- and workflow-configured; only approved, effective product/policy/checklist data is accepted.
+
+#### Application field-to-screen map (Personal / Employee Loan)
+
+Sales Submission checks required product fields, configured required sections, and open application queries. The canonical case page exposes the corresponding data in the following screens; the Financial screen writes employment/income to `employment_income` and mirrors product-configured fields into `loan_requirement.product_fields` so the Application Entry and product-policy checks read the same values.
+
+| Rule / field | UI screen | Saved field / record |
+|---|---|---|
+| Borrower identity and contact | Application â†’ Borrower | `borrower` section; customer profile |
+| Requested amount, tenure, purpose and repayment frequency | Application â†’ Financial â†’ Loan details | `loan_details` section; `loan_requirement` |
+| Employer name and employer type | Application â†’ Financial â†’ Employment & Income | `employment_income.employer_name`, `employer_type`; product `employer_name` |
+| Designation, employed since and employee ID | Application â†’ Financial â†’ Employment & Income | `employment_income.designation`, `employment_since`, `employee_id`; product `employment_start_date`, `employee_id` |
+| Employment type, gross salary and net salary | Application â†’ Financial â†’ Employment & Income | `employment_income.employment_type`, `gross_salary`, `net_salary`; product `employment_type`, `gross_monthly_salary`, `net_monthly_salary` |
+| Other income, monthly obligations, salary bank and salary account confirmation | Application â†’ Financial â†’ Employment & Income | `employment_income.other_income`, `monthly_obligations`, `salary_bank_name`, `salary_account`; product salary bank field |
+| Required product documents | Application â†’ Documents | Application document rows, checklist category and review status |
+| Open application queries | Application â†’ Query | `application_queries`; resolve before Sales Submission |
+
+At Sales Submission, **Application readiness** lists required fields and sections with Done/Missing status. Each missing entry links to its screen and focuses the field when available. The Submit to Pre-Ops action remains disabled until the required product fields and sections are complete and no open query remains. Backend product-field validation reports the `Financial` tab and field label (for example, `Financial tab Â· Employer name is required`).
+
+Apply the incremental LOS migrations through head (currently `0033_preops_workspaces`) before starting the API. Lead conversion creates and links the canonical `application_details`, `loan_requirement`, and `los_summary` records; section and document saves are mirrored to the existing LOS tables, and Sales Submission updates canonical `los_summary` and `stage_history`. Existing converted Application-stage records are linked lazily when conversion is retried or the case is submitted. Revision 0032 backfills the Financial section from previously saved product fields without marking incomplete records complete. Configure private object storage with the `LOS_S3_*` variables for S3-compatible storage; otherwise the API uses its private local storage fallback. The document and PSR upload routes emit scan-request events for the configured scanner consumer.
+
+### Pre-Ops: Personal / Employee Loan
+
+The case workflow sidebar contains only configured workflow steps. **Query** is a case tab, not a Pre-Ops step, and opens the query list from the case tab row. Each Pre-Ops step has a registry-driven readiness panel; if the readiness API errors or returns an empty checklist, its action remains disabled.
+
+| Pre-Ops step / rule | UI screen | Data / API | Completion check |
+|---|---|---|---|
+| Document Scrutiny Â· `PREOPS_REQUIRED_DOCUMENTS` | Pre-Ops â†’ Document Scrutiny; document list and preview | Approved product document checklist; `application_documents`; `PATCH /branches/{branch}/cases/{number}/documents/{document_id}` | Every mandatory checklist category is accepted. Reject requires an active `DOCUMENT_REJECTION` reason from Masters and creates a linked re-upload query. |
+| KYC Verification Â· `PREOPS_KYC_CONSENT` | Pre-Ops â†’ KYC Verification â†’ customer consent | `preops_case_state.kyc_consent`; `POST .../preops/kyc/consent` | Customer consent purpose, mode, actor and time must be recorded before any provider call. |
+| KYC Verification Â· `PREOPS_KYC_PAN`, `PREOPS_KYC_AADHAAR`, `PREOPS_KYC_ADDRESS`, `PREOPS_KYC_BANK_ACCOUNT`, `PREOPS_KYC_RESULTS` | Pre-Ops â†’ KYC Verification â†’ one checklist tab per check, with customer consent at the top | `preops_case_state.kyc_results`; `POST .../preops/kyc/{pan,aadhaar,address,bank-account,manual}` | Each tab must be verified; the combined rule remains in force. Ops manual verification records result, remarks, actor and time in the audit log; provider action is optional per product. Consent is required before either path. Aadhaar requests contain last four digits only; offline mode additionally requires a verified Aadhaar document already attached to this case. Mismatch/cannot verify requires remarks and a Sales query or active reason-coded override. |
+| Screening Â· `PREOPS_SCREENING_DECISION` | Pre-Ops â†’ Screening (dedupe, bureau, CERSAI) | `POST .../preops/screening/dedupe`, `POST .../preops/screening/run`; encrypted raw bureau response and parsed summary in `preops_case_state.screening` | Dedupe and configured negative-list checks run; `workflow_master.configuration.products[product_code].negative_list_enabled` controls the negative-list check (default `true`). An empty list passes. Bureau records Pass, Refer, or Fail; CERSAI is skipped when product config disables it. Bureau threshold/version comes from the policy master. |
+| Query Clearance Â· `PREOPS_QUERY_CLEARANCE` | Pre-Ops â†’ Query Clearance; case tab â†’ Query | `application_queries`; create/respond/clear/reopen endpoints | No Open, Responded or Reopened query remains. Open queries pause TAT until Ops clears them. Refer and Fail decisions enter the configured Credit Deviation Review step for controlled review. |
+
+The integration adapter owns `ayodhya_integration_adapter` and its Alembic root. LOS calls its interface only through `app.modules.integration_adapter.public`. Configure `INTEGRATION_ADAPTER_DATABASE_URL`, a generated `INTEGRATION_ADAPTER_ENCRYPTION_KEY`, and provider-specific `INTEGRATION_<PROVIDER>_{MODE,BASE_URL,API_KEY,TIMEOUT_SECONDS,MAX_RETRIES}` values using the secret store or local environment. `.env.example` contains names and placeholders only. Until provider specifications are supplied, provider operations must stay in MOCK mode; UAT/PROD transport, provider retry/backoff, and live circuit recovery are not enabled. **Settings â†’ Developer tools â†’ Mock control** is labelled Testing only and is visible only to SUPER_ADMIN outside production. The API rejects outcome changes in `ENVIRONMENT=production` and whenever that provider is configured as PROD. API call logs are PII-masked. **Masters â†’ Screening â†’ Negative list** manages entries (SHA-256 values and masked suffixes) and CSV uploads. Per-product enablement is configured in Workflow master and defaults to ON.
+
+Pre-Ops API examples (all paths below are appended to `/api`):
+
+- `GET /branches/{branch}/cases/{number}/preops/state`
+- `GET /branches/{branch}/cases/{number}/preops/readiness?step=Document%20Scrutiny`
+- `GET /branches/{branch}/cases/{number}/preops/reason-codes/{DOCUMENT_REJECTION|KYC_OVERRIDE|DUPLICATE_OVERRIDE}`
+- `POST /branches/{branch}/cases/{number}/preops/kyc/consent|pan|aadhaar|address|bank-account`
+- `GET /branches/{branch}/cases/{number}/preops/screening/dedupe`, `POST .../screening/run`, `GET .../screening/bureau-raw`
+- `POST /branches/{branch}/cases/{number}/preops/{document-scrutiny|kyc-verification|screening-dedupe-bureau-cersai|query-clearance}/complete`
+- `POST /branches/{branch}/cases/{number}/queries`, `POST .../queries/{id}/respond|clear|reopen`
+- `GET|PUT /integration/mock-control` (SUPER_ADMIN, non-production MOCK providers only), `GET /integration/api-calls`, and `/integration/negative-list` CRUD/bulk routes
+- `POST /branches/{branch}/cases/{number}/preops/kyc/manual` for Ops result + remarks, with consent and audit
+- Los workflow migrations `0034_screening_product_flag` and `0035_verification_checklist_settings` supply the default-on negative-list switch, per-product verification checks and optional KYC provider settings
+
+The API enforces Pre-Ops writes for Ops/Admin; Sales can respond to queries, and Credit can read bureau results. Existing module migrations run with `scripts\\setup.ps1` (fresh local MySQL 8 plus seed/login) or `scripts\\migrate.ps1` (existing database). The adapter is included as the tenth migration root. `scripts\\e2e.ps1` and its Playwright backend use an already running local MySQL server and do not invoke Docker; pass `-DatabaseHost`, `-DatabasePort`, `-DatabaseUser`, and `-DatabasePassword` or set `MYSQL_HOST`, `MYSQL_PORT`, `MYSQL_USER`, and `MYSQL_ROOT_PASSWORD`. They create isolated E2E databases, so the MySQL user must have `CREATE DATABASE` privileges. Recent project reports note that the browser flow requires local MySQL and Playwright Chromium; execution status is recorded per run rather than inferred from this setup guide.
+
+Relevant endpoints are rooted at `/api/los/application`:
+- `GET /options`, `GET /branches/{branch_id}/sourcing-employees`, `GET /pincodes/{pincode}`
+- `POST /leads`, `GET /leads`, `GET /leads/export.csv`, `GET /dedupe`
+- `POST /leads/{case_id}/convert`, `GET /cases/{case_id}`, `PUT /cases/{case_id}/sections/{section_code}`
+- `POST /cases/{case_id}/documents`, `GET /cases/{case_id}/documents/{document_id}/download`
+- `POST /cases/{case_id}/psr/photos`, `GET /cases/{case_id}/psr/photos/{photo_id}`
+- `POST /cases/{case_id}/submit`, `GET /tasks`
+
+The React dashboard runs from `frontend` with `npm install` and `npm run dev`. Build verification uses `npm run build`; component tests use `npm test`; browser tests use `npm run test:e2e`.
+
+### Compact application shell
+
+The shared `frontend/src/AccordionSidebar.jsx` renders both the permission-filtered
+global menu and each case's workflow stages. Pass ordered `items` with optional
+`children`, `status`, `permission`, `disabled`, and `onSelect` fields. The shell
+keeps one parent open, auto-expands the active route, supports keyboard navigation,
+and switches to an icon rail with flyouts when `collapsed` is true. The case detail
+uses the active stage's `workflow_master` menu assignments for case sections and
+the configured stage and step data for workflow navigation. The global menu
+reuses existing role-filtered navigation entries. `frontend/src/formatters.js`
+exports the shared Indian amount, DD MMM YYYY date, and mobile masking formatters.
+The global ribbon and case summary remain sticky while the sidebar scrolls inside
+its own viewport. Sidebar collapse preference is stored per employee when browser
+storage is available.
+
+## Personal / Employee Credit and Pre-Sanction
+
+Revision `0036_credit_approval_and_loan_numbers` aligns the Credit workflow and
+migrates active cases without replacing application or stage-history records.
+Personal / Employee steps are Credit Allocation, CAM (Credit Appraisal Memo),
+Deviations, Recommendation, and Credit Approval. Pre-Sanction contains
+Conditions Review. Credit Approval moves a case to Pre-Sanction; completing
+Conditions Review moves it to Sanction.
+
+The prior access error came from a split source of truth: the Personal / Employee
+`credit_workspace.enabled` flag is approved in `workflow_master`, while the
+Credit API was looking for it in the approved product-policy snapshot. The API
+now reads the per-product workflow setting. A Super Admin edits the product in
+Settings â†’ Workflow master and saves a pending revision; a different Super
+Admin must approve that revision before it takes effect. Product eligibility,
+pricing, allocation caps, deviation routes and authority limits still come only
+from approved product policies. Missing policy values continue to block the
+corresponding action.
+
+### Credit Appraisal Memo (CAM)
+
+Migration `0037_credit_appraisal_workspace` adds one saved draft per application
+and stores the generated versioned PDF with its SHA-256 digest on each appraisal.
+The assigned Credit Analyst or Credit Manager enters seven tabs: Applicant,
+Income and obligations, Bureau, Bank analysis, Eligibility, Proposed terms, and
+Risks and mitigants. Other roles are read-only; cases without an assigned analyst
+link back to Credit Allocation. Each saved tab advances automatically. Readiness
+uses the seven `cam_rules` entries in `backend/app/shared/rules/rule_registry.json`;
+the tab validator and case readiness response use that same rule list and fail
+closed if it is missing or invalid. Editing an earlier tab invalidates later
+completed tabs so the analyst must review FOIR, eligibility, fees, and terms
+again. Eligibility is calculated by the approved policy engine; failed rules
+still require a configured deviation type, active reason, and mitigant. CAM
+submission repeats the policy checks, records an audit event, creates a
+versioned multi-page PDF, and opens Deviations or Recommendation. The PDF remains
+downloadable from CAM history.
+
+When no Pre-Ops bureau result is available, the analyst records a manual result.
+The score must be 300â€“900, active loan count 0â€“50, overdue amount non-negative,
+and report date cannot be in the future. Bank analysis records average balance,
+salary-credit count and average, bounces, and EMI debits. FOIR includes declared
+obligations, bank EMI debits, existing bureau EMI values, and the proposed EMI.
+The memo PDF includes applicant and employment details, analyst and timestamp,
+policy results, terms, fees, and strengths. The case API exposes the readiness
+items and their UI tab/field mappings; submit remains disabled until all seven
+registered checks pass.
+
+Unexpected API failures include a request reference in the response and are
+logged server-side with that same reference. For local diagnosis only, set
+`ENVIRONMENT=development` (or `test`) before starting the API; error panels then
+show a **Show technical details** expander with the request path, exception and
+traceback. Production responses never include exception details. The Credit
+approval inbox query gives the approval status and case status distinct field
+names to avoid ambiguous row mappings. CAM amount parsing and quote calculation
+errors return a validation or configuration response instead of an unhandled
+server error; they do not bypass product limits or approved fee/policy checks.
+
+In development or test only, `python -m ayodhya.seed` creates
+`APP-CAM-DEMO-001` (standard review) and `APP-CAM-DEMO-FOIR-001` (high-FOIR
+review) in Branch 1, both assigned to `CREDITANALYST001`. Sign in with employee
+code `CREDITANALYST001` and the local `DEMO_EMPLOYEE_PASSWORD` value. The local
+password is set in `backend/.env`; do not commit it. Production seeding is
+rejected, and existing applications are never overwritten.
+
+| CAM tab | Required input or check | Saved data |
+| --- | --- | --- |
+| Applicant | Analyst remarks; name, age, employer, employment date, residence, product, amount and tenure are shown | Draft tab `applicant` |
+| Income and obligations | Assessed salary, other income and obligations; reason for changed values; FOIR includes proposed EMI | Draft tab `income`; recalculated at preview and submission |
+| Bureau | Pre-Ops result or manually entered score, active loans, overdue and report date | Draft tab `bureau`; manual ranges validated |
+| Bank analysis | Average balance, salary-credit count and average, bounces, EMI debits | Draft tab `bank_analysis`; values and counts validated |
+| Eligibility | Approved policy result; each failed rule needs deviation type, active reason, and mitigant | `POST .../appraisal/eligibility-preview`; failed rules are stored as deviations and rechecked on submit |
+| Proposed terms | Amount, tenure, rate within approved limits; fee quote, EMI, and APR | `POST .../appraisal/terms-preview`; approved product settings |
+| Risks and mitigants | Each required text is at least 10 characters; strengths are optional | Draft tab `risks` |
+
+Credit domain data is persisted in `credit_workflow_state`,
+`credit_assignments`, `credit_appraisals`, `credit_deviations`,
+`credit_conditions`, `credit_decisions`, `loan_numbers` and
+`loan_number_counters`. Credit step indicators now use the migrated current
+step state rather than marking earlier steps complete from stale labels. Every workflow action appends a
+`stage_history` row and publishes an LOS audit event. Credit eligibility and
+policy versions are resolved through `product_policy.public`; reason codes,
+calendar hours and condition templates use `masters.public`; bureau and bank
+statement analysis use the `integration_adapter.public` MOCK implementation.
+Allocation amount caps, deviation routes, authority bands, rate bands and
+thresholds must exist in approved product configuration or policy rows; the
+workspace does not supply fallback business limits.
+
+The Credit API's exact availability guard is
+`workflow_master.configuration.products[product_code].credit_workspace.enabled
+is True`; migration `0036_credit_approval_and_loan_numbers` sets it for existing
+Personal / Employee product flows. The visible HTTP 500 reported after that
+migration is not the same response as the availability guard (which returns
+409). Its backend cause must be diagnosed from the request-correlated server
+traceback; the browser now shows a retry message and the API logs unhandled
+tracebacks with the `X-Request-ID`, method, and path. Do not infer the cause of
+a 500 from the availability setting.
+
+The Credit Approval screen currently uses the approved amount authority matrix
+to select the final approver. The multi-level approval-chain inbox, delegation,
+escalation, and step-specific demo users/cases are not yet implemented; do not
+use the current screen as evidence that those requested features are available.
+
+Credit endpoints (all under `/api/los/credit`):
+
+- `GET /queue?branch_id=...`, `GET /cases/{application_id}`, `GET /options`
+- `POST /cases/{application_id}/allocate`
+- `POST /cases/{application_id}/appraisal`, `POST /cases/{application_id}/appraisal/comments`
+- `GET /cases/{application_id}/memo.pdf`
+- `POST /cases/{application_id}/deviations/{deviation_id}/decision`
+- `POST /cases/{application_id}/recommendation`,
+  `POST /cases/{application_id}/recommendation/{decision_id}/decision`
+- `POST /cases/{application_id}/queries/{query_id}/respond`
+- `GET /cases/{application_id}/conditions/templates`,
+  `POST /cases/{application_id}/conditions`,
+  `POST /cases/{application_id}/final-approval`
+- `GET /loan-numbers/{loan_number}`, `POST /loan-numbers/{loan_number}/void`
+
+Final Credit Approval publishes `los.credit_approved` v1. Its LOS event consumer
+then creates exactly one immutable loan number, writes stage history and audit,
+and publishes `los.loan_number_generated` v1. Approval retries return the same
+number. The default pattern is `AF{YY}{SEQ:05d}` (for example `AF2600123`).
+Formats are stored per product in the approved workflow master, with optional
+branch overrides, and changes use the existing different-maker/checker approval
+flow. The dedicated screen is **Masters â†’ Loan number formats**. Supported
+fields are `{YY}`, `{SEQ:05d}` (sequence is required), `{BRANCH}`, and `{PRODUCT}`.
+An approved effective date can schedule a format change; until that date the
+latest eligible approved format remains active.
+
+The sequence is global within a year, even when products or branches use different
+formats. This prevents collisions when a configured format does not include a
+branch or product token. Sequences are never reused. Gaps are expected when an
+issued number is later voided, or if a process stops after the number transaction
+commits but before downstream event delivery; the stored number and audit/history
+remain the source of truth. A sanction rejection, case cancellation/rejection
+before disbursal, or expired sanction marks the number `VOID` with a reason; it is
+never deleted or reactivated. Database constraints and triggers protect number
+identity and history from edits, including Admin edits.
+
+Numbers are mapped in `loan_numbers` to application ID, branch, product, generated
+time, approver and `ACTIVE`/`VOID` state. They appear in the case header, summary,
+timeline, Credit Approval and global application search. `get_loan_number(application_id)`
+is the public LOS lookup for Sanction, KFS, agreement, insurance forms (Loan
+Account No.) and future LMS use. Search endpoints are
+`GET /api/los/credit/loan-numbers/search?q=...`,
+`GET /api/los/credit/loan-numbers/by-application/{application_id}`, and
+`GET /api/los/credit/loan-numbers/{loan_number}`; branch access is enforced.
+
+The case workflow sidebar opens the configured Credit and Pre-Sanction step
+workspace. Credit roles can allocate and prepare the CAM; deviation decisions
+require the routed role and a different employee from the maker. Credit Approval
+is maker/checker protected, and the CAM preparer/recommendation maker cannot
+approve. Pre-Sanction roles record conditions. Workflow enablement uses the
+normal pending-revision maker/checker approval flow.
+
+Apply both the LOS and Masters migrations before using these endpoints:
+
+```powershell
+.\.venv\Scripts\python.exe -m alembic -c backend\services\los\alembic.ini upgrade head
+.\.venv\Scripts\python.exe -m alembic -c backend\app\modules\masters\alembic.ini upgrade head
+```
+
+Credit collection is in `tests/postman/phase1.postman_collection.json` under
+**Credit and Pre-Sanction Â· Personal / Employee**. Run focused checks with
+`python -m pytest backend/app/modules/los/tests/test_credit_rules.py backend/app/modules/integration_adapter/tests/test_mock_analysis.py tests/test_architecture_boundaries.py`.
+
+
+## Disbursal fee breakup
+
+The application has no login-fee collection step. LOS migration `0028_disbursal_fee_model` archives the existing receipt table and retires the legacy policy without deleting historical data. Migration `0030_retire_login_fee_step` removes the retired step from active workflow configurations and advances any case still on it to Sales Submission while retaining its stage history. Migration `0031_prune_orphan_workflow_steps` removes unlabeled rows from active workflow step lists so they cannot render as blank navigation items. Product Policy migration `pp_0002_disbursal_fee_model` archives the old policy row and retires its active version.
+
+LOS migration `0029_post_sanction_workflow` is retry-safe when MySQL has already created its tables or index during an interrupted upgrade; it keeps those objects and resumes the remaining migration work.
+
+`POST /api/policy-engine/fees` is the single fee calculator. It uses approved product and charge mappings to return charge lines with taxable base, GST, gross charge, total fees, net disbursal, policy versions and APR. EMI and scheduled interest remain calculated on the gross sanctioned amount; APR uses net disbursal. Event charges are included only when selected. Legal & inspection charges use code `LEGAL_INSPECTION`, are non-refundable, capped at â‚¹2,000 including GST, and are not mapped to Personal/Employee Loan until business confirms.
+
+Sanction acceptance locks the fee breakup, calculation inputs and policy versions. Any change after sanction requires maker-checker approval and a verified re-issued KFS. Disbursement is blocked unless the current breakup matches the accepted sanction breakup and the payout equals net disbursal. An approved payout publishes `accounts.disbursement.posted` v1 with gross sanctioned amount, charge lines and GST, total fees and net payout for Accounts to post vouchers.
+
+The same calculator output is shown in the Fees tab and case screens for the Sanction Order/KFS, Agreement and Disbursement Request/Approval. Admin charge mappings continue through the existing maker-checker workflow.
+
+### Sanction through Disbursal Â· Personal / Employee
+
+The configured Personal / Employee workflow continues from Final Credit
+Approval through Sanction, Post-Ops, QC and Disbursal. Security Creation is
+disabled for this product. State and maker/checker proposals are recorded in
+`post_sanction_workflow_state` and `post_sanction_approvals`; generated and
+signed PDFs are retained in `application_documents`. Each committed action
+adds stage history where the stage moves and publishes an LOS audit event.
+
+Product and fee policy reads use `product_policy.public`; templates, reason
+codes and working calendars use `masters.public`; external integrations use
+`integration_adapter.public` in MOCK mode. Expired sanctions return to the maker-checker decision step. Sanction validity, TAT, approval
+bands, penny-drop match score and payment-mode bands must exist in an approved
+policy version. No fallback limits are supplied. eSign, eNACH, penny-drop and
+payout outcomes are configured in the approved product integration settings.
+For Telugu PDF generation, set `LOS_TELUGU_FONT_PATH` to a Telugu-capable TTF
+font on the application host.
+
+Post-Sanction API routes use `/api/los/post-sanction`:
+
+- `GET /cases/{application_id}`, `GET /cases/{application_id}/options`,
+  `GET /tasks?branch_id=...`
+- `POST /cases/{application_id}/sanction` and
+  `POST /cases/{application_id}/sanction/{approval_id}/decision`,
+  `POST /cases/{application_id}/sanction/reapproval`
+- `POST /cases/{application_id}/acceptance`
+- `POST /cases/{application_id}/agreement/generate`,
+  `/agreement/verify`, `/esign`, `/enach`,
+  `/conditions/{condition_id}/complete`, `/pre-disbursement-clearance`
+- `POST /cases/{application_id}/qc/checklist`, `/qc/approval`
+- `POST /cases/{application_id}/bank-verification`, `/disbursement-request`,
+  `/disbursement-approval/{approval_id}`, `/payout`
+
+Successful payout uses the locked net disbursal and the same idempotency key on
+retries. It publishes `accounts.disbursement.posted`, `disbursement_completed`
+and `loan_ready_for_boarding`; LMS consumption is intentionally deferred.
+Applications are read-only after successful payout. Legacy one-shot Sanction,
+QC, Post-Ops and payout actions reject cases whose product has this workflow
+enabled.
+
+The case detail page renders the current Sanction, Post-Ops, QC or Disbursal
+step in the shared workflow sidebar. Run LOS and Masters migrations before
+starting the application. Focused adapter and architecture tests:
+
+```powershell
+python -m pytest backend\app\modules\integration_adapter\tests\test_post_sanction_mocks.py tests\test_architecture_boundaries.py
+```
+
+### Document and insurance APIs
+
+The new `documents` and `insurance` modules own their schemas and migration
+histories. Apply both migrations after configuring their DB URLs. Template and
+stamp-rule writes, insurer plans/rates and form mappings use Admin maker-checker
+approval. The Documents tab can request pre-disbursal pack generation and show
+pack, stamp, signer and election status. Download is available per generated
+pack. E-stamp uses only an approved state/document rule; e-sign rejects unless a
+successful stamp certificate exists. Pack versions cannot be regenerated after
+an e-sign session starts. Mock integration outcomes are configurable through
+`integration_mock` on the product setup.
+
+`Loan_Agreement.pdf` and an unfilled Kotak form were not available in this
+workspace. The available insurance file is a filled, flattened sample, so its
+personal values were not reused. The migrations seed DRAFT labels and field-name
+mapping only. A checker-approved legal template and blank field-addressable
+membership form are prerequisites for production-quality merged PDFs and insurer
+form flattening; the APIs intentionally do not invent wording, stamp charges,
+premium rates, or policy numbers.
+
+## Personal / Employee Loan UAT test pack
+
+Run the backend/API, migration, policy, architecture and frontend component
+tests plus the production frontend build from Windows PowerShell:
+
+```powershell
+.\scripts\test.ps1
+```
+
+For a fresh local MySQL 8 setup, migrations, deterministic seed and SUPER01
+login check, run:
+
+```powershell
+.\scripts\setup.ps1
+```
+
+The script starts MySQL 8 and Redis with Docker Compose. Set
+`DEMO_EMPLOYEE_PASSWORD` and `MYSQL_ROOT_PASSWORD` first if you need values
+other than the local development defaults. `scripts/migrate.ps1` upgrades all
+nine Alembic roots in dependency order. It can target an existing database
+prefix with `-DatabasePrefix`; use a copy of the existing databases when
+checking a preserved-row upgrade.
+
+Run the Playwright UI suite separately:
+
+```powershell
+.\scripts\e2e.ps1
+```
+
+Playwright starts an isolated, uniquely named MySQL test schema, applies all
+migrations, seeds deterministic data, and starts the API and Vite servers via
+`frontend/playwright.config.js`. Some UI specs use deterministic API fixtures;
+the suite does not yet implement the complete Lead-to-Payout journey or one
+negative UI flow for every stage. Install Chromium with
+`npx playwright install chromium` or set `PLAYWRIGHT_CHROMIUM_PATH` before
+running it.
+
+### Completion rule registry and field map
+
+`backend/app/shared/rules/rule_registry.json` is the machine-readable
+source for rule labels, check functions, stage, severity, and UI tab/field
+bindings. The API readiness endpoint and Sales Submission gate use its
+evaluator; section completion validators use its required-field semantics.
+The frontend does not calculate a second checklist. A missing, empty, or failed
+readiness response shows an unavailable error and keeps submission disabled.
+The frontend production build runs `scripts/check-rule-registry.mjs` and fails
+when a rule has no field mapping or referenced test.
+
+| Rule / requirement | Screen | Field or action |
+|---|---|---|
+| Borrower identity and contact | Application â†’ Borrower | Full name, mobile, email, DOB, PAN, Aadhaar last four |
+| Employment and income completion | Application â†’ Financial | Employer name/type, designation, employed since, employee ID, employment type, gross/net salary, bank and salary-account availability |
+| Loan details completion | Application â†’ Financial | Purpose, requested amount, tenure |
+| Required documents | Application â†’ Documents Upload | Document category and uploaded evidence; verification status is shown per row |
+| Open application query | Application â†’ Query | Query subject / respond and close |
+| Amount and tenure limits | Lead Registration | Requested amount and tenure fields; approved product policy thresholds |
+| Mobile and PAN format | Lead Registration / Borrower | Mobile number and PAN |
+| FOIR, bureau score, and age limits | Credit Appraisal / Bureau / Lead Registration | Declared financials, score, DOB; policy thresholds from approved policy master |
+| Rate corridor, APR, and fee lock | Sanction / Fees | Annual interest rate and locked fee breakup; approval/reissue is required for a changed accepted breakup |
+| QC rework destination | QC Checklist | Failed Post-Ops step |
+| Payout amount and retry idempotency | Disbursal / Payout | Locked net payout amount and payout reference |
+| Maker-checker separation | Approval workspace | Approval action and maker/checker identities |
+| Exit reason code | Workflow action / reason control | Configured active reason code; available lifecycle coverage remains incomplete |
+
+The current execution report, per-stage manual and automated cases,
+traceability matrix, open coverage gaps and UAT sign-off checklist are in
+`reports/uat/personal-employee-loan/`. A `NOT RUN` or `UNVERIFIED` result is
+not a pass; stage sheets distinguish unit/API evidence from human UAT execution.
+
+The current execution report, per-stage manual and automated cases,
+traceability matrix, open coverage gaps and UAT sign-off checklist are in
+`reports/uat/personal-employee-loan/`. A `NOT RUN` or `UNVERIFIED` result is
+not a pass. The pack distinguishes unit/API coverage from human UAT execution.
+
+### Verification checklist screens
+
+KYC Verification, Document Scrutiny, Screening, Query Clearance and Disbursal Bank
+Verification use one `VerificationChecklist` component. It shows one selected check
+at a time, keeps the registry-backed readiness links visible, requires remarks for
+mismatch or cannot-verify results, advances after a saved result, collapses a fully
+ready checklist, and becomes read-only after the step is completed. KYC consent
+appears above the checks and blocks all KYC actions until recorded. Aadhaar input
+uses only its last four digits.
+
+The backend keeps the existing Ops permissions, active reason-code checks, query
+lifecycle, audit events, provider calls and bank-verification policy threshold.
+Provider outcomes are shown as evidence; the Ops decision is saved separately and
+the provider reference and match score remain in the result. Per-product settings
+are stored in `workflow_master.configuration.products[product_code]`:
+
+```json
+{
+  "verification_checks": {
+    "KYC Verification": ["pan", "aadhaar", "address", "bank_account"],
+    "Screening": ["dedupe", "bureau", "negative_list"],
+    "Query Clearance": ["queries"],
+    "Bank Verification": ["bank_account"]
+  },
+  "kyc_providers": {
+    "pan": "mock", "aadhaar": "mock", "address": "none", "bank_account": "mock"
+  }
+}
+```
+
+Allowed KYC provider values are `none`, `mock` and `adapter`. `none` leaves the Ops
+manual review available and disables the provider action. The workflow update API
+rejects configurations that omit required checks. Migration
+`0035_verification_checklist_settings` adds these defaults to existing product
+workflow snapshots and records an approved workflow version. Document tab groups
+continue to come from the product document checklist; required-document acceptance
+rules are unchanged.
+
+| Step | Tab/check | Required result | Screen and saved record |
+| --- | --- | --- | --- |
+| Document Scrutiny | Each mandatory document group | Accepted/Verified; rejected documents remain outstanding and require an active rejection reason | Pre-Ops â†’ Document Scrutiny; `application_documents` review status and audit event |
+| KYC Verification | Consent | Customer consent, purpose, mode, actor and timestamp | KYC checklist header; `preops_case_state.kyc_consent` |
+| KYC Verification | PAN, Aadhaar, Address, Bank account | Each Verified or audited Override; mismatch/cannot verify needs remarks and query or reason-coded override | KYC checklist tabs; `preops_case_state.kyc_results`, query table and audit event |
+| Screening | Dedupe, Bureau, Negative list | Dedupe checked, bureau policy decision recorded, configured negative-list check completed; CERSAI follows product setting | Screening checklist tabs; `preops_case_state.screening` and adapter call log |
+| Query Clearance | Queries | No Open, Responded or Reopened query remains | Query Clearance checklist; `application_queries` and TAT events |
+| Disbursal | Bank account penny-drop | Provider threshold met or reason-coded override recorded | Disbursal â†’ Bank Verification checklist; post-sanction workflow state and audit event |
+
+Run checks in Windows PowerShell from the repository root with
+`.\scripts\test.ps1` and `.\scripts\e2e.ps1` after applying the migration.
+The Playwright suite contains the end-to-end Pre-Ops flow through Document
+Scrutiny, KYC, Screening, query response and Credit handoff.
+
+### Credit Analyst access
+
+Credit Analysts use their own assigned-case list from the Dashboard; they do not
+need Application-stage lead access. Credit Managers can assign a case to an active
+analyst in Credit Allocation. The analyst then opens that case from **My Credit
+cases** and can edit CAM only while the assignment is theirs. Other analysts cannot
+open or edit that case. The queue includes the assigned analyst's display name.
+# Local Windows development commands
+
+Run migrations, seed the local development database, and start the API from the repository root:
+
+```powershell
+.\scripts\migrate.ps1 -DatabaseHost 127.0.0.1 -DatabasePort 3306 -DatabaseUser root -DatabasePassword "<your-local-password>"
+.\scripts\seed.ps1
+.\scripts\run-backend.ps1
+```
+
+The seed is restricted to development/test environments. Seeded employee emails and dummy mobile numbers are derived from each employee code, so their identities do not depend on iteration order. Rerunning the seed reconciles existing rows and preserves password hashes unless `RESET_DEMO_PASSWORDS=1` is explicitly set. Legacy rows that occupy a newly reserved demo mobile are retained and assigned a different synthetic mobile. Database work is committed in per-module transactions; rerunning after a failed module finishes any remaining module data. The command prints created, updated and skipped counts plus the seeded employee codes at completion.
+
+CAM amount validation treats `null` and blank values as missing. The Proposed terms API returns a field-specific 422 for Amount rather than passing an implicit zero into the fee/schedule calculator.
+
+## Global allocation Â· Part 1
+
+The Credit stage now starts at **CAM (Credit Appraisal Memo)**; the old **Credit Allocation** workflow step is retired by LOS migration `0040_global_allocation`. Existing Credit cases keep their assigned analyst and step history. Existing open stage owners are retained when the Allocation page reconciles legacy rows.
+
+The active default stage map is seeded for Branch 1: Application â†’ Sales (lead sourcing keeps the selected SM/BM and is not auto-assigned); Pre-Ops â†’ Pre-Ops Team; Credit and Pre-Sanction â†’ Credit Team; Sanction, Post-Ops and Disbursal â†’ Post-Ops Team; QC â†’ QC Team. Workload uses the stage map weight and capacity cap. Team, membership and stage-map edits are submitted through **Masters â†’ Organisation â†’ Teams** and stay pending until a different authorized checker approves them. Effective dates are retained when a later membership or stage-map version is approved.
+
+Stage entry creates one idempotent allocation event. Eligible users must be active, in an effective team membership and scope, available today, and below capacity. If no one qualifies, the case remains in the team queue and alerts are recorded for that team manager and Super Admin. The read-only **Allocation** page is visible only to SUPER_ADMIN. It also reconciles existing cases and cases whose current owner is on leave or inactive; the server background check repeats this every minute. Stage time-limit breaches create a manager alert. For Credit, the seeded team map only assigns Credit Analyst level members; higher Credit Team levels are members for the related review stage, not the analyst queue.
+
+### Development and test logins
+
+All synthetic accounts below use the local `DEMO_EMPLOYEE_PASSWORD` value. These accounts are created only when `ENVIRONMENT` is development or test. Example: `$env:DEMO_EMPLOYEE_PASSWORD = "LocalDemoPassword123"`.
+
+| Team / role | Employee codes |
+|---|---|
+| Sales | `SM001`, `SM003`, `BM001` |
+| Pre-Ops | `PREOPS001`, `PREOPS002`, `PREOPS003` |
+| Credit Analysts | `CREDITANALYST001`, `CREDITANALYST002`, `CREDITANALYST003` |
+| Credit approvers | `CREDITMGR001`, `CREDITMGR002`, `REGIONALCREDIT001`, `REGIONALCREDIT002`, `CCO001` |
+| Sanction | `SANCTION001`, `SANCTION002`, `SANCTION003` |
+| Post-Ops | `POSTOPS001`, `POSTOPS002`, `POSTOPS003` |
+| QC | `QC001`, `QC002` |
+| Super Admin | `SUPER01` |
+
+The seed prints the corresponding deterministic `@seed.invalid` emails and created/updated/skipped counts. It does not print the password. The Branch 1 demo starts with Pre-Ops workload on one member so allocation balancing is visible.
+
+### Allocation verification
+
+From PowerShell at the repository root, apply migrations and seed using the existing project scripts, then run `scripts\\test.ps1` and `scripts\\e2e.ps1`.
+
+## Global allocation Â· Part 2
+
+The **Allocation** page has Unassigned, Assigned and Workload tabs with team, stage,
+branch, user, TAT and application-number filters. Super Admin sees all teams; a team
+manager sees only teams for which they are the effective manager. An application-stage
+case keeps its selected SM/BM and is never auto-assigned.
+
+Manual assign, auto-assign, bulk assign and â€œBalance across teamâ€ operate on the owning
+stage team only. Candidate lists exclude out-of-scope, unavailable, full-capacity and
+conflict-bound employees; excluded conflicts show a short reason on hover. Reassignment
+requires a reason. Each action records an audit event and publishes an in-app assignment
+notification. Team managers can set leave dates for their own team; open cases are
+reconciled immediately.
+
+Super Admin can return a case to its previous recorded workflow step with a reason.
+Decision APIs remain restricted to the matching authority role, and the case page shows
+a read-only banner to Super Admin. `allow_super_override` is OFF; the second-approver
+override action is not enabled in this part, so an admin cannot bypass a decision role.
+
+In development and test, Super Admin can use **View as user** with seeded
+`@seed.invalid` accounts. The API validates the original Super Admin session and a signed
+view cookie, rejects the feature in production, and audits both entry and exit. The app
+shows a persistent â€œViewing as â€¦â€ banner with an Exit action.
