@@ -34,6 +34,24 @@ def get_loan_number(application_id: int):
     return lookup(application_id)
 
 
+def _document_borrower_values(borrower, kyc_results):
+    """Normalize saved borrower fields and expose them as verified only after Pre-Ops checks."""
+    borrower = dict(borrower or {})
+    verified = borrower.get("kyc_verified") or {}
+    full_name = borrower.get("full_name") or borrower.get("name")
+    pan = borrower.get("pan") or borrower.get("pan_number") or verified.get("pan")
+    address = (borrower.get("current_address") or borrower.get("address") or
+               verified.get("current_address") or verified.get("address"))
+    normalized = borrower | {"full_name": full_name, "pan": pan, "current_address": address}
+    results = kyc_results or {}
+    kyc = {
+        "full_name": full_name if (results.get("pan") or {}).get("status") == "VERIFIED" else None,
+        "pan": pan if (results.get("pan") or {}).get("status") == "VERIFIED" else None,
+        "current_address": address if (results.get("address") or {}).get("status") == "VERIFIED" else None,
+    }
+    return normalized, kyc
+
+
 def load_document_context(application_id, user_id):
     """Build document inputs from saved case, approved decision and locked sanction snapshot."""
     from decimal import Decimal
@@ -71,12 +89,16 @@ def load_document_context(application_id, user_id):
         state = conn.execute(select(state_table).where(state_table.c.application_id == application_id)).mappings().one_or_none()
     state = dict(state) if state else {}
     sanction = state.get("sanction") or {}
-    fee = state.get("fee_breakup") or {}
+    product_fields = record.get("product_fields") or {}
+    fee = state.get("fee_breakup") or product_fields.get("sanction_fee_breakup") or {}
     approved_payload = dict(decision["payload"] or {}) if decision else {}
+    approved_amount = approved_payload.get("approved_amount") or sanction.get("amount")
+    approved_tenure = approved_payload.get("approved_tenure_months") or sanction.get("tenure_months")
+    approved_rate = approved_payload.get("annual_rate_pct") or sanction.get("annual_interest_rate")
     try:
-        amount = Decimal(str(sanction.get("amount") or approved_payload["approved_amount"]))
-        tenure = int(sanction.get("tenure_months") or approved_payload["approved_tenure_months"])
-        rate = Decimal(str(sanction.get("annual_interest_rate") or approved_payload["annual_rate_pct"]))
+        amount = Decimal(str(approved_amount))
+        tenure = int(approved_tenure)
+        rate = Decimal(str(approved_rate))
     except (KeyError, TypeError, ValueError):
         amount, tenure, rate = None, None, None
     product = get_application_product(record["product_code"], record.get("sub_product_code") or "STANDARD")
@@ -91,8 +113,12 @@ def load_document_context(application_id, user_id):
         schedule["amount"] = str(amount)
         schedule["tenure_months"] = tenure
         schedule["total_repayment"] = str(sum((Decimal(str(row["payment"])) for row in schedule.get("schedule", [])), Decimal("0")))
-    borrower = dict(borrower)
-    kyc = borrower.get("kyc_verified") or {}
+    preops_state_table = table("los", "preops_case_state")
+    with database("los").connect() as conn:
+        preops_state = conn.execute(select(preops_state_table).where(
+            preops_state_table.c.application_id == application_id)).mappings().one_or_none()
+    preops_state = dict(preops_state) if preops_state else {}
+    borrower, kyc = _document_borrower_values(borrower, preops_state.get("kyc_results") or {})
     borrower_age = None
     dob = kyc.get("date_of_birth") or borrower.get("date_of_birth")
     if dob:
@@ -125,22 +151,32 @@ def load_document_context(application_id, user_id):
         "sum_assured": str(election.get("sum_assured")) if election and election.get("sum_assured") is not None else None,
         "cover_term_months": election.get("cover_term_months") if election else None,
         "nominee": election.get("nominee_json") if election else None}
+    validity_days = None
+    if sanction.get("valid_until") and sanction.get("approved_at"):
+        from datetime import date, datetime
+        try:
+            approved_on = datetime.fromisoformat(str(sanction["approved_at"]).replace("Z", "+00:00")).date()
+            validity_days = (date.fromisoformat(str(sanction["valid_until"])[:10]) - approved_on).days
+        except (TypeError, ValueError):
+            validity_days = None
     values = {"application": {"application_number": record.get("application_number"), "id": application_id,
         "loan_account_number": loan_number, "execution_state": execution_state}, "insurance": insurance_values,
-        "borrower": borrower, "co_borrower": dict(co_borrower) if co_borrower else None,
+        "borrower": borrower, "credit": {"sanction_validity_days": validity_days},
+        "co_borrower": dict(co_borrower) if co_borrower else None,
         "guarantor": dict(guarantor) if guarantor else None, "approved_credit": {
-            "amount": approved_payload.get("approved_amount"), "tenure_months": approved_payload.get("approved_tenure_months"),
-            "annual_interest_rate": approved_payload.get("annual_rate_pct"), "emi": schedule.get("emi")},
+            "amount": approved_amount, "tenure_months": approved_tenure,
+            "annual_interest_rate": approved_rate, "emi": schedule.get("emi")},
         "fee_breakup": fee, "schedule": schedule, "branch": {"name": record.get("branch_name")},
         "product": {"name": record.get("product_name")}}
     source_hashes = {"application": str(record.get("updated_at") or ""), "credit_decision": str(decision["id"] if decision else ""),
         "fee_snapshot": str(fee.get("total_fees", "")), "schedule_apr": str(schedule.get("apr_pct", ""))}
     context = {"case_stage": record.get("stage"), "case_sub_stage": record.get("sub_stage"),
         "application": {"application_number": record.get("application_number"), **{key: borrower.get(key) for key in ("full_name", "pan", "current_address")}},
-        "approved_credit": {"amount": approved_payload.get("approved_amount"), "tenure_months": approved_payload.get("approved_tenure_months"),
-            "annual_interest_rate": approved_payload.get("annual_rate_pct"), "emi": schedule.get("emi")},
-        "locked_fee_breakup": fee, "approved_fee_breakup": (record.get("product_fields") or {}).get("sanction_fee_breakup") or fee,
-        "fee_breakup_locked": bool(fee and (record.get("product_fields") or {}).get("sanction_fee_breakup")),
+        "approved_credit": {"amount": approved_amount, "tenure_months": approved_tenure,
+            "annual_interest_rate": approved_rate, "emi": schedule.get("emi")},
+        "locked_fee_breakup": fee, "approved_fee_breakup": product_fields.get("sanction_fee_breakup") or fee,
+        "fee_breakup_locked": bool(fee and ((product_fields.get("sanction_fee_breakup") and product_fields.get("sanction_fee_breakup_locked_at")) or
+            (sanction.get("approved_by") and sanction.get("approved_at")))),
         "schedule": schedule, "kyc": kyc, "product": product, "product_code": record["product_code"],
         "execution_state": execution_state, "borrower_age": borrower_age,
         "approved_deviation": bool(approved_payload.get("approved_deviation")),
