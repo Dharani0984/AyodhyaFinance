@@ -32,8 +32,9 @@ from app.shared.events.contracts import (
 )
 from app.modules.identity_org.public import (
     Actor, branch_access, branch_snapshot, create_router as create_identity_router, current_actor as actor, identify,
-    register_approval_handlers, require_master_role, require_super_admin,
+    employee_brief, register_approval_handlers, require_master_role, require_super_admin,
 )
+from app.shared.rule_registry import evaluate_preops_readiness, preops_step_completion_state
 from app.modules.los.public import (create_application_stage_router, create_credit_workflow_router, create_allocation_router,
     create_post_sanction_router, handle_branch_changed_v1, load_document_context,
     subscribe_loan_number_consumer)
@@ -721,7 +722,8 @@ def case_query():
                   requirements.c.purpose, requirements.c.product_fields,
                   products.c.product_code, products.c.sub_product_code, products.c.configuration,
                   summary.c.stage,
-                  summary.c.status, summary.c.sub_stage, summary.c.stage_entered_at).select_from(source), cases
+                  summary.c.status, summary.c.sub_stage, summary.c.stage_entered_at,
+                  summary.c.assignee_user_id.label("assignee_user_id")).select_from(source), cases
 
 
 def require_no_open_queries(application_id, stage_name):
@@ -933,6 +935,11 @@ def case_detail(branch: int, number: str, user: Actor):
     query, cases = case_query()
     credit_state = table("los", "credit_workflow_state")
     loan_numbers = table("los", "loan_numbers")
+    preops_state_table = table("los", "preops_case_state")
+    application_sections = table("los", "application_sections")
+    history = table("los", "stage_history")
+    preops_documents = table("los", "application_documents")
+    preops_queries = table("los", "application_queries")
     with database("los").connect() as connection:
         row = connection.execute(query.where(
             cases.c.branch_id == branch, cases.c.application_number == number
@@ -940,1215 +947,754 @@ def case_detail(branch: int, number: str, user: Actor):
         state_row = connection.execute(select(credit_state.c.step_state).where(
             credit_state.c.application_id == row["id"])).scalar_one_or_none() if row else None
         loan_number_row = connection.execute(select(loan_numbers.c.loan_number, loan_numbers.c.status).where(
-            loan_numbers.c.application_id == row["id"])).mappings().one_or_none() if row else None
-    if row is None:
-        raise HTTPException(404, "Application not found")
-    if row.get("status") in {"Rejected", "Cancelled", "Declined"} and row.get("stage") != "Disbursal":
-        from app.modules.los.services.loan_number_service import void_loan_number_for_application
-        void_loan_number_for_application(row["id"], f"Case {row['status'].lower()} before disbursal")
-        with database("los").connect() as connection:
-            loan_number_row = connection.execute(select(loan_numbers.c.loan_number, loan_numbers.c.status).where(
-                loan_numbers.c.application_id == row["id"])).mappings().one_or_none()
-    record = include_customer_names([row])[0]
-    branch_record = branch_snapshot(user, branch)
-    try:
-        product_record = get_application_product(record["product_code"], record["sub_product_code"])
-    except (HTTPException, KeyError, ValueError):
-        product_record = {}
-    product_fields = record.get("product_fields") or {}
-    locked_breakup = product_fields.get("sanction_fee_breakup")
-    fee_breakup = locked_breakup
-    if not fee_breakup and record.get("product_code"):
-        quote_input = {"application_id": record["id"], "product_code": record["product_code"],
-            "sub_product_code": record.get("sub_product_code") or "STANDARD",
-            "requested_amount": str(record["requested_amount"]),
-            "selected_options": product_fields.get("selected_fee_options", []),
-            "actuals": product_fields.get("fee_actuals", {})}
-        try:
-            fee_breakup = calculate_fee_breakup(quote_input)
-        except (LookupError, ValueError):
-            fee_breakup = None
-    return record | {
-        "branch_name": branch_record.get("name") if branch_record else None,
-        "product_name": product_record.get("product_name") or record.get("product_name") or record.get("product_code"),
-        "requested_amount": record.get("requested_amount") if record.get("requested_amount") is not None else product_fields.get("requested_amount"),
-        "tenure_months": record.get("tenure_months") if record.get("tenure_months") is not None else product_fields.get("tenure_months"),
-        "product_configuration": product_record.get("configuration") or {},
-        "configuration": product_record.get("configuration") or {},
-        "document_checklist": product_record.get("document_checklist") or [],
-        "fee_breakup": fee_breakup,
-        "fee_breakup_locked": bool(locked_breakup),
-        "step_state": state_row or {},
-        "loan_number": loan_number_row["loan_number"] if loan_number_row else None,
-        "loan_number_status": loan_number_row["status"] if loan_number_row else None,
-    }
+            loan_numbers.c.application_id == row["id"…20957 tokens truncated…ranch application intake", "Employee captures borrower, loan request, branch, source employee and visit location in one application.", "IN_PROGRESS", True),
+    ("los_product_configuration", "LOS", "Make LOS fields product-configurable", "Published product versions control the forms, required fields, validations and document checklist.", "IN_PROGRESS", True),
+    ("los_psr_documents", "LOS", "Complete PSR visits, photos and document review", "Business, residence and address visits save data, location, images, reviewer status and history by sub-stage.", "IN_PROGRESS", True),
+    ("los_kyc_workflow", "LOS", "Complete KYC and document scrutiny", "Required identity, address, property and business documents have configurable checks, rejection reasons and resubmission history.", "PENDING", True),
+    ("los_queries_deviations", "LOS", "Complete query and deviation approvals", "Queries route to authorized roles; deviations capture justification, policy reference, decision and audit history.", "IN_PROGRESS", True),
+    ("los_cibil_api", "Integrations", "Connect and validate CIBIL provider API", "Provider contract, credentials, consent, retries, error handling, report storage and reconciliation are approved and tested.", "PENDING", True),
+    ("los_bank_summary_api", "Integrations", "Connect and validate bank account summary API", "Provider contract, credentials, statement ingestion, analysis output, retries and result audit are tested.", "PENDING", True),
+    ("los_sanction_kfs", "LOS", "Complete sanction order, KFS and customer consent", "Approved terms generate correct sanction documents and KFS; consent is captured and retained for each product.", "IN_PROGRESS", True),
+    ("los_esign", "Integrations", "Connect and test eSign provider", "Signing initiation, callback validation, retries, signed document retrieval and audit trail pass UAT.", "PENDING", True),
+    ("los_disbursement_controls", "LOS", "Complete disbursement maker-checker and QC", "Only approved cases disburse; limits, beneficiary verification, transaction evidence, QC and rework are enforced.", "IN_PROGRESS", True),
+    ("los_idfc_export", "Integrations", "Verify IDFC disbursement export", "Approved applications generate the agreed Excel output and sample files reconcile with IDFC requirements.", "PENDING", True),
+    ("product_lap", "Products", "Approve and configure LAP", "LAP sub-products, policy thresholds, documents, pricing and sample applications are business-approved.", "IN_PROGRESS", True),
+    ("product_micro_lap", "Products", "Approve and configure Micro LAP", "Micro LAP eligibility, policy limits, forms, documents and UAT cases are approved.", "PENDING", True),
+    ("product_business_loan", "Products", "Approve and configure Business Loan", "Business Loan eligibility, policy limits, forms, documents and UAT cases are approved.", "PENDING", True),
+    ("product_personal_loan", "Products", "Approve and configure Personal Loan", "Personal Loan eligibility, policy limits, forms, documents and UAT cases are approved.", "PENDING", True),
+    ("product_secured_od", "Products", "Approve and configure Secured OD Bullet Scheme", "Bullet period, security, renewal, interest, repayment and documents are approved and tested.", "PENDING", True),
+    ("product_remaining", "Products", "Add remaining approved products", "Business confirms no required product is missing and each product is configured from its approved policy version.", "PENDING", True),
+    ("lms_account_creation", "LMS", "Create LMS loan accounts from sanctioned cases", "Only approved and eligible disbursement cases create one linked LMS account with validated terms.", "PENDING", True),
+    ("lms_repayment_schedule", "LMS", "Generate repayment schedules", "Principal, interest, due dates, frequency, bullet structures and rounding reconcile to approved terms.", "PENDING", True),
+    ("lms_apr_kfs", "LMS", "Verify APR, amortization and KFS calculations", "Representative products and edge cases reconcile with approved formulas and signed-off examples.", "PENDING", True),
+    ("lms_collections", "LMS", "Complete collections and payment allocation", "Receipts, payment references, partial payments, reversals and allocation rules are tested end to end.", "PENDING", True),
+    ("lms_nach", "Integrations", "Connect and test eNACH through Easebuzz", "Mandate creation, customer authorization, callbacks, retries, cancellations and reconciliation pass UAT.", "PENDING", True),
+    ("lms_dpd_npa", "LMS", "Implement DPD, overdue and NPA tracking", "Rules are approved; daily calculations, back-dated receipts and corrections reconcile.", "PENDING", True),
+    ("lms_foreclosure", "LMS", "Complete part-payment, foreclosure and closure", "Charges, approvals, payoff quote, receipt, account closure and NOC are verified.", "PENDING", True),
+    ("lms_customer_statements", "LMS", "Complete loan statements and customer servicing", "Statements, balance certificates, due notices and service requests use verified account data.", "PENDING", True),
+    ("accounts_chart", "Accounts", "Approve chart of accounts and branch mappings", "Finance approves GL accounts, branch dimensions, product mappings and accounting periods.", "PENDING", True),
+    ("accounts_disbursement_posting", "Accounts", "Post disbursements to the general ledger", "Maker-checker-approved disbursements create balanced, traceable accounting entries.", "PENDING", True),
+    ("accounts_repayments", "Accounts", "Post collections, fees, interest and taxes", "LMS transactions produce balanced accounting entries with approved fee and tax treatment.", "PENDING", True),
+    ("accounts_reconciliation", "Accounts", "Complete bank and GL reconciliation", "Bank statements reconcile to disbursements and collections; exceptions are assigned and resolved.", "PENDING", True),
+    ("accounts_reports", "Accounts", "Complete finance reports and period close", "Trial balance, GL, product/branch reports and period-close controls reconcile to source transactions.", "PENDING", True),
+    ("integration_disbursement", "Integrations", "Connect disbursement bank/payment integration", "Bank/API contract, idempotency, approvals, callbacks, reversals and reconciliation pass controlled UAT.", "PENDING", True),
+    ("integration_notifications", "Integrations", "Configure SMS, email and customer notifications", "Templates, consent, delivery status, retries and provider failure handling are verified.", "PENDING", False),
+    ("security_secrets", "Security & Operations", "Secure third-party credentials and environment settings", "Credentials are stored in approved secrets storage, excluded from source control and rotated safely.", "PENDING", True),
+    ("security_audit", "Security & Operations", "Complete security, audit and privacy review", "Access, sensitive data handling, audit events, session controls and retention are reviewed and approved.", "PENDING", True),
+    ("ops_backup_restore", "Security & Operations", "Prove database backup and restore", "Automated backups run and a restore drill verifies recovery time and data integrity.", "PENDING", True),
+    ("ops_monitoring", "Security & Operations", "Set up production logs, alerts and monitoring", "Application, database, integration and disbursement failures alert the assigned support team.", "PENDING", True),
+    ("uat_workflow", "UAT & Go-live", "Complete role-wise end-to-end UAT", "Sales through QC, LMS account creation and Accounts posting pass with signed business results.", "PENDING", True),
+    ("uat_products", "UAT & Go-live", "Complete UAT for every approved product", "Each product passes positive, negative, deviation, sanction, document and repayment scenarios.", "PENDING", True),
+    ("uat_reconciliation", "UAT & Go-live", "Reconcile disbursement and accounting test transactions", "Test bank references, loan balances, schedules and GL entries reconcile with finance sign-off.", "PENDING", True),
+    ("go_live_approval", "UAT & Go-live", "Obtain production readiness sign-off", "Business, Finance, Operations, Security and IT approve the release and rollback plan.", "PENDING", True),
+    ("go_live_production", "UAT & Go-live", "Deploy and monitor controlled production launch", "Production migration, smoke checks, first-case monitoring and support ownership are complete.", "PENDING", True),
+]
+
+SEED_COUNTS = {"created": 0, "updated": 0, "skipped": 0}
+
+DEMO_CREDIT_DEVIATION_TYPES = ("BUREAU", "EMPLOYMENT", "FOIR")
+DEMO_CREDIT_DEVIATION_REASONS = (
+    ("INCOME_STABILITY", "Income stability supported by verified records"),
+    ("EMPLOYMENT_STABILITY", "Employment stability supported by verified records"),
+    ("STRONG_REPAYMENT_HISTORY", "Repayment history supports review"),
+    ("BANKING_STRENGTH", "Banking activity supports review"),
+    ("DOCUMENTED_EXCEPTION", "Documented exception with supporting evidence"),
+)
 
 
-def evaluate_case_readiness(record):
-    """Use the canonical registry for both the panel and Sales Submission."""
-    sections_table = table("los", "application_sections")
-    documents_table = table("los", "application_documents")
-    queries_table = table("los", "application_queries")
-    with database("los").connect() as connection:
-        saved_sections = connection.execute(select(sections_table).where(
-            sections_table.c.application_id == record["id"]
-        )).mappings().all()
-        saved_documents = connection.execute(select(documents_table).where(
-            documents_table.c.application_id == record["id"]
-        )).mappings().all()
-        open_queries = connection.execute(select(queries_table.c.status).where(
-            queries_table.c.application_id == record["id"], queries_table.c.status == "OPEN"
-        )).mappings().all()
-    section_map = {item["section_code"]: dict(item) for item in saved_sections}
-    configuration = record.get("product_configuration") or record.get("configuration") or {}
-    return evaluate_application_rules(configuration, record.get("product_fields") or {},
-        section_map, [dict(item) for item in saved_documents], [dict(item) for item in open_queries])
-
-
-@app.get("/api/branches/{branch}/cases/{number}/readiness")
-def case_readiness(branch: int, number: str, user: Actor):
-    record = case_detail(branch, number, user)
-    return evaluate_case_readiness(record)
-
-
-@app.put("/api/branches/{branch}/cases/{number}/sourcing")
-def change_case_sourcing(branch: int, number: str, data: CaseSourcingChangeInput, user: Actor):
-    branch_access(user, branch, {"BM", "ADMIN", "SUPER_ADMIN"})
-    record = case_detail(branch, number, user)
-    if not data.reason.strip():
-        raise HTTPException(422, "Enter a reason to change the sourcing employee")
-
-    users = table("identity", "users")
-    assignments = table("identity", "user_branch_roles")
-    roles = table("identity", "roles")
-    with database("identity").connect() as connection:
-        employee = connection.execute(select(
-            users.c.id, users.c.full_name, users.c.employee_code, roles.c.code.label("role_code")
-        ).select_from(users.join(assignments, assignments.c.user_id == users.c.id)
-            .join(roles, roles.c.id == assignments.c.role_id)).where(
-                users.c.id == data.employee_id,
-                assignments.c.branch_id == branch,
-                func.lower(users.c.status) == "active",
-                roles.c.code.in_(("SM", "BM"))
-            )).mappings().first()
-    if employee is None:
-        raise HTTPException(422, "Choose an active SM or BM assigned to this branch")
-
-    cases = table("los", "application_details")
-    stage_cases = table("los", "application_stage_cases")
-    stage_history = table("los", "application_stage_history")
-    stamp = datetime.now(timezone.utc).replace(tzinfo=None)
-    old_id = record.get("sourced_by_user_id")
-    old_name = None
-    with database("los").begin() as connection:
-        current = connection.execute(select(cases).where(cases.c.id == record["id"]).with_for_update()).mappings().one()
-        old_id = current.get("sourced_by_user_id")
-        linked_stage = connection.execute(select(stage_cases).where(
-            stage_cases.c.legacy_application_id == record["id"]
-        ).with_for_update()).mappings().first()
-        connection.execute(cases.update().where(cases.c.id == record["id"]).values(
-            sourced_by_user_id=employee["id"]))
-        if linked_stage:
-            old_name = linked_stage.get("sourcing_employee_name_snapshot")
-            connection.execute(stage_cases.update().where(stage_cases.c.id == linked_stage["id"]).values(
-                sourcing_employee_id=employee["id"],
-                sourcing_employee_name_snapshot=employee["full_name"],
-                sourcing_employee_code_snapshot=employee["employee_code"],
-                sourcing_employee_role_snapshot=employee["role_code"],
-                updated_at=stamp,
-            ))
-            connection.execute(stage_history.insert().values(
-                case_id=linked_stage["id"], actor_id=user,
-                action="SOURCING_EMPLOYEE_CHANGED", from_step=linked_stage["step"],
-                to_step=linked_stage["step"], from_status=linked_stage["status"],
-                to_status=linked_stage["status"], reason=data.reason.strip(),
-                details={"old_employee_id": old_id, "old_employee_name": old_name,
-                         "new_employee_id": employee["id"], "new_employee_name": employee["full_name"]},
-                created_at=stamp,
-            ))
-    from app.modules.audit.public import make_event, publish_event
-    actor_roles = ",".join(sorted(item["code"] for item in identify(user))) or "UNKNOWN"
-    publish_event(make_event(event_id=str(uuid.uuid4()), actor_id=user,
-        actor_name=f"Employee {user}", actor_role=actor_roles, occurred_at=stamp.isoformat(),
-        module="los", entity="application", entity_id=str(record["id"]),
-        action="SOURCING_EMPLOYEE_CHANGED", branch_id=branch,
-        old_value={"employee_id": old_id, "name": old_name},
-        new_value={"employee_id": employee["id"], "name": employee["full_name"],
-                   "employee_code": employee["employee_code"], "role": employee["role_code"]},
-        reason=data.reason.strip()))
-    return {"application_id": record["id"], "sourcing_employee": {
-        "id": employee["id"], "name": employee["full_name"],
-        "employee_code": employee["employee_code"], "role": employee["role_code"]}}
-
-
-@app.get("/api/branches/{branch}/entry-options")
-def entry_options(branch: int, user: Actor):
-    branch_access(user, branch, {"SM", "BM"})
-    products = table("los", "product_versions")
-    with database("los").connect() as connection:
-        versions = connection.execute(select(products).where(products.c.published_at.is_not(None),
-            products.c.approval_status == "APPROVED")).mappings().all()
-    latest = {}
-    for version in versions:
-        configuration = version["configuration"] or {}
-        if configuration.get("policy_limits_pending") is not False or configuration.get("workflow_requirements_pending_business_approval") is not False:
+def seed_credit_dropdown_data(masters_connection, los_connection, reason_rows, policy_rows, created_at):
+    """Add safe local Credit dropdown choices without approving policy routing."""
+    for code, label in DEMO_CREDIT_DEVIATION_REASONS:
+        existing = masters_connection.execute(select(reason_rows.c.id).where(
+            reason_rows.c.code == code, reason_rows.c.reason_type == "DEVIATION",
+            reason_rows.c.stage == "Credit", reason_rows.c.deleted_at.is_(None)).limit(1)).first()
+        if existing:
+            SEED_COUNTS["skipped"] += 1
             continue
-        key = (version["product_code"], version["sub_product_code"])
-        if key not in latest or version["version"] > latest[key]["version"]:
-            latest[key] = version
-    available = [row for row in latest.values() if row["is_active"]]
-    return {"products": available}
+        masters_connection.execute(reason_rows.insert().values(code=code, reason_type="DEVIATION", text=label,
+            stage="Credit", status="ACTIVE", needs_review=False, created_by=None, updated_by=None,
+            created_at=created_at, updated_at=created_at))
+        SEED_COUNTS["created"] += 1
+
+    existing_values = los_connection.execute(select(policy_rows.c.policy_value).where(
+        policy_rows.c.product_code == "PERSONAL_EMPLOYEE",
+        policy_rows.c.policy_key == "credit_deviation_approval_matrix",
+        policy_rows.c.status.in_(("DRAFT_PENDING_APPROVAL", "PENDING_APPROVAL", "APPROVED"))
+    ).order_by(policy_rows.c.version.desc())).scalars().all()
+    from app.modules.los.services.credit_rules import credit_case_deviation_data
+    configured_types = {kind for value in existing_values for kind in credit_case_deviation_data([], value)[1]}
+    missing_types = sorted(set(DEMO_CREDIT_DEVIATION_TYPES) - configured_types)
+    if not missing_types:
+        SEED_COUNTS["skipped"] += 1
+        return
+
+    version = (los_connection.scalar(select(func.max(policy_rows.c.version)).where(
+        policy_rows.c.product_code == "PERSONAL_EMPLOYEE",
+        policy_rows.c.policy_key == "credit_deviation_approval_matrix")) or 0) + 1
+    draft_matrix = {"rules": [
+        {"deviation_type": kind, "max_amount": 300000, "max_count": 3, "role": "CREDIT_MANAGER"}
+        for kind in missing_types
+    ] + [
+        {"deviation_type": kind, "max_amount": 1000000, "max_count": 5, "role": "REGIONAL_CREDIT"}
+        for kind in missing_types
+    ] + [
+        {"deviation_type": kind, "max_amount": None, "max_count": 10, "role": "CHIEF_CREDIT_OFFICER"}
+        for kind in missing_types
+    ]}
+    los_connection.execute(policy_rows.insert().values(product_code="PERSONAL_EMPLOYEE",
+        policy_key="credit_deviation_approval_matrix", version=version,
+        policy_value=draft_matrix, description="Development sample deviation routing options",
+        status="DRAFT_PENDING_APPROVAL", effective_from=date.today(), effective_to=None,
+        change_reason="Development/test dropdown sample; business approval required before use",
+        created_by=None, approved_by=None, created_at=created_at, approved_at=None))
+    SEED_COUNTS["created"] += 1
 
 
-@app.post("/api/branches/{branch}/cases", status_code=201)
-def create_case(branch: int, data: CaseInput, user: Actor):
-    assignment = branch_access(user, branch, {"SM", "BM"})
-    source = data.sourced_by_user_id or user
-    if source != user:
-        if assignment["code"] != "BM":
-            raise HTTPException(403, "Only a BM can enter a case for another officer")
-        branch_access(source, branch, {"SM"})
-    if (data.latitude is None) != (data.longitude is None):
-        raise HTTPException(422, "Provide both coordinates")
-    if data.customer_id is None and not data.borrower_name:
-        raise HTTPException(422, "Enter a borrower name or select an existing customer")
-    customers = table("customer", "customers")
-    customer_id = data.customer_id
-    created_customer = False
-    now = datetime.now(timezone.utc).replace(tzinfo=None)
-    if customer_id is not None:
-        with database("customer").connect() as connection:
-            if not connection.execute(select(customers.c.id).where(customers.c.id == customer_id)).scalar():
-                raise HTTPException(422, "Customer does not exist")
-    else:
-        name = data.borrower_name.strip()
-        if len(name) < 2:
-            raise HTTPException(422, "Enter the borrower's full name")
-        with database("customer").begin() as connection:
-            existing = None
-            if data.borrower_mobile:
-                existing = connection.execute(select(customers).where(
-                    customers.c.mobile == data.borrower_mobile.strip()
-                )).mappings().one_or_none()
-            if existing:
-                customer_id = existing["id"]
-            else:
-                inserted_customer = connection.execute(customers.insert().values(
-                    customer_code="CUS-" + secrets.token_hex(6).upper(), full_name=name,
-                    mobile=data.borrower_mobile.strip() if data.borrower_mobile else None,
-                    email=data.borrower_email.strip().lower() if data.borrower_email else None,
-                    customer_type=data.customer_type, created_at=now,
-                ))
-                customer_id = inserted_customer.inserted_primary_key[0]
-                created_customer = True
-    cases, requirements, summary, products = (table("los", name) for name in (
-        "application_details", "loan_requirement", "los_summary", "product_versions"
-    ))
-    number = "APP-" + secrets.token_hex(8).upper()
-    try:
-        with database("los").begin() as connection:
-            product = connection.execute(select(products).where(
-                products.c.id == data.product_version_id, products.c.published_at.is_not(None),
-                products.c.is_active.is_(True), products.c.approval_status == "APPROVED"
-            )).mappings().one_or_none()
-            if product is None:
-                raise HTTPException(422, "Product version is unavailable")
-            configuration = product["configuration"] or {}
-            if configuration.get("policy_limits_pending") is not False or configuration.get("workflow_requirements_pending_business_approval") is not False:
-                raise HTTPException(409, "This product is not open for application intake until its policy and workflow rules are approved")
-            current_version = connection.scalar(select(func.max(products.c.version)).where(
-                products.c.product_code == product["product_code"],
-                products.c.sub_product_code == product["sub_product_code"],
-                products.c.published_at.is_not(None),
-            ))
-            if product["version"] != current_version:
-                raise HTTPException(409, "Select the latest published product version")
-            limits = product["configuration"] or {}
-            if not Decimal(str(limits.get("min_amount", 0))) <= data.amount <= Decimal(str(limits.get("max_amount", data.amount))):
-                raise HTTPException(422, "Amount is outside product limits")
-            if data.tenure_months > limits.get("max_tenure_months", data.tenure_months):
-                raise HTTPException(422, "Tenure is outside product limits")
-            validate_product_fields(limits, data.product_fields)
-            inserted = connection.execute(cases.insert().values(
-                application_number=number, customer_id=customer_id, user_id=user,
-                sourced_by_user_id=source, branch_id=branch, role_id=assignment["role_id"],
-                latitude=data.latitude, longitude=data.longitude,
-                location_captured_at=now if data.latitude is not None else None, created_at=now,
-            ))
-            key = inserted.inserted_primary_key[0]
-            connection.execute(requirements.insert().values(
-                application_id=key, product_version_id=data.product_version_id, requested_amount=data.amount,
-                tenure_months=data.tenure_months, purpose=data.purpose,
-                product_fields=data.product_fields,
-            ))
-            connection.execute(summary.insert().values(
-                application_id=key, stage="Application", sub_stage=workflow_substage("Application"),
-                status="Draft", assignee_user_id=user, stage_entered_at=now,
-            ))
-    except Exception:
-        if created_customer:
-            with database("customer").begin() as connection:
-                connection.execute(customers.delete().where(customers.c.id == customer_id))
-        raise
-    return {"application_number": number}
+def deterministic_employee_contact(employee_code, salt=0):
+    """Return stable, reserved example contact data for a seeded employee."""
+    normalized = str(employee_code).strip().lower()
+    digest = hashlib.sha256(f"{normalized}:{salt}".encode("utf-8")).hexdigest()
+    # 7xxx dummy numbers are reserved for local demo identities by this seed.
+    mobile = f"+91{7_000_000_000 + int(digest[:12], 16) % 1_000_000_000:010d}"
+    email = f"{normalized}@seed.invalid"
+    return email, mobile
 
 
-SECTION_ROLES = {
-    "borrower": {"SM", "BM"}, "loan_details": {"SM", "BM"},
-    "employment_income": {"SM", "BM"},
-    "product_details": {"SM", "BM", "CREDIT"}, "guarantor": {"SM", "BM", "PREOPS"},
-    "psr_business": {"SM", "BM", "PREOPS"}, "psr_residence": {"SM", "BM", "PREOPS"},
-    "psr_address": {"SM", "BM", "PREOPS"}, "bank_summary": {"CREDIT", "PRESANCTION"},
-    "bureau": {"CREDIT", "PRESANCTION"}, "deviation": {"CREDIT", "PRESANCTION"},
-    "agreement": {"POSTOPS"}, "disbursement": {"DISBURSEMENT"}, "qc": {"QC"},
-}
-
-SECTION_REQUIRED_FIELDS = {
-    "borrower": ("full_name",), "loan_details": ("requested_amount", "tenure_months"),
-    "employment_income": ("employer_name", "employer_type", "designation", "employment_since",
-        "employee_id", "employment_type", "gross_salary", "net_salary", "salary_bank_name", "salary_account"),
-    "guarantor": ("full_name", "mobile"),
-    "psr_business": ("business_name", "business_address"),
-    "psr_residence": ("residence_address",), "psr_address": ("address", "city", "pincode"),
-    "deviation": ("deviation_type", "justification", "policy_reference", "reason_code", "decision"),
-    "agreement": ("sanction_terms_verified", "kfs_verified", "consent_recorded", "esign_reference"),
-    "disbursement": ("beneficiary_name", "bank_account_last_four", "ifsc", "payment_mode"),
-    "qc": ("identity_verified", "loan_documents_verified", "disbursement_verified", "review_remarks"),
-}
-SECTION_WORKFLOW_STATES = {
-    "borrower": {("Application", "Draft")}, "loan_details": {("Application", "Draft")},
-    "employment_income": {("Application", "Draft")},
-    "product_details": {("Application", "Draft"), ("Credit", "Pending Review")},
-    "guarantor": {("Application", "Draft"), ("Pre-Ops", "Submitted")},
-    "psr_business": {("Application", "Draft"), ("Pre-Ops", "Submitted")},
-    "psr_residence": {("Application", "Draft"), ("Pre-Ops", "Submitted")},
-    "psr_address": {("Application", "Draft"), ("Pre-Ops", "Submitted")},
-    "bank_summary": {("Credit", "Pending Review"), ("Pre-Sanction", "Recommended")},
-    "bureau": {("Credit", "Pending Review"), ("Pre-Sanction", "Recommended")},
-    "deviation": {("Credit", "Pending Review"), ("Pre-Sanction", "Recommended")},
-    "agreement": {("Post-Ops", "Approved"), ("Post-Ops", "Rework Required")},
-    "disbursement": {("Disbursal", "Ready for Disbursement")},
-    "qc": {("QC", "Disbursed")},
-}
+def _employee_by(connection, users, field, value):
+    return connection.execute(select(users).where(getattr(users.c, field) == value)).mappings().one_or_none()
 
 
-def require_section_role(user, branch, section_code):
-    allowed = SECTION_ROLES.get(section_code)
-    if allowed is None:
-        raise HTTPException(404, "Unknown application section")
-    return branch_access(user, branch, allowed | {"SUPER_ADMIN"})
+def _unique_dummy_mobile(connection, users, employee_code, exclude_id=None):
+    for salt in range(1000):
+        _, candidate = deterministic_employee_contact(f"{employee_code}-relocated", salt)
+        query = select(users.c.id).where(users.c.mobile == candidate)
+        if exclude_id is not None:
+            query = query.where(users.c.id != exclude_id)
+        if connection.execute(query).scalar_one_or_none() is None:
+            return candidate
+    raise RuntimeError(f"Could not allocate a unique demo mobile for {employee_code}")
 
 
-def deviation_decision(application_id):
-    sections = table("los", "application_sections")
-    with database("los").connect() as connection:
-        deviation = connection.execute(select(sections.c.payload, sections.c.completion_status).where(
-            sections.c.application_id == application_id, sections.c.section_code == "deviation"
-        )).mappings().one_or_none()
-    if not deviation:
-        return None
-    payload = deviation["payload"] or {}
-    if not str(payload.get("requested_exception", "")).strip():
-        return None
-    if deviation["completion_status"] != "COMPLETE" or payload.get("decision", "Pending") == "Pending":
-        return "Pending"
-    return payload.get("decision")
+def find_or_add_employee(connection, users, employee_code, full_name, password, hash_password):
+    """Reconcile seeded identities without deleting or overwriting real users."""
+    global SEED_COUNTS
+    wanted_email, wanted_mobile = deterministic_employee_contact(employee_code)
+    row = _employee_by(connection, users, "employee_code", employee_code)
+    if row is None:
+        row = _employee_by(connection, users, "email", wanted_email)
+    if row is None:
+        row = _employee_by(connection, users, "mobile", wanted_mobile)
+        if row is not None and row.get("employee_code") not in (None, "", employee_code):
+            moved_to = _unique_dummy_mobile(connection, users, row.get("employee_code") or f"legacy-{row['id']}", row["id"])
+            connection.execute(users.update().where(users.c.id == row["id"]).values(mobile=moved_to))
+            SEED_COUNTS["updated"] += 1
+            row = None
 
+    # An old seed may already own the deterministic number under a different
+    # employee code. Preserve that account and move only its synthetic number.
+    owner = _employee_by(connection, users, "mobile", wanted_mobile)
+    if owner is not None and (row is None or owner["id"] != row["id"]):
+        moved_to = _unique_dummy_mobile(connection, users, owner.get("employee_code") or f"legacy-{owner['id']}", owner["id"])
+        connection.execute(users.update().where(users.c.id == owner["id"]).values(mobile=moved_to))
+        SEED_COUNTS["updated"] += 1
 
-class ApplicationSectionInput(BaseModel):
-    payload: dict[str, object]
-    completion_status: str = Field(default="DRAFT", pattern="^(DRAFT|COMPLETE)$")
+    wanted = {"employee_code": employee_code, "email": wanted_email, "mobile": wanted_mobile,
+              "full_name": full_name, "status": "active"}
+    if row is None:
+        values = {**wanted, "password_hash": hash_password(password)}
+        result = connection.execute(users.insert().values(**values))
+        identity = dict(zip((column.name for column in users.primary_key), result.inserted_primary_key))
+        row = connection.execute(select(users).filter_by(**identity)).mappings().one()
+        SEED_COUNTS["created"] += 1
+        return row
 
-
-@app.get("/api/branches/{branch}/cases/{number}/sections")
-def list_application_sections(branch: int, number: str, user: Actor):
-    record = case_detail(branch, number, user)
-    sections = table("los", "application_sections")
-    with database("los").connect() as connection:
-        return connection.execute(select(sections).where(
-            sections.c.application_id == record["id"]
-        ).order_by(sections.c.section_code)).mappings().all()
-
-
-@app.put("/api/branches/{branch}/cases/{number}/sections/{section_code}")
-def save_application_section(branch: int, number: str, section_code: str,
-                             data: ApplicationSectionInput, user: Actor):
-    record = case_detail(branch, number, user)
-    custom_field = custom_application_field(record, section_code) if section_code.startswith("custom_") else None
-    if section_code.startswith("custom_"):
-        if custom_field is None:
-            raise HTTPException(404, "Custom workflow section is not assigned to this stage")
-        custom_roles = {"Application": {"SM", "BM"}, "Pre-Ops": {"PREOPS"}, "Credit": {"CREDIT"},
-                        "Pre-Sanction": {"PRESANCTION"}, "Sanction": {"SANCTION"},
-                        "Post-Ops": {"POSTOPS"}, "Disbursal": {"DISBURSEMENT"}, "QC": {"QC"}}
-        assignment = branch_access(user, branch, custom_roles[record["stage"]] | {"SUPER_ADMIN"})
-        if record["status"] in {"Completed", "Declined"}:
-            raise HTTPException(409, "Completed or declined applications are read-only")
-        if not re.fullmatch(r"custom_[a-z0-9_]{1,41}", section_code):
-            raise HTTPException(422, "Custom section code is invalid")
-    else:
-        assignment = require_section_role(user, branch, section_code)
-    if not section_code.startswith("custom_") and (record["stage"], record["status"]) not in SECTION_WORKFLOW_STATES[section_code]:
-        raise HTTPException(409, f"{section_code.replace('_', ' ').title()} cannot be edited at this workflow stage")
-    if len(json.dumps(data.payload, ensure_ascii=False)) > 200_000:
-        raise HTTPException(413, "Application section data exceeds 200 KB")
-    payload = dict(data.payload)
-    if data.completion_status == "COMPLETE":
-        required_rule = ({"mandatory_fields": [field["key"] for field in custom_field[1].get("fields", []) if field.get("required")]}
-                         if custom_field else section_validation_rule(record.get("configuration") or {}, section_code))
-        missing = missing_required_fields(required_rule, payload)
-        if missing:
-            tab_label = "Financial" if section_code == "employment_income" else section_code.replace("_", " ").title()
-            readable = {"employer_name": "Employer name", "employer_type": "Employer type",
-                "designation": "Designation", "employment_since": "Employed since", "employee_id": "Employee ID",
-                "employment_type": "Employment type", "gross_salary": "Gross monthly salary", "net_salary": "Net salary",
-                "salary_bank_name": "Salary bank account bank name", "salary_account": "Salary bank account available"}
-            raise HTTPException(422, f"{tab_label} tab · Complete required field(s): " + ", ".join(readable.get(key, key) for key in missing))
-        if section_code == "deviation" and payload.get("decision") == "Declined" and not str(payload.get("decision_remarks", "")).strip():
-            raise HTTPException(422, "Enter remarks when declining a deviation")
-        if section_code == "agreement" and any(payload.get(key) != "Yes" for key in (
-            "sanction_terms_verified", "kfs_verified", "consent_recorded"
-        )):
-            raise HTTPException(422, "Confirm sanction terms, KFS and customer consent before completing this section")
-        if section_code == "qc" and any(payload.get(key) != "Yes" for key in (
-            "identity_verified", "loan_documents_verified", "disbursement_verified"
-        )):
-            raise HTTPException(422, "All QC verification checks must be Yes")
-    loan_update = None
-    product_field_values = {}
-    if section_code == "borrower":
-        name = str(payload.get("full_name", record["customer_name"])).strip()
-        if len(name) < 2:
-            raise HTTPException(422, "Borrower full name is required")
-        customer_type = str(payload.get("customer_type", record.get("customer_type") or "INDIVIDUAL"))
-        if customer_type not in {"INDIVIDUAL", "BUSINESS"}:
-            raise HTTPException(422, "Customer type must be INDIVIDUAL or BUSINESS")
-        payload.update({"full_name": name, "customer_type": customer_type})
-        borrower_update = {
-            "full_name": name,
-            "mobile": str(payload.get("mobile", record.get("customer_mobile") or "")).strip() or None,
-            "email": str(payload.get("email", record.get("customer_email") or "")).strip().lower() or None,
-            "customer_type": customer_type,
-        }
-        product_keys = {field.get("key") for field in (record.get("configuration") or {}).get("fields", [])
-                        if isinstance(field, dict) and field.get("key")}
-        product_field_values = {key: payload[key] for key in product_keys if key in payload}
-        if product_field_values:
-            validate_product_fields(record.get("configuration") or {}, product_field_values)
-    else:
-        borrower_update = None
-    if section_code == "employment_income":
-        for key in ("gross_salary", "net_salary", "other_income", "monthly_obligations"):
-            value = payload.get(key)
-            if value in (None, ""):
-                continue
-            try:
-                amount = Decimal(str(value))
-            except (InvalidOperation, TypeError, ValueError):
-                raise HTTPException(422, f"Financial tab · {key.replace('_', ' ').title()} must be a number")
-            if not amount.is_finite() or amount < 0:
-                raise HTTPException(422, f"Financial tab · {key.replace('_', ' ').title()} must be zero or greater")
-        if data.completion_status == "COMPLETE" and str(payload.get("salary_account", "")).lower() not in {"yes", "true", "1"}:
-            raise HTTPException(422, "Financial tab · Salary bank account is required")
-        product_keys = {field.get("key") for field in (record.get("configuration") or {}).get("fields", [])
-                        if isinstance(field, dict) and field.get("key")}
-        aliases = {
-            "employer_name": "employer_name", "employee_id": "employee_id",
-            "employment_since": "employment_start_date", "employment_type": "employment_type",
-            "gross_salary": "gross_monthly_salary", "net_salary": "net_monthly_salary",
-            "salary_bank_name": "salary_account_bank",
-        }
-        product_field_values = {target: payload[source] for source, target in aliases.items()
-                                if target in product_keys and payload.get(source) not in (None, "")}
-        if product_field_values:
-            validate_product_fields(record.get("configuration") or {}, product_field_values,
-                                     tab_label="Financial")
-    if section_code == "deviation":
-        if record["stage"] not in {"Credit", "Pre-Sanction"}:
-            raise HTTPException(409, "Deviation changes are available only during Credit and Pre-Sanction")
-        if record["stage"] == "Credit" and assignment["code"] != "CREDIT":
-            raise HTTPException(403, "Only Credit can record the deviation request during Credit review")
-        if record["stage"] == "Pre-Sanction" and assignment["code"] != "PRESANCTION":
-            raise HTTPException(403, "Only Pre-Sanction can record the deviation decision")
-        if payload.get("decision") in {"Approved", "Declined"} and assignment["code"] != "PRESANCTION":
-            raise HTTPException(403, "Deviation approval or decline requires Pre-Sanction access")
-        reason_code = str(payload.get("reason_code", "")).strip().upper()
-        if data.completion_status == "COMPLETE" and not get_reason_code(reason_code, "DEVIATION", record["stage"]):
-            raise HTTPException(422, "Select an active deviation reason code for this stage")
-        if payload.get("decision") in {"Approved", "Declined"} and assignment["code"] != "PRESANCTION":
-            raise HTTPException(403, "Only an independent Pre-Sanction approver may decide a deviation")
-    if section_code == "product_details":
-        validate_product_fields(record.get("configuration") or {}, payload,
-                                require_required=data.completion_status == "COMPLETE")
-    elif section_code == "loan_details":
-        requirements = table("los", "loan_requirement")
-        configuration = record.get("configuration") or {}
-        try:
-            amount = Decimal(str(payload.get("requested_amount", record["requested_amount"])))
-            tenure = int(payload.get("tenure_months", record["tenure_months"]))
-        except (InvalidOperation, TypeError, ValueError):
-            raise HTTPException(422, "Enter a valid requested amount and tenure")
-        if not amount.is_finite() or amount <= 0 or amount < Decimal(str(configuration.get("min_amount", 0))) or amount > Decimal(str(configuration.get("max_amount", amount))):
-            raise HTTPException(422, "Requested amount is outside configured product limits")
-        if tenure <= 0 or tenure > int(configuration.get("max_tenure_months", tenure)):
-            raise HTTPException(422, "Tenure is outside configured product limits")
-        payload.update({"requested_amount": str(amount), "tenure_months": tenure})
-        loan_update = (requirements, {"requested_amount": amount, "tenure_months": tenure,
-                                     "purpose": str(payload.get("purpose", "")).strip() or None})
-    if borrower_update:
-        customers = table("customer", "customers")
-        try:
-            with database("customer").begin() as connection:
-                connection.execute(customers.update().where(customers.c.id == record["customer_id"]).values(**borrower_update))
-        except IntegrityError as failure:
-            raise HTTPException(409, "Borrower mobile or email is already assigned to another customer") from failure
-
-    sections = table("los", "application_sections")
-    now = datetime.now(timezone.utc).replace(tzinfo=None)
-    with database("los").begin() as connection:
-        if loan_update:
-            requirement_table, values = loan_update
-            connection.execute(requirement_table.update().where(
-                requirement_table.c.application_id == record["id"]
-            ).values(**values))
-        elif section_code == "product_details" or product_field_values:
-            requirements = table("los", "loan_requirement")
-            existing = connection.execute(select(requirements.c.product_fields).where(
-                requirements.c.application_id == record["id"]
-            )).scalar_one() or {}
-            field_updates = payload if section_code == "product_details" else product_field_values
-            connection.execute(requirements.update().where(
-                requirements.c.application_id == record["id"]
-            ).values(product_fields={**existing, **field_updates}))
-        current = connection.execute(select(sections).where(
-            sections.c.application_id == record["id"], sections.c.section_code == section_code
-        )).mappings().one_or_none()
-        values = {"payload": payload, "completion_status": data.completion_status,
-                  "updated_by": user, "updated_at": now}
-        if current:
-            connection.execute(sections.update().where(sections.c.id == current["id"]).values(**values))
-        else:
-            connection.execute(sections.insert().values(
-                application_id=record["id"], section_code=section_code, **values
-            ))
-        saved = connection.execute(select(sections).where(
-            sections.c.application_id == record["id"], sections.c.section_code == section_code
-        )).mappings().one()
-    return saved
-
-
-MAX_DOCUMENT_BYTES = 15 * 1024 * 1024
-ALLOWED_DOCUMENT_TYPES = {"application/pdf", "image/jpeg", "image/png", "image/webp"}
-DOCUMENT_SUBSTAGES = {"PSR": {"PSR Business", "PSR Residence", "PSR Address"}, "Guarantor": {"Guarantor"}}
-
-
-def document_storage_root():
-    return Path(os.environ.get("DOCUMENT_STORAGE_PATH", Path(__file__).resolve().parents[1] / "storage")).expanduser().resolve()
-
-
-@app.get("/api/branches/{branch}/cases/{number}/documents")
-def list_application_documents(branch: int, number: str, user: Actor):
-    record = case_detail(branch, number, user)
-    documents = table("los", "application_documents")
-    with database("los").connect() as connection:
-        return connection.execute(select(documents).where(
-            documents.c.application_id == record["id"]
-        ).order_by(documents.c.uploaded_at.desc())).mappings().all()
-
-
-@app.post("/api/branches/{branch}/cases/{number}/documents", status_code=201)
-async def upload_application_document(branch: int, number: str, user: Actor,
-                                      category: str = Form(...), stage: str = Form(...),
-                                      sub_stage: str = Form(...),
-                                      file: UploadFile = File(...)):
-    record = case_detail(branch, number, user)
-    if stage not in {"Application", "Pre-Ops", "Credit", "Pre-Sanction", "Sanction", "Post-Ops", "Disbursal", "QC", "PSR", "Guarantor"}:
-        raise HTTPException(422, "Unknown document stage")
-    if stage in DOCUMENT_SUBSTAGES and sub_stage not in DOCUMENT_SUBSTAGES[stage]:
-        raise HTTPException(422, "Sub-stage does not belong to the selected stage")
-    if stage not in DOCUMENT_SUBSTAGES and sub_stage not in workflow_stage_config(stage)["sub_stages"]:
-        raise HTTPException(422, "Sub-stage does not belong to the selected stage")
-    require_section_role(user, branch, "psr_business" if stage == "PSR" else "guarantor" if stage == "Guarantor" else {
-        "Application": "borrower", "Pre-Ops": "guarantor", "Credit": "deviation", "Pre-Sanction": "deviation",
-        "Sanction": "deviation", "Post-Ops": "agreement", "Disbursal": "disbursement", "QC": "qc"
-    }.get(stage, "borrower"))
-    category = category.strip().lower()
-    if not re.fullmatch(r"[a-z0-9_-]{2,64}", category):
-        raise HTTPException(422, "Document category format is invalid")
-    mime_type = (file.content_type or "").lower()
-    if mime_type not in ALLOWED_DOCUMENT_TYPES:
-        raise HTTPException(415, "Only PDF, JPG, PNG and WEBP files are accepted")
-    safe_name = Path(file.filename or "upload").name[:255]
-    extension = Path(safe_name).suffix.lower()
-    storage_key = f"{record['id']}/{uuid.uuid4().hex}{extension}"
-    root = document_storage_root()
-    target = (root / storage_key).resolve()
-    if root not in target.parents:
-        raise HTTPException(400, "Invalid storage path")
-    target.parent.mkdir(parents=True, exist_ok=True)
-    digest = hashlib.sha256()
-    size = 0
-    try:
-        with target.open("wb") as output:
-            while chunk := await file.read(1024 * 1024):
-                size += len(chunk)
-                if size > MAX_DOCUMENT_BYTES:
-                    raise HTTPException(413, "Maximum file size is 15 MB")
-                digest.update(chunk)
-                output.write(chunk)
-        if size == 0:
-            raise HTTPException(422, "The uploaded file is empty")
-        with target.open("rb") as uploaded:
-            signature = uploaded.read(16)
-        valid_signature = (
-            (mime_type == "application/pdf" and signature.startswith(b"%PDF-")) or
-            (mime_type == "image/jpeg" and signature.startswith(b"\xff\xd8\xff")) or
-            (mime_type == "image/png" and signature.startswith(bytes([137, 80, 78, 71, 13, 10, 26, 10]))) or
-            (mime_type == "image/webp" and signature.startswith(b"RIFF") and signature[8:12] == b"WEBP")
-        )
-        if not valid_signature:
-            raise HTTPException(415, "File content does not match the selected document type")
-        documents = table("los", "application_documents")
-        now = datetime.now(timezone.utc).replace(tzinfo=None)
-        with database("los").begin() as connection:
-            inserted = connection.execute(documents.insert().values(
-                application_id=record["id"], stage=stage, sub_stage=sub_stage, category=category, file_name=safe_name,
-                storage_key=storage_key, mime_type=mime_type, size_bytes=size, sha256=digest.hexdigest(),
-                review_status="PENDING", uploaded_by=user, uploaded_at=now,
-            ))
-            doc_id = inserted.inserted_primary_key[0]
-    except Exception:
-        target.unlink(missing_ok=True)
-        raise
-    finally:
-        await file.close()
-    with database("los").connect() as connection:
-        return connection.execute(select(documents).where(documents.c.id == doc_id)).mappings().one()
-
-
-@app.get("/api/branches/{branch}/cases/{number}/documents/{document_id}/download")
-def download_application_document(branch: int, number: str, document_id: int, user: Actor):
-    record = case_detail(branch, number, user)
-    documents = table("los", "application_documents")
-    with database("los").connect() as connection:
-        doc = connection.execute(select(documents).where(
-            documents.c.id == document_id, documents.c.application_id == record["id"]
-        )).mappings().one_or_none()
-    if doc is None:
-        raise HTTPException(404, "Document not found")
-    root = document_storage_root()
-    path = (root / doc["storage_key"]).resolve()
-    if root not in path.parents or not path.is_file():
-        raise HTTPException(404, "Stored document is missing")
-    return FileResponse(path, media_type=doc["mime_type"], filename=doc["file_name"],
-                        content_disposition_type="inline", headers={"X-Content-Type-Options": "nosniff"})
-
-
-class DocumentReviewInput(BaseModel):
-    review_status: str = Field(pattern="^(VERIFIED|REJECTED)$")
-    remarks: str | None = Field(default=None, max_length=500)
-    reason_code: str | None = Field(default=None, max_length=64)
-
-
-@app.patch("/api/branches/{branch}/cases/{number}/documents/{document_id}")
-def review_application_document(branch: int, number: str, document_id: int,
-                               data: DocumentReviewInput, user: Actor):
-    record = case_detail(branch, number, user)
-    if record["stage"] == "Pre-Ops":
-        branch_access(user, branch, {"PREOPS", "ADMIN", "SUPER_ADMIN"})
-    documents = table("los", "application_documents")
-    with database("los").begin() as connection:
-        doc = connection.execute(select(documents).where(
-            documents.c.id == document_id, documents.c.application_id == record["id"]
-        )).mappings().one_or_none()
-        if doc is None:
-            raise HTTPException(404, "Document not found")
-        role_section = {"Pre-Ops": "guarantor", "Credit": "deviation", "Pre-Sanction": "deviation",
-                        "Sanction": "deviation", "Post-Ops": "agreement", "Disbursal": "disbursement", "QC": "qc"}.get(doc["stage"], "guarantor")
-        if record["stage"] != "Pre-Ops":
-            require_section_role(user, branch, role_section)
-        if data.review_status == "REJECTED":
-            if not data.reason_code or not get_reason_code(data.reason_code.strip().upper(), "DOCUMENT_REJECTION", "Pre-Ops"):
-                raise HTTPException(422, "Documents tab · Select an active document rejection reason code")
-            if not (data.remarks or "").strip():
-                raise HTTPException(422, "Documents tab · Enter the document rejection details")
-        connection.execute(documents.update().where(documents.c.id == document_id).values(
-            review_status=data.review_status, reviewed_by=user,
-            reviewed_at=datetime.now(timezone.utc).replace(tzinfo=None), review_remarks=data.remarks,
-        ))
-        if data.review_status == "REJECTED":
-            queries = table("los", "application_queries")
-            now = datetime.now(timezone.utc).replace(tzinfo=None)
-            connection.execute(queries.insert().values(application_id=record["id"], subject=f"Re-upload {doc['category']}",
-                query_text=(data.remarks or "Document rejected; please upload a corrected document.").strip(), raised_by=user,
-                assigned_role=(record.get("sourcing_employee_role_snapshot") or "SM"), status="OPEN",
-                reason_code=data.reason_code.strip().upper(), linked_document_id=document_id,
-                linked_field=f"document-{doc['category']}", due_at=now + timedelta(days=2), tat_paused_at=now,
-                tat_pause_seconds=0, created_at=now, updated_at=now))
-    audit_case_action(user, record, "DOCUMENT_REVIEWED", new_value={"document_id": document_id,
-        "review_status": data.review_status, "reason_code": data.reason_code})
-    return {"review_status": data.review_status}
-
-
-class ApplicationQueryInput(BaseModel):
-    subject: str = Field(min_length=2, max_length=160)
-    query_text: str = Field(min_length=2, max_length=2000)
-    assigned_role: str = Field(pattern="^(SM|BM|PREOPS|CREDIT|PRESANCTION|SANCTION|POSTOPS|DISBURSEMENT|QC)$")
-    linked_field: str | None = Field(default=None, max_length=120)
-    linked_document_id: int | None = Field(default=None, gt=0)
-    due_at: datetime | None = None
-
-
-@app.get("/api/branches/{branch}/cases/{number}/queries")
-def list_application_queries(branch: int, number: str, user: Actor):
-    record = case_detail(branch, number, user)
-    queries = table("los", "application_queries")
-    with database("los").connect() as connection:
-        return connection.execute(select(queries).where(
-            queries.c.application_id == record["id"]
-        ).order_by(queries.c.id.desc())).mappings().all()
-
-
-@app.post("/api/branches/{branch}/cases/{number}/queries", status_code=201)
-def raise_application_query(branch: int, number: str, data: ApplicationQueryInput, user: Actor):
-    record = case_detail(branch, number, user)
-    branch_access(user, branch)
-    available = any(row["code"] == data.assigned_role for row in identify(user, branch))
-    if not available:
-        raise HTTPException(422, "Assigned role is unavailable")
-    queries = table("los", "application_queries")
-    now = datetime.now(timezone.utc).replace(tzinfo=None)
-    with database("los").begin() as connection:
-        result = connection.execute(queries.insert().values(
-            application_id=record["id"], subject=data.subject.strip(), query_text=data.query_text.strip(),
-            raised_by=user, assigned_role=data.assigned_role, status="OPEN", linked_field=data.linked_field,
-            linked_document_id=data.linked_document_id, due_at=data.due_at, tat_paused_at=now,
-            tat_pause_seconds=0, created_at=now, updated_at=now,
-        ))
-        row = connection.execute(select(queries).where(queries.c.id == result.inserted_primary_key[0])).mappings().one()
-    audit_case_action(user, record, "QUERY_RAISED", new_value={"query_id": row["id"], "assigned_role": data.assigned_role, "status": "OPEN"})
+    changes = {key: value for key, value in wanted.items() if row.get(key) != value}
+    if os.environ.get("RESET_DEMO_PASSWORDS") == "1":
+        changes["password_hash"] = hash_password(password)
+    if changes:
+        connection.execute(users.update().where(users.c.id == row["id"]).values(**changes))
+        SEED_COUNTS["updated"] += 1
+        return connection.execute(select(users).where(users.c.id == row["id"])).mappings().one()
+    SEED_COUNTS["skipped"] += 1
     return row
 
 
-class ApplicationQueryResponse(BaseModel):
-    response_text: str = Field(min_length=2, max_length=2000)
-    close_query: bool = True
-
-
-@app.post("/api/branches/{branch}/cases/{number}/queries/{query_id}/respond")
-def respond_application_query(branch: int, number: str, query_id: int,
-                              data: ApplicationQueryResponse, user: Actor):
-    record = case_detail(branch, number, user)
-    queries = table("los", "application_queries")
-    with database("los").begin() as connection:
-        query = connection.execute(select(queries).where(
-            queries.c.id == query_id, queries.c.application_id == record["id"]
-        )).mappings().one_or_none()
-        if query is None:
-            raise HTTPException(404, "Query not found")
-        branch_access(user, branch, {"SM", "BM", "SUPER_ADMIN"})
-        connection.execute(queries.update().where(queries.c.id == query_id).values(
-            response_text=data.response_text.strip(), responded_by=user,
-            status="RESPONDED",
-            updated_at=datetime.now(timezone.utc).replace(tzinfo=None),
-        ))
-    audit_case_action(user, record, "QUERY_RESPONDED", new_value={"query_id": query_id, "status": "RESPONDED"})
-    return {"status": "RESPONDED"}
-
-
-@app.post("/api/branches/{branch}/cases/{number}/queries/{query_id}/clear")
-def clear_application_query(branch: int, number: str, query_id: int, user: Actor):
-    branch_access(user, branch, {"PREOPS", "ADMIN", "SUPER_ADMIN"})
-    record = case_detail(branch, number, user)
-    queries = table("los", "application_queries")
-    now = datetime.now(timezone.utc).replace(tzinfo=None)
-    with database("los").begin() as connection:
-        query = connection.execute(select(queries).where(queries.c.id == query_id,
-            queries.c.application_id == record["id"]).with_for_update()).mappings().one_or_none()
-        if query is None:
-            raise HTTPException(404, "Query not found")
-        if query["status"] != "RESPONDED":
-            raise HTTPException(409, "Sales must respond before Ops can clear this query")
-        paused = query.get("tat_paused_at")
-        pause_seconds = int(query.get("tat_pause_seconds") or 0) + (int((now - paused).total_seconds()) if paused else 0)
-        connection.execute(queries.update().where(queries.c.id == query_id).values(
-            status="CLEARED", tat_paused_at=None, tat_pause_seconds=pause_seconds, updated_at=now))
-    audit_case_action(user, record, "QUERY_CLEARED", new_value={"query_id": query_id, "status": "CLEARED", "tat_pause_seconds": pause_seconds})
-    return {"status": "CLEARED", "tat_pause_seconds": pause_seconds}
-
-
-@app.post("/api/branches/{branch}/cases/{number}/queries/{query_id}/reopen")
-def reopen_application_query(branch: int, number: str, query_id: int, user: Actor):
-    branch_access(user, branch, {"PREOPS", "ADMIN", "SUPER_ADMIN"})
-    record = case_detail(branch, number, user)
-    queries = table("los", "application_queries")
-    now = datetime.now(timezone.utc).replace(tzinfo=None)
-    with database("los").begin() as connection:
-        query = connection.execute(select(queries).where(queries.c.id == query_id,
-            queries.c.application_id == record["id"]).with_for_update()).mappings().one_or_none()
-        if query is None:
-            raise HTTPException(404, "Query not found")
-        if query["status"] not in {"RESPONDED", "CLEARED"}:
-            raise HTTPException(409, "Only responded or cleared queries can be reopened")
-        connection.execute(queries.update().where(queries.c.id == query_id).values(
-            status="REOPENED", tat_paused_at=now, updated_at=now))
-    audit_case_action(user, record, "QUERY_REOPENED", new_value={"query_id": query_id, "status": "REOPENED"})
-    return {"status": "REOPENED"}
-
-
-@app.post("/api/branches/{branch}/cases/{number}/submit")
-def submit_case(branch: int, number: str, user: Actor):
-    branch_access(user, branch, {"SM", "BM", "ADMIN", "SUPER_ADMIN"})
-    record = case_detail(branch, number, user)
-    branch_roles = {row["code"] for row in identify(user, branch)}
-    is_global_super_admin = any(row["code"] == "SUPER_ADMIN" for row in identify(user))
-    if record["user_id"] != user and not (
-        branch_roles.intersection({"BM", "ADMIN"}) or is_global_super_admin
-    ):
-        raise HTTPException(403, "Case belongs to another officer")
-    require_approved_product_policy(record)
-    readiness = evaluate_case_readiness(record)
-    if readiness.get("error") or not readiness.get("ready"):
-        missing = [item["error"] for item in readiness.get("items", []) if not item.get("done")]
-        raise HTTPException(409, {"message": readiness.get("error") or "Application readiness is incomplete",
-                                  "missing_fields": missing, "readiness": readiness})
-    move_case(record, user, "Application", "Draft", "Pre-Ops", workflow_substage("Pre-Ops"), "Submitted", "")
-    return {"stage": "Pre-Ops"}
-
-
-def move_case(record, user, from_stage, from_status, to_stage, sub_stage, status, remarks, write_extra=None):
-    summary, history = (table("los", name) for name in ("los_summary", "stage_history"))
-    workflow_master = table("los", "workflow_master")
-    now = datetime.now(timezone.utc).replace(tzinfo=None)
-    entered = record["stage_entered_at"]
-    paused_seconds = 0
-    if from_stage == "Pre-Ops":
-        queries = table("los", "application_queries")
-        with database("los").connect() as connection:
-            paused_seconds = connection.scalar(select(func.coalesce(func.sum(queries.c.tat_pause_seconds), 0)).where(
-                queries.c.application_id == record["id"])) or 0
-    with database("los").begin() as connection:
-        config_row = connection.execute(select(workflow_master.c.configuration).where(workflow_master.c.id == 1)).one_or_none()
-        configured_edges = (config_row[0] or {}).get("allowed_stage_transitions", []) if config_row else []
-        allowed_edges = {(edge.get("from"), edge.get("to")) for edge in configured_edges if isinstance(edge, dict)}
-        if (from_stage, to_stage) not in allowed_edges:
-            raise HTTPException(409, f"Workflow transition {from_stage} → {to_stage} is not configured")
-        if write_extra is not None:
-            write_extra(connection)
-        result = connection.execute(summary.update().where(
-            summary.c.application_id == record["id"], summary.c.stage == from_stage,
-            summary.c.status == from_status, summary.c.stage_entered_at == entered,
-        ).values(stage=to_stage, sub_stage=sub_stage, status=status,
-                 stage_entered_at=now, assignee_user_id=None))
-        if result.rowcount != 1:
-            raise HTTPException(409, "Case has already moved")
-        connection.execute(history.insert().values(
-            application_id=record["id"], actor_id=user, from_stage=from_stage, to_stage=to_stage,
-            from_sub_stage=record["sub_stage"], to_sub_stage=sub_stage,
-            from_status=from_status, to_status=status,
-            remarks=remarks, elapsed_seconds=max(0, int((now - entered).total_seconds()) - int(paused_seconds)),
-            created_at=now,
-        ))
-    from app.modules.audit.public import make_event, publish_event
-    roles = ",".join(sorted(item["code"] for item in identify(user, record["branch_id"]))) or "UNKNOWN"
-    publish_event(make_event(event_id=str(uuid.uuid4()), actor_id=user, actor_name=f"Employee {user}",
-        actor_role=roles, occurred_at=now.isoformat(), module="los", entity="application",
-        entity_id=str(record["id"]), action="STAGE_TRANSITION", branch_id=record["branch_id"],
-        old_value={"stage": from_stage, "step": record["sub_stage"], "status": from_status},
-        new_value={"stage": to_stage, "step": sub_stage, "status": status}, reason=remarks or None))
-    if to_stage in {"Pre-Ops", "Credit", "Pre-Sanction", "Sanction", "Post-Ops", "Disbursal", "QC"}:
-        try:
-            from app.modules.los.services.allocation_service import allocate_stage_entry
-            allocation_result = allocate_stage_entry(record["id"], to_stage, from_stage,
-                record["branch_id"], entered_at=now)
-            logger.info("Stage allocation result application_id=%s stage=%s result=%s",
-                record["id"], to_stage, allocation_result.get("status"))
-        except Exception:
-            logger.exception("Stage allocation failed application_id=%s from=%s to=%s",
-                record["id"], from_stage, to_stage)
-
-
-class ReviewInput(BaseModel):
-    remarks: str = Field(max_length=500)
-
-
-@app.post("/api/branches/{branch}/cases/{number}/preops-complete")
-def complete_preops(branch: int, number: str, data: ReviewInput, user: Actor):
-    raise HTTPException(409, "Pre-Ops must be completed from each configured step's readiness panel")
-
-
-@app.get("/api/branches/{branch}/cases/{number}/history")
-def case_history(branch: int, number: str, user: Actor):
-    record = case_detail(branch, number, user)
-    history = table("los", "stage_history")
-    with database("los").connect() as connection:
-        return connection.execute(select(history).where(
-            history.c.application_id == record["id"]
-        ).order_by(history.c.id.desc())).mappings().all()
-
-REVIEW_STEPS = {
-    "credit-recommendation": ("CREDIT", "Credit", "Pending Review", "Pre-Sanction", "Recommended"),
-    "conditions-review": ("PRESANCTION", "Pre-Sanction", "Recommended", "Sanction", "Awaiting Decision"),
-}
-
-
-@app.post("/api/branches/{branch}/cases/{number}/reviews/{step}")
-def record_review(branch: int, number: str, step: str, data: ReviewInput, user: Actor):
-    transition = REVIEW_STEPS.get(step)
-    if transition is None:
-        raise HTTPException(404, "Unknown review")
-    role, stage, status, destination, next_status = transition
-    branch_access(user, branch, {role})
-    remarks = data.remarks.strip()
-    if not remarks:
-        raise HTTPException(422, "Enter review remarks")
-    record = case_detail(branch, number, user)
-    require_approved_product_policy(record)
-    if record["stage"] != stage or record["status"] != status:
-        raise HTTPException(409, "Application is not at the expected review stage")
-    require_no_open_queries(record["id"], stage + " review")
-    if step == "conditions-review" and deviation_decision(record["id"]) == "Pending":
-        raise HTTPException(409, "Resolve the application deviation before sending it to Sanction")
-    if step == "credit-recommendation":
-        _, eligibility = evaluate_case_policy(record, user)
-        if not eligibility["eligible"]:
-            raise HTTPException(409, {"message": "Policy eligibility failed", "decision": eligibility})
-    move_case(record, user, stage, status, destination, workflow_substage(destination), next_status, remarks)
-    return {"stage": destination}
-
-
-class SanctionInput(BaseModel):
-    decision: str = Field(pattern="^(APPROVE|DECLINE)$")
-    remarks: str = Field(min_length=1, max_length=500)
-    sanctioned_amount: Decimal | None = Field(default=None, gt=0, max_digits=18, decimal_places=2)
-    annual_interest_rate: Decimal | None = Field(default=None, gt=0, le=100, max_digits=7, decimal_places=4)
-    tenure_months: int | None = Field(default=None, gt=0, le=600)
-
-
-class SanctionFeeBreakupChangeInput(BaseModel):
-    selected_options: list[str] = Field(default_factory=list)
-    actuals: dict[str, Decimal] = Field(default_factory=dict)
-    reason: str = Field(min_length=3, max_length=500)
-
-
-class WorkflowActionInput(BaseModel):
-    remarks: str = Field(min_length=2, max_length=500)
-    amount: Decimal | None = Field(default=None, gt=0, max_digits=18, decimal_places=2)
-    reference: str | None = Field(default=None, max_length=100)
-    failed_postops_step: str | None = Field(default=None, max_length=80)
-    confirmed: bool = False
-
-
-@app.post("/api/branches/{branch}/cases/{number}/sanction-decision")
-def sanction_decision(branch: int, number: str, data: SanctionInput, user: Actor):
-    branch_access(user, branch, {"SANCTION"})
-    record = case_detail(branch, number, user)
-    _require_legacy_post_sanction(record)
-    require_approved_product_policy(record)
-    if record["stage"] != "Sanction" or record["status"] != "Awaiting Decision":
-        raise HTTPException(409, "Application is not awaiting a sanction decision")
-    remarks = data.remarks.strip()
-    if not remarks:
-        raise HTTPException(422, "Enter decision remarks")
-    require_no_open_queries(record["id"], "sanction decision")
-    deviation_status = deviation_decision(record["id"])
-    if data.decision == "APPROVE" and deviation_status == "Declined":
-        raise HTTPException(409, "A declined deviation cannot be sanctioned")
-    if data.decision == "APPROVE" and deviation_status == "Pending":
-        raise HTTPException(409, "Resolve the application deviation before sanction approval")
-    requirement = table("los", "loan_requirement")
-    if data.decision == "APPROVE":
-        if None in (data.sanctioned_amount, data.annual_interest_rate, data.tenure_months):
-            raise HTTPException(422, "Enter sanctioned amount, annual interest rate and tenure")
-        if data.sanctioned_amount > record["requested_amount"]:
-            raise HTTPException(422, "Sanctioned amount cannot exceed the requested amount")
-        existing_fields = record.get("product_fields") or {}
-        fee_snapshot = {"application_id": record["id"], "product_code": record["product_code"],
-            "sub_product_code": record.get("sub_product_code") or "STANDARD", "requested_amount": str(record["requested_amount"]),
-            "sanctioned_amount": str(data.sanctioned_amount), "tenure_months": data.tenure_months,
-            "annual_interest_rate": str(data.annual_interest_rate), "selected_options": existing_fields.get("selected_fee_options", []),
-            "actuals": existing_fields.get("fee_actuals", {}),
-            "as_of_date": datetime.now(ZoneInfo("Asia/Kolkata")).date().isoformat()}
-        try:
-            fee_breakup = calculate_application_fees(fee_snapshot, actor_id=user)
-            calculate_schedule(data.sanctioned_amount, data.annual_interest_rate, data.tenure_months,
-                application=fee_snapshot | {"requested_amount": str(data.sanctioned_amount)}, actor_id=user)
-        except LookupError as exc:
-            raise HTTPException(409, str(exc)) from exc
-        except ValueError as exc:
-            raise HTTPException(422, str(exc)) from exc
-        def save_sanction_terms(connection):
-            existing = connection.execute(select(requirement.c.product_fields).where(
-                requirement.c.application_id == record["id"]
-            )).scalar_one() or {}
-            connection.execute(requirement.update().where(
-                requirement.c.application_id == record["id"]
-            ).values(product_fields={**existing,
-                "sanctioned_amount": str(data.sanctioned_amount),
-                "annual_interest_rate": str(data.annual_interest_rate),
-                "sanctioned_tenure_months": data.tenure_months,
-                "sanction_fee_breakup": fee_breakup,
-                "sanction_fee_breakup_locked_at": datetime.now(timezone.utc).isoformat(),
-                "sanction_fee_breakup_kfs_reissue_required": False,
-            }))
-        move_case(record, user, "Sanction", "Awaiting Decision", "Post-Ops",
-                  workflow_substage("Post-Ops"), "Approved", remarks, write_extra=save_sanction_terms)
+def find_or_add(connection, target, keys, **values):
+    """Reuse rows by natural key and leave existing data intact."""
+    query = select(target).filter_by(**{name: values[name] for name in keys})
+    row = connection.execute(query).mappings().one_or_none()
+    if row is None:
+        result = connection.execute(target.insert().values(**values))
+        identity = dict(zip((column.name for column in target.primary_key), result.inserted_primary_key))
+        row = connection.execute(select(target).filter_by(**identity)).mappings().one()
+        SEED_COUNTS["created"] += 1
     else:
-        move_case(record, user, "Sanction", "Awaiting Decision", "Sanction",
-                  workflow_substage("Sanction", "declined"), "Declined", remarks)
-    return {"decision": data.decision}
+        SEED_COUNTS["skipped"] += 1
+    return row
 
 
-@app.post("/api/branches/{branch}/cases/{number}/sanction-fee-breakup-change")
-def request_sanction_fee_breakup_change(branch: int, number: str, data: SanctionFeeBreakupChangeInput, user: Actor):
-    branch_access(user, branch, {"SANCTION"})
-    record = case_detail(branch, number, user)
-    if record["stage"] not in {"Post-Ops", "QC", "Disbursal"}:
-        raise HTTPException(409, "A fee-breakup change can be requested only after sanction acceptance")
-    fields = record.get("product_fields") or {}
-    accepted = fields.get("sanction_fee_breakup")
-    if not accepted:
-        raise HTTPException(409, "No accepted sanction fee breakup exists")
-    proposed_input = {"application_id": record["id"], "product_code": record["product_code"],
-        "sub_product_code": record.get("sub_product_code") or "STANDARD",
-        "requested_amount": str(fields.get("sanctioned_amount", record["requested_amount"])),
-        "sanctioned_amount": str(fields.get("sanctioned_amount", record["requested_amount"])),
-        "tenure_months": fields.get("sanctioned_tenure_months"),
-        "annual_interest_rate": fields.get("annual_interest_rate"),
-        "selected_options": data.selected_options, "actuals": {key: str(value) for key, value in data.actuals.items()},
-        "as_of_date": datetime.now(ZoneInfo("Asia/Kolkata")).date().isoformat()}
-    try:
-        proposed = calculate_fee_breakup(proposed_input)
-    except (LookupError, ValueError) as exc:
-        raise HTTPException(422, str(exc)) from exc
-    return request_change(module="los", entity="sanction_fee_breakup", entity_id=record["id"],
-        operation="UPDATE_SANCTION_FEE_BREAKUP", maker_id=user, maker_name=f"Employee {user}",
-        maker_role="SANCTION", branch_id=branch, old_value=accepted, new_value=proposed,
-        request_data={"branch_id": branch, "application_number": number, "fee_input": proposed_input},
-        reason=data.reason.strip())
+def _reconcile_seeded_preops_completion_states(connection, cases, now):
+    """Keep dev/test demo completion labels consistent with the canonical rule registry."""
+    from app.shared.rule_registry import evaluate_preops_readiness, incomplete_seeded_preops_completions
+    from app.shared.db import table
+
+    requirements = table("los", "loan_requirement")
+    products = table("los", "product_versions")
+    states = table("los", "preops_case_state")
+    documents = table("los", "application_documents")
+    queries = table("los", "application_queries")
+    seeded = connection.execute(select(cases.c.id, requirements.c.product_version_id,
+        states.c.completed_steps, states.c.step_state, states.c.kyc_consent,
+        states.c.kyc_results, states.c.screening, products.c.product_code,
+        products.c.sub_product_code).select_from(
+            cases.join(requirements, requirements.c.application_id == cases.c.id)
+            .join(products, products.c.id == requirements.c.product_version_id)
+            .join(states, states.c.application_id == cases.c.id)
+        ).where(cases.c.application_number.like("APP-%DEMO%"))).mappings().all()
+    from app.modules.product_policy.public import get_application_product
+    for row in seeded:
+        completed = list(row["completed_steps"] or [])
+        if not completed:
+            continue
+        product = get_application_product(row["product_code"], row["sub_product_code"] or "STANDARD")
+        configuration = product.get("configuration") or {}
+        checklist = product.get("document_checklist") or []
+        required = set(configuration.get("required_documents") or [])
+        required.update(item.get("document_code") or item.get("code") for item in checklist if item.get("mandatory"))
+        accepted = connection.execute(select(documents.c.category).where(
+            documents.c.application_id == row["id"], documents.c.review_status == "VERIFIED")).scalars().all()
+        open_queries = connection.scalar(select(func.count()).select_from(queries).where(
+            queries.c.application_id == row["id"], queries.c.status.in_(("OPEN", "RESPONDED", "REOPENED")))) or 0
+        screening = dict(row["screening"] or {})
+        screening["negative_list_enabled"] = configuration.get("negative_list_enabled", True)
+        context = {"required_documents": sorted(required - {None}), "accepted_documents": accepted,
+            "consent_recorded": bool((row["kyc_consent"] or {}).get("consented_at")),
+            "kyc_results": row["kyc_results"] or {}, "screening": screening,
+            "open_query_count": int(open_queries)}
+        readiness = {step: evaluate_preops_readiness(step, context) for step in completed}
+        invalid = incomplete_seeded_preops_completions(completed, readiness)
+        if invalid:
+            step_state = dict(row["step_state"] or {})
+            for step in invalid:
+                step_state[step] = "Needs Redo"
+            connection.execute(states.update().where(states.c.application_id == row["id"]).values(
+                step_state=step_state, updated_at=now))
+            print(f"Seed consistency: {row['id']} · marked incomplete Pre-Ops steps Needs Redo: {', '.join(invalid)}")
 
 
-@app.post("/api/branches/{branch}/cases/{number}/workflow-action")
-def application_workflow_action(branch: int, number: str, data: WorkflowActionInput,
-                                action: str, user: Actor):
-    record = case_detail(branch, number, user)
-    _require_legacy_post_sanction(record)
-    require_approved_product_policy(record)
-    roles = {"postops_complete": "POSTOPS", "disburse": "DISBURSEMENT",
-             "qc_complete": "QC", "qc_rework": "QC"}
-    role = roles.get(action)
-    if role is None:
-        raise HTTPException(422, "Unknown workflow action")
-    branch_access(user, branch, {role})
-    remarks = data.remarks.strip()
-    if len(remarks) < 2:
-        raise HTTPException(422, "Enter action remarks")
-    if action in {"disburse", "qc_complete", "qc_rework"}:
-        require_no_open_queries(record["id"], action.replace("_", " "))
+def _seed_all():
+    from .api import database, password_hash, table
+    from app.modules.los.api.credit_workflow import _minimal_pdf
+    from app.modules.identity_org.events.branch_events import BRANCH_CHANGED, BRANCH_CHANGED_VERSION
+    from app.shared.events.bus import event_bus
+    from app.shared.events.contracts import BranchChangedV1
 
-    sections, documents, requirement = (table("los", name) for name in (
-        "application_sections", "application_documents", "loan_requirement"
-    ))
-    with database("los").connect() as connection:
-        saved_sections = {row["section_code"]: row for row in connection.execute(
-            select(sections).where(sections.c.application_id == record["id"])
-        ).mappings().all()}
-        verified_documents = connection.execute(select(documents.c.category).where(
-            documents.c.application_id == record["id"],
-            documents.c.review_status == "VERIFIED",
-        )).scalars().all()
-        loan = connection.execute(select(requirement).where(
-            requirement.c.application_id == record["id"]
-        )).mappings().one()
-    product_fields = loan["product_fields"] or {}
-    sanctioned_amount = Decimal(str(product_fields.get("sanctioned_amount", record["requested_amount"])))
-
-    if action == "postops_complete":
-        if record["stage"] != "Post-Ops" or record["status"] not in {"Approved", "Rework Required"}:
-            raise HTTPException(409, "Application is not ready for Post-Ops clearance")
-        require_no_open_queries(record["id"], "Post-Ops clearance")
-        agreement = saved_sections.get("agreement")
-        if not agreement or agreement["completion_status"] != "COMPLETE":
-            raise HTTPException(409, "Complete the agreement and KFS checklist first")
-        if not {"agreement", "kfs", "consent"}.issubset(set(verified_documents)):
-            raise HTTPException(409, "Upload and verify the agreement, KFS and consent documents")
-        if not data.confirmed:
-            raise HTTPException(409, "Confirm that customer eSign or the approved manual signing evidence is verified")
-        move_case(record, user, "Post-Ops", record["status"], "QC", workflow_substage("QC"),
-                  "Pending QC", remarks)
-        return {"stage": "QC", "status": "Pending QC"}
-
-    if action == "disburse":
-        if record["stage"] != "Disbursal" or record["status"] != "Ready for Disbursement":
-            raise HTTPException(409, "Application is not ready for disbursement")
-        if data.amount is None or not data.reference or not data.reference.strip():
-            raise HTTPException(422, "Enter the disbursed amount and transaction reference")
-        locked_breakup = product_fields.get("sanction_fee_breakup")
-        if not locked_breakup:
-            raise HTTPException(409, "Sanctioned fee breakup is missing; re-issue and accept the KFS before disbursal")
-        fee_input = {"application_id": record["id"], "product_code": record["product_code"],
-            "sub_product_code": record.get("sub_product_code") or "STANDARD",
-            "requested_amount": str(sanctioned_amount), "sanctioned_amount": str(sanctioned_amount),
-            "selected_options": (locked_breakup.get("selected_options") or product_fields.get("selected_fee_options", [])),
-            "actuals": (locked_breakup.get("actuals") or product_fields.get("fee_actuals", {})),
-            "annual_interest_rate": product_fields.get("annual_interest_rate"),
-            "tenure_months": product_fields.get("sanctioned_tenure_months"),
-            "as_of_date": locked_breakup.get("as_of_date") or datetime.now(ZoneInfo("Asia/Kolkata")).date().isoformat()}
-        try:
-            current_breakup = calculate_fee_breakup(fee_input)
-        except (LookupError, ValueError) as exc:
-            raise HTTPException(409, "Unable to reproduce the accepted sanction fee breakup") from exc
-        if not fee_breakups_match(locked_breakup, current_breakup):
-            raise HTTPException(409, {"message": "Fee breakup differs from accepted sanction KFS; maker-checker approval and KFS re-issue are required", "sanction_fee_breakup": locked_breakup, "current_fee_breakup": current_breakup})
-        if product_fields.get("sanction_fee_breakup_kfs_reissue_required"):
-            with database("los").connect() as connection:
-                latest_kfs = connection.execute(select(documents.c.uploaded_at).where(
-                    documents.c.application_id == record["id"], documents.c.category == "kfs",
-                    documents.c.review_status == "VERIFIED").order_by(documents.c.uploaded_at.desc()).limit(1)).scalar_one_or_none()
-            changed_at = product_fields.get("sanction_fee_breakup_changed_at")
-            if isinstance(changed_at, str):
-                changed_at = datetime.fromisoformat(changed_at.replace("Z", "+00:00")).replace(tzinfo=None)
-            if latest_kfs is None or (changed_at and latest_kfs.replace(tzinfo=None) <= changed_at):
-                raise HTTPException(409, "Upload and verify the re-issued KFS reflecting the approved fee breakup before disbursal")
-        try:
-            expected_payout = validate_net_payout(locked_breakup, data.amount)
-        except ValueError as exc:
-            raise HTTPException(422, {"message": str(exc), "net_disbursal": locked_breakup["net_disbursal"]}) from exc
-        disbursement = saved_sections.get("disbursement", {})
-        disbursement_payload = disbursement.get("payload", {})
-        required_disbursement_fields = ("beneficiary_name", "bank_account_last_four", "ifsc", "payment_mode")
-        if disbursement.get("completion_status") != "COMPLETE" or any(
-            not str(disbursement_payload.get(key, "")).strip() for key in required_disbursement_fields
-        ):
-            raise HTTPException(409, "Complete and save beneficiary and bank details before disbursement")
-        payload = dict(disbursement.get("payload", {}))
-        payload.update({"amount": str(data.amount), "reference": data.reference.strip(), "remarks": remarks,
-                        "recorded_by": user, "recorded_at": datetime.now(timezone.utc).isoformat()})
-        fees = locked_breakup
-        payload.update({"gross_sanctioned_amount": str(sanctioned_amount),
-            "fee_lines": fees.get("charges", []), "total_fees": fees.get("total_fees", fees.get("total_charges")),
-            "total_gst": str(sum((Decimal(str(item.get("gst", 0))) for item in fees.get("charges", [])), Decimal("0.00"))),
-            "net_disbursal": fees["net_disbursal"], "policy_fee_snapshot": fees})
-        pending = request_change(module="los", entity="disbursement", entity_id=record["id"],
-            operation="APPROVE_DISBURSEMENT", maker_id=user, maker_name=f"Employee {user}", maker_role="DISBURSEMENT",
-            branch_id=branch, old_value={"stage": record["stage"], "status": record["status"]},
-            new_value={"amount": str(expected_payout), "reference": data.reference.strip(),
-                "gross_sanctioned_amount": str(sanctioned_amount), "fee_lines": fees.get("charges", []),
-                "total_fees": fees.get("total_fees", fees.get("total_charges")),
-                "total_gst": payload["total_gst"], "net_disbursal": fees["net_disbursal"]},
-            request_data={"branch_id": branch, "application_number": number, "payload": payload, "remarks": remarks},
-            approval_url=f"/api/branches/{branch}/cases/{number}/workflow-action?action=disburse",
-            reason=remarks)
-        return {"status": "PENDING_APPROVAL", "approval_request_id": pending["id"]}
-
-    if action == "qc_complete":
-        if record["stage"] != "QC" or record["status"] != "Pending QC":
-            raise HTTPException(409, "Application is not awaiting pre-disbursement QC")
-        if not {"agreement", "kfs", "consent"}.issubset(set(verified_documents)):
-            raise HTTPException(409, "Agreement, KFS and consent documents must be verified before QC")
-        qc = saved_sections.get("qc")
-        if not qc or qc["completion_status"] != "COMPLETE":
-            raise HTTPException(409, "Complete the QC checklist before passing the application")
-        move_case(record, user, "QC", "Pending QC", "Disbursal", workflow_substage("Disbursal"),
-                  "Ready for Disbursement", remarks)
-        return {"stage": "Disbursal", "status": "Ready for Disbursement"}
-
-    if record["stage"] != "QC" or record["status"] != "Pending QC":
-        raise HTTPException(409, "Only a case awaiting QC can be returned for rework")
-    if not data.failed_postops_step:
-        raise HTTPException(422, "Select the Post-Ops step that failed QC")
-    workflow_master = table("los", "workflow_master")
-    with database("los").connect() as connection:
-        workflow_config = connection.execute(select(workflow_master.c.configuration).where(workflow_master.c.id == 1)).scalar_one()
-    product_flow = (workflow_config.get("products") or {}).get(record["product_code"], {})
-    postops = next((stage for stage in product_flow.get("stages", []) if stage.get("code") == "Post-Ops"), {})
-    allowed_steps = {item.get("label") for item in postops.get("steps", [])}
-    if data.failed_postops_step not in allowed_steps:
-        raise HTTPException(422, "Selected rework target is not a configured Post-Ops step for this product")
-    move_case(record, user, "QC", "Pending QC", "Post-Ops", data.failed_postops_step,
-              "Rework Required", remarks)
-    return {"stage": "Post-Ops", "status": "Rework Required"}
-
-
-def _approve_disbursement(change, checker_id, reason):
-    if change.get("entity") == "sanction_fee_breakup":
-        data = change["request_data"]
-        branch, number = int(data["branch_id"]), data["application_number"]
-        record = case_detail(branch, number, checker_id)
-        fields = dict(record.get("product_fields") or {})
-        if not fields.get("sanction_fee_breakup"):
-            raise ValueError("Accepted sanction fee breakup is unavailable")
-        fee_input = data["fee_input"]
-        updated_breakup = calculate_fee_breakup(fee_input)
-        requirements = table("los", "loan_requirement")
-        with database("los").begin() as connection:
-            current = connection.execute(select(requirements.c.product_fields).where(
-                requirements.c.application_id == record["id"]).with_for_update()).scalar_one() or {}
-            if current.get("sanction_fee_breakup") != fields["sanction_fee_breakup"]:
-                raise ValueError("Sanction fee breakup changed while approval was pending")
-            current.update({"sanction_fee_breakup": updated_breakup,
-                "sanction_fee_breakup_locked_at": datetime.now(timezone.utc).isoformat(),
-                "sanction_fee_breakup_changed_at": datetime.now(timezone.utc).replace(tzinfo=None).isoformat(),
-                "sanction_fee_breakup_kfs_reissue_required": True})
-            connection.execute(requirements.update().where(requirements.c.application_id == record["id"]).values(product_fields=current))
-        return
-    data = change["request_data"]
-    branch, number = int(data["branch_id"]), data["application_number"]
-    record = case_detail(branch, number, checker_id)
-    _require_legacy_post_sanction(record)
-    if record["stage"] != "Disbursal" or record["status"] != "Ready for Disbursement":
-        raise ValueError("Application is no longer ready for disbursement")
-    sections = table("los", "application_sections")
-    with database("los").connect() as connection:
-        current = connection.execute(select(sections).where(sections.c.application_id == record["id"],
-            sections.c.section_code == "disbursement")).mappings().one_or_none()
+    environment = os.environ.get("ENVIRONMENT", "development").strip().lower()
+    if environment not in {"dev", "development", "test", "testing"}:
+        raise RuntimeError("Synthetic demo users and cases may only be seeded in development or test environments")
+    password = os.environ["DEMO_EMPLOYEE_PASSWORD"]
+    if len(password) < 12:
+        raise ValueError("Choose a development password with at least 12 characters")
     now = datetime.now(timezone.utc).replace(tzinfo=None)
-    payload = dict(data["payload"])
-    payload["approved_by"] = checker_id
-    payload["approved_at"] = now.isoformat()
-    def save_disbursement(connection):
-        values = {"payload": payload, "completion_status": "COMPLETE", "updated_by": checker_id, "updated_at": now}
-        if current:
-            connection.execute(sections.update().where(sections.c.id == current["id"]).values(**values))
-        else:
-            connection.execute(sections.insert().values(application_id=record["id"], section_code="disbursement", **values))
-    move_case(record, checker_id, "Disbursal", "Ready for Disbursement", "Disbursal", "Payout (UTR)",
-              "Completed", reason or data["remarks"], write_extra=save_disbursement)
-    fee_breakup = payload["policy_fee_snapshot"]
-    total_gst = sum((Decimal(str(item.get("gst", 0))) for item in fee_breakup.get("charges", [])), Decimal("0.00"))
-    event_bus.publish(ACCOUNTS_DISBURSEMENT_POSTED, ACCOUNTS_DISBURSEMENT_POSTED_VERSION, AccountsDisbursementPostedV1(
-        application_id=record["id"], application_number=number, branch_id=branch,
-        gross_sanctioned_amount=str(payload["gross_sanctioned_amount"]),
-        fee_lines=fee_breakup.get("charges", []), total_fees=str(fee_breakup.get("total_fees", fee_breakup.get("total_charges"))),
-        total_gst=str(total_gst), net_disbursal=str(fee_breakup["net_disbursal"]),
-        utr=str(payload["reference"]), occurred_at=datetime.now(timezone.utc).isoformat(),
-    ))
-    event_bus.publish(LMS_BOARDING_REQUESTED, LMS_BOARDING_REQUESTED_VERSION, LmsBoardingRequestedV1(
-        application_id=record["id"], application_number=number, branch_id=branch,
-        product_code=record["product_code"], sub_product_code=record.get("sub_product_code") or "STANDARD",
-        disbursed_amount=str(data["payload"]["amount"]), utr=str(data["payload"]["reference"]),
-        occurred_at=datetime.now(timezone.utc).isoformat(),
-    ))
+
+    reason_rows = table("masters", "reason_codes")
+    policy_rows = table("los", "policy_master")
+    # The matrix is only a DRAFT; decision APIs continue to require an approved version.
+    with database("masters").begin() as masters_db, database("los").begin() as los_db:
+        seed_credit_dropdown_data(masters_db, los_db, reason_rows, policy_rows, now)
+
+    employees = {}
+    with database("identity").begin() as db:
+        users, roles, assignments = (table("identity", name) for name in ("users", "roles", "user_branch_roles"))
+        branches = table("identity", "branches")
+        branch_rows = (
+            (1, "BR001", "Branch 1"),
+            (2, "BR002", "Branch 2"),
+            (3, "NLR", "Nellore"),
+            (4, "TPT", "Tirupati"),
+            (5, "HYD", "Hyderabad"),
+            (6, "RJM", "Rajamahendravaram"),
+            (7, "KKD", "Kakinada"),
+            (8, "VJA", "Vijayawada"),
+        )
+        for branch_id, branch_code, branch_name in branch_rows:
+            find_or_add(db, branches, ("id",), id=branch_id, branch_code=branch_code, name=branch_name,
+                        status="active", created_at=now, updated_at=now)
+        for code, role, branches in (
+            ("SM001", "SM", (1,)),
+            ("BM001", "BM", (1, 2)),
+            ("CREDIT001", "CREDIT", (1, 2)),
+            ("SANCTION001", "SANCTION", (1, 2)),
+            ("PRESAN001", "PRESANCTION", (1, 2)),
+            ("PREOPS001", "PREOPS", (1, 2)),
+            ("POSTOPS001", "POSTOPS", (1, 2)),
+            ("DISBURSEMENT001", "DISBURSEMENT", (1, 2)),
+            ("QC001", "QC", (1, 2)),
+            ("SM002", "SM", (2,)),
+            ("SM003", "SM", (1,)),
+            ("SUPER01", "SUPER_ADMIN", (1, 2)),
+            ("POLICYMAKER01", "POLICY_MAKER", (1,)),
+            ("POLICYAPPROVER01", "POLICY_APPROVER", (1,)),
+        ):
+            role_row = find_or_add(db, roles, ("code",), code=role)
+            employee = find_or_add_employee(db, users, code,
+                code.replace("0", " ").replace("1", "").title(), password, password_hash)
+            employees[code] = (employee["id"], role_row["id"])
+            for branch in branches:
+                find_or_add(db, assignments, ("user_id", "branch_id", "role_id"),
+                            user_id=employee["id"], branch_id=branch, role_id=role_row["id"])
+        # Credit-only test identities use the same local DEMO_EMPLOYEE_PASSWORD
+        # as every other seeded account. They are guarded from production above.
+        credit_test_users = (
+            ("CREDITMGR001", "CREDIT_MANAGER", "Credit Manager"),
+            ("CREDITMGR002", "CREDIT_MANAGER", "Credit Manager Two"),
+            ("CREDITANALYST001", "CREDIT_ANALYST", "Credit Analyst One"),
+            ("CREDITANALYST002", "CREDIT_ANALYST", "Credit Analyst Two"),
+            ("CREDITANALYST003", "CREDIT_ANALYST", "Credit Analyst Three"),
+            ("REGIONALCREDIT001", "REGIONAL_CREDIT", "Regional Credit Head"),
+            ("REGIONALCREDIT002", "REGIONAL_CREDIT", "Regional Credit Head Two"),
+            ("CCO001", "CHIEF_CREDIT_OFFICER", "Chief Credit Officer"),
+        )
+        credit_test_user_ids = {}
+        for employee_code, role_code, full_name in credit_test_users:
+            role_row = find_or_add(db, roles, ("code",), code=role_code)
+            employee = find_or_add_employee(db, users, employee_code, full_name, password, password_hash)
+            find_or_add(db, assignments, ("user_id", "branch_id", "role_id"),
+                user_id=employee["id"], branch_id=1, role_id=role_row["id"])
+            credit_test_user_ids[employee_code] = employee["id"]
+        # Branch 1 operating team members are stable, dev/test-only identities.
+        allocation_staff = (
+            ("PREOPS002", "PREOPS", "Pre-Ops B"), ("PREOPS003", "PREOPS", "Pre-Ops C"),
+            ("SANCTION002", "SANCTION", "Sanction Officer Two"), ("SANCTION003", "SANCTION", "Sanction Officer Three"),
+            ("POSTOPS002", "POSTOPS", "Post-Ops Officer Two"), ("POSTOPS003", "POSTOPS", "Post-Ops Officer Three"),
+            ("QC002", "QC", "QC Officer Two"),
+        )
+        for employee_code, role_code, full_name in allocation_staff:
+            role_row = find_or_add(db, roles, ("code",), code=role_code)
+            employee = find_or_add_employee(db, users, employee_code, full_name, password, password_hash)
+            employees[employee_code] = (employee["id"], role_row["id"])
+            find_or_add(db, assignments, ("user_id", "branch_id", "role_id"),
+                user_id=employee["id"], branch_id=1, role_id=role_row["id"])
+        manager_role = find_or_add(db, roles, ("code",), code="CREDIT_MANAGER")
+        super_admin = db.execute(select(users).where(users.c.employee_code == "SUPER01")).mappings().one_or_none()
+        if super_admin:
+            find_or_add(db, assignments, ("user_id", "branch_id", "role_id"),
+                user_id=super_admin["id"], branch_id=1, role_id=manager_role["id"])
+        # Synthetic branch officers make the branch -> SM/BM selectors usable in development.
+        branch_officers = (
+            (3, "DEMO_SM_NLR", "Demo SM - Nellore", "SM"),
+            (3, "DEMO_BM_NLR", "Demo BM - Nellore", "BM"),
+            (4, "DEMO_SM_TPT", "Demo SM - Tirupati", "SM"),
+            (4, "DEMO_BM_TPT", "Demo BM - Tirupati", "BM"),
+            (5, "DEMO_SM_HYD", "Demo SM - Hyderabad", "SM"),
+            (5, "DEMO_BM_HYD", "Demo BM - Hyderabad", "BM"),
+            (6, "DEMO_SM_RJM", "Demo SM - Rajamahendravaram", "SM"),
+            (6, "DEMO_BM_RJM", "Demo BM - Rajamahendravaram", "BM"),
+            (7, "DEMO_SM_KKD", "Demo SM - Kakinada", "SM"),
+            (7, "DEMO_BM_KKD", "Demo BM - Kakinada", "BM"),
+            (8, "DEMO_SM_VJA", "Demo SM - Vijayawada", "SM"),
+            (8, "DEMO_BM_VJA", "Demo BM - Vijayawada", "BM"),
+        )
+        for branch_id, employee_code, full_name, role_code in branch_officers:
+            role_row = find_or_add(db, roles, ("code",), code=role_code)
+            employee = find_or_add_employee(db, users, employee_code, full_name, password, password_hash)
+            employees[employee_code] = (employee["id"], role_row["id"])
+            find_or_add(db, assignments, ("user_id", "branch_id", "role_id"),
+                        user_id=employee["id"], branch_id=branch_id, role_id=role_row["id"])
+        # Effective allocation masters. Upserts use natural identifiers to keep
+        # repeated development/test seed runs stable.
+        allocation_teams = table("identity", "allocation_teams")
+        team_members = table("identity", "team_members")
+        stage_maps = table("identity", "stage_team_map")
+        team_specs = (
+            ("SALES", "Sales", employees["BM001"][0]), ("PREOPS", "Pre-Ops Team", employees["PREOPS001"][0]),
+            ("CREDIT", "Credit Team", credit_test_user_ids["CREDITMGR001"]),
+            ("POSTOPS", "Post-Ops Team", employees["SANCTION001"][0]), ("QC", "QC Team", employees["QC001"][0]),
+        )
+        team_ids = {}
+        for team_code, team_name, manager_id in team_specs:
+            existing = db.execute(select(allocation_teams).where(allocation_teams.c.team_code == team_code,
+                allocation_teams.c.scope_type == "BRANCH", allocation_teams.c.scope_id == 1,
+                allocation_teams.c.status == "ACTIVE")).mappings().first()
+            if existing:
+                team_id = existing["id"]
+            else:
+                team_id = db.execute(allocation_teams.insert().values(team_code=team_code, name=team_name,
+                    manager_user_id=manager_id, scope_type="BRANCH", scope_id=1,
+                    effective_from=now.date(), status="ACTIVE")).inserted_primary_key[0]
+                SEED_COUNTS["created"] += 1
+            team_ids[team_code] = team_id
+        member_specs = (
+            ("SALES", ("SM001", "SM"), ("SM003", "SM"), ("BM001", "BM")),
+            ("PREOPS", ("PREOPS001", "Pre-Ops A"), ("PREOPS002", "Pre-Ops B"), ("PREOPS003", "Pre-Ops C")),
+            ("CREDIT", ("CREDITANALYST001", "Credit Analyst"), ("CREDITANALYST002", "Credit Analyst"),
+                ("CREDITANALYST003", "Credit Analyst"), ("CREDITMGR001", "Credit Manager"),
+                ("CREDITMGR002", "Credit Manager"), ("REGIONALCREDIT001", "Regional Credit Head"), ("CCO001", "Chief Credit Officer")),
+            ("POSTOPS", ("SANCTION001", "Sanction Officer"), ("SANCTION002", "Sanction Officer"),
+                ("SANCTION003", "Sanction Officer"), ("POSTOPS001", "Post-Ops Officer"),
+                ("POSTOPS002", "Post-Ops Officer"), ("POSTOPS003", "Post-Ops Officer"),
+                ("DISBURSEMENT001", "Disbursement Officer")),
+            ("QC", ("QC001", "QC Officer"), ("QC002", "QC Officer")),
+        )
+        for team_code, *members in member_specs:
+            for employee_code, level in members:
+                user_id = credit_test_user_ids.get(employee_code) or employees[employee_code][0]
+                exists = db.execute(select(team_members.c.id).where(team_members.c.team_id == team_ids[team_code],
+                    team_members.c.user_id == user_id, team_members.c.effective_to.is_(None),
+                    team_members.c.status == "ACTIVE")).scalar_one_or_none()
+                if exists:
+                    continue
+                db.execute(team_members.insert().values(team_id=team_ids[team_code], user_id=user_id,
+                    level=level, scope_type="BRANCH", scope_id=1, capacity_cap=20,
+                    availability="ACTIVE", effective_from=now.date(), status="ACTIVE"))
+                SEED_COUNTS["created"] += 1
+        stage_specs = (
+            ("Application", "SALES", False, 1.0, {}),
+            ("Pre-Ops", "PREOPS", True, 1.0, {"eligible_levels": ["Pre-Ops A", "Pre-Ops B", "Pre-Ops C"]}),
+            ("Credit", "CREDIT", True, 1.0, {"eligible_levels": ["Credit Analyst"], "separate_cam_maker": True, "separate_recommender": True}),
+            ("Pre-Sanction", "CREDIT", True, 1.0, {"eligible_levels": ["Credit Manager", "Regional Credit Head", "Chief Credit Officer"], "separate_credit_approvers": True}),
+            ("Sanction", "POSTOPS", True, 1.0, {"eligible_levels": ["Sanction Officer"], "separate_credit_approvers": True}),
+            ("Post-Ops", "POSTOPS", True, 1.0, {"eligible_levels": ["Post-Ops Officer"], "separate_qc_maker": True}),
+            ("Disbursal", "POSTOPS", True, 1.0, {"eligible_levels": ["Disbursement Officer"], "separate_credit_approvers": True}),
+            ("QC", "QC", True, 1.0, {"eligible_levels": ["QC Officer"], "separate_postops_maker": True}),
+        )
+        for stage_code, team_code, auto_assign, weight, conflicts in stage_specs:
+            exists = db.execute(select(stage_maps.c.id).where(stage_maps.c.stage_code == stage_code,
+                stage_maps.c.team_id == team_ids[team_code], stage_maps.c.status == "ACTIVE",
+                stage_maps.c.effective_to.is_(None))).scalar_one_or_none()
+            if not exists:
+                db.execute(stage_maps.insert().values(stage_code=stage_code, team_id=team_ids[team_code],
+                    weight=weight, auto_assign=auto_assign, conflict_rules=conflicts,
+                    effective_from=now.date(), status="ACTIVE"))
+                SEED_COUNTS["created"] += 1
+    with database("customer").begin() as db:
+        customers = table("customer", "customers")
+        customer_ids = [
+            find_or_add(db, customers, ("customer_code",), customer_code=f"DEMO{index:03}",
+                        full_name=name, mobile=f"+9190000000{index:02}",
+                        email=f"demo{index}@example.test", customer_type="INDIVIDUAL", created_at=now)["id"]
+            for index, name in enumerate(("Demo Customer", "Demo Retail Applicant", "Demo Business Applicant"), 1)
+        ]
+    # Seed snapshots are distributed through the same versioned branch event as
+    # the live Identity API; the LOS module owns and updates its local reference.
+    identity_branches = table("identity", "branches")
+    with database("identity").connect() as db:
+        branch_rows = db.execute(select(identity_branches)).mappings().all()
+    for branch in branch_rows:
+        event_bus.publish(BRANCH_CHANGED, BRANCH_CHANGED_VERSION, BranchChangedV1(
+            branch_id=branch["id"], branch_code=branch["branch_code"], name=branch["name"], status=branch["status"],
+        ))
+    with database("los").begin() as db:
+        products, cases, requirements, summary = (table("los", name) for name in (
+            "product_versions", "application_details", "loan_requirement", "los_summary"
+        ))
+        checklist = table("los", "project_checklist")
+        for position, (key, area, title, definition, status, blocking) in enumerate(PROJECT_CHECKLIST, 1):
+            find_or_add(
+                db, checklist, ("checklist_key",), checklist_key=key, area=area,
+                title=title, definition_of_done=definition, status=status,
+                is_blocking=blocking, sort_order=position, created_at=now,
+            )
+        # The migration seeds all approved-catalog placeholders, including the
+        # two requested LAP variants. Demo applications must point at those
+        # unpublished versions instead of creating a second published catalog.
+        version_ids = {}
+        for sub_product in ("STANDARD", "NORMAL", "SECURED_BULLET"):
+            version_ids[("LAP_MORTGAGE", sub_product)] = db.execute(select(products.c.id).where(
+                products.c.product_code == "LAP_MORTGAGE",
+                products.c.sub_product_code == sub_product,
+                products.c.version == 1,
+            )).scalar_one()
+        for index, (branch, creator, source, stage) in enumerate((
+            (1, "SM001", "SM001", "Sales"),
+            (1, "BM001", "SM001", "Pre-Ops"),
+            (1, "SM001", "SM001", "Pre-Ops"),
+            (2, "SM002", "SM002", "Sales"),
+            (2, "BM001", "SM002", "Pre-Ops"),
+        )):
+            user_id, role_id = employees[creator]
+            created = now - timedelta(days=index)
+            record = find_or_add(db, cases, ("application_number",),
+                                 application_number=f"APP-DEMO-{index + 1:03}",
+                                 customer_id=customer_ids[index % len(customer_ids)], user_id=user_id,
+                                 sourced_by_user_id=employees[source][0], branch_id=branch,
+                                 role_id=role_id, created_at=created)
+            find_or_add(db, requirements, ("application_id",), application_id=record["id"],
+                        product_version_id=version_ids[("LAP_MORTGAGE", ("STANDARD", "NORMAL")[index % 2])],
+                        requested_amount=200000 + index * 75000, tenure_months=24, product_fields={})
+            sales = stage == "Sales"
+            find_or_add(db, summary, ("application_id",), application_id=record["id"], stage=stage,
+                        sub_stage="Application Entry" if sales else "Document Scrutiny",
+                        status="Draft" if sales else "Submitted",
+                        assignee_user_id=user_id if sales else employees["PREOPS001"][0],
+                        stage_entered_at=created)
+            if not sales and branch == 1:
+                allocation_assignments = table("los", "allocation_assignments")
+                already_allocated = db.execute(select(allocation_assignments.c.id).where(
+                    allocation_assignments.c.application_id == record["id"],
+                    allocation_assignments.c.stage_code == "Pre-Ops",
+                    allocation_assignments.c.status == "OPEN")).scalar_one_or_none()
+                if not already_allocated:
+                    db.execute(allocation_assignments.insert().values(application_id=record["id"],
+                        stage_code="Pre-Ops", team_id=team_ids["PREOPS"],
+                        assigned_user_id=employees["PREOPS001"][0], assigned_at=created,
+                        status="OPEN", assignment_kind="SEED", remarks="Uneven development demo load"))
+        # Isolated Credit Appraisal demo case for the Credit Analyst login.
+        # It is created once in dev/test and is never used to overwrite a live case.
+        personal_version = db.execute(select(products.c.id).where(
+            products.c.product_code == "PERSONAL_EMPLOYEE",
+            products.c.sub_product_code == "STANDARD",
+            products.c.version == 1)).scalar_one_or_none()
+        if personal_version:
+            credit_state = table("los", "credit_workflow_state")
+            credit_assignments = table("los", "credit_assignments")
+            application_sections = table("los", "application_sections")
+            demo_number = "APP-CAM-DEMO-001"
+            existing_demo = db.execute(select(cases.c.id).where(
+                cases.c.application_number == demo_number)).scalar_one_or_none()
+            if existing_demo is None:
+                analyst_id = credit_test_user_ids["CREDITANALYST001"]
+                creator_id, creator_role_id = employees["SM001"]
+                created = now
+                demo = db.execute(cases.insert().values(application_number=demo_number,
+                    customer_id=customer_ids[0], user_id=creator_id, sourced_by_user_id=creator_id,
+                    branch_id=1, role_id=creator_role_id, created_at=created))
+                demo_id = demo.inserted_primary_key[0]
+                db.execute(requirements.insert().values(application_id=demo_id,
+                    product_version_id=personal_version, requested_amount=300000,
+                    tenure_months=24, purpose="Personal expenses", product_fields={}))
+                db.execute(summary.insert().values(application_id=demo_id, stage="Credit",
+                    sub_stage="CAM (Credit Appraisal Memo)", status="Assigned",
+                    assignee_user_id=analyst_id, stage_entered_at=created))
+                credit_state = table("los", "credit_workflow_state")
+                db.execute(credit_state.insert().values(application_id=demo_id,
+                    assigned_analyst_id=analyst_id, priority="NORMAL", tat_started_at=created,
+                    tat_due_at=created + timedelta(hours=24), tat_paused_at=None, tat_breached=False,
+                    step_state={"CAM (Credit Appraisal Memo)": "In Progress",
+                        "Deviations": "Pending", "Recommendation": "Pending", "Credit Approval": "Pending"},
+                    updated_at=created))
+                credit_assignments = table("los", "credit_assignments")
+                db.execute(credit_assignments.insert().values(application_id=demo_id,
+                    analyst_id=analyst_id, assigned_by=credit_test_user_ids["CREDITMGR001"],
+                    allocation_type="MANUAL", reason="Development CAM demo case",
+                    workload_snapshot={"analyst_id": analyst_id, "branch_id": 1}, assigned_at=created))
+                application_sections = table("los", "application_sections")
+                demo_sections = {
+                    "borrower": {"full_name": "Demo CAM Applicant", "date_of_birth": "1992-08-15",
+                        "residential_address": "Branch 1, Demo Residence"},
+                    "employment_income": {"employer_name": "Demo Employer Pvt Ltd", "employer_type": "Salaried",
+                        "employment_type": "Salaried", "employment_months": 36, "gross_salary": 60000,
+                        "net_salary": 52000, "other_income": 0, "existing_emis": 5000,
+                        "salary_bank_name": "Demo Bank"},
+                    "bureau": {"summary": {"score": 745, "active_loans": [], "dpd": [],
+                        "enquiries": [], "written_off": False, "settled": False}},
+                }
+                for section_code, payload in demo_sections.items():
+                    db.execute(application_sections.insert().values(application_id=demo_id,
+                        section_code=section_code, payload=payload, completion_status="COMPLETE",
+                        updated_by=creator_id, updated_at=created))
+            foir_demo_number = "APP-CAM-DEMO-FOIR-001"
+            existing_foir_demo = db.execute(select(cases.c.id).where(
+                cases.c.application_number == foir_demo_number)).scalar_one_or_none()
+            if existing_foir_demo is None:
+                analyst_id = credit_test_user_ids["CREDITANALYST001"]
+                creator_id, creator_role_id = employees["SM001"]
+                created = now
+                foir_demo = db.execute(cases.insert().values(application_number=foir_demo_number,
+                    customer_id=customer_ids[0], user_id=creator_id, sourced_by_user_id=creator_id,
+                    branch_id=1, role_id=creator_role_id, created_at=created))
+                foir_demo_id = foir_demo.inserted_primary_key[0]
+                db.execute(requirements.insert().values(application_id=foir_demo_id,
+                    product_version_id=personal_version, requested_amount=300000,
+                    tenure_months=24, purpose="Development CAM FOIR test", product_fields={}))
+                db.execute(summary.insert().values(application_id=foir_demo_id, stage="Credit",
+                    sub_stage="CAM (Credit Appraisal Memo)", status="Assigned",
+                    assignee_user_id=analyst_id, stage_entered_at=created))
+                db.execute(credit_state.insert().values(application_id=foir_demo_id,
+                    assigned_analyst_id=analyst_id, priority="NORMAL", tat_started_at=created,
+                    tat_due_at=created + timedelta(hours=24), tat_paused_at=None, tat_breached=False,
+                    step_state={"CAM (Credit Appraisal Memo)": "In Progress",
+                        "Deviations": "Pending", "Recommendation": "Pending", "Credit Approval": "Pending"},
+                    updated_at=created))
+                db.execute(credit_assignments.insert().values(application_id=foir_demo_id,
+                    analyst_id=analyst_id, assigned_by=credit_test_user_ids["CREDITMGR001"],
+                    allocation_type="MANUAL", reason="Development CAM high FOIR demo case",
+                    workload_snapshot={"analyst_id": analyst_id, "branch_id": 1}, assigned_at=created))
+                foir_sections = {
+                    "borrower": {"full_name": "Demo High FOIR Applicant", "date_of_birth": "1992-08-15",
+                        "residential_address": "Branch 1, Demo Residence"},
+                    "employment_income": {"employer_name": "Demo Employer Pvt Ltd", "employer_type": "Salaried",
+                        "employment_type": "Salaried", "employment_months": 12, "gross_salary": 30000,
+                        "net_salary": 28000, "other_income": 0, "existing_emis": 18000,
+                        "salary_bank_name": "Demo Bank"},
+                    "bureau": {"summary": {"score": 650, "active_loans": [], "dpd": [],
+                        "enquiries": [], "written_off": False, "settled": False}},
+                }
+                for section_code, payload in foir_sections.items():
+                    db.execute(application_sections.insert().values(application_id=foir_demo_id,
+                        section_code=section_code, payload=payload, completion_status="COMPLETE",
+                        updated_by=creator_id, updated_at=created))
+
+            # One read-to-approve demo is seeded at each configured approval
+            # level. These synthetic cases are development/test only and are
+            # never used to overwrite a live application.
+            approvals = table("los", "credit_approval_chain")
+            demo_appraisals = table("los", "credit_appraisals")
+            demo_decisions = table("los", "credit_decisions")
+            approval_demos = (
+                ("APP-CREDIT-APPROVAL-CM-001", 250000, ["CREDIT_MANAGER"]),
+                ("APP-CREDIT-APPROVAL-REGIONAL-001", 250000, ["CREDIT_MANAGER", "REGIONAL_CREDIT"]),
+                ("APP-CREDIT-APPROVAL-CCO-001", 250000, ["CREDIT_MANAGER", "REGIONAL_CREDIT", "CHIEF_CREDIT_OFFICER"]),
+            )
+            approval_chain_data = []
+            for app_number, amount, roles_needed in approval_demos:
+                already = db.execute(select(cases.c.id).where(cases.c.application_number == app_number)).scalar_one_or_none()
+                if already is not None:
+                    continue
+                analyst_id = credit_test_user_ids["CREDITANALYST002"]
+                creator_id, creator_role_id = employees["SM001"]
+                created = now
+                result = db.execute(cases.insert().values(application_number=app_number,
+                    customer_id=customer_ids[0], user_id=creator_id, sourced_by_user_id=creator_id,
+                    branch_id=1, role_id=creator_role_id, created_at=created))
+                approval_id = result.inserted_primary_key[0]
+                db.execute(requirements.insert().values(application_id=approval_id,
+                    product_version_id=personal_version, requested_amount=amount, tenure_months=24,
+                    purpose="Development Credit Approval review", product_fields={}))
+                db.execute(summary.insert().values(application_id=approval_id, stage="Credit",
+                    sub_stage="Credit Approval", status="Awaiting Credit Approval",
+                    assignee_user_id=analyst_id, stage_entered_at=created))
+                db.execute(credit_state.insert().values(application_id=approval_id,
+                    assigned_analyst_id=analyst_id, priority="NORMAL", tat_started_at=created,
+                    tat_due_at=created + timedelta(hours=24), tat_paused_at=None, tat_breached=False,
+                    step_state={"CAM (Credit Appraisal Memo)":"Pending",
+                        "Deviations":"Pending","Recommendation":"Pending","Credit Approval":"In Progress"},
+                    updated_at=created))
+                db.execute(application_sections.insert().values(application_id=approval_id,
+                    section_code="borrower", payload={"full_name":"Demo Credit Approval Applicant",
+                        "date_of_birth":"1990-01-01","residential_address":"Branch 1, Demo Residence"},
+                    completion_status="COMPLETE", updated_by=creator_id, updated_at=created))
+                db.execute(application_sections.insert().values(application_id=approval_id,
+                    section_code="employment_income", payload={"employer_name":"Demo Employer Pvt Ltd",
+                        "employer_type":"Salaried","net_salary":70000,"existing_emis":5000},
+                    completion_status="COMPLETE", updated_by=creator_id, updated_at=created))
+                memo_pdf = _minimal_pdf(["Ayodhya Finance - Credit Appraisal Memo", app_number,
+                    "Demo applicant", f"Recommended amount: INR {amount}", "Seeded approval-chain demonstration"])
+                app_result = db.execute(demo_appraisals.insert().values(application_id=approval_id, version=1,
+                    original_values={"monthly_salary":70000,"declared_obligations":5000},
+                    assessed_values={"monthly_salary":70000,"declared_obligations":5000},
+                    bank_analysis={"average_balance":50000,"salary_credit_count":6,"salary_credit_average":70000,"bounce_count":0,"emi_debits":5000},
+                    bureau_summary={"score":750,"active_loan_count":0,"overdue_amount":0},
+                    eligibility={"rules":[{"rule_code":"FOIR_MAX","actual_value":20,"threshold":50,"passed":True}],"policy_version":"DEMO"},
+                    recommendation={"decision":"APPROVE","amount":str(amount),"tenure_months":24,"annual_rate_pct":"26"},
+                    credit_memo={"risks":["Seeded demonstration case"],"mitigants":["Manual reviewer assessment"]},
+                    comments=[],status="SUBMITTED",created_by=analyst_id,created_at=created,
+                    memo_pdf=memo_pdf,memo_pdf_sha256=__import__("hashlib").sha256(memo_pdf).hexdigest()))
+                appraisal_id = app_result.inserted_primary_key[0]
+                if roles_needed[-1] != "CREDIT_MANAGER":
+                    deviations_table = table("los", "credit_deviations")
+                    db.execute(deviations_table.insert().values(application_id=approval_id,appraisal_id=appraisal_id,
+                        rule_code="DEMO_AUTHORITY_ROUTE",deviation_type="DEMO",actual_value="Demo deviation",
+                        policy_value="Review required",reason_code="DEMO_APPROVED",mitigant="Seeded approved deviation for approval chain demo",
+                        approver_role=roles_needed[-1],status="APPROVED",maker_id=analyst_id,
+                        checker_id=credit_test_user_ids["CREDITMGR001"],checker_comment="Development demo only",
+                        created_at=created,updated_at=created))
+                db.execute(demo_decisions.insert().values(application_id=approval_id, decision_type="RECOMMENDATION",
+                    version=1, decision="APPROVE", payload={"remarks":"Seeded recommendation for approval flow","appraisal_id":appraisal_id},
+                    status="APPROVED", maker_id=analyst_id, created_at=created))
+                for level_index, role_code in enumerate(roles_needed, start=1):
+                    status = "APPROVED" if level_index < len(roles_needed) else "PENDING"
+                    decided_by = None
+                    decided_at = None
+                    decision = None
+                    if status == "APPROVED":
+                        decided_by = credit_test_user_ids["CREDITMGR001"] if role_code=="CREDIT_MANAGER" else credit_test_user_ids["REGIONALCREDIT001"]
+                        decided_at = created - timedelta(hours=1)
+                        decision = "APPROVE"
+                    inserted_chain = db.execute(approvals.insert().values(application_id=approval_id,
+                        chain_version=1,level_order=level_index,role_code=role_code,status=status,
+                        assigned_to=None,started_at=created-timedelta(hours=2) if level_index>1 else created,
+                        decided_by=decided_by,decided_at=decided_at,decision=decision,remarks="Seeded approval demo" if decision else None,
+                        details={"required_role":roles_needed[-1],"amount_role":roles_needed[-1]}))
+                    approval_chain_data.append({"id":inserted_chain.inserted_primary_key[0],"application_id":approval_id,
+                        "role":role_code,"status":status})
+
+            # A clean Pre-Ops practice case deliberately waits for consent at
+            # KYC. It carries no completed KYC checks and belongs to PREOPS001.
+            kyc_demo_number = "APP-PREOPS-KYC-DEMO-001"
+            existing_kyc_demo = db.execute(select(cases.c.id).where(
+                cases.c.application_number == kyc_demo_number)).scalar_one_or_none()
+            if existing_kyc_demo is None:
+                preops_user_id = employees["PREOPS001"][0]
+                creator_id, creator_role_id = employees["SM001"]
+                created = now
+                allocation_assignments = table("los", "allocation_assignments")
+                result = db.execute(cases.insert().values(application_number=kyc_demo_number,
+                    customer_id=customer_ids[1], user_id=creator_id, sourced_by_user_id=creator_id,
+                    branch_id=1, role_id=creator_role_id, created_at=created))
+                kyc_demo_id = result.inserted_primary_key[0]
+                db.execute(requirements.insert().values(application_id=kyc_demo_id,
+                    product_version_id=personal_version, requested_amount=150000, tenure_months=24,
+                    purpose="Pre-Ops KYC practice", product_fields={}))
+                db.execute(summary.insert().values(application_id=kyc_demo_id, stage="Pre-Ops",
+                    sub_stage="KYC Verification", status="In Progress", assignee_user_id=preops_user_id,
+                    stage_entered_at=created))
+                db.execute(application_sections.insert().values(application_id=kyc_demo_id,
+                    section_code="borrower", payload={"full_name":"Demo KYC Practice Applicant",
+                        "date_of_birth":"1992-08-15", "current_address":"Branch 1, KYC Practice Residence"},
+                    completion_status="INCOMPLETE", updated_by=creator_id, updated_at=created))
+                preops_state = table("los", "preops_case_state")
+                db.execute(preops_state.insert().values(application_id=kyc_demo_id,
+                    kyc_consent={}, kyc_results={}, screening={}, completed_steps=[], step_state={},
+                    updated_by=preops_user_id, updated_at=created))
+                db.execute(allocation_assignments.insert().values(application_id=kyc_demo_id,
+                    stage_code="Pre-Ops", team_id=team_ids["PREOPS"], assigned_user_id=preops_user_id,
+                    assigned_at=created, status="OPEN", assignment_kind="SEED",
+                    remarks="Development/test KYC practice case"))
+                print(f"KYC practice case: {kyc_demo_number} · id={kyc_demo_id} · assigned to PREOPS001")
+            else:
+                print(f"KYC practice case: {kyc_demo_number} · id={existing_kyc_demo} · existing case retained")
+        allocation_assignments = table("los", "allocation_assignments")
+        credit_state = table("los", "credit_workflow_state")
+        for item in db.execute(select(cases.c.id, summary.c.assignee_user_id, summary.c.stage).select_from(
+            cases.join(summary, summary.c.application_id == cases.c.id)
+        ).where(summary.c.stage == "Credit", summary.c.assignee_user_id.is_not(None))).mappings():
+            exists = db.execute(select(allocation_assignments.c.id).where(
+                allocation_assignments.c.application_id == item["id"],
+                allocation_assignments.c.stage_code == "Credit", allocation_assignments.c.status == "OPEN"
+            )).scalar_one_or_none()
+            if not exists:
+                db.execute(allocation_assignments.insert().values(application_id=item["id"],
+                    stage_code="Credit", team_id=team_ids["CREDIT"], assigned_user_id=item["assignee_user_id"],
+                    assigned_at=now, status="OPEN", assignment_kind="SEED",
+                    remarks="Seeded Credit workload example"))
+        _reconcile_seeded_preops_completion_states(db, cases, now)
+        for app_number in ("APP-CAM-DEMO-001", "APP-PREOPS-KYC-DEMO-001"):
+            demo_id = db.execute(select(cases.c.id).where(cases.c.application_number == app_number)).scalar_one_or_none()
+            if demo_id is not None:
+                print(f"Seed case: {app_number} · id={demo_id}")
+    print("Development sample data ready.")
 
 
-register_approval_handler("los", _approve_disbursement)
+def seed():
+    """Run idempotent module seed transactions and always print reconciliation."""
+    SEED_COUNTS.update(created=0, updated=0, skipped=0)
+    try:
+        _seed_all()
+    finally:
+        print("Seed summary: " + ", ".join(f"{key}={value}" for key, value in SEED_COUNTS.items()))
+        print("Demo login accounts (employee code; password is DEMO_EMPLOYEE_PASSWORD):")
+        for code in ("SUPER01", "SM001", "SM003", "BM001", "PREOPS001", "PREOPS002", "PREOPS003",
+                     "CREDITMGR001", "CREDITMGR002", "CREDITANALYST001", "CREDITANALYST002",
+                     "CREDITANALYST003", "REGIONALCREDIT001", "REGIONALCREDIT002", "CCO001",
+                     "SANCTION001", "SANCTION002", "SANCTION003", "POSTOPS001", "POSTOPS002",
+                     "POSTOPS003", "QC001", "QC002"):
+            email, _ = deterministic_employee_contact(code)
+            print(f"  {code} · {email}")
+        print("Demo workflow cases (existing cases are retained):")
+        print("  APP-CAM-DEMO-001 · Credit Appraisal demo (existing)")
+        print("  APP-PREOPS-KYC-DEMO-001 · KYC practice · PREOPS001")
 
-# Remaining compatibility routers are composed here until their module refactors.
-from ayodhya.policy_master import create_policy_router
-from ayodhya.product_masters import create_product_master_router
 
-app.include_router(create_identity_router(database, table, password_hash))
-app.include_router(create_policy_router(database, table, actor, identify))
-app.include_router(create_product_master_router(database, table, actor, identify))
-app.include_router(create_masters_router(actor))
-app.include_router(create_notification_router(actor))
-app.include_router(create_audit_router(actor))
-app.include_router(create_policy_engine_router(actor))
-app.include_router(create_application_stage_router(actor))
-app.include_router(create_credit_workflow_router(actor))
-app.include_router(create_allocation_router(actor))
-app.include_router(create_post_sanction_router(actor))
-app.include_router(create_documents_router(actor, identify, load_document_context))
-app.include_router(create_insurance_router(actor, identify, load_document_context))
-app.include_router(create_preops_router(actor, identify, branch_access, case_detail, move_case, workflow_substage))
-app.include_router(create_integration_adapter_router(actor, identify))
+if __name__ == "__main__":
+    seed()

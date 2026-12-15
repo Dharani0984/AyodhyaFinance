@@ -32,9 +32,22 @@ describe('VerificationChecklist',()=>{
 
   it('blocks saving until consent is recorded',()=>{
     const onSave=vi.fn();
-    render(<VerificationChecklist title="KYC Verification" checks={[{id:'pan',label:'PAN',status:'PENDING'}]} consent={{required:true,recorded:false,message:'Consent required',action:<button>Record consent</button>}} renderContent={content} onSave={onSave}/>);
+    render(<VerificationChecklist title="KYC Verification" checks={[{id:'pan',label:'PAN',status:'PENDING'}]} consent={{required:true,recorded:false,message:'Consent required',action:<button disabled>Record consent</button>}} renderContent={content} onSave={onSave}/>);
     fireEvent.click(screen.getByRole('button',{name:'Record consent'}));
     expect(screen.getByRole('button',{name:'Save and go to next check'}).disabled).toBe(true);
+    expect(screen.getByText('Record consent first. KYC verification fields and actions remain disabled until then.')).toBeTruthy();
     expect(onSave).not.toHaveBeenCalled();
+  });
+
+  it('explains why a completed step and its actions are read-only',()=>{
+    render(<VerificationChecklist title="KYC Verification" checks={[{id:'pan',label:'PAN',status:'PENDING'}]} consent={{required:true,recorded:false,message:'Verification is blocked until consent is recorded.',action:<button disabled>Record consent</button>}} readOnly readOnlyReason="Pre-Ops is already completed for this case. Ask a manager to return it to this step." renderContent={content}/>);
+    expect(screen.getByRole('status').textContent).toContain('Pre-Ops is already completed');
+    expect(screen.getByRole('button',{name:'Record consent'}).disabled).toBe(true);
+    expect(screen.getByRole('button',{name:'Save and go to next check'}).disabled).toBe(true);
+  });
+
+  it('shows who recorded consent',()=>{
+    render(<VerificationChecklist title="KYC Verification" checks={[{id:'pan',label:'PAN',status:'PENDING'}]} consent={{required:true,recorded:true,date:'15 Dec 2026, 10:30 am',by:'PreOps User'}} renderContent={content}/>);
+    expect(screen.getByText('Consent taken on 15 Dec 2026, 10:30 am by PreOps User')).toBeTruthy();
   });
 });

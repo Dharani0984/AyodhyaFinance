@@ -4,7 +4,7 @@ const DONE = new Set(['VERIFIED', 'OVERRIDDEN', 'ACCEPTED', 'CLEARED', 'PASS']);
 
 /** Shared case verification pattern. Domain screens own persistence and validation. */
 export default function VerificationChecklist({title, checks, renderContent, onSave, onComplete, anchorId,
-  consent, readOnly = false, completionLabel = 'Complete step', completionReady = true,
+  consent, readOnly = false, readOnlyReason = '', completionLabel = 'Complete step', completionReady = true,
   completionReason = '', onGoToPending, choices = ['Verified', 'Mismatch', 'Cannot verify'],
   summaryLabel, readiness}) {
   const [activeId, setActiveId] = useState('');
@@ -18,6 +18,12 @@ export default function VerificationChecklist({title, checks, renderContent, onS
   const allDone = checksDone && readinessAllowsCompletion;
   const doneCount = normalized.filter(item => DONE.has(String(item.status || '').toUpperCase())).length;
   const current = normalized.find(item => item.id === activeId) || normalized.find(item => !DONE.has(String(item.status || '').toUpperCase())) || normalized[0];
+  const saveDisabledReason = readOnly ? readOnlyReason || 'This verification is read-only.'
+    : consent?.required && !consent?.recorded ? 'Record consent first.'
+      : saving ? 'Saving this verification…'
+        : !choice ? 'Choose a result before saving.'
+          : ['Mismatch', 'Cannot verify', 'Reject'].includes(choice) && remarks.trim().length < 5
+            ? 'Enter at least 5 characters of remarks for this result.' : '';
 
   useEffect(() => {
     if (!current) return;
@@ -62,8 +68,9 @@ export default function VerificationChecklist({title, checks, renderContent, onS
       <span className="status-pill">{readiness?.error ? 'Unavailable' : readiness===null ? 'Checking…' : allDone ? `Done - ${doneCount} of ${normalized.length}` : `In progress - ${doneCount} of ${normalized.length} done`}</span>
     </header>
     {consent && <div className={`verification-consent ${consent.recorded ? 'is-recorded' : 'is-missing'}`}>
-      {consent.recorded ? <span>Customer consent taken on {consent.date || 'recorded date unavailable'}</span> : <><span>{consent.message || 'Customer consent is required before verification.'}</span>{consent.action}</>}
+      {consent.recorded ? <span>Consent taken on {consent.date || 'recorded date unavailable'}{consent.by ? ` by ${consent.by}` : ''}</span> : <><span>{consent.message || 'Customer consent is required before verification.'}</span>{consent.action}</>}
     </div>}
+    {consent?.required && !consent.recorded && <p className="muted-copy">Record consent first. KYC verification fields and actions remain disabled until then.</p>}
     {readiness?.error && <p className="field-error" role="alert">Readiness is unavailable. Actions are disabled. {readiness.error}</p>}
     {readiness?.items?.length > 0 && <ul className="verification-readiness-list">{readiness.items.map(item=><li key={item.rule_code} className={item.done?'readiness-done':'readiness-missing'}><span>{item.done?'Done':'Missing'} · {item.label}</span>{!item.done&&<button type="button" className="text-button" onClick={()=>goToItem(item)}>Go to</button>}</li>)}</ul>}
     {allDone && !expanded ? <div className="verification-done-line"><strong>{summary}</strong><button type="button" className="text-button" onClick={() => { setExpanded(true); setActiveId(normalized[0]?.id || ''); }}>View details</button></div> : <>
@@ -81,10 +88,11 @@ export default function VerificationChecklist({title, checks, renderContent, onS
         <div className="verification-actions"><button type="button" className="accent" disabled={readOnly || saving || !choice || (['Mismatch','Cannot verify','Reject'].includes(choice) && remarks.trim().length < 5) || Boolean(consent?.required && !consent?.recorded)} onClick={save}>Save and go to next check</button>
           {allDone && <button type="button" className="text-button" onClick={() => setExpanded(false)}>Close details</button>}
         </div>
+        {saveDisabledReason && <p className="muted-copy" role="status">{saveDisabledReason}</p>}
       </div>}
     </>}
     {!readOnly && allDone && onComplete && <div className="verification-complete-row"><span>{completionReady ? 'All checks are complete.' : completionReason || `${normalized.length - doneCount} checks pending.`}</span><button type="button" className="accent" disabled={!completionReady||Boolean(readiness?.error)} onClick={onComplete}>{completionLabel}</button></div>}
     {!readOnly && !allDone && completionReason && <button type="button" className="verification-pending-link" onClick={() => { const pending = normalized.find(item => !DONE.has(String(item.status || '').toUpperCase())); if (pending) chooseTab(pending.id); onGoToPending?.(pending); }}>{completionReason}</button>}
-    {readOnly && <p className="muted-copy">This is a read-only verification history.</p>}
+    {readOnly && allDone && !expanded && <p className="muted-copy" role="status">{readOnlyReason || 'This is a read-only verification history.'}</p>}
   </section>;
 }

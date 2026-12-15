@@ -363,33 +363,92 @@ def create_allocation_router(actor_dependency):
     @router.post("/return-to-previous/{application_id}")
     def return_to_previous(application_id: int, data: ReturnStepInput, user: int = Depends(actor_dependency)):
         try:
-            if "SUPER_ADMIN" not in role_codes(user):
-                raise HTTPException(403,"Only Super Admin may return a case to a previous step")
+            actor_roles = role_codes(user)
+            is_super_admin = "SUPER_ADMIN" in actor_roles
             summary=table("los","los_summary"); history=table("los","stage_history"); assignments=table("los","allocation_assignments")
             now=datetime.now(timezone.utc).replace(tzinfo=None)
+            workflow=table("los","workflow_master")
+            cases=table("los","application_details")
+            requirements=table("los","loan_requirement")
+            products=table("los","product_versions")
+            with database("los").connect() as connection:
+                workflow_config=connection.execute(select(workflow.c.configuration).where(workflow.c.id==1)).scalar_one_or_none() or {}
+                product_code=connection.execute(select(products.c.product_code).select_from(
+                    requirements.join(products, requirements.c.product_version_id==products.c.id)
+                ).where(requirements.c.application_id==application_id)).scalar_one_or_none()
+            product_flow=(workflow_config.get("products") or {}).get(product_code or "",{})
+            configured_stages=product_flow.get("stages",workflow_config.get("stages",[]))
+            ordered_steps=[(stage.get("label"),step.get("label")) for stage in configured_stages
+                for step in stage.get("steps",[]) if stage.get("label") and step.get("label")]
             with database("los").begin() as connection:
                 current=connection.execute(select(summary).where(summary.c.application_id==application_id).with_for_update()).mappings().one_or_none()
                 if not current: raise HTTPException(404,"Application not found")
-                previous=connection.execute(select(history).where(history.c.application_id==application_id).order_by(history.c.id.desc()).limit(1)).mappings().one_or_none()
+                if not is_super_admin:
+                    allowed_teams=scope(user)
+                    current_assignment=connection.execute(select(assignments.c.team_id).where(
+                        assignments.c.application_id==application_id,assignments.c.stage_code==current["stage"],
+                        assignments.c.status=="OPEN").order_by(assignments.c.id.desc()).limit(1)).scalar_one_or_none()
+                    if current_assignment is None or int(current_assignment) not in allowed_teams:
+                        raise HTTPException(403,"Only Super Admin or the manager of the case's current team may return this case")
+                previous=connection.execute(select(history).where(history.c.application_id==application_id,
+                    ~history.c.remarks.like("[RETURN_TO_STEP] %")).order_by(history.c.id.desc()).limit(1)).mappings().one_or_none()
                 if not previous: raise HTTPException(409,"This case has no earlier workflow step to return to")
                 old_stage,old_substage,old_status=current["stage"],current["sub_stage"],current["status"]
                 target_stage=previous["from_stage"]
-                values={"stage":target_stage,"sub_stage":previous.get("from_sub_stage") or "","status":previous.get("from_status") or "In Progress","stage_entered_at":now,"assignee_user_id":current["assignee_user_id"] if target_stage==old_stage else None}
+                target_substage=previous.get("from_sub_stage") or ""
+                values={"stage":target_stage,"sub_stage":target_substage,"status":"In Progress","stage_entered_at":now,"assignee_user_id":current["assignee_user_id"] if target_stage==old_stage else None}
                 connection.execute(summary.update().where(summary.c.application_id==application_id).values(**values))
                 connection.execute(history.insert().values(application_id=application_id,actor_id=user,
                     from_stage=old_stage,to_stage=values["stage"],from_sub_stage=old_substage,to_sub_stage=values["sub_stage"],
-                    from_status=old_status,to_status=values["status"],remarks=data.reason,elapsed_seconds=max(0,int((now-current["stage_entered_at"]).total_seconds())),created_at=now))
+                    from_status=old_status,to_status=values["status"],remarks="[RETURN_TO_STEP] "+data.reason.strip(),elapsed_seconds=max(0,int((now-current["stage_entered_at"]).total_seconds())),created_at=now))
                 if target_stage!=old_stage:
                     connection.execute(assignments.update().where(assignments.c.application_id==application_id,
                         assignments.c.stage_code==old_stage,assignments.c.status.in_(("OPEN","UNASSIGNED"))).values(
                         status="CLOSED",released_at=now,remarks=data.reason))
+                if (target_stage,target_substage) in ordered_steps:
+                    redo_pairs=ordered_steps[ordered_steps.index((target_stage,target_substage))+1:]
+                    redo_labels={label for _,label in redo_pairs}
+                    for table_name in ("preops_case_state","credit_workflow_state","post_sanction_workflow_state"):
+                        state_table=table("los",table_name)
+                        state_row=connection.execute(select(state_table).where(
+                            state_table.c.application_id==application_id).with_for_update()).mappings().one_or_none()
+                        if not state_row:
+                            continue
+                        steps=dict(state_row.get("step_state") or {})
+                        for label in redo_labels:
+                            if label in steps and steps[label] not in {"Pending","In Progress"}:
+                                steps[label]="Needs Redo"
+                        if target_substage in steps:
+                            steps[target_substage]="In Progress"
+                        if table_name=="preops_case_state":
+                            completed = [label for label in (state_row.get("completed_steps") or [])
+                                if label != target_substage]
+                            connection.execute(state_table.update().where(state_table.c.application_id==application_id).values(
+                                step_state=steps,completed_steps=completed,updated_by=user,updated_at=now))
+                        else:
+                            connection.execute(state_table.update().where(state_table.c.application_id==application_id).values(
+                                step_state=steps,updated_at=now))
             publish_event(make_event(event_id=str(uuid.uuid4()),actor_id=user,actor_name=f"Employee {user}",
-                actor_role="SUPER_ADMIN",branch_id=current["branch_id"],occurred_at=now.isoformat(),module="los",
-                entity="application",entity_id=str(application_id),action="SUPER_ADMIN_RETURNED_STEP",
-                old_value={"stage":old_stage,"step":old_substage},new_value={"stage":values["stage"],"step":values["sub_stage"]},reason=data.reason))
+                actor_role=",".join(sorted(actor_roles)) or "UNKNOWN",branch_id=current["branch_id"],occurred_at=now.isoformat(),module="los",
+                entity="application",entity_id=str(application_id),action="CASE_RETURNED_TO_STEP",
+                old_value={"stage":old_stage,"step":old_substage},new_value={"stage":values["stage"],"step":values["sub_stage"]},reason=data.reason.strip()))
+            assigned_user=None
             if values["stage"] in {"Pre-Ops","Credit","Pre-Sanction","Sanction","Post-Ops","Disbursal","QC"}:
                 from app.modules.los.services.allocation_service import allocate_stage_entry
-                allocate_stage_entry(application_id,values["stage"],old_stage,current["branch_id"],entered_at=now)
+                assigned=allocate_stage_entry(application_id,values["stage"],old_stage,current["branch_id"],entered_at=now,
+                    event_key_override=f"return:{application_id}:{now.isoformat()}",prefer_previous_owner=False)
+                assigned_user=assigned.get("assigned_user_id")
+            recipients={assigned_user} if assigned_user else set()
+            if not recipients:
+                team_map=allocation_stage_team(values["stage"])
+                if team_map and team_map.get("manager_user_id"):
+                    recipients.add(int(team_map["manager_user_id"]))
+            for recipient in recipients:
+                event_bus.publish(NOTIFICATION_REQUESTED,NOTIFICATION_REQUESTED_VERSION,
+                    NotificationRequestedV1(event_id=str(uuid.uuid4()),event_name="CASE_RETURNED_TO_STEP",
+                        channel="IN_APP",language="English",recipient=str(recipient),
+                        variables={"application_id":str(application_id),"stage":values["stage"],
+                            "step":values["sub_stage"],"reason":data.reason.strip()}))
             return {"status":"RETURNED","stage":values["stage"],"step":values["sub_stage"]}
         except HTTPException: raise
         except Exception:

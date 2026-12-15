@@ -101,12 +101,14 @@ export default function AccordionSidebar({items = [], collapsed = false, ariaLab
   };
   const renderChild = (child, parent, flyout = false) => {
     const disabled = child.disabled || child.locked;
+    const disabledReason = disabled ? (child.disabledReason || 'Complete the required earlier steps before opening this step.') : '';
     const current = child.id === activeId || child.active;
     return <button ref={element => buttonRefs.current.set(child.id, element)} key={child.id} type="button"
       className={`accordion-child ${current ? 'active' : ''} ${child.status ? `state-${String(child.status).toLowerCase().replaceAll(' ', '-')}` : ''} ${disabled ? 'locked' : ''}`}
       aria-current={current ? 'page' : undefined} aria-disabled={disabled || undefined} disabled={disabled}
-      title={child.label} onClick={() => navigate(child)} onKeyDown={event => handleKey(event, {...child, parentId: parent.id}, true)}>
-      <SidebarIcon name={child.icon || stateIcon(child.status, disabled)} size={15}/><span>{child.label}</span>{child.meta && <small>{child.meta}</small>}
+      aria-label={disabled ? `${child.label}. ${disabledReason}` : undefined}
+      title={disabled ? disabledReason : child.label} onClick={() => navigate(child)} onKeyDown={event => handleKey(event, {...child, parentId: parent.id}, true)}>
+      <SidebarIcon name={child.icon || stateIcon(child.status, disabled)} size={15}/><span>{child.label}</span>{disabled ? <small>{disabledReason}</small> : child.meta && <small>{child.meta}</small>}
     </button>;
   };
   return <nav ref={rootRef} className={`accordion-sidebar ${collapsed ? 'is-collapsed' : ''} ${mobileOpen ? 'is-drawer-open' : ''} ${className}`} aria-label={ariaLabel}>

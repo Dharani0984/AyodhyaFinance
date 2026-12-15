@@ -43,6 +43,15 @@ describe('CaseStageNavigation',()=>{
     expect(screen.queryByRole('group',{name:'Credit steps'})).toBeNull();
   });
 
+  it('explains why a locked workflow step cannot be opened',()=>{
+    render(<CaseStageNavigation items={items} employeeKey="TEST"/>);
+    fireEvent.click(screen.getByRole('button',{name:'Collapse stage panel'}));
+    fireEvent.click(screen.getByRole('button',{name:/Disbursal\. Locked/}));
+    const lockedStep=screen.getByRole('button',{name:/Disbursal entry\. Complete the required earlier steps/});
+    expect(lockedStep.disabled).toBe(true);
+    expect(screen.getByText('Complete the required earlier steps before opening this step.')).toBeTruthy();
+  });
+
   it('persists the selected mode per employee',()=>{
     const {unmount}=render(<CaseStageNavigation items={items} employeeKey="TEST"/>);
     fireEvent.click(screen.getByRole('button',{name:'Collapse stage panel'}));

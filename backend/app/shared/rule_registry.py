@@ -325,4 +325,24 @@ def evaluate_preops_readiness(step, context=None):
             "ready": bool(items) and all(item["done"] for item in items), "error": None}
 
 
+def preops_step_completion_state(step, completed_steps, readiness, explicit_state=None):
+    """Never report a stored Pre-Ops completion without passing registered rules."""
+    explicit = (explicit_state or {}).get(step)
+    if explicit in {"Needs Redo", "Needs redo"}:
+        return "Needs Redo"
+    was_marked_complete = step in set(completed_steps or [])
+    if was_marked_complete and readiness and readiness.get("ready") and not readiness.get("error"):
+        return "Completed"
+    if was_marked_complete:
+        return "Needs Redo"
+    return "Pending"
+
+
+def incomplete_seeded_preops_completions(completed_steps, readiness_by_step):
+    """Find stored seed completions that do not pass the registered readiness rules."""
+    return [step for step in completed_steps or []
+        if not (readiness_by_step.get(step) or {}).get("ready")
+        or bool((readiness_by_step.get(step) or {}).get("error"))]
+
+
 validate_registry()

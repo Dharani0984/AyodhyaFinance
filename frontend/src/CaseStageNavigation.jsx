@@ -2,17 +2,21 @@ import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {AlertCircle, Check, ChevronLeft, ChevronRight, Circle, LockKeyhole, RotateCcw} from 'lucide-react';
 import AccordionSidebar from './AccordionSidebar.jsx';
 
-const statusLabel = item => item.status === 'completed' ? 'Completed' : item.status === 'locked' ? 'Locked' : item.status === 'query' ? 'Query raised' : item.status === 'rework' ? 'Rework' : 'In progress';
+const statusLabel = item => item.status === 'completed' ? 'Completed' : item.status === 'locked' ? 'Locked' : item.status === 'query' ? 'Query raised' : item.status === 'rework' ? 'Needs verification' : 'In progress';
 const safeRead = (key, fallback) => { try { const value = localStorage.getItem(key); return value == null ? fallback : value === 'true'; } catch { return fallback; } };
 
 export function stageNavigationDefaultCollapsed(width = typeof window === 'undefined' ? 1920 : window.innerWidth) { return width <= 1440; }
 export function activeLabelContrast() { const rgb = [49,95,232].map(value => { const channel=value/255; return channel<=0.04045?channel/12.92:((channel+0.055)/1.055)**2.4; }); return 1.05/(0.2126*rgb[0]+0.7152*rgb[1]+0.0722*rgb[2]+0.05); }
 
-export default function CaseStageNavigation({items = [], activeId, permissions = [], employeeKey = 'guest'}) {
+export default function CaseStageNavigation({items = [], activeId, permissions = [], employeeKey = 'guest', canReturn = false, onReturn}) {
   const storageKey = `ayodhya-case-stage-panel:${employeeKey}`;
   const [collapsed, setCollapsed] = useState(() => safeRead(storageKey, stageNavigationDefaultCollapsed()));
   const [narrowViewport, setNarrowViewport] = useState(() => typeof window !== 'undefined' && window.innerWidth <= 1024);
   const [flyoutId, setFlyoutId] = useState(null);
+  const [showReturnForm, setShowReturnForm] = useState(false);
+  const [returnReason, setReturnReason] = useState('');
+  const [returnBusy, setReturnBusy] = useState(false);
+  const [returnError, setReturnError] = useState('');
   const nodeRefs = useRef([]);
   const rootRef = useRef(null);
   const visible = useMemo(() => items.filter(item => item.id !== 'application-history'), [items]);
@@ -38,6 +42,14 @@ export default function CaseStageNavigation({items = [], activeId, permissions =
     nodeRefs.current[next]?.focus();
   };
   const openStage = item => { item.onToggle?.(); setFlyoutId(current => current === item.id ? null : item.id); };
+  const submitReturn = async event => {
+    event.preventDefault();
+    if (returnReason.trim().length < 3 || !onReturn) return;
+    setReturnBusy(true); setReturnError('');
+    try { await onReturn(returnReason.trim()); setReturnReason(''); setShowReturnForm(false); }
+    catch (error) { setReturnError(error.message || 'The case could not be returned.'); }
+    finally { setReturnBusy(false); }
+  };
 
   return <aside ref={rootRef} className={`application-detail-menu case-stage-navigation ${trackerMode ? 'is-tracker' : 'is-expanded'}`} aria-label="Case workflow">
     <div className="case-stage-panel-head"><button type="button" className="case-stage-mode-toggle" onClick={modeToggle} aria-label={trackerMode ? 'Expand stage panel' : 'Collapse stage panel'} aria-expanded={!trackerMode} title={trackerMode ? 'Expand stages' : 'Collapse stages'}>{trackerMode ? <ChevronRight size={16}/> : <ChevronLeft size={16}/>}</button></div>
@@ -59,11 +71,21 @@ export default function CaseStageNavigation({items = [], activeId, permissions =
           <span className="case-stage-tooltip" id={tooltipId} role="tooltip">{item.label} · {status}{current && activeName ? ` · Step ${stepIndex + 1} of ${item.children.filter(step => !step.id.startsWith('query-')).length} (${activeName})` : ''}</span>
           {flyoutId === item.id && <div className="case-stage-flyout" role="group" aria-label={`${item.label} steps`}>
             <strong>{item.label} <small>· {status}</small></strong>
-            {(item.children || []).map(step => <button type="button" key={step.id} className={`case-stage-flyout-step ${step.active ? 'active' : ''} ${step.locked ? 'locked' : ''}`} aria-current={step.active ? 'step' : undefined} disabled={step.locked} onClick={() => { step.onSelect?.(); setFlyoutId(null); }}><span>{step.status === 'Completed' ? <Check size={13}/> : step.locked ? <LockKeyhole size={13}/> : step.status === 'Rework' ? <RotateCcw size={13}/> : step.status === 'Query Raised' ? <AlertCircle size={13}/> : <Circle size={13}/>}</span>{step.label}<small>{step.status || (step.locked ? 'Locked' : '')}</small></button>)}
+            {(item.children || []).map(step => <button type="button" key={step.id} className={`case-stage-flyout-step ${step.active ? 'active' : ''} ${step.locked ? 'locked' : ''}`} aria-current={step.active ? 'step' : undefined} aria-label={step.locked?`${step.label}. ${step.disabledReason||'Complete the required earlier steps before opening this step.'}`:undefined} title={step.locked?step.disabledReason||'Complete the required earlier steps before opening this step.':undefined} disabled={step.locked} onClick={() => { step.onSelect?.(); setFlyoutId(null); }}><span>{step.status === 'Completed' ? <Check size={13}/> : step.locked ? <LockKeyhole size={13}/> : step.status === 'Rework' ? <RotateCcw size={13}/> : step.status === 'Query Raised' ? <AlertCircle size={13}/> : <Circle size={13}/>}</span>{step.label}<small>{step.locked?step.disabledReason||'Complete the required earlier steps before opening this step.':step.status||''}</small></button>)}
           </div>}
         </div>;
       })}
     </nav> : <AccordionSidebar items={items} ariaLabel="Case workflow stages" defaultOpenId={visible.find(item => item.status === 'current')?.id} activeId={activeId} permissions={permissions} className="case-workflow-accordion" onToggleCollapsed={modeToggle} collapsed={false}/>}
+    {canReturn&&<div className="case-return-action">
+      {!showReturnForm?<button type="button" className="text-button" onClick={()=>setShowReturnForm(true)}>Return to previous step</button>:
+        <form onSubmit={submitReturn}>
+          <label>Reason for return<textarea value={returnReason} maxLength={500} minLength={3} required onChange={event=>setReturnReason(event.target.value)}/></label>
+          <small>Enter a reason of at least 3 characters. Saved data stays available and later steps are marked as needing redo.</small>
+          <button type="submit" className="accent" disabled={returnBusy||returnReason.trim().length<3}>Return case</button>
+          <button type="button" className="text-button" disabled={returnBusy} onClick={()=>setShowReturnForm(false)}>Cancel</button>
+          {returnError&&<p className="field-error" role="alert">{returnError}</p>}
+        </form>}
+    </div>}
     <div className="case-stage-compact-summary" aria-live="polite">{activeStage?.label}{activeStep ? ` · ${activeStep.label}` : ''}</div>
   </aside>;
 }

@@ -199,6 +199,55 @@ def find_or_add(connection, target, keys, **values):
     return row
 
 
+def _reconcile_seeded_preops_completion_states(connection, cases, now):
+    """Keep dev/test demo completion labels consistent with the canonical rule registry."""
+    from app.shared.rule_registry import evaluate_preops_readiness, incomplete_seeded_preops_completions
+    from app.shared.db import table
+
+    requirements = table("los", "loan_requirement")
+    products = table("los", "product_versions")
+    states = table("los", "preops_case_state")
+    documents = table("los", "application_documents")
+    queries = table("los", "application_queries")
+    seeded = connection.execute(select(cases.c.id, requirements.c.product_version_id,
+        states.c.completed_steps, states.c.step_state, states.c.kyc_consent,
+        states.c.kyc_results, states.c.screening, products.c.product_code,
+        products.c.sub_product_code).select_from(
+            cases.join(requirements, requirements.c.application_id == cases.c.id)
+            .join(products, products.c.id == requirements.c.product_version_id)
+            .join(states, states.c.application_id == cases.c.id)
+        ).where(cases.c.application_number.like("APP-%DEMO%"))).mappings().all()
+    from app.modules.product_policy.public import get_application_product
+    for row in seeded:
+        completed = list(row["completed_steps"] or [])
+        if not completed:
+            continue
+        product = get_application_product(row["product_code"], row["sub_product_code"] or "STANDARD")
+        configuration = product.get("configuration") or {}
+        checklist = product.get("document_checklist") or []
+        required = set(configuration.get("required_documents") or [])
+        required.update(item.get("document_code") or item.get("code") for item in checklist if item.get("mandatory"))
+        accepted = connection.execute(select(documents.c.category).where(
+            documents.c.application_id == row["id"], documents.c.review_status == "VERIFIED")).scalars().all()
+        open_queries = connection.scalar(select(func.count()).select_from(queries).where(
+            queries.c.application_id == row["id"], queries.c.status.in_(("OPEN", "RESPONDED", "REOPENED")))) or 0
+        screening = dict(row["screening"] or {})
+        screening["negative_list_enabled"] = configuration.get("negative_list_enabled", True)
+        context = {"required_documents": sorted(required - {None}), "accepted_documents": accepted,
+            "consent_recorded": bool((row["kyc_consent"] or {}).get("consented_at")),
+            "kyc_results": row["kyc_results"] or {}, "screening": screening,
+            "open_query_count": int(open_queries)}
+        readiness = {step: evaluate_preops_readiness(step, context) for step in completed}
+        invalid = incomplete_seeded_preops_completions(completed, readiness)
+        if invalid:
+            step_state = dict(row["step_state"] or {})
+            for step in invalid:
+                step_state[step] = "Needs Redo"
+            connection.execute(states.update().where(states.c.application_id == row["id"]).values(
+                step_state=step_state, updated_at=now))
+            print(f"Seed consistency: {row['id']} · marked incomplete Pre-Ops steps Needs Redo: {', '.join(invalid)}")
+
+
 def _seed_all():
     from .api import database, password_hash, table
     from app.modules.los.api.credit_workflow import _minimal_pdf
@@ -584,8 +633,8 @@ def _seed_all():
                 db.execute(credit_state.insert().values(application_id=approval_id,
                     assigned_analyst_id=analyst_id, priority="NORMAL", tat_started_at=created,
                     tat_due_at=created + timedelta(hours=24), tat_paused_at=None, tat_breached=False,
-                    step_state={"CAM (Credit Appraisal Memo)":"Completed",
-                        "Deviations":"Completed","Recommendation":"Completed","Credit Approval":"In Progress"},
+                    step_state={"CAM (Credit Appraisal Memo)":"Pending",
+                        "Deviations":"Pending","Recommendation":"Pending","Credit Approval":"In Progress"},
                     updated_at=created))
                 db.execute(application_sections.insert().values(application_id=approval_id,
                     section_code="borrower", payload={"full_name":"Demo Credit Approval Applicant",
@@ -635,6 +684,42 @@ def _seed_all():
                         details={"required_role":roles_needed[-1],"amount_role":roles_needed[-1]}))
                     approval_chain_data.append({"id":inserted_chain.inserted_primary_key[0],"application_id":approval_id,
                         "role":role_code,"status":status})
+
+            # A clean Pre-Ops practice case deliberately waits for consent at
+            # KYC. It carries no completed KYC checks and belongs to PREOPS001.
+            kyc_demo_number = "APP-PREOPS-KYC-DEMO-001"
+            existing_kyc_demo = db.execute(select(cases.c.id).where(
+                cases.c.application_number == kyc_demo_number)).scalar_one_or_none()
+            if existing_kyc_demo is None:
+                preops_user_id = employees["PREOPS001"][0]
+                creator_id, creator_role_id = employees["SM001"]
+                created = now
+                allocation_assignments = table("los", "allocation_assignments")
+                result = db.execute(cases.insert().values(application_number=kyc_demo_number,
+                    customer_id=customer_ids[1], user_id=creator_id, sourced_by_user_id=creator_id,
+                    branch_id=1, role_id=creator_role_id, created_at=created))
+                kyc_demo_id = result.inserted_primary_key[0]
+                db.execute(requirements.insert().values(application_id=kyc_demo_id,
+                    product_version_id=personal_version, requested_amount=150000, tenure_months=24,
+                    purpose="Pre-Ops KYC practice", product_fields={}))
+                db.execute(summary.insert().values(application_id=kyc_demo_id, stage="Pre-Ops",
+                    sub_stage="KYC Verification", status="In Progress", assignee_user_id=preops_user_id,
+                    stage_entered_at=created))
+                db.execute(application_sections.insert().values(application_id=kyc_demo_id,
+                    section_code="borrower", payload={"full_name":"Demo KYC Practice Applicant",
+                        "date_of_birth":"1992-08-15", "current_address":"Branch 1, KYC Practice Residence"},
+                    completion_status="INCOMPLETE", updated_by=creator_id, updated_at=created))
+                preops_state = table("los", "preops_case_state")
+                db.execute(preops_state.insert().values(application_id=kyc_demo_id,
+                    kyc_consent={}, kyc_results={}, screening={}, completed_steps=[], step_state={},
+                    updated_by=preops_user_id, updated_at=created))
+                db.execute(allocation_assignments.insert().values(application_id=kyc_demo_id,
+                    stage_code="Pre-Ops", team_id=team_ids["PREOPS"], assigned_user_id=preops_user_id,
+                    assigned_at=created, status="OPEN", assignment_kind="SEED",
+                    remarks="Development/test KYC practice case"))
+                print(f"KYC practice case: {kyc_demo_number} · id={kyc_demo_id} · assigned to PREOPS001")
+            else:
+                print(f"KYC practice case: {kyc_demo_number} · id={existing_kyc_demo} · existing case retained")
         allocation_assignments = table("los", "allocation_assignments")
         credit_state = table("los", "credit_workflow_state")
         for item in db.execute(select(cases.c.id, summary.c.assignee_user_id, summary.c.stage).select_from(
@@ -649,6 +734,11 @@ def _seed_all():
                     stage_code="Credit", team_id=team_ids["CREDIT"], assigned_user_id=item["assignee_user_id"],
                     assigned_at=now, status="OPEN", assignment_kind="SEED",
                     remarks="Seeded Credit workload example"))
+        _reconcile_seeded_preops_completion_states(db, cases, now)
+        for app_number in ("APP-CAM-DEMO-001", "APP-PREOPS-KYC-DEMO-001"):
+            demo_id = db.execute(select(cases.c.id).where(cases.c.application_number == app_number)).scalar_one_or_none()
+            if demo_id is not None:
+                print(f"Seed case: {app_number} · id={demo_id}")
     print("Development sample data ready.")
 
 
@@ -667,6 +757,9 @@ def seed():
                      "POSTOPS003", "QC001", "QC002"):
             email, _ = deterministic_employee_contact(code)
             print(f"  {code} · {email}")
+        print("Demo workflow cases (existing cases are retained):")
+        print("  APP-CAM-DEMO-001 · Credit Appraisal demo (existing)")
+        print("  APP-PREOPS-KYC-DEMO-001 · KYC practice · PREOPS001")
 
 
 if __name__ == "__main__":

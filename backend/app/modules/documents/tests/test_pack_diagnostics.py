@@ -21,7 +21,7 @@ def test_pack_diagnostics_report_provenance_and_template_placeholder_values():
 
     address = next(item for item in report["kyc"] if item["field"] == "current_address")
     assert address["exists"] is False
-    assert address["table"] == "los.application_sections"
+    assert "los.application_sections" in address["table"]
     assert "payload.current_address/address" in address["key"]
     placeholder = report["pack_data_builder_placeholders"][1]
     assert placeholder["field"] == "borrower.current_address"

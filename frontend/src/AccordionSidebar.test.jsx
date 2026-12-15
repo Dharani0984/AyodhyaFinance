@@ -60,7 +60,9 @@ describe('AccordionSidebar',()=>{
     const {rerender}=render(<AccordionSidebar items={items} permissions={[]}/>);
     expect(screen.queryByRole('button',{name:'Secure'})).toBeNull();
     rerender(<AccordionSidebar items={items} permissions={['masters.read']} defaultOpenId="secure"/>);
-    expect(screen.getByRole('button',{name:'Future step'}).disabled).toBe(true);
-    expect(screen.getByRole('button',{name:'Future step'}).getAttribute('aria-disabled')).toBe('true');
+    const lockedStep=screen.getByRole('button',{name:/^Future step\./});
+    expect(lockedStep.disabled).toBe(true);
+    expect(lockedStep.getAttribute('aria-disabled')).toBe('true');
+    expect(lockedStep.textContent).toContain('Complete the required earlier steps before opening this step.');
   });
 });
