@@ -1,6 +1,9 @@
 """Stable LOS interface for event consumers and other modules."""
 from app.modules.los.services.branch_reference_service import handle_branch_changed_v1
 
+from app.modules.los.services.nominee import downstream_nominee
+
+
 def create_application_stage_router(actor_dependency):
     from app.modules.los.api.application_stage import create_application_stage_router as build
     return build(actor_dependency)
@@ -170,7 +173,6 @@ def load_document_context(application_id, user_id):
             "mobile": company_signatory.get("mobile"), "email": company_signatory.get("email"),
             "method": company_signatory.get("method")})
     election = get_application_election(application_id)
-    from app.modules.los.services.nominee import downstream_nominee
     current_insurance_nominee = downstream_nominee(application_nominee,
         election.get("nominee_json") if election else None)
     from app.modules.los.services.loan_number_service import get_loan_number
@@ -225,6 +227,6 @@ def load_document_context(application_id, user_id):
     return context
 
 
-__all__ = ["create_application_stage_router", "create_credit_workflow_router", "create_allocation_router",
+__all__ = ["downstream_nominee", "create_application_stage_router", "create_credit_workflow_router", "create_allocation_router",
            "create_post_sanction_router", "handle_branch_changed_v1", "load_document_context",
            "get_loan_number", "subscribe_loan_number_consumer"]

@@ -169,7 +169,7 @@ def create_router(actor_dependency, identify, context_loader):
 
     @router.post("/applications/{application_id}/election")
     def record_election(application_id: int, data: ElectionInput, request: Request, user: int = Depends(actor_dependency)):
-        from app.modules.los.services.nominee import downstream_nominee
+        from app.modules.los.public import downstream_nominee
         require_ops(user); context = context_loader(application_id, user)
         application_nominee = context.get("application_nominee") or {}
         nominee_payload = downstream_nominee(application_nominee, data.nominee)
@@ -265,7 +265,7 @@ def create_router(actor_dependency, identify, context_loader):
 
 def _mapped_form(context, election):
     """Return only fields from the approved mapping. Never insert scribe text by default."""
-    from app.modules.los.services.nominee import downstream_nominee
+    from app.modules.los.public import downstream_nominee
     mapping_table = table("insurance", "form_mappings")
     with database("insurance").connect() as conn:
         mapping = conn.execute(select(mapping_table).where(mapping_table.c.plan_id == election["plan_id"],

@@ -120,13 +120,12 @@ do not accept a health declaration. Provider calls are MOCK only.
 
 ## Run the LOS workflow locally
 
-Provision three MySQL 8 databases, copy backend/.env.example to backend/.env,
+Use local MySQL 8, copy backend/.env.example to backend/.env,
 and enter your local database credentials and a SESSION_SECRET of at least 32
 random bytes. Set DEMO_EMPLOYEE_PASSWORD to a local-only password of at least
 12 characters. The API, migrations and seed load these values from backend/.env.
 The screening flow encrypts the bureau response before saving it. Keep
-`INTEGRATION_ADAPTER_ENCRYPTION_KEY` stable: `scripts\\setup.ps1` reuses a saved
-key or creates one and writes it to the git-ignored `backend/.env`. For a manual
+`INTEGRATION_ADAPTER_ENCRYPTION_KEY` stable. Keep the key in the environment or git-ignored `backend/.env`. For a manual
 setup in Windows PowerShell, run the following once only if the key is absent:
 
 ```powershell
@@ -533,7 +532,7 @@ Pre-Ops API examples (all paths below are appended to `/api`):
 - `POST /branches/{branch}/cases/{number}/preops/kyc/manual` for Ops result + remarks, with consent and audit
 - Los workflow migrations `0034_screening_product_flag` and `0035_verification_checklist_settings` supply the default-on negative-list switch, per-product verification checks and optional KYC provider settings
 
-The API enforces Pre-Ops writes for Ops/Admin; Sales can respond to queries, and Credit can read bureau results. Existing module migrations run with `scripts\\setup.ps1` (fresh local MySQL 8 plus seed/login) or `scripts\\migrate.ps1` (existing database). The adapter is included as the tenth migration root. `scripts\\e2e.ps1` and its Playwright backend use an already running local MySQL server and do not invoke Docker; pass `-DatabaseHost`, `-DatabasePort`, `-DatabaseUser`, and `-DatabasePassword` or set `MYSQL_HOST`, `MYSQL_PORT`, `MYSQL_USER`, and `MYSQL_ROOT_PASSWORD`. They create isolated E2E databases, so the MySQL user must have `CREATE DATABASE` privileges. Recent project reports note that the browser flow requires local MySQL and Playwright Chromium; execution status is recorded per run rather than inferred from this setup guide.
+The API enforces Pre-Ops writes for Ops/Admin; Sales can respond to queries, and Credit can read bureau results. Existing module migrations run with `scripts\\setup.ps1` (fresh local MySQL 8, seed separately) or `scripts\\migrate.ps1` (existing database). The adapter is included as the tenth migration root. `scripts\\e2e.ps1` and its Playwright backend use an already running local MySQL server and do not invoke Docker; pass `-DatabaseHost`, `-DatabasePort`, `-DatabaseUser`, and `-DatabasePassword` or set `MYSQL_HOST`, `MYSQL_PORT`, `MYSQL_USER`, and `MYSQL_ROOT_PASSWORD`. They create isolated E2E databases, so the MySQL user must have `CREATE DATABASE` privileges. Recent project reports note that the browser flow requires local MySQL and Playwright Chromium; execution status is recorded per run rather than inferred from this setup guide.
 
 Relevant endpoints are rooted at `/api/los/application`:
 - `GET /options`, `GET /branches/{branch_id}/sourcing-employees`, `GET /pincodes/{pincode}`
@@ -824,19 +823,19 @@ tests plus the production frontend build from Windows PowerShell:
 .\scripts\test.ps1
 ```
 
-For a fresh local MySQL 8 setup, migrations, deterministic seed and SUPER01
-login check, run:
+For local MySQL 8 set MYSQL_ROOT_PASSWORD, DEMO_EMPLOYEE_PASSWORD,
+SESSION_SECRET and INTEGRATION_ADAPTER_ENCRYPTION_KEY in the environment.
+Run setup and seed explicitly in the same PowerShell session.
 
 ```powershell
 .\scripts\setup.ps1
+.\scripts\seed.ps1
 ```
 
-The script starts MySQL 8 and Redis with Docker Compose. Set
-`DEMO_EMPLOYEE_PASSWORD` and `MYSQL_ROOT_PASSWORD` first if you need values
-other than the local development defaults. `scripts/migrate.ps1` upgrades all
-nine Alembic roots in dependency order. It can target an existing database
-prefix with `-DatabasePrefix`; use a copy of the existing databases when
-checking a preserved-row upgrade.
+Setup creates missing databases and runs all ten Alembic configurations.
+For an existing schema use scripts/migrate.ps1. Neither command seeds data.
+Use a dedicated local database prefix. The isolated E2E runner needs CREATE
+and DROP DATABASE privileges and ports 8000 and 5173 free.
 
 Run the Playwright UI suite separately:
 

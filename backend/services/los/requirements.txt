@@ -1,7 +1,7 @@
-alembic>=1.14,<2
-SQLAlchemy>=2.0,<3
-PyMySQL>=1.1,<2
-reportlab>=4.2,<5
-pypdf>=5,<7
-Jinja2>=3.1,<4
-WeasyPrint>=62,<70
+alembic==1.20.1
+SQLAlchemy==2.1.10
+PyMySQL==1.2.4
+reportlab==4.4.10
+pypdf==7.4.0
+Jinja2==3.1.6
+WeasyPrint==69.0

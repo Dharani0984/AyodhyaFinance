@@ -1,5 +1,4 @@
 -r backend/requirements.txt
--r backend/services/los/requirements.txt
-pytest>=8,<10
-httpx>=0.27,<1
-ruff>=0.11,<1
+pytest==9.2.0
+httpx==0.28.1
+ruff==0.17.7

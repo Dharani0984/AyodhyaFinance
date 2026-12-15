@@ -1,0 +1,219 @@
+# Ayodhya LOS delivery specification
+
+## ROLE
+ You are the lead engineer finishing a lending platform (LOS now, LMS and Accounts later).
+Work in the repository on branch `development` only. Never push to UAT or main.
+
+## PRODUCT
+ Ayodhya Business Finance. Personal / Employee Loan first; other products are config
+later. Stack: React (Vite) + FastAPI modular monolith (modules with their own MySQL databases,
+migrations and public.py boundaries), Celery + Redis, local MySQL 8 without Docker, Playwright.
+Roles: Sales (SM, BM), Pre-Ops, Credit (analyst, manager, regional head, CCO), Sanction and
+Post-Ops, QC, Super Admin. Attached references: Loan_Products.xlsx, a sample 72-page loan
+agreement pack, the Kotak insurance membership form, redacted Easebuzz eNACH samples, my screenshots.
+
+## HOW TO WORK (mandatory)
+1. First create docs/SPEC.md (this brief, structured), docs/PROGRESS.md (a table per phase: status,
+   verified items, unverified items, open defects) and docs/DEFECTS.md (id, severity, steps,
+   status). Update them at the end of every phase.
+2. Work through PHASES 0 to 9 in order. At the end of each phase: run everything you can, push to
+   development, and reply with: what works, REAL test counts, what is unverified and why, the
+   exact PowerShell commands I should run, a manual test script with logins. Then STOP and wait
+   for me to say "next". Never start the next phase on your own.
+3. Never claim something works unless you ran it. Label anything not run "unverified". Unit tests
+   are not proof: add API tests that call every endpoint with realistic payloads and UI tests for
+   every screen. A screen is done only when it works with seeded data in the real UI.
+4. STANDARD RULES for everything: never a blank screen or raw error text; plain words; validation
+   messages appear next to the field plus one short toast; every disabled control explains why;
+   one primary button per step; no horizontal overflow and no overlapping at 1366, 1536 and 1920
+   px; no rule or maker-checker is weakened; seeds are idempotent and never reset progress;
+   commands I run must work in Windows PowerShell 5.1 (you may use Bash in your own workspace);
+   scan changed files (and committed blobs) for NUL bytes and BOMs before every commit; secrets
+   only in environment variables.
+
+## DEFAULTS (use unless I say otherwise, do not ask)
+ max 3 co-applicants and 3 guarantors per case
+(configurable); co-applicant income counted 100 percent in FOIR, guarantor income not counted;
+guarantor liability joint and several, one Deed of Guarantee per guarantor; Pre-Sanction skipped
+for Personal Loan; all fees are shown at sanction and deducted at disbursal (net disbursal), APR on
+net amount; the fee breakup is LOCKED when the sanction is issued, before the KFS pack is
+generated and before customer acceptance; approval levels (DRAFT, editable): Credit Manager up to
+Rs 3,00,000, Regional Credit Head up to Rs 10,00,000, CCO above; loan number AF + 2-digit year +
+5-digit sequence, generated at final credit approval; stage to team map: Pre-Ops -> Pre-Ops team,
+Credit -> Credit team, Sanction, Post-Ops and Disbursal -> Post-Ops team, QC -> QC team;
+Super Admin sees everything, allocates and configures, but does not make credit, sanction or
+disbursal decisions.
+
+## Phase 0 — BASELINE AND TOOLING
+
+Pull, scan committed blobs for NUL bytes and repair; add pyflakes or ruff (undefined names), a
+compileall check and the NUL/BOM scan to the test script. Pinned requirements (pypdf 7 compatible).
+PowerShell scripts that call Python entry points: setup, migrate (ALL alembic configs in order,
+stop on the first failure), seed (idempotent, deterministic unique mobiles and emails), test, e2e
+(local MySQL, creates and drops its own test databases, starts API and Vite, no Docker), run-
+backend, reset-demo (explicit only). Reproduce and register every defect in DEFECTS.md, including
+the items in Phase 1 and 2.
+
+## Phase 1 — UI FOUNDATION
+
+One design system: 8 px spacing scale, content uses the full width, collapsible nav, sticky header
+that never covers content. A toast system (success, error, warning, info; stacking; auto-dismiss;
+aria-live), inline alerts for blocking issues, confirm dialogs for destructive actions, field-level
+errors, loading skeletons, empty and error states with Retry, and a "disabled because" pattern.
+Fix overlaps: the Branch Manager login side navigation is broken and the sticky summary strip
+overlaps content. Menu tests for every seeded role. Reusable components: StepLayout, TabChecklist
+(status icons, auto-advance, collapse when done), ReadinessLine (driven by the rule registry),
+PartyCard, StatusChip. Screenshot checks at the three widths.
+
+## Phase 2 — APPLICATION STAGE DEFECTS
+
+1. Upload error "Cannot read properties of null (reading 'reset')": find every place where a form
+   or event is used after an await; fix; upload shows progress, success and friendly errors.
+2. Field-level error mapping plus toast for all forms.
+3. Tab completion: each tab shows a green tick in the tab row and in the sidebar; when all mandatory
+   tabs are done Application Entry completes by itself; fix the case where it stays "in progress";
+   Bureau and Bank Summary tabs show "Pending (Pre-Ops)" and do not block Sales Submission.
+4. PSR photos: seed and show the rules (JPG, PNG, up to 5 MB, minimum 3, types) before upload,
+   validate on client and server with per-photo errors; the message "PSR photo formats and size
+   limit are not configured" must never appear.
+5. Nominee dropdown listing the co-applicants and guarantors by name and relationship plus "Other";
+   selecting one fills the details from that party and keeps them in sync.
+6. Query module: raise from any tab (document, data, clarification; linked party, field or
+   document; assignee; due date), Open, Responded, Cleared, Reopened, inbox, badges; open queries
+   block the step and pause its TAT.
+7. TAT: hours per stage and step from policy; clock runs in working hours and days with holidays,
+   pauses during queries, stops at completion; shows "Due ... 5h left", "Paused (query)",
+   "Breached by 2h", warning at 80 percent. Fix demo data that shows breached or not started
+   wrongly.
+8. One Application Entry page with tabs (Borrower, Summary, Financial, Parties, Documents, PSR,
+   Nominee), autosave with "Saved hh:mm", fewer clicks (report the click count before and after).
+
+## Phase 3 — PARTIES (MULTIPLE CO-APPLICANTS AND GUARANTORS)
+
+Party table (applicant, co-applicant, guarantor; sequence; personal, employment, income, address,
+PAN, consent; Aadhaar never in full), versioned and audited, existing cases migrated. Product
+rules per party type: not allowed, optional or mandatory, min and max count, allowed relationships,
+income counting percentage, document checklist per party type. Dynamic parties list in Application
+Entry (add, remove with reason), header summary "Applicant + 2 co-applicants + 2 guarantors",
+dedupe per party and exposure warning, duplicate PAN or mobile checks, readiness per party.
+
+## Phase 4 — ALLOCATION, TEAMS, NOTIFICATIONS
+
+Teams, team members and the stage-to-team map (masters, maker-checker). Automatic allocation on
+stage entry: active, available, in scope, under capacity, conflicts excluded (preparer cannot
+approve, QC differs from Post-Ops maker, sanction officer differs from credit approvers), lowest
+weighted open-case count, send-back returns to the previous owner, leave triggers re-allocation,
+concurrency safe. Remove the separate Credit Allocation step. Allocation menu for Super Admin and
+managers: Unassigned, Assigned, Workload; manual assign, reassign (reason), bulk assign; the user
+dropdown lists ONLY members of the team that owns the case's current stage. Dev and test only
+"View as user". Seed users team-wise (Sales 2 SM and 1 BM; Pre-Ops 3; Credit 3 analysts, 2
+managers, 1 regional head, 1 CCO; Post-Ops 3; QC 2). Notifications: email and in-app bell on
+assignment, send-back, query, approval pending, TAT warning and breach; every email copied to the
+super admin address list (Settings: recipients, CC or BCC, per event, digest); Outbox mode in dev;
+templates in English and Telugu; no Aadhaar or full PAN in emails.
+
+## Phase 5 — PRE-OPS
+
+Per party: document scrutiny (accept, reject with reason, a rejection raises a query), KYC with
+consent per party (PAN, Aadhaar last 4, address, bank account for the applicant and any mandate
+account holder; manual verification with remarks, provider optional; verified name, PAN and address
+stored for the document pack), screening per party (dedupe, negative list, bureau). Bureau tab per
+party (score 300-900, report date not in future, active loans 0-50, overdue, DPD counts, enquiries,
+written-off flag; manual or provider) with the policy result. Queries and TAT as above.
+
+## Phase 6 — CREDIT
+
+CAM with seven tabs saved permanently per tab (reload, restart and reseed never lose progress; a
+failed submit never deletes drafts); Eligibility runs approved policy values only and shows one
+blocking message when the policy is not approved; Proposed terms with live EMI and fee breakup;
+Submit freezes a CAM version and generates a PDF; the submit reads saved data and never needs a
+new payload. Deviation type master (FOIR above limit, bureau score below minimum, employment
+tenure below minimum, age at maturity, amount above limit, income documents mismatch, KYC or
+address mismatch, residence stability, recent DPD, high obligations, guarantor profile weak,
+negative field report) with severity and required approval level; Deviations tab with type
+dropdown, policy and actual values, reason and mitigant; skipped when none. Recommendation
+(approve, reject with reason code, send back). Combined income across parties. Credit Approval
+hierarchy: required level = the higher of the amount band and the deviation authority, automatic
+forwarding, approve, reject, send back, escalate, delegation, nobody approves a case they prepared
+or recommended, banner "With: <role, name> since <date>". Final approval freezes the decision
+(amount, tenure, rate, conditions, sanction validity in days, fee snapshot) and generates the LOAN
+NUMBER (immutable, concurrency safe, VOID if rejected or lapsed, mapped to the application id,
+searchable). Names, never ids, everywhere ("Credit Analyst One", not "Employee 16").
+
+## Phase 7 — eNACH (EASEBUZZ) — target scope
+
+New `enach` module and an Easebuzz adapter in integration_adapter (modes MOCK and SANDBOX; PROD
+guarded). Real shapes from my samples: create link POST testdashboard.easebuzz.in/easycollect/v1/
+create (merchant_txn, key, name, email, phone, amount 1.00, expiry_date DD-MM-YYYY,
+is_auto_debit_link and is_auto_debit_seamless true, auth_details {max_debit_amount,
+auto_debit_type ENACH, final_collection_date, holder_account_number, holder_account_type,
+holder_bank_ifsc, holder_bank_code, auth_mode DebitCard or NetBanking, amount_rule MAX, frequency
+MONTHLY}, operation sms/email/whatsapp, hash) returning payment_url and short_url; completion
+check POST .../easycollect/v1/list (search_for merchant_txn, additional_data autocollect_details)
+returning payment_made, status Paid or Unpaid and autocollect_details with umrn, txn_id,
+payment_status (initiated, failed); mandate retrieve GET sandboxapi.easebuzz.in/autocollect/v1/
+mandate/{transaction_id}/ and list GET .../autocollect/v1/mandate/?created_at=&mandate_type=ENACH
+returning status authorized or failed, umrn, response_meta code and description. Read the docs
+pages (create link, mandate list and retrieve, debit request pages, sandbox testing credentials,
+easy collect APIs). They are JavaScript rendered: if you cannot read how the HASH and the
+AUTHORIZATION header are computed, do NOT guess; build the signing behind an interface with tests,
+continue with MOCK, and ask me for that section. Key and salt only in environment variables
+(EASEBUZZ_KEY, EASEBUZZ_SALT, EASEBUZZ_MODE); never in git or logs; account numbers encrypted and
+masked; redacted sample payloads as test fixtures. Status engine: DRAFT, LINK_SENT (Unpaid),
+INITIATED (Paid with payment_status initiated), AUTHORIZED (retrieve status authorized; store
+umrn, bank reference, auth mode, bank code), FAILED (plain reason from response_meta), EXPIRED,
+CANCELLED, SUPERSEDED, NEEDS_REVIEW; each attempt a new merchant_txn; Celery polling plus manual
+refresh plus an optional callback. Workflow: step "eNACH Mandate" in the Credit stage after
+Recommendation and before Credit Approval (position and requirement in workflow_master per
+product); Credit Approval stays locked until the mandate is AUTHORIZED or an approved fallback
+(PDC or SI, maker-checker) exists. Terms come from the proposed terms (max debit = EMI x buffer,
+end date = loan end + buffer); if the approver changes the terms so the mandate no longer covers
+them, mark NEEDS_REVIEW and require a new attempt; cancel the mandate when the case is rejected or
+cancelled. Mandate account holder is selectable among parties with a verified bank account.
+Screen: tabs Bank details, Mandate terms, Send link, Status (timeline, auto refresh every 15 s,
+attempt history, retry with reason). Debit request initiate, list and retrieve: interfaces only,
+for the LMS. Developer-only mock outcome panel.
+
+## Phase 8 — SANCTION TO DISBURSAL
+
+Sanction Decision (frozen credit decision, fee breakup, authority, maker != checker, issue locks
+the fee breakup, APR never below the nominal rate, rate within the product corridor). Document
+pack from the 14-document structure of my sample agreement: validation gate (no unresolved
+placeholder, parties' KYC values present, locked fee breakup matches the approved snapshot);
+plain-language failure messages with a Go to link to the owning step (never raw JSON); per-party
+acceptance; one Deed of Guarantee per guarantor; parties clause and schedule in the agreement;
+e-stamp and e-sign adapters (MOCK) with signers in order (applicant, co-applicants, guarantors,
+company), per-party resend; optional credit-life insurance with the Kotak form mapped (joint life
+for exactly one chosen co-applicant). Post-Ops agreement verification and mandate verification
+(auto from the authorized eNACH), QC per party with rework routing, Disbursal: bank verification,
+request (net amount), approval limits, payout with idempotency, UTR, events. After payout the
+case is read-only and loan_ready_for_boarding carries the parties list and the mandate (umrn).
+
+## Phase 9 — END-TO-END TESTING AND HARDENING
+
+Run and fix until green: (a) full happy path from lead to payout with 2 co-applicants and 2
+guarantors and eNACH authorized; (b) the same with no parties; (c) one negative path per stage;
+(d) query loops, TAT breach, send-back at each stage, reject with reason, eNACH failed then
+retried, mandate invalidated by changed terms; (e) every role's menu and permissions, branch
+isolation, maker-checker, super admin limits, View as user blocked in production; (f)
+concurrency (allocation, loan numbers, double submit); (g) PII masking and secrets scan; (h) all
+screens at 1366, 1536 and 1920 px with screenshots and no overlap; (i) migrations on a fresh
+MySQL database and on a copy of an existing one; (j) every endpoint tested with a realistic
+payload. Produce the UAT workbook (one sheet per stage, manual execution columns), the execution
+report (pass, fail, unverified; defects fixed and open by severity) and a final PROGRESS.md.
+Anything that cannot run in your environment is listed as unverified with exact commands for me.
+Do not promote to UAT or main.
+
+## Phase 7 reference index
+
+The brief lists the same create/update link twice. These are the eight distinct references.
+Keep the four original response samples outside git. Prepare redacted fixtures during Phase 7.
+
+- <https://docs.easebuzz.in/docs/payment-gateway/d0dec33e441c4-create-update-link-seamless-authorization-link-for-enach>
+- <https://docs.easebuzz.in/docs/8-autocollect-recurring-payment/r33awo13pvu98-mandate-list-e-nach-upi-2-0-si>
+- <https://docs.easebuzz.in/docs/8-autocollect-recurring-payment/1hahe2a838h3h-mandate-retrieve-e-nach-upi-2-0-si>
+- <https://docs.easebuzz.in/docs/8-autocollect-recurring-payment/ufvnjaracm2sc-debit-request-initiate-e-nach>
+- <https://docs.easebuzz.in/docs/8-autocollect-recurring-payment/nnc4sr99c6xgb-debit-request-list-e-nach-upi-2-0-si>
+- <https://docs.easebuzz.in/docs/8-autocollect-recurring-payment/saphngwn0uf04-debit-request-retrieve-e-nach-upi-2-0-si>
+- <https://docs.easebuzz.in/docs/8-autocollect-recurring-payment/426w7nkqcqoai-sandbox-testing-credentials>
+- <https://docs.easebuzz.in/docs/payment-gateway/j7zy0xpyl26ts-easy-collect-ap-is>

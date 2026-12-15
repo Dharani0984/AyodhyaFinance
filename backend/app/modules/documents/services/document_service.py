@@ -157,7 +157,7 @@ def merge_html_templates(templates: list[dict], template_values: dict, *, font_p
         first = len(writer.pages)
         for page in reader.pages:
             writer.add_page(page)
-        writer.add_outline_item(str(template.get("title") or template.get("doc_code")), first)
+        writer.add_outline_item(title=str(template.get("title") or template.get("doc_code")), page_number=first)
         sections.append({"doc_code": template.get("doc_code"), "title": template.get("title"),
                          "first_page": first + 1, "page_count": len(reader.pages), "template_version_id": template.get("id")})
 
@@ -214,7 +214,8 @@ def add_mock_signature_stamps(pdf_bytes: bytes, signers: list[dict], signed_at: 
     reader = PdfReader(BytesIO(pdf_bytes))
     writer = PdfWriter()
     labels = [f"MOCK SIGNED · {item.get('name', '')} · {signed_at} · {item.get('method', '')}" for item in signers]
-    for page in reader.pages:
+    for original in reader.pages:
+        page = writer.add_page(original)
         media = page.mediabox
         overlay_buffer = BytesIO()
         pdf = canvas.Canvas(overlay_buffer, pagesize=(float(media.width), float(media.height)))
@@ -223,7 +224,6 @@ def add_mock_signature_stamps(pdf_bytes: bytes, signers: list[dict], signed_at: 
             pdf.drawString(32, 28 + index * 8, label[:180])
         pdf.save(); overlay_buffer.seek(0)
         page.merge_page(PdfReader(overlay_buffer).pages[0])
-        writer.add_page(page)
     out = BytesIO(); writer.write(out); content = out.getvalue()
     return {"pdf": content, "sha256": sha256(content).hexdigest(), "page_count": len(writer.pages)}
 

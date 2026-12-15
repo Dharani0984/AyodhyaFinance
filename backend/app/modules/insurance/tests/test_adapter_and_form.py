@@ -1,6 +1,6 @@
 from app.modules.integration_adapter.public import create_pack_signing_session, request_estamp, submit_credit_life
 from app.modules.insurance.services.field_mapping import map_membership_fields
-from app.modules.los.services.nominee import downstream_nominee
+from app.modules.los.public import downstream_nominee
 
 
 def test_mock_estamp_and_signer_terminal_outcomes():

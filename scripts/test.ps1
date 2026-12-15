@@ -24,11 +24,11 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "Text source integrity check failed with exit code $LASTEXITCODE" }
 
     Write-Host "Compiling all backend Python files..."
-    & $pythonPath -m compileall -q backend
+    & $pythonPath -m compileall -q backend scripts
     if ($LASTEXITCODE -ne 0) { throw "Backend compileall failed with exit code $LASTEXITCODE" }
 
     Write-Host "Checking Python undefined names and imports with Ruff..."
-    & $pythonPath -m ruff check backend --select F821,F401
+    & $pythonPath -m ruff check backend scripts/local_los.py --select F821,F401
     if ($LASTEXITCODE -ne 0) { throw "Python static analysis failed with exit code $LASTEXITCODE" }
 
     Write-Host "Running backend, API, migration, policy, architecture and security tests..."

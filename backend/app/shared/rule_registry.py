@@ -133,7 +133,11 @@ def build_application_rules(configuration):
     for section_code, section_rule in configured_sections.items():
         if section_code == "co_applicants_guarantors":
             continue
-        if section_code not in mandatory_sections and not section_rule.get("required", False):
+        # Legacy products may declare only mandatory_fields. An explicit section
+        # list or required=False still controls optional sections.
+        fields_only = ("mandatory_sections" not in app_config and "required_sections" not in configuration
+                       and bool(section_rule.get("mandatory_fields")))
+        if section_code not in mandatory_sections and not section_rule.get("required", fields_only):
             continue
         required_keys = section_rule.get("mandatory_fields")
         if not required_keys:

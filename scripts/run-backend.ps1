@@ -7,7 +7,7 @@ $ErrorActionPreference = "Stop"
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $pythonPath = Join-Path $repoRoot ".venv\Scripts\python.exe"
 if (-not (Test-Path $pythonPath)) { $pythonPath = "python" }
-$env:ENVIRONMENT = "development"
+$env:PYTHONUTF8 = "1"
 $env:PYTHONPATH = (Join-Path $repoRoot "backend") + [IO.Path]::PathSeparator + $env:PYTHONPATH
 
 Push-Location (Join-Path $repoRoot "backend")

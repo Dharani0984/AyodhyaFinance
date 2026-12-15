@@ -1,19 +1,18 @@
 import {defineConfig,devices} from '@playwright/test';
-import os from 'node:os';
-
-const backendServerCommand=os.platform()==='win32'
-  ? 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File ../scripts/e2e-backend.ps1'
-  : 'bash ../scripts/e2e-backend.sh';
+const live = process.env.LOS_E2E === '1';
+const backendServerCommand='python -m uvicorn ayodhya.api:app --host 127.0.0.1 --port 8000';
 
 export default defineConfig({
   testDir:'./e2e',
   fullyParallel:false,
+  workers:2,
+  testIgnore:live ? [] : ['**/seed-login.spec.js'],
   reporter:'list',
-  use:{baseURL:'http://127.0.0.1:5173',...devices['Desktop Chrome'],launchOptions:{...(process.env.PLAYWRIGHT_CHROMIUM_PATH?{executablePath:process.env.PLAYWRIGHT_CHROMIUM_PATH}:{}),args:['--no-sandbox']}},
+  use:{baseURL:'http://127.0.0.1:5173',...devices['Desktop Chrome'],launchOptions:{...(process.env.PLAYWRIGHT_CHROMIUM_PATH?{executablePath:process.env.PLAYWRIGHT_CHROMIUM_PATH}:{}),args:['--no-sandbox','--disable-gpu']}},
   webServer:[
-    ...(process.env.PLAYWRIGHT_SKIP_BACKEND==='1'?[]:[
-      {command:backendServerCommand,url:'http://127.0.0.1:8000/openapi.json',reuseExistingServer:!process.env.CI,timeout:180000},
+    ...(!live?[]:[
+      {command:backendServerCommand,cwd:'../backend',url:'http://127.0.0.1:8000/openapi.json',reuseExistingServer:false,timeout:180000},
     ]),
-    {command:'npm run dev -- --host 127.0.0.1',url:'http://127.0.0.1:5173',reuseExistingServer:!process.env.CI,timeout:30000},
+    {command:'npm run dev -- --host 127.0.0.1 --strictPort',url:'http://127.0.0.1:5173',reuseExistingServer:false,timeout:30000},
   ],
 });
