@@ -24,6 +24,7 @@ from app.shared.security import password_hash
 from ayodhya.product_field_validation import validate_product_fields
 from app.modules.los.services.rule_registry import (evaluate_application_rules,
     missing_required_fields, section_validation_rule)
+from app.modules.los.services.application_section_access import can_resume_application_entry
 from app.shared.events.bus import event_bus
 from app.shared.events.contracts import (
     BRANCH_CHANGED, BRANCH_CHANGED_VERSION, NOTIFICATION_REQUESTED, NOTIFICATION_REQUESTED_VERSION,
@@ -1336,7 +1337,7 @@ def save_application_section(branch: int, number: str, section_code: str,
             raise HTTPException(422, "Custom section code is invalid")
     else:
         assignment = require_section_role(user, branch, section_code)
-    if not section_code.startswith("custom_") and (record["stage"], record["status"]) not in SECTION_WORKFLOW_STATES[section_code]:
+    if not section_code.startswith("custom_") and (record["stage"], record["status"]) not in SECTION_WORKFLOW_STATES[section_code] and not can_resume_application_entry(section_code, record["stage"], record["status"]):
         raise HTTPException(409, f"{section_code.replace('_', ' ').title()} cannot be edited at this workflow stage")
     if len(json.dumps(data.payload, ensure_ascii=False)) > 200_000:
         raise HTTPException(413, "Application section data exceeds 200 KB")

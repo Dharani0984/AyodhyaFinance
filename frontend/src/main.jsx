@@ -26,6 +26,7 @@ import {buildDocumentCategoryOptions, defaultDocumentCategory} from './documentC
 import {defaultCaseDetailScreen, resolveCaseScreen} from './caseScreenRegistry.js';
 import {validateBureauSection} from './bureauValidation.js';
 import {canReadApplicationLeadQueue, isCreditAnalystOnly} from './creditAccess.js';
+import {applicationSectionEditAccess} from './applicationSectionAccess.js';
 import './style.css';
 import './shell.css';
 
@@ -1385,10 +1386,12 @@ function App() {
         {detailTabSection && (() => {
           const [code, fields] = sectionDefinitions[detailTabSection];
           const saved = sections[code]?.payload || {};
+          const sectionAccess = applicationSectionEditAccess(code, detail, session?.role_codes || []);
           return <section className="panel entry">
             <div className="section-title"><div><span className="eyebrow">APPLICATION DETAILS</span><h2>{detailTabSection}</h2></div><span className="status-pill">{sections[code]?.completion_status || 'Not entered'}</span></div>
             {(detailTab === 'Bureau' || detailTab === 'Bank summary') && <p className="integration-note">{detailTab === 'Bureau' ? 'CIBIL provider API is not connected yet. Values below are manual underwriting notes and are not a bureau response.' : 'Bank statement analysis API is not connected yet. Values below are manual underwriting notes and are not an automated account summary.'}</p>}
             {detailTab==='Borrower' && <p className="muted-copy">{detail.customer_name} · {detail.customer_mobile || 'Mobile not recorded'} · {detail.customer_email || 'Email not recorded'}</p>}
+            {!sectionAccess.editable && <p className="integration-note" role="status">{sectionAccess.reason}</p>}
             <form className={`form-grid section-fields ${detailTab==='PSR'?'psr-fields':''}`} noValidate={code==='bureau'} onSubmit={event=>saveSection(event,code)}>
               {fields.map(([key,label,type,choices])=>{
                 const initial = code==='product_details' ? detail.product_fields?.[key] : key==='full_name'&&code==='borrower' ? detail.customer_name : key==='mobile'&&code==='borrower' ? detail.customer_mobile : key==='email'&&code==='borrower' ? detail.customer_email : key==='customer_type'&&code==='borrower' ? detail.customer_type : key==='requested_amount' ? detail.requested_amount : key==='tenure_months' ? detail.tenure_months : '';
@@ -1396,9 +1399,9 @@ function App() {
                 const bureauBounds=code==='bureau'?({score:{min:300,max:900,step:1},active_loans:{min:0,max:50,step:1},overdue_amount:{min:0,step:'0.01'},report_date:{max:new Date(Date.now()-new Date().getTimezoneOffset()*60000).toISOString().slice(0,10)}}[key]||{}):{};
                 const clearError=()=>setFieldErrors(current=>{const next={...current};delete next[key];return next;});
                 const changeValue=next=>{setSectionDraft({...sectionDraft,[key]:next});clearError();};
-                return <label className={type==='textarea'?'field-wide':''} key={key}>{label}{type==='textarea' ? <textarea id={'field-'+key} name={key} value={value} minLength={code==='bureau'&&key==='analyst_notes'?10:undefined} aria-invalid={Boolean(fieldErrors[key])} onChange={event=>changeValue(event.target.value)} /> : type==='select' ? <select id={'field-'+key} name={key} value={value} aria-invalid={Boolean(fieldErrors[key])} onChange={event=>changeValue(event.target.value)}><option value="">Choose</option>{choices.map(choice=><option key={choice}>{choice}</option>)}</select> : <input id={'field-'+key} name={key} type={type} value={value} {...(type==='number'?{step:'any'}:{})} {...bureauBounds} aria-invalid={Boolean(fieldErrors[key])} onChange={event=>changeValue(event.target.value)} />}{fieldErrors[key]&&<small className="field-error" role="alert">{fieldErrors[key]}</small>}</label>;
+                return <label className={type==='textarea'?'field-wide':''} key={key}>{label}{type==='textarea' ? <textarea id={'field-'+key} name={key} value={value} disabled={!sectionAccess.editable} minLength={code==='bureau'&&key==='analyst_notes'?10:undefined} aria-invalid={Boolean(fieldErrors[key])} onChange={event=>changeValue(event.target.value)} /> : type==='select' ? <select id={'field-'+key} name={key} value={value} disabled={!sectionAccess.editable} aria-invalid={Boolean(fieldErrors[key])} onChange={event=>changeValue(event.target.value)}><option value="">Choose</option>{choices.map(choice=><option key={choice}>{choice}</option>)}</select> : <input id={'field-'+key} name={key} type={type} value={value} disabled={!sectionAccess.editable} {...(type==='number'?{step:'any'}:{})} {...bureauBounds} aria-invalid={Boolean(fieldErrors[key])} onChange={event=>changeValue(event.target.value)} />}{fieldErrors[key]&&<small className="field-error" role="alert">{fieldErrors[key]}</small>}</label>;
               })}
-              <div className="form-actions"><button type="submit" value="DRAFT" disabled={busy}>Save draft</button><button className="accent" type="submit" value="COMPLETE" disabled={busy}>Complete {detailTabSection}</button></div>
+              <div className="form-actions"><button type="submit" value="DRAFT" disabled={busy||!sectionAccess.editable}>Save draft</button><button className="accent" type="submit" value="COMPLETE" disabled={busy||!sectionAccess.editable}>Complete {detailTabSection}</button></div>
             </form>
           </section>;
         })()}
@@ -1410,29 +1413,33 @@ function App() {
         })()}
         {detailTab === 'Financial' && (() => {
           const employmentCode='employment_income';const employmentFields=sectionDefinitions.Financial[1];
+          const employmentAccess=applicationSectionEditAccess(employmentCode, detail, session?.role_codes || []);
           const employmentSaved=sections[employmentCode]?.payload||{};const product=detail.product_fields||{};
           const productAlias={employment_since:'employment_start_date',gross_salary:'gross_monthly_salary',net_salary:'net_monthly_salary',salary_bank_name:'salary_account_bank'};
           const loanFields=sectionDefinitions['Loan details'][1];const loanSaved=sections.loan_details?.payload||{};
+          const loanAccess=applicationSectionEditAccess('loan_details', detail, session?.role_codes || []);
           return <>
             <section className="panel entry">
               <div className="section-title"><div><span className="eyebrow">APPLICATION DETAILS · FINANCIAL</span><h2>Employment &amp; Income</h2></div><span className="status-pill">{sections[employmentCode]?.completion_status||'Not entered'}</span></div>
               <p className="muted-copy">Enter the borrower’s employer and income details here. “Employer name” is employment information; it is separate from the sourcing SM / BM shown in the case header.</p>
+              {!employmentAccess.editable && <p className="integration-note" role="status">{employmentAccess.reason}</p>}
               <form className="form-grid section-fields" noValidate onSubmit={event=>saveSection(event,employmentCode)}>
                 {employmentFields.map(([key,label,type,choices])=>{
                   const initial=employmentSaved[key]??product[productAlias[key]||key]??(key==='employment_type'&&product.employment_type?'Salaried':'');
                   const value=sectionDraft[key]??initial??'';const fieldId='field-'+key;const fieldError=fieldErrors[key];
                   const mandatory=REQUIRED_EMPLOYMENT_FIELDS.includes(key);
                   const clearFieldError=()=>setFieldErrors(current=>{const next={...current};delete next[key];return next;});
-                  return <label className={fieldError?'field-has-error':''} key={key} htmlFor={fieldId}>{label}{type==='select'?<select id={fieldId} name={key} required={mandatory} aria-invalid={Boolean(fieldError)} aria-describedby={fieldError?`${fieldId}-error`:undefined} value={value} onChange={event=>{setSectionDraft({...sectionDraft,[key]:event.target.value});clearFieldError();}}><option value="">Choose</option>{(choices||[]).map(choice=><option key={choice} value={choice}>{choice}</option>)}</select>:<input id={fieldId} name={key} type={type} required={mandatory} aria-invalid={Boolean(fieldError)} aria-describedby={fieldError?`${fieldId}-error`:undefined} min={type==='number'?'0':undefined} step={type==='number'?'any':undefined} value={value} onChange={event=>{setSectionDraft({...sectionDraft,[key]:event.target.value});clearFieldError();}}/>}{fieldError&&<small id={`${fieldId}-error`} className="field-error" role="alert">{fieldError}</small>}</label>;
+                  return <label className={fieldError?'field-has-error':''} key={key} htmlFor={fieldId}>{label}{type==='select'?<select id={fieldId} name={key} required={mandatory} disabled={!employmentAccess.editable} aria-invalid={Boolean(fieldError)} aria-describedby={fieldError?`${fieldId}-error`:undefined} value={value} onChange={event=>{setSectionDraft({...sectionDraft,[key]:event.target.value});clearFieldError();}}><option value="">Choose</option>{(choices||[]).map(choice=><option key={choice} value={choice}>{choice}</option>)}</select>:<input id={fieldId} name={key} type={type} required={mandatory} disabled={!employmentAccess.editable} aria-invalid={Boolean(fieldError)} aria-describedby={fieldError?`${fieldId}-error`:undefined} min={type==='number'?'0':undefined} step={type==='number'?'any':undefined} value={value} onChange={event=>{setSectionDraft({...sectionDraft,[key]:event.target.value});clearFieldError();}}/>}{fieldError&&<small id={`${fieldId}-error`} className="field-error" role="alert">{fieldError}</small>}</label>;
                 })}
-                <div className="form-actions"><button type="submit" value="DRAFT" disabled={busy}>Save draft</button><button className="accent" type="submit" value="COMPLETE" disabled={busy}>Complete Employment &amp; Income</button></div>
+                <div className="form-actions"><button type="submit" value="DRAFT" disabled={busy||!employmentAccess.editable}>Save draft</button><button className="accent" type="submit" value="COMPLETE" disabled={busy||!employmentAccess.editable}>Complete Employment &amp; Income</button></div>
               </form>
             </section>
             <section className="panel entry">
               <div className="section-title"><div><span className="eyebrow">APPLICATION DETAILS · FINANCIAL</span><h2>Loan details</h2></div><span className="status-pill">{sections.loan_details?.completion_status||'Not entered'}</span></div>
+              {!loanAccess.editable && <p className="integration-note" role="status">{loanAccess.reason}</p>}
               <form className="form-grid section-fields" onSubmit={event=>saveSection(event,'loan_details')}>
-                {loanFields.map(([key,label,type,choices])=>{const value=sectionDraft[key]??loanSaved[key]??(key==='requested_amount'?detail.requested_amount:key==='tenure_months'?detail.tenure_months:'');return <label key={key}>{label}{type==='select'?<select name={key} value={value} onChange={event=>setSectionDraft({...sectionDraft,[key]:event.target.value})}><option value="">Choose</option>{choices.map(choice=><option key={choice}>{choice}</option>)}</select>:<input name={key} type={type} min={type==='number'?'0':undefined} step={type==='number'?'any':undefined} value={value} onChange={event=>setSectionDraft({...sectionDraft,[key]:event.target.value})}/>}</label>})}
-                <div className="form-actions"><button type="submit" value="DRAFT" disabled={busy}>Save draft</button><button className="accent" type="submit" value="COMPLETE" disabled={busy}>Complete Loan details</button></div>
+                {loanFields.map(([key,label,type,choices])=>{const value=sectionDraft[key]??loanSaved[key]??(key==='requested_amount'?detail.requested_amount:key==='tenure_months'?detail.tenure_months:'');return <label key={key}>{label}{type==='select'?<select name={key} value={value} disabled={!loanAccess.editable} onChange={event=>setSectionDraft({...sectionDraft,[key]:event.target.value})}><option value="">Choose</option>{choices.map(choice=><option key={choice}>{choice}</option>)}</select>:<input name={key} type={type} disabled={!loanAccess.editable} min={type==='number'?'0':undefined} step={type==='number'?'any':undefined} value={value} onChange={event=>setSectionDraft({...sectionDraft,[key]:event.target.value})}/>}</label>})}
+                <div className="form-actions"><button type="submit" value="DRAFT" disabled={busy||!loanAccess.editable}>Save draft</button><button className="accent" type="submit" value="COMPLETE" disabled={busy||!loanAccess.editable}>Complete Loan details</button></div>
               </form>
             </section>
           </>;
