@@ -16,6 +16,19 @@ def lock_issued_sanction_snapshot(product_fields, sanction, fee_breakup, locked_
     return fields
 
 
+def sanction_fee_is_locked(fee_breakup, sanction, product_fields):
+    """A checker-issued sanction locks fees; customer acceptance is not a prerequisite."""
+    if not fee_breakup:
+        return False
+    sanction = sanction or {}
+    product_fields = product_fields or {}
+    accepted_snapshot_locked = bool(
+        product_fields.get("sanction_fee_breakup") and product_fields.get("sanction_fee_breakup_locked_at")
+    )
+    issued_snapshot_locked = bool(sanction.get("approved_by") and sanction.get("approved_at"))
+    return accepted_snapshot_locked or issued_snapshot_locked
+
+
 def require_different_employee(maker_id, checker_id, label="maker and checker"):
     if maker_id is not None and int(maker_id) == int(checker_id):
         raise ValueError(f"{label} must be different employees")
