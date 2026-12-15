@@ -34,6 +34,7 @@ def normalize_document_code(value):
 FIELD_METADATA = {
     "full_name": ("Borrower", "field-full_name"), "mobile": ("Borrower", "field-mobile"),
     "email": ("Borrower", "field-email"), "date_of_birth": ("Borrower", "field-date_of_birth"),
+    "pan": ("Borrower", "field-pan"), "pan_number": ("Borrower", "field-pan"),
     "pan_number": ("Borrower", "field-pan_number"), "aadhaar_last_four": ("Borrower", "field-aadhaar_last_four"),
     "occupation": ("Borrower", "field-occupation"), "current_address": ("Borrower", "field-current_address"),
     "current_pincode": ("Borrower", "field-current_pincode"), "permanent_address": ("Borrower", "field-permanent_address"),
@@ -128,6 +129,8 @@ def build_application_rules(configuration):
     for section_code, section_rule in configured_sections.items():
         if section_code == "co_applicants_guarantors":
             continue
+        if section_code not in mandatory_sections and not section_rule.get("required", False):
+            continue
         required_keys = section_rule.get("mandatory_fields")
         if not required_keys:
             required_keys = SECTION_REQUIRED_FIELDS.get(section_code, [])
@@ -177,7 +180,19 @@ def evaluate_application_rules(configuration, product_fields=None, sections=None
         done = False
         if kind == "required_value":
             if rule.get("product_field"):
-                value = product_fields.get(rule["product_field"])
+                key = rule["product_field"]
+                value = product_fields.get(key)
+                if not _present(value):
+                    # Product field keys may use the catalog names while the
+                    # Application form stores their values in a section.
+                    aliases = {"employment_start_date": "employment_since",
+                               "gross_monthly_salary": "gross_salary",
+                               "net_monthly_salary": "net_salary",
+                               "salary_account_bank": "salary_bank_name"}
+                    source_key = aliases.get(key, key)
+                    value = next((section.get("payload", {}).get(source_key)
+                                  for section in sections.values()
+                                  if _present(section.get("payload", {}).get(source_key))), None)
             else:
                 section = sections.get(rule.get("section_code"), {})
                 payload = section.get("payload", {})

@@ -24,6 +24,7 @@ from app.modules.product_policy.public import (
 from app.modules.masters.public import get_reason_code, list_reason_codes, get_city_by_pincode, add_working_hours
 from app.modules.audit.public import make_event, publish_event
 from app.shared.db import database, table
+from app.shared.rule_registry import evaluate_application_rules
 from app.shared.events.bus import event_bus
 from app.shared.events.contracts import NOTIFICATION_REQUESTED, NOTIFICATION_REQUESTED_VERSION, NotificationRequestedV1
 from app.modules.los.schemas.application_stage import LeadInput
@@ -44,6 +45,17 @@ def create_application_stage_router(actor_dependency):
 
     def now():
         return datetime.now(timezone.utc).replace(tzinfo=None)
+
+    def application_readiness_config(product):
+        configuration = dict(product.get("configuration") or {})
+        required_documents = list(configuration.get("required_documents") or [])
+        for item in product.get("document_checklist") or []:
+            if item.get("mandatory"):
+                code = item.get("document_code") or item.get("code")
+                if code and code not in required_documents:
+                    required_documents.append(code)
+        configuration["required_documents"] = required_documents
+        return configuration
 
     def application_workflow(product_code):
         master = table("los", "workflow_master")
@@ -628,12 +640,18 @@ def create_application_stage_router(actor_dependency):
                 "requested_amount": str(row["requested_amount"]), "selected_options": [], "actuals": {}})
         except (LookupError, ValueError):
             fee_breakup = None
-        return {**row, "product_configuration": product_master.get("configuration") or {},
+        configuration = application_readiness_config(product_master)
+        saved_sections = {item["section_code"]: dict(item) for item in sections_rows}
+        readiness_documents = [{**dict(item), "category": item.get("document_code")} for item in documents]
+        application_readiness = evaluate_application_rules(configuration,
+            product_fields=row.get("payload") or {}, sections=saved_sections, documents=readiness_documents)
+        return {**row, "product_configuration": configuration,
             "branch_name": branch_master.get("name") if branch_master else None,
             "product_name": product_master.get("product_name"),
             "fee_breakup": fee_breakup,
             "workflow_stages": workflow_stages,
             "document_checklist": product_master.get("document_checklist") or [],
+            "application_readiness": application_readiness,
             "sections": [dict(x) for x in sections_rows],
             "documents": [dict(x) for x in documents],
             "timeline": [dict(x) for x in timeline], "psr_photos": [{key: value for key, value in dict(x).items() if key != "storage_key"} for x in psr_rows]}
@@ -691,17 +709,28 @@ def create_application_stage_router(actor_dependency):
             psr_step = workflow_step(row["product_code"], "psr_upload") if code == "psr" else None
             step = psr_step["label"] if psr_step else (entry_step if row["application_number"] else lead_step)
             state = dict(row["step_state"] or {})
-            required_sections = app_rules.get("mandatory_sections") or []
-            completed_sections = {item["section_code"] for item in connection.execute(
-                select(sections.c.section_code).where(sections.c.case_id == case_id,
-                    sections.c.completion_status == "COMPLETE")).mappings()}
-            entry_complete = required_sections and set(required_sections).issubset(completed_sections)
+            current_sections = {item["section_code"]: dict(item) for item in connection.execute(
+                select(sections).where(sections.c.case_id == case_id)).mappings()}
+            current_docs = [{**dict(item), "category": item.get("document_code")} for item in connection.execute(
+                select(docs).where(docs.c.case_id == case_id)).mappings()]
+            readiness = evaluate_application_rules(application_readiness_config(product_master),
+                product_fields=row.get("payload") or {}, sections=current_sections, documents=current_docs)
+            entry_complete = bool(readiness.get("ready"))
             if psr_step:
                 state[psr_step["label"]] = "Completed" if completion_status == "COMPLETE" else "In Progress"
             else:
                 state[entry_step if row["application_number"] else lead_step] = "Completed" if entry_complete else "In Progress"
+            next_step = None
+            if entry_complete and row["application_number"] and row["step"] == entry_step:
+                step_rows = app_stage.get("steps") or []
+                entry_index = next((index for index, item in enumerate(step_rows)
+                                    if item.get("code") == "application_entry"), -1)
+                if entry_index >= 0 and entry_index + 1 < len(step_rows):
+                    next_step = step_rows[entry_index + 1].get("label")
+                    if next_step:
+                        state[next_step] = "In Progress"
             connection.execute(stages.update().where(stages.c.id == case_id).values(
-                step_state=state, updated_at=now()))
+                step_state=state, step=next_step or row["step"], updated_at=now()))
             if row.get("legacy_application_id"):
                 canonical_sections = table("los", "application_sections")
                 legacy_section = connection.execute(select(canonical_sections).where(
@@ -720,7 +749,8 @@ def create_application_stage_router(actor_dependency):
                         **legacy_values))
         publish_change(user, "application_section", case_id, "UPDATE", row["branch_id"],
                        old_value=dict(existing) if existing else None, new_value={code: payload}, request=request)
-        return {"case_id": case_id, "section_code": code, "completion_status": values["completion_status"]}
+        return {"case_id": case_id, "section_code": code, "completion_status": values["completion_status"],
+                "application_readiness": readiness, "next_step": next_step}
 
     @router.post("/cases/{case_id}/documents", status_code=201)
     async def upload_document(case_id: int, file: UploadFile = File(...),
@@ -768,8 +798,27 @@ def create_application_stage_router(actor_dependency):
                     uploaded_by=user, uploaded_at=stamp,
                 ))
             state = dict(row["step_state"] or {})
-            state["Documents Upload"] = "In Progress"
-            connection.execute(stages.update().where(stages.c.id == case_id).values(step_state=state, updated_at=stamp))
+            current_sections = {item["section_code"]: dict(item) for item in connection.execute(
+                select(sections).where(sections.c.case_id == case_id)).mappings()}
+            current_docs = [{**dict(item), "category": item.get("document_code")} for item in connection.execute(
+                select(docs).where(docs.c.case_id == case_id)).mappings()]
+            readiness = evaluate_application_rules(application_readiness_config(get_application_product(row["product_code"],
+                row["sub_product_code"],)), product_fields=row.get("payload") or {},
+                sections=current_sections, documents=current_docs)
+            state["Documents Upload"] = "Completed" if readiness.get("ready") else "In Progress"
+            current_step = row["step"]
+            if readiness.get("ready") and row["application_number"]:
+                app_stage, _, _ = application_workflow(row["product_code"])
+                app_steps = app_stage.get("steps") or []
+                entry_step = next((item.get("label") for item in app_steps if item.get("code") == "application_entry"), None)
+                sales_step = next((item.get("label") for item in app_steps if item.get("code") == "sales_submission"), None)
+                if entry_step:
+                    state[entry_step] = "Completed"
+                if sales_step:
+                    state[sales_step] = "In Progress"
+                    current_step = sales_step
+            connection.execute(stages.update().where(stages.c.id == case_id).values(
+                step_state=state, step=current_step, updated_at=stamp))
             history_entry(connection, case_id, user, "DOCUMENT_UPLOADED", row["step"], row["step"],
                           row["status"], row["status"], {"document_id": doc_id, "document_code": document_code})
         publish_change(user, "application_document", doc_id, "UPLOAD", row["branch_id"],
@@ -777,36 +826,86 @@ def create_application_stage_router(actor_dependency):
         event_bus.publish("los.document.scan.requested", 1, __import__(
             "app.modules.los.events.contracts", fromlist=["DocumentScanRequestedV1"]
         ).DocumentScanRequestedV1(document_id=doc_id, storage_key=storage_key, sha256=digest))
-        return {"id": doc_id, "document_code": document_code, "sha256": digest, "uploaded_at": stamp.isoformat()}
+        return {"id": doc_id, "document_code": document_code, "sha256": digest,
+                "uploaded_at": stamp.isoformat(), "application_readiness": readiness}
 
     @router.post("/cases/{case_id}/psr/photos", status_code=201)
     async def upload_psr_photos(case_id: int, files: list[UploadFile] = File(...),
-        latitude: Decimal = Form(...), longitude: Decimal = Form(...),
-        captured_at: datetime = Form(...), request: Request = None,
+        photo_types: list[str] = Form(...), latitude: Decimal | None = Form(None),
+        longitude: Decimal | None = Form(None), captured_at: datetime | None = Form(None), request: Request = None,
         user: int = Depends(actor_dependency)):
         row = get_case(case_id, user, write=True)
         if row["sales_locked"]:
             raise HTTPException(423, "Application stage is locked after Sales Submission")
-        if not (-90 <= latitude <= 90 and -180 <= longitude <= 180):
-            raise HTTPException(422, "Geo coordinates are outside valid ranges")
         config = get_application_product(row["product_code"], row["sub_product_code"]).get("configuration") or {}
         app_config = config.get("application_stage") or {}
         allowed = {str(value).lower().lstrip(".") for value in app_config.get("psr_photo_allowed_formats", [])}
-        max_bytes = int(app_config.get("psr_photo_max_size_mb", 0)) * 1024 * 1024
-        if not allowed or not max_bytes:
-            raise HTTPException(409, "PSR photo formats and size limit are not configured")
+        max_mb = app_config.get("psr_photo_max_size_mb")
+        min_count = app_config.get("psr_photo_min_count")
+        max_count = app_config.get("psr_photo_max_count")
+        required_types = {str(value).strip().lower() for value in app_config.get("psr_photo_required_types", [])}
+        configured_formats = {"jpg", "jpeg", "png"}
+        try:
+            max_mb = float(max_mb)
+            min_count = int(min_count)
+            max_count = int(max_count)
+        except (TypeError, ValueError):
+            max_mb = 0
+            min_count = 0
+            max_count = 0
+        if (not allowed or not allowed.issubset(configured_formats) or max_mb <= 0 or
+                min_count < 1 or max_count < min_count or not required_types):
+            raise HTTPException(409, "PSR photo upload settings are missing. Ask an administrator to configure this product.")
+        max_bytes = int(max_mb) * 1024 * 1024
+        if len(photo_types) != len(files):
+            raise HTTPException(422, {"message":"Select a photo type for every selected image.",
+                "photo_errors":[{"index":index,"field":"photo_type","message":"Choose this photo's type."}
+                    for index in range(min(len(files), len(photo_types)), len(files))]})
+        if app_config.get("psr_photo_geo_tag_required", False):
+            if latitude is None or longitude is None:
+                raise HTTPException(422, {"message":"Location is required for PSR photos.","field":"latitude"})
+            if not (-90 <= latitude <= 90 and -180 <= longitude <= 180):
+                raise HTTPException(422, {"message":"Geo coordinates are outside valid ranges.","field":"latitude"})
+        if app_config.get("psr_photo_timestamp_required", False) and captured_at is None:
+            raise HTTPException(422, {"message":"Capture date and time are required for PSR photos.","field":"captured_at"})
+        with database("los").connect() as connection:
+            existing_photos = connection.execute(select(psr_photos.c.photo_type).where(
+                psr_photos.c.case_id == case_id)).mappings().all()
+        total_count = len(existing_photos) + len(files)
+        if total_count < int(min_count):
+            raise HTTPException(422, {"message":f"Upload at least {int(min_count)} PSR photos.","field":"files"})
+        if total_count > int(max_count):
+            raise HTTPException(422, {"message":f"You can upload up to {int(max_count)} PSR photos in total.","field":"files"})
+        selected_types = [str(value).strip().lower() for value in photo_types]
+        type_errors = [{"index":index,"field":"photo_type","message":"Choose one of the configured photo types."}
+            for index,value in enumerate(selected_types) if value not in required_types]
+        existing_types = {str(item["photo_type"]).lower() for item in existing_photos if item["photo_type"]}
+        missing_types = sorted(required_types - existing_types - set(selected_types))
+        if type_errors or missing_types:
+            raise HTTPException(422, {"message":"Select the required PSR photo types before upload.",
+                "photo_errors":type_errors,"missing_photo_types":missing_types})
         from app.modules.los.services.document_storage import put_private_object
-        saved = []
-        for file in files:
+        prepared = []
+        photo_errors = []
+        for index, file in enumerate(files):
             content = await file.read()
             ext = (file.filename or "").rsplit(".", 1)[-1].lower()
-            if ext not in allowed or len(content) > max_bytes:
-                raise HTTPException(422, "A PSR photo format or size is outside the approved product configuration")
-            signature_ok = (file.content_type == "image/jpeg" and content.startswith(bytes([255, 216, 255]))) or (
-                file.content_type == "image/png" and content.startswith(bytes([137, 80, 78, 71, 13, 10, 26, 10]))) or (
-                file.content_type == "image/webp" and content.startswith(b"RIFF") and content[8:12] == b"WEBP")
+            if ext not in allowed:
+                photo_errors.append({"index":index,"field":"file","message":"Use JPG, JPEG or PNG."})
+                continue
+            if len(content) > max_bytes:
+                photo_errors.append({"index":index,"field":"file","message":f"This image is larger than {max_mb} MB."})
+                continue
+            signature_ok = ((ext in {"jpg","jpeg"} and file.content_type == "image/jpeg" and content.startswith(bytes([255, 216, 255]))) or
+                (ext == "png" and file.content_type == "image/png" and content.startswith(bytes([137, 80, 78, 71, 13, 10, 26, 10]))))
             if not signature_ok:
-                raise HTTPException(415, "PSR file content is not a supported image")
+                photo_errors.append({"index":index,"field":"file","message":"The file contents do not match a supported JPG or PNG image."})
+                continue
+            prepared.append((file, content, selected_types[index]))
+        if photo_errors:
+            raise HTTPException(422, {"message":"One or more PSR photos need attention.","photo_errors":photo_errors})
+        saved = []
+        for file, content, photo_type in prepared:
             digest = hashlib.sha256(content).hexdigest()
             key = put_private_object("application/{}/psr/{}_{}".format(case_id, uuid.uuid4().hex,
                 file.filename or "visit-photo"), content, file.content_type or "application/octet-stream")
@@ -814,22 +913,28 @@ def create_application_stage_router(actor_dependency):
             with database("los").begin() as connection:
                 result = connection.execute(psr_photos.insert().values(case_id=case_id,
                     file_name=file.filename or "visit-photo", mime_type=file.content_type,
+                    photo_type=photo_type,
                     size_bytes=len(content), sha256=digest, storage_key=key, latitude=latitude,
-                    longitude=longitude, captured_at=captured_at.replace(tzinfo=None),
+                    longitude=longitude, captured_at=captured_at.replace(tzinfo=None) if captured_at else None,
                     uploaded_by=user, uploaded_at=stamp))
                 photo_id = result.inserted_primary_key[0]
                 history_entry(connection, case_id, user, "PSR_PHOTO_UPLOADED", row["step"], row["step"],
                     row["status"], row["status"], {"photo_id": photo_id, "sha256": digest,
-                    "latitude": str(latitude), "longitude": str(longitude), "captured_at": captured_at.isoformat()})
+                    "latitude": str(latitude) if latitude is not None else None,
+                    "longitude": str(longitude) if longitude is not None else None,
+                    "captured_at": captured_at.isoformat() if captured_at else None})
             publish_change(user, "psr_photo", photo_id, "UPLOAD", row["branch_id"],
-                new_value={"sha256": digest, "latitude": str(latitude), "longitude": str(longitude),
-                           "captured_at": captured_at.isoformat()}, request=request)
+                new_value={"sha256": digest, "latitude": str(latitude) if latitude is not None else None,
+                    "longitude": str(longitude) if longitude is not None else None,
+                    "captured_at": captured_at.isoformat() if captured_at else None}, request=request)
             from app.modules.los.events.contracts import DocumentScanRequestedV1
             event_bus.publish("los.document.scan.requested", 1, DocumentScanRequestedV1(
                 document_id=photo_id, storage_key=key, sha256=digest))
-            saved.append({"id": photo_id, "file_name": file.filename, "sha256": digest,
-                          "captured_at": captured_at.isoformat(), "latitude": str(latitude),
-                          "longitude": str(longitude), "uploaded_at": stamp.isoformat()})
+            saved.append({"id": photo_id, "file_name": file.filename, "photo_type":photo_type, "sha256": digest,
+                          "captured_at": captured_at.isoformat() if captured_at else None,
+                          "latitude": str(latitude) if latitude is not None else None,
+                          "longitude": str(longitude) if longitude is not None else None,
+                          "uploaded_at": stamp.isoformat()})
         return {"items": saved}
 
     @router.get("/cases/{case_id}/psr/photos/{photo_id}")

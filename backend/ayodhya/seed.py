@@ -739,6 +739,30 @@ def _seed_all():
             demo_id = db.execute(select(cases.c.id).where(cases.c.application_number == app_number)).scalar_one_or_none()
             if demo_id is not None:
                 print(f"Seed case: {app_number} · id={demo_id}")
+        # A branch-scoped Application-stage lead for the Hyderabad BM menu and
+        # case-visibility smoke check. Reconcile by stable lead number only.
+        app_stage_cases = table("los", "application_stage_cases")
+        bm_hyd_id, _ = employees["DEMO_BM_HYD"]
+        bm_case_number = "LD-BM-HYD-DEMO-001"
+        bm_case = db.execute(select(app_stage_cases).where(
+            app_stage_cases.c.lead_number == bm_case_number)).mappings().one_or_none()
+        if bm_case is None:
+            stage_steps = {"Lead Registration":"In Progress"}
+            insert_result = db.execute(app_stage_cases.insert().values(
+                lead_number=bm_case_number, application_number=None,
+                branch_id=5, branch_name_snapshot="Hyderabad",
+                sourcing_employee_id=bm_hyd_id, sourcing_employee_name_snapshot="Demo BM - Hyderabad",
+                sourcing_employee_code_snapshot="DEMO_BM_HYD", sourcing_employee_role_snapshot="BM",
+                product_code="PERSONAL_EMPLOYEE", sub_product_code="STANDARD",
+                customer_name="Hyderabad BM Practice Applicant", mobile="9000000105", pan=None,
+                email=None, date_of_birth=date(1992, 8, 15), requested_amount=150000,
+                tenure_months=24, loan_purpose="Development BM menu practice", source="walk-in",
+                stage="Application", step="Lead Registration", status="Lead", step_state=stage_steps,
+                payload={}, sales_locked=False, created_by=bm_hyd_id, created_at=now, updated_at=now))
+            bm_case_id = insert_result.inserted_primary_key[0]
+            print(f"Hyderabad BM practice lead: {bm_case_number} · id={bm_case_id} · DEMO_BM_HYD")
+        else:
+            print(f"Hyderabad BM practice lead: {bm_case_number} · id={bm_case['id']} · existing case retained")
     print("Development sample data ready.")
 
 
@@ -750,7 +774,7 @@ def seed():
     finally:
         print("Seed summary: " + ", ".join(f"{key}={value}" for key, value in SEED_COUNTS.items()))
         print("Demo login accounts (employee code; password is DEMO_EMPLOYEE_PASSWORD):")
-        for code in ("SUPER01", "SM001", "SM003", "BM001", "PREOPS001", "PREOPS002", "PREOPS003",
+        for code in ("SUPER01", "SM001", "SM003", "BM001", "DEMO_BM_HYD", "PREOPS001", "PREOPS002", "PREOPS003",
                      "CREDITMGR001", "CREDITMGR002", "CREDITANALYST001", "CREDITANALYST002",
                      "CREDITANALYST003", "REGIONALCREDIT001", "REGIONALCREDIT002", "CCO001",
                      "SANCTION001", "SANCTION002", "SANCTION003", "POSTOPS001", "POSTOPS002",
@@ -760,6 +784,7 @@ def seed():
         print("Demo workflow cases (existing cases are retained):")
         print("  APP-CAM-DEMO-001 · Credit Appraisal demo (existing)")
         print("  APP-PREOPS-KYC-DEMO-001 · KYC practice · PREOPS001")
+        print("  LD-BM-HYD-DEMO-001 · Hyderabad BM Application-stage practice · DEMO_BM_HYD")
 
 
 if __name__ == "__main__":

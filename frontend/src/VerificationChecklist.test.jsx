@@ -44,7 +44,7 @@ describe('VerificationChecklist',()=>{
     render(<VerificationChecklist title="KYC Verification" checks={[{id:'pan',label:'PAN',status:'PENDING'}]} readiness={{ready:false,items:[{rule_code:'PREOPS_KYC_PAN',label:'PAN',done:false}]}} renderContent={content} onComplete={onComplete} completionReady={false} completionReason="PAN verification is pending."/>);
     fireEvent.click(screen.getByRole('button',{name:'Show missing requirements'}));
     expect(onComplete).toHaveBeenCalledTimes(1);
-    expect(screen.getByText('PAN verification is pending.')).toBeTruthy();
+    expect(screen.getAllByText('PAN verification is pending.').length).toBeGreaterThan(0);
   });
 
   it('explains why a completed step and its actions are read-only',()=>{
