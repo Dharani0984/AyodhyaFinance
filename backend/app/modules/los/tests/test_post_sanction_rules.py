@@ -7,6 +7,7 @@ from app.modules.los.services.post_sanction_rules import (
     require_different_employee,
     require_locked_fee_match,
     require_net_payout,
+    sanction_fee_is_locked,
 )
 from app.modules.documents.services.document_access import can_generate_pack
 from app.modules.documents.services.document_service import validate_document_pack
@@ -54,6 +55,7 @@ def test_final_credit_sanction_pack_then_acceptance_sequence_does_not_wait_for_a
     assert fields["sanction_fee_breakup"] == fee
     assert fields["sanction_fee_breakup_locked_at"] == sanction["approved_at"]
     assert "customer_acceptance" not in sanction
+    assert sanction_fee_is_locked(fee, sanction, fields)
 
     template_values = {
         "application": {"application_number": "APP-TEST-001", "loan_account_number": "AF2600001",
