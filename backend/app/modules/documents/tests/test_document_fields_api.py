@@ -88,6 +88,7 @@ def test_preops_fields_are_restricted_to_preops_users_and_saved_only_during_preo
 
 
 def test_sanction_pack_generates_after_issue_and_before_customer_acceptance(monkeypatch, tmp_path):
+    monkeypatch.setenv("ENVIRONMENT", "development")
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     metadata = MetaData()
     templates = Table("documents_template_versions", metadata,
@@ -174,7 +175,12 @@ def test_sanction_pack_generates_after_issue_and_before_customer_acceptance(monk
     sanction_app = FastAPI()
     sanction_app.include_router(documents_api.create_router(lambda: 35,
         lambda _user: [{"code": "SANCTION"}], loader))
-    generated = TestClient(sanction_app).post(
+    sanction_client = TestClient(sanction_app)
+    readiness = sanction_client.get("/api/documents/applications/7/packs/readiness")
+    assert readiness.status_code == 200, readiness.text
+    assert readiness.json()["ready"] is True
+    assert readiness.json()["diagnostics"]["application_id"] == 7
+    generated = sanction_client.post(
         "/api/documents/applications/7/packs/generate", json={"stage": "PRE_DISBURSAL", "language": "EN"})
     assert generated.status_code == 201, generated.text
     assert generated.json()["status"] == "GENERATED"
