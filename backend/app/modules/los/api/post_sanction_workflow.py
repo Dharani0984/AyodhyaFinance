@@ -34,7 +34,7 @@ from app.shared.events.contracts import (
     NOTIFICATION_REQUESTED_VERSION, NotificationRequestedV1,
 )
 from app.modules.los.services.post_sanction_rules import (
-    require_different_employee, require_locked_fee_match, require_net_payout,
+    lock_issued_sanction_snapshot, require_different_employee, require_locked_fee_match, require_net_payout,
 )
 from app.modules.los.services.loan_number_service import (
     get_loan_number, void_expired_sanction_number, void_loan_number_for_application,
@@ -543,7 +543,8 @@ def create_post_sanction_router(actor_dependency):
             schedule = calculate_schedule(proposed["amount"], proposed["annual_interest_rate"], proposed["tenure_months"],
                 application=fee_input(record, proposed["amount"], proposed["tenure_months"], proposed["annual_interest_rate"]), actor_id=user)
             expiry = now() + timedelta(days=int(days))
-            sanction = proposed | {"approved_by": user, "approved_at": now().isoformat(),
+            approved_at = now().isoformat()
+            sanction = proposed | {"approved_by": user, "approved_at": approved_at,
                 "valid_until": expiry.date().isoformat(), "conditions": proposed.get("conditions", [])}
             terms = [f"Application: {record['application_number']}", f"Customer: {(record.get('customer_details') or {}).get('full_name') or ''}",
                 f"Amount: {proposed['amount']}", f"Tenure: {proposed['tenure_months']}",
@@ -559,6 +560,15 @@ def create_post_sanction_router(actor_dependency):
             connection.execute(approvals.update().where(approvals.c.id == approval_id).values(
                 status="APPROVED", checker_id=user, comment=data.comment, decided_at=now()))
             current = ensure_state(connection, record, user)
+            # The checker-issued sanction freezes the approved financial snapshot.
+            # Pre-disbursal pack generation must be possible before Customer Acceptance.
+            requirements = table("los", "loan_requirement")
+            product_fields = connection.execute(select(requirements.c.product_fields).where(
+                requirements.c.application_id == application_id).with_for_update()).scalar_one()
+            locked_fields = lock_issued_sanction_snapshot(
+                product_fields, sanction, fee, approved_at)
+            connection.execute(requirements.update().where(
+                requirements.c.application_id == application_id).values(product_fields=locked_fields))
             steps = dict(current.get("step_state") or {}); steps.update({"Sanction Decision":"Completed", "Sanction Order + KFS":"Completed", "Customer Acceptance":"In Progress"})
             connection.execute(state_table().update().where(state_table().c.application_id == application_id).values(
                 sanction=sanction, fee_breakup=fee, documents=[*(current.get("documents") or []), *order_docs, *kfs_docs],
