@@ -1,6 +1,7 @@
 import React, {useCallback, useEffect, useMemo, useState} from 'react';
 import VerificationChecklist from './VerificationChecklist';
 import DocumentFieldCapture from './DocumentFieldCapture';
+import {matchesRequiredDocumentUpload} from './documentCategories';
 
 const PREOPS_STEPS = ['Document Scrutiny', 'KYC Verification', 'Screening (dedupe, bureau, CERSAI)', 'Query Clearance'];
 const KYC_CHECKS = [{id:'pan',label:'PAN',field:'preops-pan'},{id:'aadhaar',label:'Aadhaar',field:'preops-aadhaar'},{id:'address',label:'Address',field:'preops-address'},{id:'bank_account',label:'Bank account',field:'preops-bank-account'}];
@@ -42,8 +43,8 @@ export default function PreOpsWorkspace({ request, base, number, branch, detail,
   </form>;
   const mandatory=detail?.document_checklist||detail?.configuration?.document_checklist||[];
   const docGroups=useMemo(()=>mandatory.map(item=>({code:item.document_code||item.code||item.category,label:item.label||item.document_code||item.code||item.category})).filter(item=>item.code),[mandatory]);
-  const acceptedDocs=new Set(documents.filter(doc=>doc.review_status==='VERIFIED').map(doc=>doc.category));
-  const docChecks=docGroups.map(item=>{const matches=documents.filter(doc=>doc.category===item.code&&doc.stage==='Application');const latest=matches.at(-1);return {id:item.code,label:item.label,status:acceptedDocs.has(item.code)?'VERIFIED':latest?.review_status==='REJECTED'?'MISMATCH':'PENDING',summary:latest?.file_name||'Document not uploaded',doc:latest,matches};});
+  const acceptedDocs=new Set(documents.filter(doc=>doc.review_status==='VERIFIED').map(doc=>String(doc.category||'').trim().toLowerCase()));
+  const docChecks=docGroups.map(item=>{const matches=documents.filter(doc=>matchesRequiredDocumentUpload(doc,item.code));const latest=matches.at(-1);return {id:item.code,label:item.label,status:acceptedDocs.has(String(item.code||'').trim().toLowerCase())?'VERIFIED':latest?.review_status==='REJECTED'?'MISMATCH':'PENDING',summary:latest?.file_name||'Document not uploaded',doc:latest,matches};});
   const preview=documents.find(doc=>String(doc.id)===String(previewId));
   const order=(items,configured)=>{const ordered=(configured||[]).map(id=>items.find(item=>item.id===id)).filter(Boolean);return [...ordered,...items.filter(item=>!ordered.includes(item))];};
   const kycChecks=order(KYC_CHECKS,state?.verification_checks?.['KYC Verification']).map(check=>({ ...check,status:state?.kyc_results?.[check.id]?.status||'PENDING',result:state?.kyc_results?.[check.id]}));

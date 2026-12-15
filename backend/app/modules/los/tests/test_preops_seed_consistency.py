@@ -36,3 +36,13 @@ def test_seed_consistency_scan_finds_each_completed_step_without_ready_rules():
     }
 
     assert incomplete_seeded_preops_completions(completed, readiness) == ["KYC Verification"]
+
+
+def test_document_scrutiny_matches_category_codes_without_case_sensitivity():
+    readiness = evaluate_preops_readiness("Document Scrutiny", {
+        "required_documents": ["AADHAAR"],
+        "accepted_documents": ["aadhaar"],
+    })
+
+    assert readiness["ready"] is True
+    assert readiness["items"][0]["done"] is True

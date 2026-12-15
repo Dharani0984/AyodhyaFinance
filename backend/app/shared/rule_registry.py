@@ -259,8 +259,8 @@ def check_registered_rule(rule_code, value=None, **context):
     if kind == "idempotent_once":
         return context.get("effect_count") == 1 and context.get("event_count") == 1
     if kind == "documents_accepted":
-        required = set(context.get("required_documents") or [])
-        accepted = set(context.get("accepted_documents") or [])
+        required = {str(item).strip().casefold() for item in context.get("required_documents") or [] if item}
+        accepted = {str(item).strip().casefold() for item in context.get("accepted_documents") or [] if item}
         return bool(required) and required.issubset(accepted)
     if kind == "consent_recorded":
         return bool(context.get("consent_recorded"))

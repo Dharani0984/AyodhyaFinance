@@ -1,5 +1,5 @@
 import {describe, expect, it} from 'vitest';
-import {buildDocumentCategoryOptions, defaultDocumentCategory} from './documentCategories';
+import {buildDocumentCategoryOptions, defaultDocumentCategory, matchesRequiredDocumentUpload} from './documentCategories';
 
 describe('product document upload categories', () => {
   it('shows required product categories using the exact codes used by readiness checks', () => {
@@ -30,5 +30,11 @@ describe('product document upload categories', () => {
   it('preserves the configured PSR photo category when available', () => {
     const options = buildDocumentCategoryOptions({requiredDocuments: ['aadhaar']});
     expect(defaultDocumentCategory({stage: 'PSR', psrSubTab: 'business', options})).toBe('business_front_photo');
+  });
+
+  it('matches verified Aadhaar uploads from Pre-Ops Document Scrutiny regardless of category case', () => {
+    expect(matchesRequiredDocumentUpload({stage: 'Pre-Ops', sub_stage: 'Document Scrutiny', category: 'aadhaar'}, 'AADHAAR')).toBe(true);
+    expect(matchesRequiredDocumentUpload({stage: 'Application', sub_stage: 'Documents Upload', category: 'AADHAAR'}, 'aadhaar')).toBe(true);
+    expect(matchesRequiredDocumentUpload({stage: 'Credit', category: 'aadhaar'}, 'aadhaar')).toBe(false);
   });
 });

@@ -24,6 +24,12 @@ function normalizedCode(value) {
   return String(value || '').trim().toLowerCase();
 }
 
+export function matchesRequiredDocumentUpload(document, code) {
+  const stage = String(document?.stage || '').trim().toLowerCase();
+  return ['application', 'pre-ops'].includes(stage)
+    && normalizedCode(document?.category) === normalizedCode(code);
+}
+
 function readableCategory(code, checklist = []) {
   const item = checklist.find(document => normalizedCode(document.document_code || document.code) === code);
   return documentLabels[code] || item?.name || code.replaceAll('_', ' ').replace(/\b\w/g, letter => letter.toUpperCase());
