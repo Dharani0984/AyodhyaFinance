@@ -91,7 +91,7 @@ export default function VerificationChecklist({title, checks, renderContent, onS
         {saveDisabledReason && <p className="muted-copy" role="status">{saveDisabledReason}</p>}
       </div>}
     </>}
-    {!readOnly && allDone && onComplete && <div className="verification-complete-row"><span>{completionReady ? 'All checks are complete.' : completionReason || `${normalized.length - doneCount} checks pending.`}</span><button type="button" className="accent" disabled={!completionReady||Boolean(readiness?.error)} onClick={onComplete}>{completionLabel}</button></div>}
+    {!readOnly && onComplete && <div className="verification-complete-row"><span>{completionReady ? 'All checks are complete.' : completionReason || `${normalized.length - doneCount} checks pending.`}</span><button type="button" className="accent" disabled={saving} onClick={onComplete}>{completionReady ? completionLabel : 'Show missing requirements'}</button></div>}
     {!readOnly && !allDone && completionReason && <button type="button" className="verification-pending-link" onClick={() => { const pending = normalized.find(item => !DONE.has(String(item.status || '').toUpperCase())); if (pending) chooseTab(pending.id); onGoToPending?.(pending); }}>{completionReason}</button>}
     {readOnly && allDone && !expanded && <p className="muted-copy" role="status">{readOnlyReason || 'This is a read-only verification history.'}</p>}
   </section>;

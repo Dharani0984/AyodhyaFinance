@@ -39,6 +39,14 @@ describe('VerificationChecklist',()=>{
     expect(onSave).not.toHaveBeenCalled();
   });
 
+  it('lets the user request missing readiness reasons without submitting an incomplete step',()=>{
+    const onComplete=vi.fn();
+    render(<VerificationChecklist title="KYC Verification" checks={[{id:'pan',label:'PAN',status:'PENDING'}]} readiness={{ready:false,items:[{rule_code:'PREOPS_KYC_PAN',label:'PAN',done:false}]}} renderContent={content} onComplete={onComplete} completionReady={false} completionReason="PAN verification is pending."/>);
+    fireEvent.click(screen.getByRole('button',{name:'Show missing requirements'}));
+    expect(onComplete).toHaveBeenCalledTimes(1);
+    expect(screen.getByText('PAN verification is pending.')).toBeTruthy();
+  });
+
   it('explains why a completed step and its actions are read-only',()=>{
     render(<VerificationChecklist title="KYC Verification" checks={[{id:'pan',label:'PAN',status:'PENDING'}]} consent={{required:true,recorded:false,message:'Verification is blocked until consent is recorded.',action:<button disabled>Record consent</button>}} readOnly readOnlyReason="Pre-Ops is already completed for this case. Ask a manager to return it to this step." renderContent={content}/>);
     expect(screen.getByRole('status').textContent).toContain('Pre-Ops is already completed');
