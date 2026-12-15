@@ -84,6 +84,7 @@ def load_document_context(application_id, user_id):
     from app.modules.identity_org.public import branch_access, role_codes
     from app.modules.product_policy.public import calculate_schedule, get_application_product
     from app.modules.insurance.public import get_application_election
+    from app.modules.los.services.post_sanction_rules import sanction_fee_is_locked
 
     apps, reqs, summary, products = (table("los", name) for name in (
         "application_details", "loan_requirement", "los_summary", "product_versions"))
@@ -194,8 +195,7 @@ def load_document_context(application_id, user_id):
         "approved_credit": {"amount": approved_amount, "tenure_months": approved_tenure,
             "annual_interest_rate": approved_rate, "emi": schedule.get("emi")},
         "locked_fee_breakup": fee, "approved_fee_breakup": product_fields.get("sanction_fee_breakup") or fee,
-        "fee_breakup_locked": bool(fee and ((product_fields.get("sanction_fee_breakup") and product_fields.get("sanction_fee_breakup_locked_at")) or
-            (sanction.get("approved_by") and sanction.get("approved_at")))),
+        "fee_breakup_locked": sanction_fee_is_locked(fee, sanction, product_fields),
         "schedule": schedule, "kyc": kyc, "product": product, "product_code": record["product_code"],
         "execution_state": execution_state, "borrower_age": borrower_age,
         "approved_deviation": bool(approved_payload.get("approved_deviation")),
