@@ -22,4 +22,12 @@ describe('development error details',()=>{
     const {container}=render(<TechnicalErrorDetails failure={{message:'Request failed'}}/>);
     expect(container.firstChild).toBeNull();
   });
+
+  it('shows document pack provenance diagnostics in the technical details panel',()=>{
+    const failure={technicalDetails:{diagnostics:{application_id:7,kyc:[{field:'current_address',exists:false,
+      table:'los.application_sections',key:'payload.address'}],pack_data_builder_placeholders:[]}}};
+    render(<TechnicalErrorDetails failure={failure}/>);
+    expect(screen.getByLabelText('Document pack data diagnostics').textContent).toContain('payload.address');
+    expect(screen.getByLabelText('Document pack data diagnostics').textContent).toContain('current_address');
+  });
 });
