@@ -20,6 +20,58 @@ from app.modules.integration_adapter.public import (
 )
 from app.modules.documents.services.document_service import add_mock_signature_stamps, merge_html_templates, validate_document_pack
 from app.modules.documents.services.document_access import can_generate_pack
+from app.modules.documents.services.pack_diagnostics import build_pack_diagnostics
+
+
+def pack_readiness_items(failures):
+    """Collapse field-level validation errors into the workflow step that owns them."""
+    labels = {
+        "kyc.full_name": "Borrower name verification", "kyc.pan": "Borrower PAN verification",
+        "kyc.current_address": "Borrower current address verification", "borrower.current_address": "Borrower current address",
+        "approved_credit.amount": "Approved amount", "amount": "Approved amount",
+        "approved_credit.tenure_months": "Approved tenure", "tenure_months": "Approved tenure",
+        "approved_credit.annual_interest_rate": "Approved interest rate", "approved_credit.emi": "Approved EMI", "emi": "Approved EMI",
+        "application.loan_account_number": "Loan account number", "credit.sanction_validity_days": "Sanction validity",
+        "schedule.apr_pct": "Calculated APR", "schedule.total_repayment": "Total repayment schedule",
+        "locked_fee_breakup": "Sanction fee breakup lock", "locked_fee_breakup.total_fees": "Locked total fees",
+        "locked_fee_breakup.net_disbursal": "Locked net disbursal",
+        "locked_fee_breakup.gross_sanctioned_amount": "Locked gross sanctioned amount",
+    }
+
+    def owner(field):
+        field = str(field or "")
+        if field.startswith(("kyc.", "borrower.")):
+            return "Pre-Ops", "KYC Verification"
+        if field.startswith(("approved_credit.", "schedule.")) or field in {"amount", "tenure_months", "emi", "application.loan_account_number"}:
+            return "Credit", "Credit Approval"
+        if field.startswith(("locked_fee_breakup", "fee_breakup.")) or field == "credit.sanction_validity_days":
+            return "Sanction", "Sanction Decision"
+        return "Sanction", "Document templates"
+
+    groups = {}
+    for failure in failures:
+        code, field, message = failure.get("code"), str(failure.get("field") or ""), failure.get("message", "Required data is missing.")
+        if code == "PLACEHOLDER_UNRESOLVED":
+            try:
+                unresolved = str(message).split("unresolved fields: ", 1)[1].rstrip(".").split(", ")
+            except IndexError:
+                unresolved = [field or "document.template_fields"]
+            candidates = unresolved
+        else:
+            candidates = [field or code or "pack.validation"]
+        for key in candidates:
+            owner_stage, owner_step = owner(key)
+            identity = (owner_stage, owner_step)
+            entry = groups.setdefault(identity, {"field": owner_step, "label": owner_step,
+                "owner_stage": owner_stage, "owner_step": owner_step, "message": "Complete the missing items in this step.",
+                "missing_fields": [], "templates": []})
+            field_label = labels.get(key, key.replace("_", " ").strip().capitalize())
+            if field_label not in entry["missing_fields"]:
+                entry["missing_fields"].append(field_label)
+            doc_code = field if code == "PLACEHOLDER_UNRESOLVED" else None
+            if doc_code and doc_code not in entry["templates"]:
+                entry["templates"].append(doc_code)
+    return list(groups.values())
 
 
 def create_router(actor_dependency, identify, context_loader):
@@ -49,6 +101,9 @@ def create_router(actor_dependency, identify, context_loader):
     def require_pack_generation(user, stage, case_stage):
         if not can_generate_pack(roles(user), stage, case_stage):
             raise HTTPException(403, "Sanction or Operations access required for this pack")
+
+    def diagnostics_enabled():
+        return os.getenv("ENVIRONMENT", "production").strip().lower() in {"dev", "development", "test", "testing"}
 
     class TemplateInput(BaseModel):
         doc_code: str = Field(min_length=5, max_length=48)
@@ -259,6 +314,49 @@ def create_router(actor_dependency, identify, context_loader):
         return {"application_id": application_id, "source": source, "version": next_version,
                 "values": values, "updated_at": now.isoformat()}
 
+    @router.get("/applications/{application_id}/packs/readiness")
+    def get_pack_readiness(application_id: int, user: int = Depends(actor_dependency)):
+        try:
+            context = context_loader(application_id, user)
+        except (LookupError, PermissionError) as exc:
+            raise HTTPException(404 if isinstance(exc, LookupError) else 403, str(exc)) from exc
+        require_pack_generation(user, "PRE_DISBURSAL", context.get("case_stage"))
+        value_table = table("documents", "application_template_values")
+        with database("documents").connect() as conn:
+            collected = conn.execute(select(value_table.c.source, value_table.c.values_json).where(
+                value_table.c.application_id == application_id)).all()
+        template_values = dict(context.get("template_values") or {})
+        has_custom_values = bool(collected)
+        for _source_name, saved_values in collected:
+            template_values.update(saved_values or {})
+        approved_validity = (context.get("template_values") or {}).get("credit", {}).get("sanction_validity_days")
+        if approved_validity is not None:
+            template_values.setdefault("credit", {})["sanction_validity_days"] = approved_validity
+        context["template_values"] = template_values
+        template_table = table("documents", "template_versions")
+        with database("documents").connect() as conn:
+            rows = conn.execute(select(template_table).where(
+                template_table.c.stage == "PRE_DISBURSAL", template_table.c.language == "EN",
+                template_table.c.product_code.in_([context.get("product_code", ""), "*"]),
+                template_table.c.approval_status == "APPROVED", template_table.c.include_in_pack.is_(True),
+            ).order_by(template_table.c.sort_order)).mappings().all()
+        templates = [dict(row) for row in rows]
+        templates = [row for row in templates if _condition_matches(row.get("condition_json") or {}, context)]
+        for template in templates:
+            configured = list(template.get("signers") or [])
+            if not context.get("co_borrower") and not context.get("co_borrower_required"):
+                configured = [role for role in configured if role != "co_borrower"]
+            if not context.get("guarantor") and not context.get("guarantor_required"):
+                configured = [role for role in configured if role != "guarantor"]
+            template["signers"] = configured
+        failures = validate_document_pack(context, templates)
+        items = pack_readiness_items(failures)
+        response = {"application_id": application_id, "ready": not items, "missing_count": len(items), "items": items}
+        if diagnostics_enabled():
+            response["diagnostics"] = build_pack_diagnostics(application_id, context, templates,
+                template_values=template_values, has_custom_values=has_custom_values)
+        return response
+
     @router.post("/applications/{application_id}/packs/generate", status_code=201)
     def generate_pack(application_id: int, data: GenerateInput, request: Request, user: int = Depends(actor_dependency)):
         try:
@@ -323,7 +421,11 @@ def create_router(actor_dependency, identify, context_loader):
                     language=data.language, status="BLOCKED", validation_report=failures, source_hashes={},
                     created_by=user, created_at=datetime.now(timezone.utc).replace(tzinfo=None)))
             audit(user, application_id, "PACK_GENERATION_BLOCKED", request, {"failures": failures})
-            raise HTTPException(422, {"message": "Document pack validation failed", "failures": failures})
+            detail = {"message": "Document pack validation failed", "failures": failures}
+            if diagnostics_enabled():
+                detail["diagnostics"] = build_pack_diagnostics(application_id, context, templates,
+                    template_values=context.get("template_values") or {}, has_custom_values=bool(collected))
+            raise HTTPException(422, detail)
         product = context.get("product") or {}
         rendered = merge_html_templates(templates, context.get("template_values") or {},
             font_path=product.get("telugu_font_path"), letterhead_html=product.get("letterhead_html", ""))
