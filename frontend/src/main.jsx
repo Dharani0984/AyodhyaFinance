@@ -1290,7 +1290,7 @@ function App() {
         </section>
         <div className="application-detail-layout">
           <aside className="application-detail-menu">
-            <CaseStageNavigation items={caseWorkflowItems} activeId={detailTab==='History'?'application-history':detailTab==='Evidence'?`query-${viewedStage}`:`step-${viewedStage}-${stepDefinitions.find(step=>step.label===activeSubstage)?.code||''}`} permissions={session?.permissions||[]} employeeKey={session?.employee_code||'guest'} canReturn={canReturnCase} onReturn={async reason=>{await request(`/los/allocation/return-to-previous/${detail.id}`,{reason});await load();}}/>
+            <CaseStageNavigation items={caseWorkflowItems} activeId={detailTab==='History'?'application-history':detailTab==='Evidence'?`query-${viewedStage}`:`step-${viewedStage}-${stepDefinitions.find(step=>step.label===activeSubstage)?.code||''}`} permissions={session?.permissions||[]} employeeKey={session?.employee_code||'guest'} canReturn={canReturnCase} onReturn={async (reason,target)=>{await request(`/los/allocation/return-to-previous/${detail.id}`,{reason,...target});await load();}}/>
           </aside>
           <div className="application-detail-content">
           <div className="application-content">

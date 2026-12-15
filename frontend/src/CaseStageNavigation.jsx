@@ -15,6 +15,7 @@ export default function CaseStageNavigation({items = [], activeId, permissions =
   const [flyoutId, setFlyoutId] = useState(null);
   const [showReturnForm, setShowReturnForm] = useState(false);
   const [returnReason, setReturnReason] = useState('');
+  const [returnTarget, setReturnTarget] = useState('');
   const [returnBusy, setReturnBusy] = useState(false);
   const [returnError, setReturnError] = useState('');
   const nodeRefs = useRef([]);
@@ -23,6 +24,14 @@ export default function CaseStageNavigation({items = [], activeId, permissions =
   const currentIndex = Math.max(0, visible.findIndex(item => item.status === 'current'));
   const activeStage = visible.find(item => item.status === 'current');
   const activeStep = activeStage?.children?.find(step => step.active);
+  const activeStepIndex = activeStage?.children?.findIndex(step => step.active) ?? -1;
+  const returnTargets = visible.flatMap((stage, stageIndex) => {
+    if (stageIndex > currentIndex) return [];
+    const steps = stage.children || [];
+    const eligibleSteps = stageIndex < currentIndex ? steps : steps.slice(0, Math.max(0, activeStepIndex));
+    return eligibleSteps.map(step => ({stage: stage.label, step: step.label,
+      value: JSON.stringify([stage.label, step.label])}));
+  });
   const trackerMode = collapsed || narrowViewport;
   const modeToggle = () => setCollapsed(current => { const next = !current; try { localStorage.setItem(storageKey, String(next)); } catch {} return next; });
 
@@ -44,9 +53,13 @@ export default function CaseStageNavigation({items = [], activeId, permissions =
   const openStage = item => { item.onToggle?.(); setFlyoutId(current => current === item.id ? null : item.id); };
   const submitReturn = async event => {
     event.preventDefault();
-    if (returnReason.trim().length < 3 || !onReturn) return;
+    if (returnReason.trim().length < 3 || !returnTarget || !onReturn) return;
     setReturnBusy(true); setReturnError('');
-    try { await onReturn(returnReason.trim()); setReturnReason(''); setShowReturnForm(false); }
+    try {
+      const [target_stage, target_sub_stage] = JSON.parse(returnTarget);
+      await onReturn(returnReason.trim(), {target_stage, target_sub_stage});
+      setReturnReason(''); setReturnTarget(''); setShowReturnForm(false);
+    }
     catch (error) { setReturnError(error.message || 'The case could not be returned.'); }
     finally { setReturnBusy(false); }
   };
@@ -77,11 +90,15 @@ export default function CaseStageNavigation({items = [], activeId, permissions =
       })}
     </nav> : <AccordionSidebar items={items} ariaLabel="Case workflow stages" defaultOpenId={visible.find(item => item.status === 'current')?.id} activeId={activeId} permissions={permissions} className="case-workflow-accordion" onToggleCollapsed={modeToggle} collapsed={false}/>}
     {canReturn&&<div className="case-return-action">
-      {!showReturnForm?<button type="button" className="text-button" onClick={()=>setShowReturnForm(true)}>Return to previous step</button>:
+      {!showReturnForm?<button type="button" className="text-button" disabled={!returnTargets.length} title={!returnTargets.length?'There is no earlier workflow step to return to.':undefined} onClick={()=>setShowReturnForm(true)}>Return to an earlier step</button>:
         <form onSubmit={submitReturn}>
+          <label>Return case to<select value={returnTarget} required onChange={event=>setReturnTarget(event.target.value)}>
+            <option value="">Choose an earlier step</option>
+            {returnTargets.map(target=><option key={target.value} value={target.value}>{target.stage} · {target.step}</option>)}
+          </select></label>
           <label>Reason for return<textarea value={returnReason} maxLength={500} minLength={3} required onChange={event=>setReturnReason(event.target.value)}/></label>
-          <small>Enter a reason of at least 3 characters. Saved data stays available and later steps are marked as needing redo.</small>
-          <button type="submit" className="accent" disabled={returnBusy||returnReason.trim().length<3}>Return case</button>
+          <small>Choose a step the case has already passed. Enter a reason of at least 3 characters. Saved data stays available and later steps are marked as needing redo.</small>
+          <button type="submit" className="accent" disabled={returnBusy||!returnTarget||returnReason.trim().length<3}>Return case</button>
           <button type="button" className="text-button" disabled={returnBusy} onClick={()=>setShowReturnForm(false)}>Cancel</button>
           {returnError&&<p className="field-error" role="alert">{returnError}</p>}
         </form>}

@@ -39,6 +39,33 @@ class LeaveChange(BaseModel):
 
 class ReturnStepInput(BaseModel):
     reason: str = Field(min_length=3, max_length=500)
+    target_stage: str | None = Field(default=None, min_length=1, max_length=80)
+    target_sub_stage: str | None = Field(default=None, min_length=1, max_length=120)
+
+
+def resolve_return_target(ordered_steps, current_stage, current_substage, requested_stage=None,
+                          requested_substage=None, previous_target=None):
+    """Validate an explicitly selected earlier workflow step, with legacy fallback."""
+    current = (current_stage, current_substage or "")
+    try:
+        current_index = ordered_steps.index(current)
+    except ValueError as exc:
+        raise ValueError("The case's current step is not present in its configured workflow") from exc
+    if requested_stage is None and requested_substage is None:
+        target = previous_target
+        if target is None:
+            raise ValueError("This case has no earlier workflow step to return to")
+    elif not requested_stage or requested_substage is None:
+        raise ValueError("Choose both a return stage and a return step")
+    else:
+        target = (requested_stage, requested_substage)
+    try:
+        target_index = ordered_steps.index(target)
+    except ValueError as exc:
+        raise ValueError("Choose a valid step from this case's configured workflow") from exc
+    if target_index >= current_index:
+        raise ValueError("A case can only be returned to an earlier workflow step")
+    return target
 
 
 def create_allocation_router(actor_dependency):
@@ -392,10 +419,14 @@ def create_allocation_router(actor_dependency):
                         raise HTTPException(403,"Only Super Admin or the manager of the case's current team may return this case")
                 previous=connection.execute(select(history).where(history.c.application_id==application_id,
                     ~history.c.remarks.like("[RETURN_TO_STEP] %")).order_by(history.c.id.desc()).limit(1)).mappings().one_or_none()
-                if not previous: raise HTTPException(409,"This case has no earlier workflow step to return to")
                 old_stage,old_substage,old_status=current["stage"],current["sub_stage"],current["status"]
-                target_stage=previous["from_stage"]
-                target_substage=previous.get("from_sub_stage") or ""
+                previous_target=((previous["from_stage"], previous.get("from_sub_stage") or "")
+                    if previous else None)
+                try:
+                    target_stage,target_substage=resolve_return_target(ordered_steps,old_stage,old_substage,
+                        data.target_stage,data.target_sub_stage,previous_target)
+                except ValueError as exc:
+                    raise HTTPException(422,str(exc)) from exc
                 values={"stage":target_stage,"sub_stage":target_substage,"status":"In Progress","stage_entered_at":now,"assignee_user_id":current["assignee_user_id"] if target_stage==old_stage else None}
                 connection.execute(summary.update().where(summary.c.application_id==application_id).values(**values))
                 connection.execute(history.insert().values(application_id=application_id,actor_id=user,

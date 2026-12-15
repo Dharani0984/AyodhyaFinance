@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from 'react';
-import {afterEach, beforeEach, describe, expect, it} from 'vitest';
-import {cleanup, fireEvent, render, screen} from '@testing-library/react';
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import {cleanup, fireEvent, render, screen, waitFor} from '@testing-library/react';
 import CaseStageNavigation, {activeLabelContrast, stageNavigationDefaultCollapsed} from './CaseStageNavigation.jsx';
 
 afterEach(()=>{cleanup();localStorage.clear();});
@@ -59,6 +59,17 @@ describe('CaseStageNavigation',()=>{
     unmount();
     render(<CaseStageNavigation items={items} employeeKey="TEST"/>);
     expect(screen.getByRole('button',{name:'Expand stage panel'})).toBeTruthy();
+  });
+
+  it('lets an authorized manager choose an earlier stage and requires a reason',async()=>{
+    const onReturn=vi.fn().mockResolvedValue(undefined);
+    render(<CaseStageNavigation items={items} employeeKey="TEST" canReturn onReturn={onReturn}/>);
+    fireEvent.click(screen.getByRole('button',{name:'Return to an earlier step'}));
+    fireEvent.change(screen.getByLabelText('Return case to'),{target:{value:JSON.stringify(['Application','Application Entry'])}});
+    fireEvent.change(screen.getByLabelText('Reason for return'),{target:{value:'Complete missing Pre-Ops KYC checks'}});
+    fireEvent.click(screen.getByRole('button',{name:'Return case'}));
+    await waitFor(()=>expect(onReturn).toHaveBeenCalledWith('Complete missing Pre-Ops KYC checks',{
+      target_stage:'Application',target_sub_stage:'Application Entry'}));
   });
 
   it('defaults to tracker at 1440px and accordion above it; active blue text has 4.5:1 contrast',()=>{
