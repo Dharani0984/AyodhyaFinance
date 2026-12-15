@@ -96,8 +96,9 @@ def load_document_context(application_id, user_id):
         row = conn.execute(stmt).mappings().one_or_none()
     if not row: raise LookupError("Application not found")
     record = dict(row)
-    role_set = role_codes(user_id, record["branch_id"]) | role_codes(user_id)
-    if not role_set.intersection({"ADMIN", "SUPER_ADMIN"}): branch_access(user_id, record["branch_id"])
+    if user_id is not None:
+        role_set = role_codes(user_id, record["branch_id"]) | role_codes(user_id)
+        if not role_set.intersection({"ADMIN", "SUPER_ADMIN"}): branch_access(user_id, record["branch_id"])
     sections = table("los", "application_sections")
     decisions = table("los", "credit_decisions")
     state_table = table("los", "post_sanction_workflow_state")
@@ -204,7 +205,12 @@ def load_document_context(application_id, user_id):
         "guarantor": dict(guarantor) if guarantor else None, "insurance_offered": bool(product_configuration.get("credit_life_offered")),
         "insurance_election": election.get("election") if election else None, "source_hashes": source_hashes,
         "template_values": values, "loan_number": loan_number, "signers": signers,
-        "integration_mock": product_configuration.get("integration_mock", {})}
+        "integration_mock": product_configuration.get("integration_mock", {}),
+        "_diagnostic_source_data": {"sanction": sanction, "step_state": state.get("step_state") or {},
+            "kyc_results": preops_state.get("kyc_results") or {},
+            "credit_decision_status": decision.get("status") if decision else None,
+            "approved_credit_payload": approved_payload,
+            "product_fields": product_fields, "fee_breakup": fee, "borrower": borrower}}
     return context
 
 
