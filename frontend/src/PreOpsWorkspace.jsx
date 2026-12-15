@@ -2,6 +2,7 @@ import React, {useCallback, useEffect, useMemo, useState} from 'react';
 import VerificationChecklist from './VerificationChecklist';
 import DocumentFieldCapture from './DocumentFieldCapture';
 import {matchesRequiredDocumentUpload} from './documentCategories';
+import './PreOpsWorkspace.css';
 
 const PREOPS_STEPS = ['Document Scrutiny', 'KYC Verification', 'Screening (dedupe, bureau, CERSAI)', 'Query Clearance'];
 const KYC_CHECKS = [{id:'pan',label:'PAN',field:'preops-pan'},{id:'aadhaar',label:'Aadhaar',field:'preops-aadhaar'},{id:'address',label:'Address',field:'preops-address'},{id:'bank_account',label:'Bank account',field:'preops-bank-account'}];
@@ -13,7 +14,7 @@ export default function PreOpsWorkspace({ request, base, number, branch, detail,
   const [reasons,setReasons]=useState([]); const [overrideReasons,setOverrideReasons]=useState([]); const [duplicateReasons,setDuplicateReasons]=useState([]);
   const [rejectionCodes,setRejectionCodes]=useState({}); const [screeningDedupe,setScreeningDedupe]=useState(null); const [screenOutcome,setScreenOutcome]=useState('');
   const [kycMethod,setKycMethod]=useState('OTP'); const [kycDisposition,setKycDisposition]=useState({}); const [overrideCode,setOverrideCode]=useState({});
-  const [error,setError]=useState(''); const [message,setMessage]=useState(''); const [busy,setBusy]=useState(false); const [previewId,setPreviewId]=useState(null); const [zoom,setZoom]=useState(1); const [rotation,setRotation]=useState(0);
+  const [error,setError]=useState(''); const [toast,setToast]=useState(null); const [busy,setBusy]=useState(false); const [previewId,setPreviewId]=useState(null); const [zoom,setZoom]=useState(1); const [rotation,setRotation]=useState(0);
   const ops=(session?.roles||session?.role_codes||[]).some(role=>['PREOPS','ADMIN','SUPER_ADMIN'].includes(typeof role==='string'?role:role.code));
   const endpoint=`${base}/cases/${encodeURIComponent(number)}/preops`; const isCurrent=detail?.stage==='Pre-Ops'&&detail?.sub_stage===step;
   const refresh=useCallback(async()=>{
@@ -26,8 +27,9 @@ export default function PreOpsWorkspace({ request, base, number, branch, detail,
     } catch(failure){setReadiness({items:[],ready:false,error:failure.message});setError(failure.message);}
   },[request,endpoint,base,number,step]);
   useEffect(()=>{refresh();},[refresh]);
+  useEffect(()=>{if(!toast)return undefined;const timer=window.setTimeout(()=>setToast(null),3500);return()=>window.clearTimeout(timer);},[toast]);
   useEffect(()=>{if(step==='Screening (dedupe, bureau, CERSAI)')request(`${endpoint}/screening/dedupe`).then(setScreeningDedupe).catch(failure=>setError(failure.message));},[request,endpoint,step]);
-  const action=async(url,payload={},method='POST')=>{setBusy(true);setError('');setMessage('');try{const result=await request(url,payload,method);setMessage('Saved');await refresh();await onUpdated?.();return result;}catch(failure){setError(failure.message);return null;}finally{setBusy(false);}};
+  const action=async(url,payload={},method='POST')=>{setBusy(true);setError('');setToast(null);try{const result=await request(url,payload,method);setToast({type:'success',text:'Saved successfully.'});await refresh();await onUpdated?.();return result;}catch(failure){setError(failure.message);setToast({type:'error',text:failure.message||'Could not save. Please try again.'});return null;}finally{setBusy(false);}};
   const missing=readiness?.items?.filter(item=>!item.done)||[];
   const explicitStepState=state?.step_state?.[step];
   const stepNeedsRedo=['Needs Redo','Needs redo'].includes(explicitStepState);
@@ -75,7 +77,8 @@ export default function PreOpsWorkspace({ request, base, number, branch, detail,
   return <div className="preops-workspace">
     {ops&&<DocumentFieldCapture request={request} applicationId={detail?.id} source="preops"
       active={isCurrent&&!state?.completed_steps?.includes(step)}/>}
-    {readiness?.error&&<p className="field-error" role="alert">Readiness unavailable. Actions are disabled. {readiness.error}</p>}{error&&<p className="field-error" role="alert">{error}</p>}{message&&<p role="status">{message}</p>}
+    {toast&&<div className={`workflow-toast workflow-toast--${toast.type}`} role={toast.type==='error'?'alert':'status'} aria-live={toast.type==='error'?'assertive':'polite'}>{toast.text}</div>}
+    {readiness?.error&&<p className="field-error" role="alert">Readiness unavailable. Actions are disabled. {readiness.error}</p>}{error&&<p className="field-error" role="alert">{error}</p>}
     {step==='Document Scrutiny'&&<>
       {!docChecks.length&&<section className="panel"><p className="field-error">No required document groups are configured for this product. Configure the document master first.</p></section>}
       {!!docChecks.length&&<VerificationChecklist anchorId="preops-documents-ready" title="Document Scrutiny" checks={docChecks} readiness={readiness} readOnly={!canEditStep} readOnlyReason={readOnlyReason} choices={['Accept','Reject']} onSave={saveDocument} onComplete={complete} completionReady={Boolean(readiness?.ready)&&!readiness?.error} completionReason={missing.length?`${missing.length} requirement${missing.length===1?'':'s'} pending. Open the first item to review it.`:''} renderContent={check=><div className="verification-preview-content"><h4>{check.label} document</h4>{check.matches?.length?check.matches.map(doc=><div className="verification-document-row" key={doc.id}><button type="button" onClick={()=>setPreviewId(doc.id)}>{doc.file_name}</button><span>{doc.review_status}</span>{reasons.length>0&&<label>Reason for rejection<select aria-label={`Reason for rejection ${check.label}`} value={rejectionCodes[doc.id]||''} onChange={event=>setRejectionCodes({...rejectionCodes,[doc.id]:event.target.value})}><option value="">Choose reason</option>{reasons.map(reason=><option key={reason.code} value={reason.code}>{reason.text} · {reason.code}</option>)}</select></label>}</div>):<p>{check.label} has not been uploaded. Upload it from the Documents tab before accepting.</p>}{preview&&<DocumentPreview doc={preview} number={number} base={base} zoom={zoom} setZoom={setZoom} rotation={rotation} setRotation={setRotation}/>}</div>}/>}

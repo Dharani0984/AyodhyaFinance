@@ -60,6 +60,7 @@ test('submitted Personal/Employee case completes Pre-Ops through real screens an
   await expect(page.getByRole('button',{name:'Save and go to next check'})).toBeDisabled();
   await page.getByRole('button',{name:'Accept',exact:true}).click();
   await page.getByRole('button',{name:'Save and go to next check'}).click();
+  await expect(page.getByRole('status').filter({hasText:'Saved successfully.'})).toBeVisible();
   await expect(page.getByRole('button',{name:'Complete step'})).toBeEnabled();
   await page.getByRole('button',{name:'Complete step'}).click();
   await page.getByRole('button',{name:'KYC Verification'}).click();
