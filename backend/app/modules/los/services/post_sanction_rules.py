@@ -2,6 +2,20 @@
 from app.modules.product_policy.public import fee_breakups_match, validate_net_payout
 
 
+def lock_issued_sanction_snapshot(product_fields, sanction, fee_breakup, locked_at):
+    """Persist the checker-approved sanction and its fee snapshot before customer acceptance."""
+    fields = dict(product_fields or {})
+    fields.update({
+        "sanctioned_amount": sanction["amount"],
+        "annual_interest_rate": sanction["annual_interest_rate"],
+        "sanctioned_tenure_months": sanction["tenure_months"],
+        "sanction_fee_breakup": dict(fee_breakup),
+        "sanction_fee_breakup_locked_at": locked_at,
+        "sanction_fee_breakup_kfs_reissue_required": False,
+    })
+    return fields
+
+
 def require_different_employee(maker_id, checker_id, label="maker and checker"):
     if maker_id is not None and int(maker_id) == int(checker_id):
         raise ValueError(f"{label} must be different employees")
