@@ -13,6 +13,11 @@ const FIELDS = [
   ['borrower.mobile_number','Borrower mobile','Application'],
   ['borrower.email_address','Borrower email','Application'],
   ['borrower.current_address','Borrower address','Application'],
+  ['nominee.name','Nominee name','Application'],
+  ['nominee.date_of_birth','Nominee date of birth','Application'],
+  ['nominee.relationship','Nominee relationship','Application'],
+  ['nominee.mobile','Nominee mobile','Application'],
+  ['nominee.address','Nominee address','Application'],
   ['co_borrower.full_name','Co-borrower name','Application'],
   ['guarantor.full_name','Guarantor name','Application'],
   ['approved_credit.amount','Approved loan amount','Credit'],
@@ -26,7 +31,11 @@ const FIELDS = [
   ['insurance.premium_total','Insurance premium','Insurance'],
   ['insurance.sum_assured','Insurance sum assured','Insurance'],
   ['insurance.cover_term_months','Insurance cover term','Insurance'],
-  ['insurance.nominee','Insurance nominee','Insurance'],
+  ['insurance.nominee.name','Insurance nominee name','Insurance'],
+  ['insurance.nominee.date_of_birth','Insurance nominee date of birth','Insurance'],
+  ['insurance.nominee.relationship','Insurance nominee relationship','Insurance'],
+  ['insurance.nominee.mobile','Insurance nominee mobile','Insurance'],
+  ['insurance.nominee.address','Insurance nominee address','Insurance'],
 ];
 
 const blankTemplate = (productCode='PERSONAL_EMPLOYEE') => ({

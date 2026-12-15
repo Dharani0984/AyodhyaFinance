@@ -30,6 +30,7 @@ from app.shared.events.contracts import NOTIFICATION_REQUESTED, NOTIFICATION_REQ
 from app.modules.los.schemas.application_stage import LeadInput
 from app.modules.los.services.application_rules import active_product_pan_matches, age_in_years, matches_step_owner, product_limit_failures, valid_mobile
 from app.modules.los.services.rule_registry import missing_required_fields, section_validation_rule
+from app.modules.los.services.nominee import application_parties, sync_nominee_from_party, validate_nominee
 
 logger = logging.getLogger("ayodhya.application_stage")
 
@@ -681,6 +682,41 @@ def create_application_stage_router(actor_dependency):
         completion_status = data.get("completion_status", "DRAFT")
         if completion_status not in {"DRAFT", "COMPLETE"}:
             raise HTTPException(422, "Completion status must be DRAFT or COMPLETE")
+        if code == "communication":
+            nominee_policy = app_rules.get("nominee") or {}
+            selected_party_id = str(payload.get("nominee_party_id") or "").strip()
+            if payload.get("nominee_selection") == "OTHER":
+                payload["nominee_party_id"] = ""
+                payload["nominee_party_type"] = ""
+                selected_party_id = ""
+            if selected_party_id:
+                with database("los").connect() as connection:
+                    party_section = connection.execute(select(sections.c.payload).where(
+                        sections.c.case_id == case_id,
+                        sections.c.section_code == "co_applicants_guarantors")).scalar_one_or_none() or {}
+                matching_party = next((item for item in application_parties(party_section)
+                                       if item["party_id"] == selected_party_id), None)
+                if not matching_party:
+                    raise HTTPException(422, {"message": "Choose an existing co-applicant or guarantor.",
+                        "field_errors": [{"field": "nominee_selection", "message": "This party is no longer available. Choose again."}]})
+                payload["nominee_party_type"] = matching_party["party_type"]
+                payload["nominee_selection"] = "PARTY"
+            if completion_status == "COMPLETE":
+                nominee_errors = validate_nominee(payload, nominee_policy, now().date())
+                channels = payload.get("communication_channels") or []
+                configured_channels = {str(item).casefold() for item in
+                    ((app_rules.get("communication") or {}).get("channels") or [])}
+                if configured_channels and any(str(item).casefold() not in configured_channels for item in channels):
+                    nominee_errors.append({"field": "communication_channels",
+                        "message": "Choose only configured communication channels."})
+                languages = {str(item).casefold() for item in
+                    ((app_rules.get("communication") or {}).get("languages") or [])}
+                if payload.get("communication_language") and languages and str(payload["communication_language"]).casefold() not in languages:
+                    nominee_errors.append({"field": "communication_language",
+                        "message": "Choose a configured communication language."})
+                if nominee_errors:
+                    raise HTTPException(422, {"message": "Review nominee and communication preferences.",
+                        "field_errors": nominee_errors})
         if completion_status == "COMPLETE":
             rule = section_validation_rule(product_master.get("configuration") or {}, code, rule)
             missing = missing_required_fields(rule, payload)
@@ -697,6 +733,41 @@ def create_application_stage_router(actor_dependency):
                 connection.execute(sections.update().where(sections.c.id == existing["id"]).values(**values))
             else:
                 connection.execute(sections.insert().values(case_id=case_id, section_code=code, **values))
+            if code == "co_applicants_guarantors":
+                communication_row = connection.execute(select(sections).where(
+                    sections.c.case_id == case_id, sections.c.section_code == "communication").with_for_update()).mappings().one_or_none()
+                if communication_row:
+                    communication_payload = dict(communication_row["payload"] or {})
+                    referenced_id = str(communication_payload.get("nominee_party_id") or "")
+                    party = next((item for item in application_parties(payload)
+                                  if item["party_id"] == referenced_id), None)
+                    if party:
+                        communication_payload = sync_nominee_from_party(communication_payload, party)
+                    elif referenced_id:
+                        communication_payload.update({"nominee_party_id": "", "nominee_party_type": "",
+                            "nominee_selection": "", "nominee_name": "", "nominee_date_of_birth": "",
+                            "nominee_relation": "", "nominee_mobile": "", "nominee_address": ""})
+                    communication_status = communication_row["completion_status"]
+                    if not party and referenced_id or validate_nominee(communication_payload,
+                            app_rules.get("nominee") or {}, now().date()):
+                        communication_status = "DRAFT"
+                    connection.execute(sections.update().where(sections.c.id == communication_row["id"]).values(
+                        payload=communication_payload, completion_status=communication_status,
+                        updated_by=user, updated_at=now()))
+                    if row.get("legacy_application_id"):
+                        canonical_sections = table("los", "application_sections")
+                        canonical_row = connection.execute(select(canonical_sections).where(
+                            canonical_sections.c.application_id == row["legacy_application_id"],
+                            canonical_sections.c.section_code == "communication").with_for_update()).mappings().one_or_none()
+                        canonical_values = {"payload": communication_payload,
+                            "completion_status": communication_status, "updated_by": user, "updated_at": now()}
+                        if canonical_row:
+                            connection.execute(canonical_sections.update().where(
+                                canonical_sections.c.id == canonical_row["id"]).values(**canonical_values))
+                        else:
+                            connection.execute(canonical_sections.insert().values(
+                                application_id=row["legacy_application_id"], section_code="communication",
+                                **canonical_values))
             old_step = row["step"]
             app_stage, _, _ = application_workflow(row["product_code"])
             configured_steps = app_stage.get("steps") or []

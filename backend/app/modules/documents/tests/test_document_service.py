@@ -37,6 +37,18 @@ def test_pack_validator_resolves_nested_and_collected_dynamic_fields():
     assert any(item["code"] == "MANDATORY_FIELD_BLANK" and item["field"] == "credit.review_reference" for item in failures)
 
 
+def test_agreement_template_can_render_application_nominee_fields():
+    context = _context()
+    values = {"nominee": {"name": "Sita Devi", "relationship": "Parent", "mobile": "9876543210"},
+        "insurance": {"nominee": {"name": "Sita Devi"}}}
+    rendered_html = []
+    result = merge_html_templates([{"id": 2, "doc_code": "LD-01", "title": "Agreement",
+        "html_body": "{{nominee.name}} · {{nominee.relationship}} · {{insurance.nominee.name}}"}], values,
+        pdf_renderer=lambda html: rendered_html.append(html) or _one_page_pdf())
+    assert result["page_count"] == 1
+    assert rendered_html and "Sita Devi" in rendered_html[0] and "Parent" in rendered_html[0]
+
+
 def test_pack_validator_lists_all_relevant_failures():
     context = _context()
     context["approved_credit"]["annual_interest_rate"] = "30"

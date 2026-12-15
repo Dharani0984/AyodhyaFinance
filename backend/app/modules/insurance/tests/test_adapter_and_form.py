@@ -1,5 +1,6 @@
 from app.modules.integration_adapter.public import create_pack_signing_session, request_estamp, submit_credit_life
 from app.modules.insurance.services.field_mapping import map_membership_fields
+from app.modules.los.services.nominee import downstream_nominee
 
 
 def test_mock_estamp_and_signer_terminal_outcomes():
@@ -25,3 +26,14 @@ def test_form_mapping_uses_configured_field_names_and_mdy_date_format():
     mapped = map_membership_fields({"borrower": {"dob": "1990-02-03", "name": "Borrower"}},
         {"member_name": "borrower.name", "dob": "borrower.dob"})
     assert mapped == {"member_name": "Borrower", "dob": "02/03/1990"}
+
+
+def test_insurance_form_mapping_uses_current_application_nominee():
+    nominee = downstream_nominee({"party_id": "party-1", "name": "Sita Devi",
+        "date_of_birth": "1980-02-03", "relationship": "Parent", "mobile": "9876543210",
+        "address": "Hyderabad"}, {"name": "Old nominee", "relationship": "Other"})
+    mapped = map_membership_fields({"insurance": {"nominee": nominee}}, {
+        "nominee_name": "insurance.nominee.name", "dob": "insurance.nominee.date_of_birth",
+        "nominee_relationship": "insurance.nominee.relationship"})
+    assert mapped == {"nominee_name": "Sita Devi", "dob": "02/03/1980",
+        "nominee_relationship": "Parent"}

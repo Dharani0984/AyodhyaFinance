@@ -50,6 +50,7 @@ FIELD_METADATA = {
     "reference_1_mobile": ("References", "field-reference_1_mobile"), "reference_2_name": ("References", "field-reference_2_name"),
     "reference_2_relation": ("References", "field-reference_2_relation"), "reference_2_mobile": ("References", "field-reference_2_mobile"),
     "communication_language": ("Communication", "field-communication_language"),
+    "communication_channels": ("Communication", "field-communication_channels"),
     "requested_amount": ("Financial", "field-requested_amount"), "tenure_months": ("Financial", "field-tenure_months"),
     "visit_date": ("PSR", "field-visit_date"), "officer": ("PSR", "field-officer"), "visit_notes": ("PSR", "field-visit_notes"),
 }
@@ -65,6 +66,9 @@ FIELD_LABELS = {
     "reference_1_relation": "Reference 1 relationship", "reference_1_mobile": "Reference 1 mobile number",
     "reference_2_name": "Reference 2 name", "reference_2_relation": "Reference 2 relationship",
     "reference_2_mobile": "Reference 2 mobile number", "communication_language": "Communication language",
+    "communication_channels": "Communication channels", "nominee_name": "Nominee name",
+    "nominee_date_of_birth": "Nominee date of birth", "nominee_relation": "Nominee relationship",
+    "nominee_mobile": "Nominee mobile", "nominee_address": "Nominee address",
 }
 
 
@@ -164,6 +168,8 @@ def build_application_rules(configuration):
 
 
 def _present(value):
+    if isinstance(value, (list, tuple, set, dict)):
+        return bool(value)
     return value is not None and str(value).strip() != ""
 
 

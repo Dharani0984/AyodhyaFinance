@@ -5,6 +5,7 @@ import {uploadAndResetForm} from './applicationUploads';
 import {applicationErrorToast, mapApplicationFieldErrors} from './applicationFieldErrors';
 import {applicationTabStatuses} from './applicationReadiness';
 import {validatePsrPhotos} from './applicationPsrPhotos';
+import {normalizeApplicationParties,nomineeFromParty,validateApplicationNominee} from './applicationNominee';
 
 export function workflowStepStatus({stageState, stepState, stepLabel, currentStep}) {
   if (stageState === 'completed') return 'Completed';
@@ -35,15 +36,6 @@ const referenceFields = [
   ['reference_1_mobile','Reference 1 mobile','tel'],['reference_2_name','Reference 2 name','text'],
   ['reference_2_relation','Reference 2 relation','text'],['reference_2_mobile','Reference 2 mobile','tel']
 ];
-const coApplicantFields = [
-  ['co_applicant_name','Co-applicant name','text'],['co_applicant_mobile','Co-applicant mobile','tel'],
-  ['co_applicant_pan','Co-applicant PAN','text'],['guarantor_name','Guarantor name','text'],
-  ['guarantor_mobile','Guarantor mobile','tel'],['guarantor_pan','Guarantor PAN','text']
-];
-const communicationFields = [
-  ['nominee_name','Nominee name','text'],['nominee_relation','Nominee relation','text'],
-  ['communication_language','Preferred language','select'],['communication_channel','Communication preference','text']
-];
 const EMPTY_TABS = [];
 
 export default function ApplicationStage({request, branch, session, onBranchChange, onRibbonContext, initialLeadId=null}) {
@@ -72,6 +64,8 @@ export default function ApplicationStage({request, branch, session, onBranchChan
   const [notice,setNotice]=useState('');
   const [fieldErrors,setFieldErrors]=useState({});
   const [preview,setPreview]=useState(null);
+  const [partyDraft,setPartyDraft]=useState([]);
+  const [nomineeForm,setNomineeForm]=useState(()=>nomineeFromParty(null));
   const currentProduct=useMemo(()=>options.products.find(x=>x.product_code===lead.product_code&&x.sub_product_code===lead.sub_product_code),[options.products,lead.product_code,lead.sub_product_code]);
 
   async function loadOptions(branchId) {
@@ -101,7 +95,7 @@ export default function ApplicationStage({request, branch, session, onBranchChan
     catch(e){setError(e.message);}
   }
   async function loadCase(id) {
-    try {const result=await request('/los/application/cases/'+id);setDetail(result);setActiveCase(id);setSelectedWorkflowStage(result.stage||'Application');setSelectedWorkflowStep(result.step||'Lead Registration');setTab(({'Lead Registration':'Summary','Application Entry':result.application_number||result.legacy_application_id?'Borrower':'Summary','Documents Upload':'Documents','PSR Upload':'PSR','Sales Submission':'Summary'})[result.step]||'Summary');if(result.branch_id){const staff=await request('/los/application/branches/'+result.branch_id+'/sourcing-employees');setEmployees(staff.items||[]);}}
+    try {const result=await request('/los/application/cases/'+id);setDetail(result);setActiveCase(id);setSelectedWorkflowStage(result.stage||'Application');setSelectedWorkflowStep(result.step||'Lead Registration');setTab(({'Lead Registration':'Summary','Application Entry':result.application_number||result.legacy_application_id?'Borrower':'Summary','Documents Upload':'Documents','PSR Upload':'PSR','Sales Submission':'Summary'})[result.step]||'Summary');const partyPayload=result.sections?.find(item=>item.section_code==='co_applicants_guarantors')?.payload||{};setPartyDraft(normalizeApplicationParties(partyPayload));const savedNominee=result.sections?.find(item=>item.section_code==='communication')?.payload||{};setNomineeForm({...nomineeFromParty(null),...savedNominee,communication_channels:Array.isArray(savedNominee.communication_channels)?savedNominee.communication_channels:(savedNominee.communication_channel?[savedNominee.communication_channel]:[]),nominee_selection:savedNominee.nominee_party_id|| (savedNominee.nominee_name?'OTHER':'')});if(result.branch_id){const staff=await request('/los/application/branches/'+result.branch_id+'/sourcing-employees');setEmployees(staff.items||[]);}}
     catch(e){setError(e.message);}
   }
   useEffect(()=>{loadOptions(selectedBranch);},[]);
@@ -149,11 +143,26 @@ export default function ApplicationStage({request, branch, session, onBranchChan
   }
   async function saveSection(event,code) {
     event.preventDefault();setBusy(true);setError('');setFieldErrors({});
-    const form=event.currentTarget;const payload=Object.fromEntries(new FormData(form));
-    for(const field of form.querySelectorAll('input[type=checkbox]'))payload[field.name]=field.checked;
+    const form=event.currentTarget;const formData=new FormData(form);const payload=Object.fromEntries(formData);
+    if(code==='communication')payload.communication_channels=formData.getAll('communication_channels');
+    for(const field of form.querySelectorAll('input[type=checkbox]'))if(field.name!=='communication_channels')payload[field.name]=field.checked;
+    if(code==='communication'){
+      const policy=detail?.product_configuration?.application_stage?.nominee||{};
+      const errors=validateApplicationNominee(payload,policy);
+      if(payload.communication_channels?.length===0)errors.communication_channels='Choose at least one communication channel.';
+      if(Object.keys(errors).length){setBusy(false);setFieldErrors(errors);setError(applicationErrorToast(errors));const first=Object.keys(errors)[0];window.setTimeout(()=>form.querySelector(`[name="${CSS.escape(first)}"]`)?.focus(),0);return;}
+    }
     const completion_status=event.nativeEvent.submitter?.value||'DRAFT';try {await request('/los/application/cases/'+activeCase+'/sections/'+code,{payload,completion_status},'PUT');setNotice(completion_status==='COMPLETE'?'Tab completed.':'Draft saved.');await loadCase(activeCase);}
     catch(e){const mapped=mapApplicationFieldErrors(e);setFieldErrors(mapped);setError(Object.keys(mapped).length?applicationErrorToast(mapped):e.message);const first=Object.keys(mapped)[0];if(first)window.setTimeout(()=>form.querySelector(`[name="${CSS.escape(first)}"]`)?.focus(),0);}finally{setBusy(false);}
   }
+  async function saveParties(event){
+    event.preventDefault();const form=event.currentTarget;const completion_status=event.nativeEvent.submitter?.value||'DRAFT';
+    const parties=partyDraft.filter(item=>item.full_name.trim()).map(item=>({...item,full_name:item.full_name.trim()}));
+    setBusy(true);setError('');setFieldErrors({});
+    try{await request('/los/application/cases/'+activeCase+'/sections/co_applicants_guarantors',{payload:{parties},completion_status},'PUT');setNotice(completion_status==='COMPLETE'?'Party details saved.':'Party draft saved.');await loadCase(activeCase);}
+    catch(e){const mapped=mapApplicationFieldErrors(e);setFieldErrors(mapped);setError(Object.keys(mapped).length?applicationErrorToast(mapped):e.message);const first=Object.keys(mapped)[0];if(first)window.setTimeout(()=>form.querySelector(`[name="${CSS.escape(first)}"]`)?.focus(),0);}finally{setBusy(false);}
+  }
+  function updateParty(index,key,value){setPartyDraft(current=>current.map((party,partyIndex)=>partyIndex===index?{...party,[key]:value}:party));}
   async function lookupPincode(field,value) {
     if(!/^\d{6}$/.test(value||''))return;
     try {const result=await request('/los/application/pincodes/'+value);setDraft(current=>({...current,[field+'_city']:result.city,[field+'_state']:result.state}));}
@@ -191,6 +200,52 @@ export default function ApplicationStage({request, branch, session, onBranchChan
     const leadDefaults={full_name:detail?.customer_name,mobile:detail?.mobile,email:detail?.email,date_of_birth:detail?.date_of_birth,pan:detail?.pan};
     return <section className="panel entry application-stage-form"><div className="register-head"><div><h2>{title}</h2><small>Complete and save this tab to update the Application Entry step.</small></div><span className="status-pill">{detail?.sections?.find(x=>x.section_code===sectionCode)?.completion_status||'Not started'}</span></div>
       <form className="form-grid" noValidate onSubmit={event=>saveSection(event,sectionCode)}>{fields.map(([name,label,type])=>{const productField=(detail?.product_configuration?.fields||[]).find(field=>field.key==='employment_type');const productRequired=(detail?.product_configuration?.fields||[]).some(field=>field.required&&({employment_start_date:'employment_since',gross_monthly_salary:'gross_salary',net_monthly_salary:'net_salary'}[field.key]||field.key)===name);const options=name==='communication_language'?['English','Telugu']:name==='employment_type'?(productField?.options||[]):[];const required=(detail?.product_configuration?.application_stage?.sections?.[sectionCode]?.mandatory_fields||[]).includes(name)||productRequired;return <label key={name}>{label}{type==='select'?<select name={name} required={required} aria-invalid={Boolean(fieldErrors[name])} defaultValue={saved[name]??leadDefaults[name]??''}><option value="">Choose</option>{options.map(value=><option key={value} value={value}>{value}</option>)}</select>:type==='checkbox'?<input name={name} type="checkbox" value="true" required={required} aria-invalid={Boolean(fieldErrors[name])} defaultChecked={saved[name]===true||saved[name]==='true'}/>:type==='textarea'?<textarea name={name} required={required} aria-invalid={Boolean(fieldErrors[name])} defaultValue={saved[name]||'[]'} rows="3" placeholder='[{"bank_name":"...","account_last_four":"1234","salary_account":true}]'/>:<input name={name} type={type} required={required} min={type==='number'?'0':undefined} step={type==='number'?'any':undefined} aria-invalid={Boolean(fieldErrors[name])} defaultValue={saved[name]??leadDefaults[name]??''} onBlur={name.includes('pincode')?event=>lookupPincode(name,event.target.value):undefined} />}{fieldErrors[name]&&<small className="application-field-error">{fieldErrors[name]}</small>}{name.includes('pincode')&&draft[name+'_city']&&<small>{draft[name+'_city']}, {draft[name+'_state']}</small>}</label>})}<div className="form-actions"><button type="submit" value="DRAFT" disabled={busy}>Save draft</button><button className="accent" type="submit" value="COMPLETE" disabled={busy}>Complete tab</button></div></form>
+    </section>;
+  }
+  function renderParties(){
+    return <section className="panel entry application-stage-form"><div className="register-head"><div><h2>Co-applicants and guarantors</h2><small>These saved party records can be selected as the nominee. Updating a selected party updates the linked nominee details.</small></div><span className="status-pill">{detail?.sections?.find(x=>x.section_code==='co_applicants_guarantors')?.completion_status||'Not started'}</span></div>
+      <form className="form-grid" noValidate onSubmit={saveParties}>{partyDraft.map((party,index)=><fieldset className="application-party-card" key={party.party_id}><legend>{party.party_type==='GUARANTOR'?'Guarantor':'Co-applicant'} {index+1}</legend><label>Party type<select value={party.party_type} onChange={event=>updateParty(index,'party_type',event.target.value)} disabled={busy}><option value="CO_APPLICANT">Co-applicant</option><option value="GUARANTOR">Guarantor</option></select></label><label>Full name<input name={`party_${index}_full_name`} value={party.full_name} onChange={event=>updateParty(index,'full_name',event.target.value)} required disabled={busy}/></label><label>Relationship to applicant<input name={`party_${index}_relationship`} value={party.relationship} onChange={event=>updateParty(index,'relationship',event.target.value)} required disabled={busy}/></label><label>Date of birth<input name={`party_${index}_date_of_birth`} type="date" value={party.date_of_birth} onChange={event=>updateParty(index,'date_of_birth',event.target.value)} disabled={busy}/></label><label>Mobile<input name={`party_${index}_mobile`} type="tel" value={party.mobile} onChange={event=>updateParty(index,'mobile',event.target.value)} disabled={busy}/></label><label className="field-wide">Current address<textarea name={`party_${index}_current_address`} value={party.current_address} onChange={event=>updateParty(index,'current_address',event.target.value)} rows="2" disabled={busy}/></label><button type="button" className="secondary" disabled={busy} onClick={()=>setPartyDraft(current=>current.filter((_,partyIndex)=>partyIndex!==index))}>Remove party</button></fieldset>)}
+        <div className="form-actions"><button type="button" disabled={busy} onClick={()=>setPartyDraft(current=>[...current,{party_id:globalThis.crypto?.randomUUID?.()||`party-${Date.now()}-${Math.random().toString(16).slice(2)}`,party_type:'CO_APPLICANT',full_name:'',date_of_birth:'',relationship:'',mobile:'',current_address:''}])}>Add co-applicant or guarantor</button><button type="submit" value="DRAFT" disabled={busy}>Save draft</button><button type="submit" value="COMPLETE" className="accent" disabled={busy}>Save parties</button></div>
+      </form>
+    </section>;
+  }
+  function renderNomineeAndCommunication(){
+    const config=detail?.product_configuration?.application_stage||{};
+    const nomineePolicy=config.nominee||{};
+    const communicationConfig=config.communication||{};
+    const partyOptions=normalizeApplicationParties({parties:partyDraft});
+    const relationships=nomineePolicy.allowed_relationships||[];
+    const channels=communicationConfig.channels||['SMS','Email','WhatsApp','Post'];
+    const languages=communicationConfig.languages||['English','Telugu'];
+    const setNominee=(key,value)=>{setNomineeForm(current=>({...current,[key]:value}));setFieldErrors(current=>{const next={...current};delete next[key];return next;});};
+    const selectNominee=selected=>{
+      setNomineeForm(current=>{
+        const preference={communication_language:current.communication_language,communication_channels:current.communication_channels};
+        if(selected==='OTHER')return {...current,...nomineeFromParty(null),nominee_selection:'OTHER',...preference};
+        if(!selected)return {...current,...nomineeFromParty(null),nominee_selection:'',...preference};
+        const party=partyOptions.find(item=>item.party_id===selected);
+        return party?{...current,...nomineeFromParty(party),...preference}:current;
+      });
+      setFieldErrors(current=>{const next={...current};for(const key of ['nominee_selection','nominee_name','nominee_date_of_birth','nominee_relation','nominee_mobile','nominee_address'])delete next[key];return next;});
+    };
+    const toggleChannel=(value,checked)=>{
+      setNomineeForm(current=>({...current,communication_channels:checked?[...(current.communication_channels||[]),value]:(current.communication_channels||[]).filter(item=>item!==value)}));
+      setFieldErrors(current=>{const next={...current};delete next.communication_channels;return next;});
+    };
+    return <section className="panel entry application-stage-form"><div className="register-head"><div><h2>Nominee and communication preferences</h2><small>Select a saved party or enter a different person. Party details are prefilled and can be edited for the nominee form.</small></div><span className="status-pill">{detail?.sections?.find(x=>x.section_code==='communication')?.completion_status||'Not started'}</span></div>
+      <form className="form-grid" noValidate onSubmit={event=>saveSection(event,'communication')}>
+        <label>Nominee<select name="nominee_selection" required={nomineePolicy.required!==false} value={nomineeForm.nominee_party_id||nomineeForm.nominee_selection||''} onChange={event=>selectNominee(event.target.value)} disabled={busy}><option value="">Choose a party or Other person</option>{partyOptions.map(party=><option key={party.party_id} value={party.party_id}>{party.full_name} · {party.relationship||party.party_type.replaceAll('_',' ')}</option>)}<option value="OTHER">Other person</option></select>{fieldErrors.nominee_selection&&<small className="application-field-error">{fieldErrors.nominee_selection}</small>}</label>
+        <input type="hidden" name="nominee_party_id" value={nomineeForm.nominee_party_id||''}/><input type="hidden" name="nominee_party_type" value={nomineeForm.nominee_party_type||''}/>
+        <label>Nominee full name<input name="nominee_name" required value={nomineeForm.nominee_name||''} onChange={event=>setNominee('nominee_name',event.target.value)} disabled={busy}/>{fieldErrors.nominee_name&&<small className="application-field-error">{fieldErrors.nominee_name}</small>}</label>
+        <label>Nominee date of birth<input name="nominee_date_of_birth" type="date" required value={nomineeForm.nominee_date_of_birth||''} onChange={event=>setNominee('nominee_date_of_birth',event.target.value)} disabled={busy}/>{fieldErrors.nominee_date_of_birth&&<small className="application-field-error">{fieldErrors.nominee_date_of_birth}</small>}</label>
+        <label>Relationship<select name="nominee_relation" required value={nomineeForm.nominee_relation||''} onChange={event=>setNominee('nominee_relation',event.target.value)} disabled={busy}><option value="">Choose relationship</option>{relationships.map(value=><option key={value} value={value}>{value}</option>)}{nomineeForm.nominee_relation&&!relationships.some(value=>value.toLowerCase()===nomineeForm.nominee_relation.toLowerCase())&&<option value={nomineeForm.nominee_relation}>{nomineeForm.nominee_relation}</option>}</select>{fieldErrors.nominee_relation&&<small className="application-field-error">{fieldErrors.nominee_relation}</small>}</label>
+        <label>Nominee mobile<input name="nominee_mobile" type="tel" required value={nomineeForm.nominee_mobile||''} onChange={event=>setNominee('nominee_mobile',event.target.value)} disabled={busy}/>{fieldErrors.nominee_mobile&&<small className="application-field-error">{fieldErrors.nominee_mobile}</small>}</label>
+        <label className="field-wide">Nominee address<textarea name="nominee_address" required rows="2" value={nomineeForm.nominee_address||''} onChange={event=>setNominee('nominee_address',event.target.value)} disabled={busy}/>{fieldErrors.nominee_address&&<small className="application-field-error">{fieldErrors.nominee_address}</small>}</label>
+        {nomineeForm.nominee_party_id&&<small className="field-wide muted-copy">Nominee details were copied from the selected party. You may edit these fields. If that party is updated later, the linked nominee details will sync again.</small>}
+        <label>Preferred language<select name="communication_language" required value={nomineeForm.communication_language||''} onChange={event=>setNominee('communication_language',event.target.value)} disabled={busy}><option value="">Choose language</option>{languages.map(value=><option key={value} value={value}>{value}</option>)}</select>{fieldErrors.communication_language&&<small className="application-field-error">{fieldErrors.communication_language}</small>}</label>
+        <fieldset className="communication-channel-options"><legend>Preferred communication channels</legend>{channels.map(value=><label key={value}><input type="checkbox" name="communication_channels" value={value} checked={(nomineeForm.communication_channels||[]).includes(value)} onChange={event=>toggleChannel(value,event.target.checked)} disabled={busy}/>{value}</label>)}{fieldErrors.communication_channels&&<small className="application-field-error">{fieldErrors.communication_channels}</small>}</fieldset>
+        <div className="form-actions"><button type="submit" value="DRAFT" disabled={busy}>Save draft</button><button type="submit" value="COMPLETE" className="accent" disabled={busy}>Complete tab</button></div>
+      </form>
     </section>;
   }
   const checklist=detail?.document_checklist||[];
@@ -297,8 +352,8 @@ export default function ApplicationStage({request, branch, session, onBranchChan
         {tab==='Financial'&&renderFields(financialFields,'employment_income','Employment and Income')}
         {tab==='Fees'&&<section className="panel entry application-stage-form"><div className="section-title"><div><span className="eyebrow">POLICY ENGINE · CURRENT QUOTE</span><h2>Fee breakup</h2></div></div><p className="muted-copy">This estimate uses the requested amount. The accepted sanctioned amount and fee snapshot are locked at sanction.</p>{detail.fee_breakup?<><div className="table-scroll"><table><thead><tr><th>Charge</th><th>Base</th><th>GST</th><th>Total</th></tr></thead><tbody>{(detail.fee_breakup.charges||[]).map((fee,index)=><tr key={`${fee.charge_code}-${index}`}><td>{displayName(fee.name||fee.charge_code)}</td><td>{formatIndianAmount(fee.base)}</td><td>{formatIndianAmount(fee.gst)}</td><td>{formatIndianAmount(fee.total)}</td></tr>)}</tbody><tfoot><tr><th>Total fees</th><td></td><td></td><th>{formatIndianAmount(detail.fee_breakup.total_fees||detail.fee_breakup.total_charges)}</th></tr></tfoot></table></div><p><strong>Net disbursal estimate: {formatIndianAmount(detail.fee_breakup.net_disbursal)}</strong></p></>:<p className="empty">No approved charge mapping is available for this product.</p>}</section>}
         {tab==='References'&&renderFields(referenceFields,'references','References')}
-        {tab==='Co-applicants & Guarantors'&&renderFields(coApplicantFields,'co_applicants_guarantors','Co-applicants & Guarantors')}
-        {tab==='Communication'&&renderFields(communicationFields,'communication','Nominee and communication preferences')}
+        {tab==='Co-applicants & Guarantors'&&renderParties()}
+        {tab==='Communication'&&renderNomineeAndCommunication()}
         {tab==='Summary'&&<section className="panel entry"><h2>Application checklist</h2>{(()=>{const pending=tabStatuses.filter(item=>item.required&&item.blocked_at_this_stage);return <div className="application-tab-readiness" role="status"><strong>{pending.length?`In progress · ${pending.length} tabs pending`:'All mandatory Application tabs are complete'}</strong>{pending.map(item=><div key={item.code}><span>Pending · {item.label}</span><button type="button" className="text-button" onClick={()=>{const target=({Borrower:'Borrower',Financial:'Financial',Documents:'Documents',References:'References',Communication:'Communication','Co-applicants & Guarantors':'Co-applicants & Guarantors'})[item.label]||item.label;setTab(target);}}>Go to {item.label}</button></div>)}</div>;})()}<div className="table-scroll"><table><thead><tr><th>Step</th><th>Status</th></tr></thead><tbody>{Object.entries(detail.step_state||{}).map(([k,v])=><tr key={k}><td>{k}</td><td>{v}</td></tr>)}</tbody></table></div><button className="accent" type="button" onClick={submitSales} disabled={busy||detail.sales_locked||Boolean(tabStatuses.some(item=>item.required&&item.blocked_at_this_stage))}>Sales Submission</button>{tabStatuses.some(item=>item.required&&item.blocked_at_this_stage)&&<small className="form-disabled-reason">Complete the pending required tabs above before Sales Submission.</small>}</section>}
         {tab==='Documents'&&<section className="panel entry application-stage-form"><div className="register-head"><div><h2>Documents Upload</h2><p>Approved checklist controls required documents, formats and size.</p></div><label>Document filter<select value={documentFilter} onChange={e=>setDocumentFilter(e.target.value)}><option value="ALL">All documents</option><option value="REJECTED">Rejected Docs</option></select></label></div>
           <form className="form-grid" onSubmit={uploadDocument}><label>Document<select name="document_code" required aria-invalid={Boolean(fieldErrors.document_code)}><option value="">Choose checklist document</option>{checklist.map(item=><option key={item.document_code||item.code} value={item.document_code||item.code}>{item.name||item.document_type||item.document_code||item.code}{item.mandatory?' · Mandatory':''}</option>)}</select>{fieldErrors.document_code&&<small className="application-field-error">{fieldErrors.document_code}</small>}</label><label>File<input type="file" name="file" required aria-invalid={Boolean(fieldErrors.file)} onChange={e=>{const file=e.target.files?.[0];setPreview(file?URL.createObjectURL(file):null);}} />{fieldErrors.file&&<small className="application-field-error">{fieldErrors.file}</small>}</label><label>Password protected PDF<input type="checkbox" name="password_protected" value="true"/></label><label>Received physically<input type="checkbox" name="received_physically" value="true"/></label><button className="accent" disabled={busy}>{busy?'Uploading…':'Upload'}</button></form>{busy&&<small role="status">Uploading document and waiting for the server…</small>}{preview&&<iframe title="Selected document preview" src={preview} className="application-document-preview"/>}

@@ -107,6 +107,8 @@ def load_document_context(application_id, user_id):
     with database("los").connect() as conn:
         borrower = conn.execute(select(sections.c.payload).where(sections.c.application_id == application_id,
             sections.c.section_code == "borrower")).scalar_one_or_none() or {}
+        communication = conn.execute(select(sections.c.payload).where(sections.c.application_id == application_id,
+            sections.c.section_code == "communication")).scalar_one_or_none() or {}
         guarantor = conn.execute(select(sections.c.payload).where(sections.c.application_id == application_id,
             sections.c.section_code == "guarantor")).scalar_one_or_none() or {}
         co_borrower = conn.execute(select(sections.c.payload).where(sections.c.application_id == application_id,
@@ -151,6 +153,8 @@ def load_document_context(application_id, user_id):
             borrower_age = today.year - born.year - ((today.month, today.day) < (born.month, born.day))
         except ValueError: borrower_age = None
     execution_state = kyc.get("state") or kyc.get("state_code") or borrower.get("execution_state")
+    from app.modules.los.services.nominee import application_nominee_payload
+    application_nominee = application_nominee_payload(communication)
     product_configuration = record.get("product_configuration") or {}
     company_signatory = product_configuration.get("company_authorized_signatory") or {}
     signers = []
@@ -166,6 +170,9 @@ def load_document_context(application_id, user_id):
             "mobile": company_signatory.get("mobile"), "email": company_signatory.get("email"),
             "method": company_signatory.get("method")})
     election = get_application_election(application_id)
+    from app.modules.los.services.nominee import downstream_nominee
+    current_insurance_nominee = downstream_nominee(application_nominee,
+        election.get("nominee_json") if election else None)
     from app.modules.los.services.loan_number_service import get_loan_number
     loan_number = get_loan_number(application_id)
     insurance_values = {"election": election.get("election") if election else None,
@@ -173,7 +180,7 @@ def load_document_context(application_id, user_id):
         "premium_total": str(election.get("premium_total")) if election and election.get("premium_total") is not None else None,
         "sum_assured": str(election.get("sum_assured")) if election and election.get("sum_assured") is not None else None,
         "cover_term_months": election.get("cover_term_months") if election else None,
-        "nominee": election.get("nominee_json") if election else None}
+        "nominee": current_insurance_nominee}
     validity_days = None
     if sanction.get("valid_until") and sanction.get("approved_at"):
         from datetime import date, datetime
@@ -184,6 +191,7 @@ def load_document_context(application_id, user_id):
             validity_days = None
     values = {"application": {"application_number": record.get("application_number"), "id": application_id,
         "loan_account_number": loan_number, "execution_state": execution_state}, "insurance": insurance_values,
+        "nominee": application_nominee,
         "borrower": borrower, "credit": {"sanction_validity_days": validity_days},
         "co_borrower": dict(co_borrower) if co_borrower else None,
         "guarantor": dict(guarantor) if guarantor else None, "approved_credit": {
@@ -202,6 +210,7 @@ def load_document_context(application_id, user_id):
         "schedule": schedule, "kyc": kyc, "product": product, "product_code": record["product_code"],
         "execution_state": execution_state, "borrower_age": borrower_age,
         "approved_deviation": bool(approved_payload.get("approved_deviation")),
+        "application_nominee": application_nominee,
         "guarantor_required": bool(product_configuration.get("guarantor_required")),
         "co_borrower_required": bool(product_configuration.get("co_borrower_required")),
         "guarantor": dict(guarantor) if guarantor else None, "insurance_offered": bool(product_configuration.get("credit_life_offered")),

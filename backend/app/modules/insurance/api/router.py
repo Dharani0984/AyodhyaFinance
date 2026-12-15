@@ -169,7 +169,10 @@ def create_router(actor_dependency, identify, context_loader):
 
     @router.post("/applications/{application_id}/election")
     def record_election(application_id: int, data: ElectionInput, request: Request, user: int = Depends(actor_dependency)):
+        from app.modules.los.services.nominee import downstream_nominee
         require_ops(user); context = context_loader(application_id, user)
+        application_nominee = context.get("application_nominee") or {}
+        nominee_payload = downstream_nominee(application_nominee, data.nominee)
         plan_table, rates = table("insurance", "plans"), table("insurance", "premium_rates")
         with database("insurance").connect() as conn:
             plan = conn.execute(select(plan_table).where(plan_table.c.id == data.plan_id,
@@ -186,7 +189,7 @@ def create_router(actor_dependency, identify, context_loader):
                 rate = dict(candidate) if candidate else None
         if not plan: raise HTTPException(409, "No approved active insurance plan is configured for this product")
         if data.election == "OPT_IN":
-            if not data.nominee.get("name") or not data.nominee.get("relationship"):
+            if not nominee_payload.get("name") or not nominee_payload.get("relationship"):
                 raise HTTPException(422, "Nominee name and relationship are required for opt-in")
             if data.cover_term_months != context.get("approved_credit", {}).get("tenure_months"):
                 raise HTTPException(422, "Insurance cover term must equal the approved loan tenure")
@@ -199,7 +202,7 @@ def create_router(actor_dependency, identify, context_loader):
         with database("insurance").begin() as conn:
             inserted = conn.execute(target.insert().values(application_id=application_id, plan_id=data.plan_id,
                 election=data.election, consent_mode="PENDING_CUSTOMER_ESIGN", consent_recorded_by=None, consent_recorded_at=now,
-                consent_reference=None, nominee_json=data.nominee if data.election == "OPT_IN" else {},
+                consent_reference=None, nominee_json=nominee_payload if data.election == "OPT_IN" else {},
                 sum_assured=data.sum_assured if data.election == "OPT_IN" else None,
                 cover_term_months=data.cover_term_months if data.election == "OPT_IN" else None,
                 premium_base=base, premium_gst=gst, premium_total=base + gst, status="PENDING_CUSTOMER_ESIGN",
@@ -262,6 +265,7 @@ def create_router(actor_dependency, identify, context_loader):
 
 def _mapped_form(context, election):
     """Return only fields from the approved mapping. Never insert scribe text by default."""
+    from app.modules.los.services.nominee import downstream_nominee
     mapping_table = table("insurance", "form_mappings")
     with database("insurance").connect() as conn:
         mapping = conn.execute(select(mapping_table).where(mapping_table.c.plan_id == election["plan_id"],
@@ -271,15 +275,16 @@ def _mapped_form(context, election):
     plan_table = table("insurance", "plans")
     with database("insurance").connect() as conn:
         plan = conn.execute(select(plan_table).where(plan_table.c.id == election["plan_id"])).mappings().one()
+    nominee_payload = downstream_nominee(context.get("application_nominee"), election["nominee_json"])
     values["insurance"] = {"master_policy_number": plan["master_policy_number"],
         "plan_option": plan["plan_options_json"], "sum_assured": election["sum_assured"],
         "premium_total": election["premium_total"], "cover_term_months": election["cover_term_months"],
-        "nominee": election["nominee_json"], "section_38_assignment": plan["section_38_json"]}
+        "nominee": nominee_payload, "section_38_assignment": plan["section_38_json"]}
     fields = dict(mapping["mapping_json"].get("fields") or {})
     try:
         form = map_membership_fields(values, fields, mapping["mapping_json"].get("optional_fields", []))
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
-    form.update({"nominee": election["nominee_json"], "sum_assured": str(election["sum_assured"]),
+    form.update({"nominee": nominee_payload, "sum_assured": str(election["sum_assured"]),
         "premium": str(election["premium_total"]), "cover_term": election["cover_term_months"]})
     return form
