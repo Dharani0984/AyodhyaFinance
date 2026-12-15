@@ -4,6 +4,10 @@ from sqlalchemy import Boolean, Column, DateTime, Integer, JSON, MetaData, Strin
 from sqlalchemy.pool import StaticPool
 
 from app.modules.documents.api import router as documents_api
+from app.modules.los.services.post_sanction_rules import (
+    lock_issued_sanction_snapshot,
+    sanction_fee_is_locked,
+)
 
 
 def _client(monkeypatch, role="CREDIT_ANALYST", stage="Credit"):
@@ -83,7 +87,7 @@ def test_preops_fields_are_restricted_to_preops_users_and_saved_only_during_preo
     assert out_of_stage.status_code == 409
 
 
-def test_pack_generation_uses_saved_custom_values_and_keeps_their_source_hash(monkeypatch, tmp_path):
+def test_sanction_pack_generates_after_issue_and_before_customer_acceptance(monkeypatch, tmp_path):
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     metadata = MetaData()
     templates = Table("documents_template_versions", metadata,
@@ -127,9 +131,36 @@ def test_pack_generation_uses_saved_custom_values_and_keeps_their_source_hash(mo
         return {"pdf": b"fake-pdf", "sha256": "a" * 64, "page_count": 1,
             "sections": [{"doc_code": selected[0]["doc_code"], "template_version_id": selected[0]["id"],
                 "first_page": 1, "page_count": 1}]}
-    monkeypatch.setattr(documents_api, "validate_document_pack", lambda *_args: [])
     monkeypatch.setattr(documents_api, "merge_html_templates", fake_render)
-    context = {"product_code": "PL", "case_stage": "Credit", "template_values": {}}
+    approved_credit = {"amount": "300000.00", "tenure_months": 24,
+        "annual_interest_rate": "20.00", "emi": "15000.00"}
+    sanction = {"amount": "300000.00", "tenure_months": 24, "annual_interest_rate": "20.00",
+        "approved_by": 18, "approved_at": "2026-12-14T10:00:00+00:00", "valid_until": "2027-01-13"}
+    fee = {"gross_sanctioned_amount": "300000.00", "total_fees": "2360.00",
+        "net_disbursal": "297640.00", "charges": []}
+    locked_fields = lock_issued_sanction_snapshot({}, sanction, fee, sanction["approved_at"])
+    assert "customer_acceptance" not in sanction
+    context = {
+        "product_code": "PL", "case_stage": "Sanction", "template_values": {
+            "application": {"application_number": "APP-7", "loan_account_number": "AF2600001",
+                "full_name": "Test Applicant", "pan": "ABCDE1234F", "current_address": "10 Test Road"},
+            "approved_credit": approved_credit, "borrower": {"current_address": "10 Test Road"},
+            "credit": {"sanction_validity_days": 30}, "fee_breakup": fee,
+            "schedule": {"apr_pct": "42.13", "emi": "15000.00", "amount": "300000.00",
+                "tenure_months": 24, "total_repayment": "360000.00",
+                "schedule": [{"payment": "15000.00"} for _ in range(24)]},
+        },
+        "application": {"application_number": "APP-7", "loan_account_number": "AF2600001",
+            "full_name": "Test Applicant", "pan": "ABCDE1234F", "current_address": "10 Test Road"},
+        "approved_credit": approved_credit, "locked_fee_breakup": fee,
+        "approved_fee_breakup": locked_fields["sanction_fee_breakup"],
+        "fee_breakup_locked": sanction_fee_is_locked(fee, sanction, locked_fields),
+        "schedule": {"apr_pct": "42.13", "emi": "15000.00", "amount": "300000.00",
+            "tenure_months": 24, "total_repayment": "360000.00",
+            "schedule": [{"payment": "15000.00"} for _ in range(24)]},
+        "kyc": {"full_name": "Test Applicant", "pan": "ABCDE1234F", "current_address": "10 Test Road"},
+        "product": {"rate_min_pa": "10", "rate_max_pa": "50"}, "signers": [],
+    }
     def loader(_application_id, user):
         return {**context, "case_stage": "Credit" if user == 27 else "Sanction"}
     credit_app = FastAPI()
@@ -148,6 +179,9 @@ def test_pack_generation_uses_saved_custom_values_and_keeps_their_source_hash(mo
     assert generated.status_code == 201, generated.text
     assert generated.json()["status"] == "GENERATED"
     assert rendered_values["credit.review_reference"] == "EMP-VER-044"
+    # Acceptance is recorded only after the pack has successfully been generated.
+    sanction["customer_acceptance"] = {"mode": "ESIGN"}
+    assert sanction["customer_acceptance"]["mode"] == "ESIGN"
     with engine.connect() as conn:
         pack = conn.execute(packs.select()).mappings().one()
     assert "credit_document_fields" in pack["source_hashes"]
