@@ -8,6 +8,7 @@ export default function TechnicalErrorDetails({failure}) {
     <p><strong>Reference:</strong> {details.reference_id||failure.requestId||'—'}</p>
     <p><strong>Request:</strong> {details.request_path||failure.requestPath||'—'}</p>
     <p><strong>Error:</strong> {details.exception_summary||'—'}</p>
+    {details.diagnostics&&<pre className="pack-diagnostic-json" aria-label="Document pack data diagnostics">{JSON.stringify(details.diagnostics,null,2)}</pre>}
     <textarea aria-label="Technical traceback" readOnly rows="8" value={details.traceback||''}/>
   </details>;
 }
