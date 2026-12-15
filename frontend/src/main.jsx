@@ -16,6 +16,7 @@ import DeveloperTools from './DeveloperTools.jsx';
 import ScreeningMaster from './ScreeningMaster.jsx';
 import LoanNumberMaster from './LoanNumberMaster.jsx';
 import AllocationOverview from './AllocationOverview.jsx';
+import TechnicalErrorDetails from './TechnicalErrorDetails.jsx';
 import AccordionSidebar, {SidebarIcon} from './AccordionSidebar';
 import CaseStageNavigation from './CaseStageNavigation.jsx';
 import {displayName, formatDate, formatIndianAmount} from './formatters';
@@ -35,9 +36,22 @@ function PackStatus({packId}) {
   return <><small>{status.stamps?.length?`Stamp: ${status.stamps[0].status}`:'Stamp: pending'}</small>{status.signers?.length>0&&status.signers.map(signer=><small key={signer.id}>{displayName(signer.signer_role)} · {signer.status}</small>)}</>;
 }
 
-function DocumentPackPanel({documentPacks,insuranceStatus,busy,onGenerate,canGenerate,generationUnavailable=false}) {
+function DocumentPackPanel({documentPacks,insuranceStatus,busy,onGenerate,canGenerate,generationUnavailable=false,
+  readiness,packFailure,onNavigate,onRefresh}) {
   return <section className="pack-management">
-    <div className="section-title"><div><span className="eyebrow">SANCTION · POST-OPS</span><h3>Document pack, e-stamp &amp; e-sign</h3></div>{canGenerate?<button type="button" className="accent" disabled={busy} onClick={onGenerate}>Generate pre-disbursal pack</button>:generationUnavailable&&<small className="muted-copy">Only Sanction or Operations staff can generate this pack.</small>}</div>
+    <div className="section-title"><div><span className="eyebrow">SANCTION · POST-OPS</span><h3>Document pack, e-stamp &amp; e-sign</h3></div>{canGenerate?<button type="button" className="accent" onClick={onGenerate} disabled={busy||!readiness?.ready}>Generate pre-disbursal pack</button>:generationUnavailable&&<small className="muted-copy">Only Sanction or Operations staff can generate this pack.</small>}</div>
+    {canGenerate&&readiness&&<div className={`pack-readiness ${readiness.ready?'is-ready':'is-missing'}`} aria-live="polite">
+      {readiness.error?<p role="alert">Document readiness could not be checked. Generation is disabled.</p>:readiness.ready?<p>Ready to generate the pre-disbursal pack.</p>:<>
+        <strong>{readiness.missing_count} {readiness.missing_count===1?'item':'items'} missing</strong>
+        <button type="button" className="secondary pack-readiness-refresh" disabled={busy} onClick={onRefresh}>Refresh readiness</button>
+        <ul>{readiness.items.map((item,index)=><li key={`${item.owner_stage}-${item.field}-${index}`}>
+          <span>{item.label}{item.missing_fields?.length?`: ${item.missing_fields.join(', ')}`:''}{item.templates?.length?` · ${item.templates.join(', ')}`:''}</span>
+          <a href={`#step-${encodeURIComponent(item.owner_stage)}-${encodeURIComponent(item.owner_step)}`} className="text-button"
+            onClick={event=>{event.preventDefault();onNavigate?.(item);}}>Go to {item.owner_step}</a>
+        </li>)}</ul>
+      </>}
+    </div>}
+    {packFailure&&<div className="error-banner pack-generation-error" role="alert"><span>{packFailure.message}</span><TechnicalErrorDetails failure={packFailure}/></div>}
     {documentPacks.length===0?<p className="empty">No generated pack yet. Pack creation uses saved application data and approved templates.</p>:<div className="pack-list">{documentPacks.map(pack=><article className="pack-row" key={pack.id}><div><strong>Pack v{pack.version}</strong><small>{pack.stage?.replaceAll('_',' ')} · {pack.language} · {pack.page_count||0} pages · SHA-256 {pack.sha256?.slice(0,12)||'—'}</small></div><span className="status-pill">{pack.status}</span>{pack.storage_key&&<a href={'/api/documents/packs/'+pack.id+'/download'} target="_blank" rel="noopener">Download</a>}</article>)}</div>}
     <div className="pack-status-grid"><div><strong>E-stamp</strong>{documentPacks.length?documentPacks.slice(0,1).map(pack=><PackStatus key={pack.id} packId={pack.id}/>):<small>Waiting for pack</small>}</div><div><strong>Insurance</strong>{insuranceStatus.length?insuranceStatus.map((item,index)=><small key={index}>{item.election?.election==='OPT_OUT'?'Declined':item.election?.status||'Elected'}{item.submission?.status?' · '+item.submission.status:''}</small>):<small>No election recorded</small>}</div></div>
   </section>;
@@ -113,8 +127,11 @@ async function request(path, payload, method = payload === undefined ? 'GET' : '
   if(response.status===401&&path!=='/login') window.dispatchEvent(new Event('ayodhya-session-expired'));
   if (!response.ok || data === null) {
     const serverDetail=data?.detail&&typeof data.detail==='object'?data.detail:{};
-    const technicalDetails=serverDetail.technical_details||null;
-    const referenceId=technicalDetails?.reference_id||serverDetail.reference_id||response.headers.get('X-Request-ID')||requestId;
+    const serverTechnicalDetails=serverDetail.technical_details||null;
+    const referenceId=serverTechnicalDetails?.reference_id||serverDetail.reference_id||response.headers.get('X-Request-ID')||requestId;
+    const technicalDetails=serverTechnicalDetails||(serverDetail.diagnostics?{
+      reference_id:referenceId,request_path:path,exception_summary:'Document pack validation provenance',
+      diagnostics:serverDetail.diagnostics}:null);
     const detailMessage=Array.isArray(data?.detail)
       ? 'Check the entered values.'
       : typeof data?.detail==='string' ? data.detail : data?.detail ? [data.detail.message,
@@ -497,6 +514,8 @@ function App() {
   const [readinessError,setReadinessError]=useState('');
   const [documents, setDocuments] = useState([]);
   const [documentPacks,setDocumentPacks]=useState([]);
+  const [packReadiness,setPackReadiness]=useState(null);
+  const [packFailure,setPackFailure]=useState(null);
   const [insuranceStatus,setInsuranceStatus]=useState([]);
   const [queries, setQueries] = useState([]);
   const [sectionDraft, setSectionDraft] = useState({});
@@ -620,14 +639,45 @@ function App() {
     ]).then(([packs,insurance])=>{if(active){setDocumentPacks(packs.items||[]);setInsuranceStatus(insurance.items||[]);}});
     return()=>{active=false;};
   },[session,detail?.id]);
+  useEffect(()=>{
+    if(!session||!detail?.id)return;
+    const allowed=(session.role_codes||[]).some(role=>['SANCTION','OPS','POSTOPS','POST_OPS','ADMIN','SUPER_ADMIN'].includes(role));
+    if(!allowed){setPackReadiness(null);return;}
+    let active=true;
+    request('/documents/applications/'+detail.id+'/packs/readiness').then(result=>{
+      if(active)setPackReadiness(result);
+    }).catch(failure=>{
+      if(active)setPackReadiness({ready:false,missing_count:0,items:[],error:failure.message});
+    });
+    return()=>{active=false;};
+  },[session,detail?.id]);
   async function generateDocumentPack(){
     if(!detail?.id)return;
-    setBusy(true);setError('');
+    setBusy(true);setError('');setPackFailure(null);
     try{
       await request('/documents/applications/'+detail.id+'/packs/generate',{language:'EN',stage:'PRE_DISBURSAL'});
-      const packs=await request('/documents/applications/'+detail.id+'/packs');setDocumentPacks(packs.items||[]);
-    }catch(failure){setError(typeof failure.message==='string'?failure.message:JSON.stringify(failure.message));}
+      const [packs,readiness]=await Promise.all([
+        request('/documents/applications/'+detail.id+'/packs'),
+        request('/documents/applications/'+detail.id+'/packs/readiness'),
+      ]);
+      setDocumentPacks(packs.items||[]);setPackReadiness(readiness);
+    }catch(failure){
+      failure.message='Pack generation is blocked. Complete the missing readiness items below, then refresh readiness.';
+      setPackFailure(failure);
+      try{setPackReadiness(await request('/documents/applications/'+detail.id+'/packs/readiness'));}catch{}
+    }
     finally{setBusy(false);}
+  }
+  async function refreshPackReadiness(){
+    if(!detail?.id)return;
+    setPackReadiness(null);
+    try{setPackReadiness(await request('/documents/applications/'+detail.id+'/packs/readiness'));}
+    catch(failure){setPackReadiness({ready:false,missing_count:0,items:[],error:failure.message});}
+  }
+  function goToPackReadinessItem(item){
+    if(!item?.owner_stage)return;
+    inspectStage(item.owner_stage);setViewedSubstage(item.owner_step||'');setDetailTab('Stage');
+    setDocumentStage(item.owner_stage);setDocumentSubstage(item.owner_step||'');
   }
   useEffect(() => {
     if(!session)return;
@@ -1250,7 +1300,7 @@ function App() {
             <label>Selected optional charge codes, comma separated<input name="selected_options" placeholder="INSURANCE_PREMIUM"/></label><label>Actual charge amounts as JSON<textarea name="actuals" rows="2" defaultValue="{}"/></label><label>Reason<textarea name="reason" minLength="3" maxLength="500" required/></label><button className="accent" disabled={busy}>Submit for approval</button>
           </form>
         </details>}
-        {detailTab==='Stage'&&['Sanction','Post-Ops'].includes(viewedStage)&&<DocumentPackPanel documentPacks={documentPacks} insuranceStatus={insuranceStatus} busy={busy} onGenerate={generateDocumentPack} canGenerate={viewedStage==='Sanction'&&(session?.role_codes||[]).some(role=>['SANCTION','OPS','POSTOPS','POST_OPS','ADMIN','SUPER_ADMIN'].includes(role))} generationUnavailable={viewedStage==='Sanction'&&!(session?.role_codes||[]).some(role=>['SANCTION','OPS','POSTOPS','POST_OPS','ADMIN','SUPER_ADMIN'].includes(role))}/>}
+        {detailTab==='Stage'&&['Sanction','Post-Ops'].includes(viewedStage)&&<DocumentPackPanel documentPacks={documentPacks} insuranceStatus={insuranceStatus} busy={busy} onGenerate={generateDocumentPack} canGenerate={viewedStage==='Sanction'&&(session?.role_codes||[]).some(role=>['SANCTION','OPS','POSTOPS','POST_OPS','ADMIN','SUPER_ADMIN'].includes(role))} generationUnavailable={viewedStage==='Sanction'&&!(session?.role_codes||[]).some(role=>['SANCTION','OPS','POSTOPS','POST_OPS','ADMIN','SUPER_ADMIN'].includes(role))} readiness={packReadiness} packFailure={packFailure} onNavigate={goToPackReadinessItem} onRefresh={refreshPackReadiness}/>}
         {detailTab === 'Stage' && (['Credit','Pre-Sanction'].includes(viewedStage)
           ? <CreditWorkspace request={request} applicationId={detail.id} stage={viewedStage}
               step={activeSubstage} session={session} onUpdated={load}
