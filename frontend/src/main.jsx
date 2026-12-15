@@ -1181,7 +1181,9 @@ function App() {
   const sectionDefinitions = {
     Borrower: ['borrower', [
       ['full_name','Borrower full name','text'],['mobile','Mobile number','tel'],['email','Email address','email'],['customer_type','Customer type','select',['INDIVIDUAL','BUSINESS']],
-      ['date_of_birth','Date of birth / incorporation','date'],['pan_number','PAN','text'],['aadhaar_last_four','Aadhaar last 4 digits','text'],['occupation','Occupation / business activity','text']]],
+      ['date_of_birth','Date of birth / incorporation','date'],['pan_number','PAN','text'],['current_address','Current address','textarea'],
+      ['current_pincode','Current pincode','text'],['permanent_address','Permanent address','textarea'],['permanent_pincode','Permanent pincode','text'],
+      ['aadhaar_last_four','Aadhaar last 4 digits','text'],['occupation','Occupation / business activity','text']]],
     Financial: ['employment_income', [
       ['employer_name','Employer name','text'],['employer_type','Employer type','text'],['designation','Designation','text'],
       ['employment_since','Employed since','date'],['employee_id','Employee ID','text'],

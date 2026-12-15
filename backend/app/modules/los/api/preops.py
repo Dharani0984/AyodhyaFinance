@@ -20,6 +20,7 @@ from app.modules.masters.public import get_reason_code, list_reason_codes
 from app.modules.product_policy.public import get_application_product
 from app.shared.db import database, table
 from app.shared.rule_registry import evaluate_preops_readiness
+from app.modules.los.services.borrower_identity import current_borrower_address, normalize_birth_date
 
 
 def merge_manual_kyc_result(previous, status, remarks, user, timestamp):
@@ -304,7 +305,8 @@ def create_preops_router(actor_dependency, identify, branch_access, case_loader,
         expected_name = str(borrower.get("full_name") or record.get("customer_name") or "").strip().casefold()
         expected_dob = str(borrower.get("date_of_birth") or borrower.get("dob") or "").strip()
         name_matches = bool(expected_name) and " ".join(data.name.split()).casefold() == " ".join(expected_name.split())
-        dob_matches = bool(expected_dob) and data.date_of_birth.strip() == expected_dob
+        normalized_dob = normalize_birth_date(data.date_of_birth)
+        dob_matches = bool(normalized_dob) and normalized_dob == normalize_birth_date(expected_dob)
         result["name_match_score"] = 100 if name_matches and outcome == "success" else 62 if outcome == "mismatch" else 0
         result["dob_match"] = dob_matches and outcome == "success"
         if outcome == "success" and not (name_matches and dob_matches):
@@ -312,7 +314,8 @@ def create_preops_router(actor_dependency, identify, branch_access, case_loader,
         result.pop("dob_match", None)
         result["dob_match"] = dob_matches and outcome == "success"
         return save_kyc_result(record, user, "pan", result, verified_values={
-            "pan": data.pan.upper(), "full_name": data.name.strip(), "date_of_birth": data.date_of_birth.strip()})
+            "pan": data.pan.upper(), "full_name": data.name.strip(),
+            "date_of_birth": normalized_dob or data.date_of_birth.strip()})
 
     @router.post("/kyc/aadhaar")
     def aadhaar_check(branch: int, number: str, data: AadhaarInput, user: int = Depends(actor_dependency)):
@@ -339,10 +342,13 @@ def create_preops_router(actor_dependency, identify, branch_access, case_loader,
     def address_check(branch: int, number: str, data: AddressInput, user: int = Depends(actor_dependency)):
         ops_user(user, branch); record = case_loader(branch, number, user); require_current_preops_step(record, "KYC Verification"); require_consent(record); require_kyc_provider(record, "address")
         sections = table("los", "application_sections")
+        requirements = table("los", "loan_requirement")
         with database("los").connect() as connection:
             borrower = connection.execute(select(sections.c.payload).where(
                 sections.c.application_id == record["id"], sections.c.section_code == "borrower")).scalar_one_or_none() or {}
-        recorded = str(borrower.get("current_address") or borrower.get("address") or "").strip().casefold()
+            product_fields = connection.execute(select(requirements.c.product_fields).where(
+                requirements.c.application_id == record["id"])).scalar_one_or_none() or {}
+        recorded = str(current_borrower_address(borrower) or product_fields.get("current_address") or "").strip().casefold()
         provided = data.document_address.strip().casefold()
         result = {"status": "VERIFIED" if recorded and recorded == provided else "MISMATCH",
                   "match_score": 100 if recorded and recorded == provided else 0,

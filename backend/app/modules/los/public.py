@@ -36,12 +36,14 @@ def get_loan_number(application_id: int):
 
 def _document_borrower_values(borrower, kyc_results):
     """Normalize saved borrower fields and expose them as verified only after Pre-Ops checks."""
+    from app.modules.los.services.borrower_identity import current_borrower_address
+
     borrower = dict(borrower or {})
     verified = borrower.get("kyc_verified") or {}
     full_name = borrower.get("full_name") or borrower.get("name")
     pan = borrower.get("pan") or borrower.get("pan_number") or verified.get("pan")
-    address = (borrower.get("current_address") or borrower.get("address") or
-               verified.get("current_address") or verified.get("address"))
+    address = (current_borrower_address(borrower) or verified.get("current_address") or
+               verified.get("address"))
     normalized = borrower | {"full_name": full_name, "pan": pan, "current_address": address}
     results = kyc_results or {}
     kyc = {
