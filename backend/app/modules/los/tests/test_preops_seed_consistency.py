@@ -46,3 +46,12 @@ def test_document_scrutiny_matches_category_codes_without_case_sensitivity():
 
     assert readiness["ready"] is True
     assert readiness["items"][0]["done"] is True
+
+
+def test_document_scrutiny_accepts_legacy_product_category_aliases():
+    readiness = evaluate_preops_readiness("Document Scrutiny", {
+        "required_documents": ["aadhaar_kyc", "borrower_photo", "salary_slips_3m", "bank_statements_6m"],
+        "accepted_documents": ["aadhaar", "photograph", "salary_slips", "bank_statement"],
+    })
+
+    assert readiness["ready"] is True

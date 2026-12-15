@@ -68,6 +68,13 @@ def resolve_return_target(ordered_steps, current_stage, current_substage, reques
     return target
 
 
+def return_case_query(summary, cases, application_id):
+    """Lock the workflow row and include branch ownership for post-return events."""
+    return select(summary, cases.c.branch_id.label("branch_id")).select_from(
+        summary.join(cases, cases.c.id == summary.c.application_id)
+    ).where(summary.c.application_id == application_id).with_for_update()
+
+
 def create_allocation_router(actor_dependency):
     router = APIRouter(prefix="/api/los/allocation", tags=["Allocation"])
 
@@ -408,7 +415,7 @@ def create_allocation_router(actor_dependency):
             ordered_steps=[(stage.get("label"),step.get("label")) for stage in configured_stages
                 for step in stage.get("steps",[]) if stage.get("label") and step.get("label")]
             with database("los").begin() as connection:
-                current=connection.execute(select(summary).where(summary.c.application_id==application_id).with_for_update()).mappings().one_or_none()
+                current=connection.execute(return_case_query(summary,cases,application_id)).mappings().one_or_none()
                 if not current: raise HTTPException(404,"Application not found")
                 if not is_super_admin:
                     allowed_teams=scope(user)

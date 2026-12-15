@@ -1,6 +1,7 @@
 import pytest
+from sqlalchemy import BigInteger, Column, MetaData, String, Table
 
-from app.modules.los.api.allocation import resolve_return_target
+from app.modules.los.api.allocation import resolve_return_target, return_case_query
 
 
 WORKFLOW = [
@@ -33,3 +34,15 @@ def test_legacy_return_without_target_uses_last_historical_previous_step():
     assert resolve_return_target(WORKFLOW, "Sanction", "Sanction Decision",
         previous_target=("Credit", "CAM (Credit Appraisal Memo)")) == (
             "Credit", "CAM (Credit Appraisal Memo)")
+
+
+def test_return_case_query_includes_branch_id_for_audit_and_reallocation():
+    metadata = MetaData()
+    summary = Table("los_summary", metadata,
+        Column("application_id", BigInteger), Column("stage", String), Column("sub_stage", String))
+    cases = Table("application_details", metadata,
+        Column("id", BigInteger), Column("branch_id", BigInteger))
+
+    query = return_case_query(summary, cases, 7)
+
+    assert "branch_id" in query.selected_columns.keys()

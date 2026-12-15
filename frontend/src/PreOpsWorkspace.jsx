@@ -1,7 +1,7 @@
 import React, {useCallback, useEffect, useMemo, useState} from 'react';
 import VerificationChecklist from './VerificationChecklist';
 import DocumentFieldCapture from './DocumentFieldCapture';
-import {matchesRequiredDocumentUpload} from './documentCategories';
+import {buildRequiredDocumentGroups, canonicalDocumentCode, matchesRequiredDocumentUpload} from './documentCategories';
 import './PreOpsWorkspace.css';
 
 const PREOPS_STEPS = ['Document Scrutiny', 'KYC Verification', 'Screening (dedupe, bureau, CERSAI)', 'Query Clearance'];
@@ -34,7 +34,7 @@ export default function PreOpsWorkspace({ request, base, number, branch, detail,
   const explicitStepState=state?.step_state?.[step];
   const stepNeedsRedo=['Needs Redo','Needs redo'].includes(explicitStepState);
   const stepCompleted=!stepNeedsRedo&&(explicitStepState==='Completed'||(state?.completed_steps?.includes(step)&&explicitStepState!=='In Progress'));
-  const readOnlyReason=stepCompleted?'Pre-Ops is already completed for this case. Ask a team manager or Super Admin to return it to this step if it needs changes.':!isCurrent?`This is read-only because the case is currently at ${detail?.stage||'another workflow stage'}${detail?.sub_stage?` · ${detail.sub_stage}`:''}. Ask a team manager or Super Admin to return it to this step.`:!ops?`Only the Pre-Ops team can make changes. This case is assigned to ${detail?.assignee_name||'the assigned Pre-Ops user'}.`:stepNeedsRedo?'This step needs to be redone. Complete its required checks before moving forward.':'';
+  const readOnlyReason=stepCompleted?'Pre-Ops is already completed for this case. Ask a team manager or Super Admin to return it to this step if it needs changes.':!isCurrent&&detail?.stage==='Pre-Ops'?`This case is currently at Pre-Ops · ${detail?.sub_stage||'another step'}. Complete that step first; ${step} will become editable next.`:!isCurrent?`This is read-only because the case is currently at ${detail?.stage||'another workflow stage'}${detail?.sub_stage?` · ${detail.sub_stage}`:''}. Ask a team manager or Super Admin to return it to this step.`:!ops?`Only the Pre-Ops team can make changes. This case is assigned to ${detail?.assignee_name||'the assigned Pre-Ops user'}.`:stepNeedsRedo?'This step needs to be redone. Complete its required checks before moving forward.':'';
   const canEditStep=isCurrent&&!stepCompleted&&ops;
   const goTo=item=>{const target=document.getElementById(item?.field||'');target?.focus();target?.scrollIntoView({behavior:'smooth',block:'center'});};
   const slug=step==='Document Scrutiny'?'document-scrutiny':step==='KYC Verification'?'kyc-verification':step==='Query Clearance'?'query-clearance':'screening-dedupe-bureau-cersai';
@@ -44,8 +44,11 @@ export default function PreOpsWorkspace({ request, base, number, branch, detail,
     <label>Purpose<input name="purpose" minLength="3" required disabled={!canEditStep} defaultValue="Identity and bank account verification for loan application"/></label><label>How consent was taken<select name="mode" disabled={!canEditStep}><option>IN_PERSON</option><option>OTP</option><option>DIGITAL</option></select></label><label className="consent-check"><input id="preops-kyc-consent" type="checkbox" required disabled={!canEditStep}/> Customer consent captured</label><button className="accent" disabled={busy||!canEditStep}>Record consent</button>{!canEditStep&&<p className="muted-copy" role="status">{readOnlyReason||'Only the Pre-Ops team can record customer consent.'}</p>}
   </form>;
   const mandatory=detail?.document_checklist||detail?.configuration?.document_checklist||[];
-  const docGroups=useMemo(()=>mandatory.map(item=>({code:item.document_code||item.code||item.category,label:item.label||item.document_code||item.code||item.category})).filter(item=>item.code),[mandatory]);
-  const acceptedDocs=new Set(documents.filter(doc=>doc.review_status==='VERIFIED').map(doc=>String(doc.category||'').trim().toLowerCase()));
+  const docGroups=useMemo(()=>buildRequiredDocumentGroups({
+    requiredDocuments:detail?.configuration?.required_documents||detail?.required_documents||detail?.product_configuration?.required_documents||[],
+    documentChecklist:mandatory,
+  }),[detail,mandatory]);
+  const acceptedDocs=new Set(documents.filter(doc=>doc.review_status==='VERIFIED').map(doc=>canonicalDocumentCode(doc.category)));
   const docChecks=docGroups.map(item=>{const matches=documents.filter(doc=>matchesRequiredDocumentUpload(doc,item.code));const latest=matches.at(-1);return {id:item.code,label:item.label,status:acceptedDocs.has(String(item.code||'').trim().toLowerCase())?'VERIFIED':latest?.review_status==='REJECTED'?'MISMATCH':'PENDING',summary:latest?.file_name||'Document not uploaded',doc:latest,matches};});
   const preview=documents.find(doc=>String(doc.id)===String(previewId));
   const order=(items,configured)=>{const ordered=(configured||[]).map(id=>items.find(item=>item.id===id)).filter(Boolean);return [...ordered,...items.filter(item=>!ordered.includes(item))];};

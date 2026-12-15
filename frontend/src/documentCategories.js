@@ -24,15 +24,33 @@ function normalizedCode(value) {
   return String(value || '').trim().toLowerCase();
 }
 
+const documentCategoryAliases = {
+  aadhaar_kyc: 'aadhaar', aadhar: 'aadhaar', aadhar_card: 'aadhaar', aadhaar_card: 'aadhaar',
+  borrower_photo: 'photograph', photo: 'photograph', salary_slips_3m: 'salary_slips',
+  bank_statements_6m: 'bank_statement',
+};
+
+export function canonicalDocumentCode(value) {
+  const code = normalizedCode(value);
+  return documentCategoryAliases[code] || code;
+}
+
 export function matchesRequiredDocumentUpload(document, code) {
   const stage = String(document?.stage || '').trim().toLowerCase();
   return ['application', 'pre-ops'].includes(stage)
-    && normalizedCode(document?.category) === normalizedCode(code);
+    && canonicalDocumentCode(document?.category) === canonicalDocumentCode(code);
 }
 
-function readableCategory(code, checklist = []) {
-  const item = checklist.find(document => normalizedCode(document.document_code || document.code) === code);
+export function readableCategory(code, checklist = []) {
+  const item = checklist.find(document => canonicalDocumentCode(document.document_code || document.code) === canonicalDocumentCode(code));
   return documentLabels[code] || item?.name || code.replaceAll('_', ' ').replace(/\b\w/g, letter => letter.toUpperCase());
+}
+
+export function buildRequiredDocumentGroups({requiredDocuments = [], documentChecklist = []} = {}) {
+  const checklistRequired = documentChecklist.filter(item => item.mandatory)
+    .map(item => item.document_code || item.code || item.category);
+  const codes = [...new Set([...requiredDocuments, ...checklistRequired].map(canonicalDocumentCode).filter(Boolean))];
+  return codes.map(code => ({code, label: readableCategory(code, documentChecklist)}));
 }
 
 export function buildDocumentCategoryOptions({ requiredDocuments = [], documentChecklist = [] } = {}) {

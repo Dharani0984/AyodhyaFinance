@@ -19,6 +19,18 @@ TEMPLATES = REGISTRY["templates"]
 CAM_RULES = REGISTRY.get("cam_rules", [])
 SECTION_REQUIRED_FIELDS = REGISTRY.get("section_required_fields", {})
 
+DOCUMENT_CODE_ALIASES = {
+    "aadhaar_kyc": "aadhaar", "aadhar": "aadhaar", "aadhar_card": "aadhaar",
+    "aadhaar_card": "aadhaar", "borrower_photo": "photograph", "photo": "photograph",
+    "salary_slips_3m": "salary_slips", "bank_statements_6m": "bank_statement",
+}
+
+
+def normalize_document_code(value):
+    """Normalize legacy product document keys to the category stored on uploads."""
+    code = str(value or "").strip().casefold()
+    return DOCUMENT_CODE_ALIASES.get(code, code)
+
 FIELD_METADATA = {
     "full_name": ("Borrower", "field-full_name"), "mobile": ("Borrower", "field-mobile"),
     "email": ("Borrower", "field-email"), "date_of_birth": ("Borrower", "field-date_of_birth"),
@@ -179,7 +191,7 @@ def evaluate_application_rules(configuration, product_fields=None, sections=None
         elif kind == "section_complete":
             done = sections.get(rule["section_code"], {}).get("completion_status") == "COMPLETE"
         elif kind == "document_present":
-            done = any(str(document.get("category", "")).lower() == rule["document_code"]
+            done = any(normalize_document_code(document.get("category")) == normalize_document_code(rule["document_code"])
                        and document.get("review_status") != "REJECTED" for document in documents)
         item = {**rule, "done": done, "status": "Done" if done else "Missing"}
         if not done:
@@ -259,8 +271,8 @@ def check_registered_rule(rule_code, value=None, **context):
     if kind == "idempotent_once":
         return context.get("effect_count") == 1 and context.get("event_count") == 1
     if kind == "documents_accepted":
-        required = {str(item).strip().casefold() for item in context.get("required_documents") or [] if item}
-        accepted = {str(item).strip().casefold() for item in context.get("accepted_documents") or [] if item}
+        required = {normalize_document_code(item) for item in context.get("required_documents") or [] if item}
+        accepted = {normalize_document_code(item) for item in context.get("accepted_documents") or [] if item}
         return bool(required) and required.issubset(accepted)
     if kind == "consent_recorded":
         return bool(context.get("consent_recorded"))
