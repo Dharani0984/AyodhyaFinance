@@ -21,6 +21,20 @@ describe('application upload forms', () => {
     expect(fetcher).toHaveBeenCalledTimes(2);
   });
 
+  it('preserves multipart files and types captured before busy disables the controls', async () => {
+    const form = document.createElement('form');
+    const type = document.createElement('input');
+    type.name = 'photo_types'; type.value = 'house'; form.append(type);
+    const body = new FormData(form);
+    body.append('files', new File(['image'], 'house.png', {type:'image/png'}));
+    type.disabled = true;
+    const fetcher = vi.fn().mockResolvedValue({ok:true,json:async()=>({items:[{id:1}]})});
+    await uploadAndResetForm(form, '/psr/photos', {body,fetcher});
+    const sent = fetcher.mock.calls[0][1].body;
+    expect(sent.get('photo_types')).toBe('house');
+    expect(sent.get('files').name).toBe('house.png');
+  });
+
   it('keeps the form values and returns a friendly server error on failure', async () => {
     const form = document.createElement('form');
     const input = document.createElement('input');

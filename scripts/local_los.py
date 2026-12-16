@@ -101,6 +101,7 @@ def main(action):
             if test:
                 for _ in range(2):
                     subprocess.run([sys.executable, "-m", "ayodhya.seed"], cwd=ROOT, env=env, check=True)
+                subprocess.run([sys.executable, "-m", "ayodhya.application_fixture"], cwd=ROOT, env=env, check=True)
                 subprocess.run([shutil.which("npm") or "npm", "run", "test:e2e"], cwd=ROOT / "frontend",
                                env=env, check=True)
 

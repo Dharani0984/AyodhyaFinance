@@ -130,7 +130,13 @@ def build_application_rules(configuration):
     configured_sections = dict(sections)
     for section_code in mandatory_sections:
         configured_sections.setdefault(section_code, {})
+    future = {code for tab in app_config.get("tabs", []) if isinstance(tab, dict)
+              and str(tab.get("required_at_stage", "Application")).upper().replace("-", "_") in ("PRE_OPS", "CREDIT")
+              for code in tab.get("section_codes", [])}
+    mandatory_sections = [code for code in mandatory_sections if code not in future]
     for section_code, section_rule in configured_sections.items():
+        if section_code in future:
+            continue
         if section_code == "co_applicants_guarantors":
             continue
         # Legacy products may declare only mandatory_fields. An explicit section
@@ -160,7 +166,8 @@ def build_application_rules(configuration):
                 "Application Entry", product_field=key, options=field_config.get("options")))
     for section_code in mandatory_sections:
         tab = {"borrower": "Borrower", "employment_income": "Financial", "loan_details": "Financial",
-               "references": "References", "communication": "Communication"}.get(section_code, "Application")
+               "references": "References", "communication": "Communication", "psr": "PSR",
+               "co_applicants_guarantors": "Co-applicants & Guarantors"}.get(section_code, "Application")
         rules.append(_dynamic_rule("required_section", f"APP_SECTION_{section_code}".upper(),
             section_code.replace("_", " ").title(), tab, f"section-{section_code}", "Application Entry",
             section_code=section_code))
@@ -177,7 +184,16 @@ def _present(value):
     return value is not None and str(value).strip() != ""
 
 
-def evaluate_application_rules(configuration, product_fields=None, sections=None, documents=None, queries=None):
+def psr_photos_complete(policy, photos):
+    photos = photos or []
+    types = set(policy.get("psr_photo_required_types") or [])
+    present = {photo.get("photo_type") for photo in photos}
+    minimum = policy.get("psr_photo_min_count")
+    maximum = policy.get("psr_photo_max_count")
+    return bool(types and types <= present and minimum and maximum and minimum <= len(photos) <= maximum)
+
+
+def evaluate_application_rules(configuration, product_fields=None, sections=None, documents=None, queries=None, photos=None):
     """Evaluate all required completion rules with one status/error contract."""
     product_fields = product_fields or {}
     sections = sections or {}
@@ -225,7 +241,16 @@ def evaluate_application_rules(configuration, product_fields=None, sections=None
         rule["status"] = item["status"]
         if not done:
             rule["error"] = item["error"]
-    if any(query.get("status") == "OPEN" for query in queries):
+    policy = (configuration or {}).get("application_stage") or {}
+    if "psr" in policy.get("mandatory_sections", []):
+        done = psr_photos_complete(policy, photos)
+        photo_rule = _dynamic_rule("required_section", "APP_PSR_PHOTOS", "Required visit photos",
+                                   "PSR", "files", "PSR Upload", section_code="psr")
+        photo_rule.update(done=done, status="Done" if done else "Missing")
+        if not done:
+            photo_rule["error"] = "PSR · Upload all mandatory visit photo types."
+        rules.append(photo_rule)
+    if any(query.get("status") in {"OPEN", "RESPONDED", "REOPENED"} for query in queries):
         rule = _dynamic_rule("no_open_query", "APP_NO_OPEN_QUERY", "Resolve open application queries",
             "Query", "query-subject", "Query Clearance")
         rule.update(done=False, status="Missing", error="Query tab · Resolve open application queries")

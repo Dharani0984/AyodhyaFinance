@@ -1,7 +1,7 @@
 """Supported integration surface for reference-data reads and calendar helpers."""
 from sqlalchemy import select
 
-from app.modules.masters.services.calendar_service import add_working_hours, is_working_day
+from app.modules.masters.services.calendar_service import add_working_hours, is_working_day, working_hours_between
 from app.shared.db import database, table
 
 
@@ -84,5 +84,5 @@ def create_router(actor_dependency):
     return build_router(actor_dependency)
 
 
-__all__ = ["add_working_hours", "create_router", "get_bank_by_ifsc", "get_city_by_pincode", "list_workflow_templates",
+__all__ = ["working_hours_between", "add_working_hours", "create_router", "get_bank_by_ifsc", "get_city_by_pincode", "list_workflow_templates",
            "get_lender", "get_reason_code", "get_vendor", "is_working_day", "list_reason_codes"]

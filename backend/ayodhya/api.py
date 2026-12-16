@@ -32,7 +32,7 @@ from app.shared.events.contracts import (
     ACCOUNTS_DISBURSEMENT_POSTED, ACCOUNTS_DISBURSEMENT_POSTED_VERSION, AccountsDisbursementPostedV1,
 )
 from app.modules.identity_org.public import (
-    Actor, branch_access, branch_snapshot, create_router as create_identity_router, current_actor as actor, identify,
+    Actor, branch_access, branch_snapshot, branch_employees_by_roles, create_router as create_identity_router, current_actor as actor, identify,
     employee_brief, register_approval_handlers, require_master_role, require_super_admin,
 )
 from app.shared.rule_registry import evaluate_preops_readiness, preops_step_completion_state
@@ -1046,12 +1046,18 @@ def evaluate_case_readiness(record):
             documents_table.c.application_id == record["id"]
         )).mappings().all()
         open_queries = connection.execute(select(queries_table.c.status).where(
-            queries_table.c.application_id == record["id"], queries_table.c.status == "OPEN"
+            queries_table.c.application_id == record["id"], queries_table.c.status.in_(("OPEN", "RESPONDED", "REOPENED"))
         )).mappings().all()
+        intake = table("los", "application_stage_cases")
+        photos = table("los", "application_stage_psr_photos")
+        saved_photos = connection.execute(select(photos).join(
+            intake, photos.c.case_id == intake.c.id).where(
+            intake.c.legacy_application_id == record["id"])).mappings().all()
     section_map = {item["section_code"]: dict(item) for item in saved_sections}
     configuration = record.get("product_configuration") or record.get("configuration") or {}
     return evaluate_application_rules(configuration, record.get("product_fields") or {},
-        section_map, [dict(item) for item in saved_documents], [dict(item) for item in open_queries])
+        section_map, [dict(item) for item in saved_documents], [dict(item) for item in open_queries],
+        [dict(item) for item in saved_photos])
 
 
 @app.get("/api/branches/{branch}/cases/{number}/readiness")
@@ -1662,12 +1668,20 @@ def list_application_queries(branch: int, number: str, user: Actor):
 def raise_application_query(branch: int, number: str, data: ApplicationQueryInput, user: Actor):
     record = case_detail(branch, number, user)
     branch_access(user, branch)
-    available = any(row["code"] == data.assigned_role for row in identify(user, branch))
+    available = branch_employees_by_roles(user, branch, [data.assigned_role])
     if not available:
         raise HTTPException(422, "Assigned role is unavailable")
     queries = table("los", "application_queries")
     now = datetime.now(timezone.utc).replace(tzinfo=None)
     with database("los").begin() as connection:
+        intake = table("los", "application_stage_cases")
+        connection.execute(select(intake.c.id).where(
+            intake.c.legacy_application_id == record["id"]).with_for_update()).first()
+        if data.linked_document_id:
+            documents = table("los", "application_documents")
+            if not connection.scalar(select(documents.c.id).where(documents.c.application_id == record["id"],
+                    documents.c.id == data.linked_document_id)):
+                raise HTTPException(422, {"field": "linked_document_id", "message": "Choose a file on this case."})
         result = connection.execute(queries.insert().values(
             application_id=record["id"], subject=data.subject.strip(), query_text=data.query_text.strip(),
             raised_by=user, assigned_role=data.assigned_role, status="OPEN", linked_field=data.linked_field,
@@ -1696,6 +1710,8 @@ def respond_application_query(branch: int, number: str, query_id: int,
         if query is None:
             raise HTTPException(404, "Query not found")
         branch_access(user, branch, {"SM", "BM", "SUPER_ADMIN"})
+        if query["status"] not in {"OPEN", "REOPENED"}:
+            raise HTTPException(409, "Only an open or reopened query can be answered.")
         connection.execute(queries.update().where(queries.c.id == query_id).values(
             response_text=data.response_text.strip(), responded_by=user,
             status="RESPONDED",
@@ -1719,6 +1735,16 @@ def clear_application_query(branch: int, number: str, query_id: int, user: Actor
         if query["status"] != "RESPONDED":
             raise HTTPException(409, "Sales must respond before Ops can clear this query")
         paused = query.get("tat_paused_at")
+        if paused:
+            intake = table("los", "application_stage_cases")
+            linked = connection.execute(select(intake).where(intake.c.legacy_application_id == record["id"],
+                intake.c.sales_locked.is_(False))).mappings().first()
+            if linked:
+                history = table("los", "application_stage_history")
+                connection.execute(history.insert().values(case_id=linked["id"], actor_id=user,
+                    action="QUERY_PAUSED", from_step=linked["step"], to_step=linked["step"],
+                    from_status=linked["status"], to_status=linked["status"], created_at=now,
+                    details={"query_id": query_id, "since": paused.isoformat(), "until": now.isoformat()}))
         pause_seconds = int(query.get("tat_pause_seconds") or 0) + (int((now - paused).total_seconds()) if paused else 0)
         connection.execute(queries.update().where(queries.c.id == query_id).values(
             status="CLEARED", tat_paused_at=None, tat_pause_seconds=pause_seconds, updated_at=now))
@@ -1740,7 +1766,7 @@ def reopen_application_query(branch: int, number: str, query_id: int, user: Acto
         if query["status"] not in {"RESPONDED", "CLEARED"}:
             raise HTTPException(409, "Only responded or cleared queries can be reopened")
         connection.execute(queries.update().where(queries.c.id == query_id).values(
-            status="REOPENED", tat_paused_at=now, updated_at=now))
+            status="REOPENED", tat_paused_at=query["tat_paused_at"] or now, updated_at=now))
     audit_case_action(user, record, "QUERY_REOPENED", new_value={"query_id": query_id, "status": "REOPENED"})
     return {"status": "REOPENED"}
 

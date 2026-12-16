@@ -1,7 +1,8 @@
 import {test, expect} from '@playwright/test';
 
-test('isolated MySQL seed permits Hyderabad BM login and shows the assigned lead', async ({page}) => {
+test('isolated MySQL seed permits Hyderabad BM login and shows the assigned lead', async ({page,request}) => {
   test.skip(process.env.LOS_E2E !== '1', 'Requires the isolated MySQL runner');
+  test.setTimeout(120000);
   await page.goto('/');
   await page.getByLabel('Mobile number, email or employee code').fill('DEMO_BM_HYD');
   await page.getByLabel('Password').fill(process.env.DEMO_EMPLOYEE_PASSWORD);
@@ -18,7 +19,7 @@ test('isolated MySQL seed permits Hyderabad BM login and shows the assigned lead
   await expect(page.getByRole('heading',{name:'Lead details'})).toBeVisible();
   const convert=page.getByRole('button',{name:'Convert to Application'});
   await expect(convert).toBeVisible();
-  if(await convert.isDisabled())await expect(convert).toHaveAccessibleDescription(/Masters > Products/);
+  await expect(convert).toBeEnabled();
   for(const [width,height] of [[1366,768],[1536,864],[1920,1080]]){
     await page.setViewportSize({width,height});
     await page.evaluate(()=>window.scrollTo(0,document.body.scrollHeight));
@@ -27,6 +28,132 @@ test('isolated MySQL seed permits Hyderabad BM login and shows the assigned lead
     expect(box.x+box.width).toBeLessThanOrEqual(width);
     await page.screenshot({path:test.info().outputPath('hyderabad-lead-'+width+'.png')});
   }
+  page.on('response',async r=>{
+    if (r.status()>=400 && r.url().includes('/api/')) console.log(r.url(),r.status(),(await r.text()).slice(0,280));
+  });
+  const converted = page.waitForResponse(r=>r.url().endsWith('/convert')&&r.request().method()==='POST');
+  await convert.click();
+  const conversion=await (await converted).json();
+  const intakeUrl='/api/los/application/cases/'+conversion.id;
+  await expect(page.locator('[name="current_address"]')).toBeVisible();
+  const nav=page.getByRole('navigation',{name:'Application sections'});
+  await expect(page.getByText(/Application · Due/)).toBeVisible();
+  await page.getByText(/Query inbox .*Raise a query/).click();
+  await page.getByLabel('Question',{exact:true}).fill('Please confirm the address');
+  await page.getByLabel('Due date and time').fill('2030-10-20T10:30');
+  const opened=page.waitForResponse(r=>r.url().endsWith('/queries')&&r.request().method()==='POST');
+  await page.getByRole('button',{name:'Raise query',exact:true}).click();
+  const raised=await opened;
+  expect(raised.status(),await raised.text()).toBe(201);
+  const queryUrl=raised.url()+'/'+(await raised.json()).id;
+  await expect(page.getByText('Application · Paused (query)')).toBeVisible();
+  await page.getByLabel('Response',{exact:true}).fill('Verified address');
+  await page.getByRole('button',{name:'Respond',exact:true}).click();
+  await expect(page.getByText(/· RESPONDED/)).toBeVisible();
+  const loginAdmin=await request.post('/api/login',{data:{identifier:'SUPER01',password:process.env.DEMO_EMPLOYEE_PASSWORD}});
+  expect(loginAdmin.ok()).toBeTruthy();
+  expect((await request.post(queryUrl+'/clear')).ok()).toBeTruthy();
+  expect((await request.post(queryUrl+'/reopen')).ok()).toBeTruthy();
+  expect((await page.request.post(queryUrl+'/respond',{data:{response_text:'Checked again'}})).ok()).toBeTruthy();
+  expect((await request.post(queryUrl+'/clear')).ok()).toBeTruthy();
+  await nav.getByRole('button',{name:/Documents/}).click();
+  const upload=page.locator('input[name="file"]');
+  const codes=await page.locator('select[name="document_code"] option').evaluateAll(nodes=>nodes.map(n=>n.value).filter(Boolean));
+  expect(codes.length).toBeGreaterThan(0);
+  for(const code of codes){
+    await page.locator('[name="document_code"]').selectOption(code);
+    await upload.setInputFiles({name:code+'.pdf',mimeType:'application/pdf',buffer:Buffer.from('%PDF-1.4 synthetic')});
+    const saved=page.waitForResponse(r=>r.url().endsWith('/documents')&&r.request().method()==='POST');
+    await page.getByRole('button',{name:'Upload',exact:true}).click();
+    expect((await saved).status()).toBe(201);
+    await expect(upload).toHaveValue('');
+    await expect(page.getByRole('link',{name:code+'.pdf',exact:true})).toBeVisible();
+  }
+  await nav.getByRole('button',{name:/PSR/}).click();
+  await expect(page.getByText(/minimum 3/i)).toBeVisible();
+  const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR1EAAAAASUVORK5CYII=','base64');
+  const image=(name)=>({name,mimeType:'image/png',buffer:png});
+  await page.locator('input[name="files"]').setInputFiles([image('house.png'),image('business.png'),image('selfie.png')]);
+  const types=page.locator('select[name="photo_types"]');
+  await types.nth(0).selectOption('house');
+  await types.nth(1).selectOption('business');
+  await types.nth(2).selectOption('selfie_with_customer');
+  await page.locator('[name="latitude"]').fill('17.385');
+  await page.locator('[name="longitude"]').fill('78.487');
+  const photos=page.waitForResponse(r=>r.url().endsWith('/psr/photos')&&r.request().method()==='POST',{timeout:15000});
+  await page.getByRole('button',{name:'Upload photos',exact:true}).click();
+  const photoResponse=await photos;
+  expect(photoResponse.status(),await photoResponse.text()).toBe(201);
+  await expect(page.locator('input[name="files"]')).toHaveValue('');
+  await expect(page.getByRole('img',{name:'house.png'})).toBeVisible();
+  await page.locator('[name="visit_date"]').fill('2026-12-15');
+  await page.locator('[name="officer"]').fill('Demo BM');
+  await page.locator('[name="visit_notes"]').fill('Synthetic field visit');
+  await complete();
+  async function complete(){
+    const result=page.waitForResponse(r=>r.url().includes('/sections/')&&r.request().method()==='PUT'&&r.request().postDataJSON().completion_status==='COMPLETE');
+    await page.getByRole('button',{name:'Complete tab'}).click();
+    const response=await result;
+    expect(response.status(),await response.text()).toBe(200);
+    await expect(page.getByRole('button',{name:'Complete tab'})).toBeEnabled();
+  }
+  await nav.getByRole('button',{name:/Borrower/}).click();
+  for(const [name,value] of Object.entries({current_address:'Current address',current_pincode:'500001',
+    permanent_address:'Permanent address',permanent_pincode:'500001',residence_type:'OWNED',years_at_residence:'5',
+    marital_status:'MARRIED',dependants:'1'}))await page.locator('[name="'+name+'"]').fill(value);
+  await expect(page.getByText(/^Saved [0-9]+:[0-9]+$/)).toBeVisible();
+  await nav.getByRole('button',{name:/Financial/}).click();
+  await nav.getByRole('button',{name:/Borrower/}).click();
+  await expect(page.locator('[name="current_address"]')).toHaveValue('Current address');
+  await complete();
+  await nav.getByRole('button',{name:/Financial/}).click();
+  for(const [name,value] of Object.entries({employer_name:'Employer',employer_type:'PRIVATE',designation:'Staff',
+    employment_since:'2019-01-01',employee_id:'EMP001',gross_salary:'35000',net_salary:'30000',salary_bank_name:'Sample Bank'}))
+    await page.locator('[name="'+name+'"]').fill(value);
+  await page.locator('[name="employment_type"]').selectOption('Salaried');
+  await page.locator('[name="salary_account"]').check();
+  await complete();
+  await nav.getByRole('button',{name:/References/}).click();
+  for(const [name,value] of Object.entries({reference_1_name:'Ref One',reference_1_relation:'Friend',reference_1_mobile:'9876543211',
+    reference_2_name:'Ref Two',reference_2_relation:'Colleague',reference_2_mobile:'9876543212'}))
+    await page.locator('[name="'+name+'"]').fill(value);
+  await complete();
+  await nav.getByRole('button',{name:/Co-applicants/}).click();
+  await page.getByRole('button',{name:'Add co-applicant or guarantor'}).click();
+  await page.locator('[name="party_0_full_name"]').fill('Demo Brother');
+  await page.locator('[name="party_0_relationship"]').fill('Brother');
+  await page.locator('[name="party_0_date_of_birth"]').fill('1990-01-01');
+  await page.locator('[name="party_0_mobile"]').fill('9876543216');
+  await page.locator('[name="party_0_current_address"]').fill('Demo Address');
+  const partySaved=page.waitForResponse(r=>r.url().endsWith('/sections/co_applicants_guarantors')&&r.request().method()==='PUT'&&r.request().postDataJSON().completion_status==='COMPLETE');
+  await page.getByRole('button',{name:'Save parties'}).click();
+  expect((await partySaved).status()).toBe(200);
+  await expect(page.getByRole('button',{name:'Save parties'})).toBeEnabled();
+  await nav.getByRole('button',{name:/Communication/}).click();
+  await page.locator('[name="nominee_selection"]').selectOption({label:'Demo Brother · Brother'});
+  await expect(page.locator('[name="nominee_name"]')).toHaveValue('Demo Brother');
+  await expect(page.locator('[name="nominee_date_of_birth"]')).toHaveValue('1990-01-01');
+  await page.locator('[name="nominee_relation"]').selectOption('Brother');
+  for(const [name,value] of Object.entries({nominee_name:'Demo Brother',nominee_date_of_birth:'1990-01-01',
+    nominee_mobile:'9876543216',nominee_address:'Demo Address'}))await page.locator('[name="'+name+'"]').fill(value);
+  await page.locator('[name="communication_channels"]').first().check();
+  await page.locator('[name="communication_language"]').selectOption('English');
+  await complete();
+  await nav.getByRole('button',{name:/^[^a-zA-Z]*Summary/}).click();
+  await expect(page.getByText('All mandatory Application tabs are complete')).toBeVisible();
+  const ready=await (await page.request.get(intakeUrl)).json();
+  expect(ready.application_readiness.ready).toBe(true);
+  expect(ready.step_state['Application Entry']).toBe('Completed');
+  const submitted=page.waitForResponse(r=>r.url().endsWith('/submit')&&r.request().method()==='POST');
+  await page.locator('.application-detail-content').getByRole('button',{name:'Sales Submission',exact:true}).click();
+  const response=await submitted;
+  expect(response.status(),await response.text()).toBe(200);
+  expect((await response.json()).stage).toBe('Pre-Ops');
+  const persisted=await (await page.request.get(intakeUrl)).json();
+  expect(persisted.stage).toBe('Pre-Ops');
+  expect(persisted.sales_locked).toBeTruthy();
+  expect(persisted.application_clocks.stage.status).toBe('Completed');
+  expect((await page.request.put(intakeUrl+'/sections/borrower',{data:{payload:{},completion_status:'DRAFT'}})).status()).toBeGreaterThanOrEqual(400);
   expect(await page.pageErrors()).toEqual([]);
 });
 

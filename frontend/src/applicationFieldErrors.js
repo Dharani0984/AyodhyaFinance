@@ -15,7 +15,7 @@ function detailsOf(error) {
 
 /** Convert FastAPI/Pydantic validation shapes to input-name keyed messages. */
 export function mapApplicationFieldErrors(error) {
-  const detail = detailsOf(error);
+  const detail = detailsOf(error) || error?.responseData;
   const errors = {};
   const add = (field, message) => {
     const key = String(field || '').split('.').filter(Boolean).at(-1);
@@ -23,7 +23,18 @@ export function mapApplicationFieldErrors(error) {
     const name = API_FIELD_ALIASES[key] || key;
     errors[name] = errors[name] ? `${errors[name]} ${message}` : String(message);
   };
+  for (const fields of [detail?.field_errors, detail?.errors]) {
+    if (fields && typeof fields === 'object' && !Array.isArray(fields)) {
+      for (const [field, messages] of Object.entries(fields)) add(field, [messages].flat().join(' '));
+    }
+  }
+  for(const failure of detail?.failed_rules||[]){
+    const code=failure.rule_code||'';
+    const field=code.startsWith('AGE_')?'date_of_birth':code.startsWith('AMOUNT_')?'requested_amount':'tenure_months';
+    add(field,(code.includes('MIN')?'Minimum ':'Maximum ')+(field==='date_of_birth'?'age ':'allowed ')+failure.threshold+'.');
+  }
   const items = [
+    ...(Array.isArray(detail) ? detail : []),
     ...(Array.isArray(detail?.errors) ? detail.errors : []),
     ...(Array.isArray(detail?.missing_fields) ? detail.missing_fields : []),
     ...(Array.isArray(detail?.field_errors) ? detail.field_errors : []),
@@ -34,7 +45,10 @@ export function mapApplicationFieldErrors(error) {
       const key=String(item).split('.').filter(Boolean).at(-1);
       add(key, `${API_FIELD_LABELS[key]||key.replaceAll('_', ' ')} is required.`);
     }
-    else add(item?.field || item?.name || item?.loc?.slice?.(-1)?.[0], item?.message || item?.msg || item?.error);
+    else if (item?.loc?.includes('parties')) {
+      const [index,key] = item.loc.slice(item.loc.indexOf('parties')+1);
+      add('party_'+index+'_'+key,item.msg || item.message);
+    } else add(item?.field || item?.name || item?.loc?.slice?.(-1)?.[0], item?.message || item?.msg || item?.error);
   }
   if (detail?.field && (detail.message || error?.message)) add(detail.field, detail.message || error.message);
   return errors;

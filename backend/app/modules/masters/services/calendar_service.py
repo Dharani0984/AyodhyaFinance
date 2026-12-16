@@ -84,3 +84,18 @@ def add_working_hours(start: datetime, hours: float, branch_id: int) -> datetime
         remaining -= available
         current = datetime.combine(day + timedelta(days=1), time.min, tzinfo=current.tzinfo)
     return current
+
+
+def working_hours_between(start, end, branch_id):
+    """Intersect the interval with each open branch day using the same calendar as due dates."""
+    hours = 0.0
+    day = start.date()
+    with database("masters").connect() as connection:
+        while day <= end.date():
+            if is_working_day(day, branch_id):
+                opening, closing = _working_window(connection, day, branch_id)
+                left = max(start, datetime.combine(day, opening, tzinfo=start.tzinfo))
+                right = min(end, datetime.combine(day, closing, tzinfo=end.tzinfo))
+                hours += max(0, (right - left).total_seconds()) / 3600
+            day += timedelta(days=1)
+    return hours

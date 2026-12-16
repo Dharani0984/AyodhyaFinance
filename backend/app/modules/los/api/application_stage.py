@@ -25,10 +25,11 @@ from app.modules.product_policy.public import (
 from app.modules.masters.public import get_reason_code, list_reason_codes, get_city_by_pincode, add_working_hours
 from app.modules.audit.public import make_event, publish_event
 from app.shared.db import database, table
-from app.shared.rule_registry import evaluate_application_rules
+from app.shared.rule_registry import evaluate_application_rules, psr_photos_complete
 from app.shared.events.bus import event_bus
 from app.shared.events.contracts import NOTIFICATION_REQUESTED, NOTIFICATION_REQUESTED_VERSION, NotificationRequestedV1
 from app.modules.los.schemas.application_stage import LeadInput
+from app.modules.los.services.application_clock import application_clocks
 from app.modules.los.services.application_rules import active_product_pan_matches, age_in_years, matches_step_owner, product_limit_failures, valid_mobile
 from app.modules.los.services.rule_registry import missing_required_fields, section_validation_rule
 from app.modules.los.services.nominee import application_parties, sync_nominee_from_party, validate_nominee
@@ -51,10 +52,19 @@ def create_application_stage_router(actor_dependency):
     def application_readiness_config(product):
         configuration = dict(product.get("configuration") or {})
         required_documents = list(configuration.get("required_documents") or [])
+        app = dict(configuration.get("application_stage") or {})
+        mandatory = list(app.get("mandatory_sections") or [])
+        for tab in app.get("tabs", []):
+            if isinstance(tab, dict) and tab.get("required") and tab.get("required_at_stage", "Application") == "Application":
+                for section in tab.get("section_codes", []):
+                    if section not in mandatory:
+                        mandatory.append(section)
+        if mandatory:
+            configuration["application_stage"] = {**app, "mandatory_sections": mandatory}
         for item in product.get("document_checklist") or []:
             if item.get("mandatory"):
                 code = item.get("document_code") or item.get("code")
-                if code and code not in required_documents:
+                if code and code.lower() not in {doc.lower() for doc in required_documents}:
                     required_documents.append(code)
         configuration["required_documents"] = required_documents
         return configuration
@@ -362,9 +372,9 @@ def create_application_stage_router(actor_dependency):
         branch = ensure_branch(user, data.branch_id, write=True)
         employee = employee_snapshot(user, data.branch_id, data.sourcing_employee_id)
         if employee is None:
-            raise HTTPException(422, "Choose an active SM or BM assigned to this branch")
+            raise HTTPException(422, {"message": "Choose an active SM or BM assigned to this branch", "field": "sourcing_employee_id"})
         if data.email and not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", data.email):
-            raise HTTPException(422, "Enter a valid email address")
+            raise HTTPException(422, {"message": "Enter a valid email address", "field": "email"})
         product = get_application_product(data.product_code, data.sub_product_code)
         _, _, configured_product = application_workflow(data.product_code)
         product_rules = configured_product.get("application_stage") or {}
@@ -372,9 +382,9 @@ def create_application_stage_router(actor_dependency):
         if not source_options:
             raise HTTPException(409, "Lead source options are not configured for the approved product")
         if data.source not in source_options:
-            raise HTTPException(422, "Choose a lead source configured for the approved product")
+            raise HTTPException(422, {"message": "Choose a lead source configured for the approved product", "field": "source"})
         if data.date_of_birth >= date.today():
-            raise HTTPException(422, "Date of birth must be earlier than today")
+            raise HTTPException(422, {"message": "Date of birth must be earlier than today", "field": "date_of_birth"})
         failures = product_limit_failures(product, data.requested_amount, data.tenure_months)
         policy_values = product.get("policies", {})
         today = date.today()
@@ -420,7 +430,7 @@ def create_application_stage_router(actor_dependency):
                                           "matches": matches})
             reason = get_reason_code(data.duplicate_override_reason_code, "DUPLICATE_OVERRIDE", "Application")
             if reason is None:
-                raise HTTPException(422, "Select an active duplicate override reason code")
+                raise HTTPException(422, {"message": "Select an active duplicate override reason code", "field": "duplicate_override_reason_code"})
             if active_same and not has_role(user, {"ADMIN", "SUPER_ADMIN"}, data.branch_id):
                 raise HTTPException(403, "Only Admin can override an active same-product PAN match")
         code = uuid.uuid4().hex[:10].upper()
@@ -492,10 +502,10 @@ def create_application_stage_router(actor_dependency):
         employee_id, reason = data.employee_id, data.reason
         row = get_case(case_id, user, write=True)
         if not reason.strip():
-            raise HTTPException(422, "Enter a reason to change the sourcing employee")
+            raise HTTPException(422, {"message": "Enter a reason to change the sourcing employee", "field": "reason"})
         employee = employee_snapshot(user, row["branch_id"], employee_id)
         if not employee:
-            raise HTTPException(422, "Choose an active SM or BM in the same branch")
+            raise HTTPException(422, {"message": "Choose an active SM or BM in the same branch", "field": "employee_id"})
         old = {"employee_id": row["sourcing_employee_id"], "name": row["sourcing_employee_name_snapshot"],
                "employee_code": row["sourcing_employee_code_snapshot"], "role": row["sourcing_employee_role_snapshot"]}
         new = {"employee_id": employee["id"], "name": employee["full_name"],
@@ -609,6 +619,7 @@ def create_application_stage_router(actor_dependency):
                 lead_index = next((i for i, item in enumerate(configured_steps)
                                    if item.get("code") == "lead_registration"), 0)
                 entry_step = configured_steps[min(lead_index + 1, len(configured_steps)-1)]["label"]
+                step_state[old_step] = "Completed"
                 step_state[entry_step] = "In Progress"
                 connection.execute(stages.update().where(stages.c.id == case_id).values(
                     application_number=number, step=entry_step, status="Draft",
@@ -616,7 +627,7 @@ def create_application_stage_router(actor_dependency):
                 history_entry(connection, case_id, user, "LEAD_CONVERTED", old_step, "Application Entry",
                               old_status, "Draft", {"application_number": number})
             legacy_application_id = ensure_canonical_case(
-                connection, dict(current), number, user, customer_id, now()
+                connection, {**current, "step": current["step"] if current["application_number"] else entry_step}, number, user, customer_id, now()
             )
         if not row["application_number"]:
             publish_change(user, "application", case_id, "CONVERT", current["branch_id"],
@@ -626,10 +637,67 @@ def create_application_stage_router(actor_dependency):
         return {"id": case_id, "application_number": number, "status": "Draft",
                 "legacy_application_id": legacy_application_id}
 
+    def case_queries(connection, row):
+        if not row.get("legacy_application_id"):
+            return []
+        queries = table("los", "application_queries")
+        return [dict(q) for q in connection.execute(select(queries).where(
+            queries.c.application_id == row["legacy_application_id"]).order_by(queries.c.id.desc())).mappings()]
+
+    def lock_case(connection, case_id):
+        current = connection.execute(select(stages).where(
+            stages.c.id == case_id).with_for_update()).mappings().one()
+        if current["sales_locked"]:
+            raise HTTPException(423, "Sales Submission is complete. Reload to view this case.")
+        return dict(current)
+
+    def refresh_entry(connection, row, product, user):
+        case_id = row["id"]
+        saved = {item["section_code"]: dict(item) for item in connection.execute(
+            select(sections).where(sections.c.case_id == case_id)).mappings()}
+        uploaded = [{**item, "category": item["document_code"]} for item in connection.execute(
+            select(docs).where(docs.c.case_id == case_id)).mappings()]
+        photos = connection.execute(select(psr_photos).where(psr_photos.c.case_id == case_id)).mappings().all()
+        readiness = evaluate_application_rules(application_readiness_config(product),
+            product_fields=row.get("payload") or {}, sections=saved, documents=uploaded,
+            queries=case_queries(connection, row), photos=photos)
+        state = dict(row["step_state"] or {})
+        if not row["application_number"]:
+            return readiness, state, row["step"]
+        workflow = application_workflow(row["product_code"])[0]
+        labels = {step["code"]: step["label"] for step in workflow["steps"]}
+        entry, sales = labels.get("application_entry"), labels.get("sales_submission")
+        if not entry or not sales:
+            raise HTTPException(409, "Configure Application Entry and Sales Submission in the workflow.")
+        state[entry] = "Completed" if readiness["ready"] else "In Progress"
+        for code, section in (("documents_upload", None), ("psr_upload", "psr")):
+            if code not in labels:
+                continue
+            checks = [item for item in readiness["items"] if item.get("section_code") == section
+                      and (section or item.get("document_code"))]
+            complete = all(item["done"] for item in checks)
+            if section:
+                complete = (complete and saved.get(section, {}).get("completion_status") == "COMPLETE"
+                            and psr_photos_complete(application_readiness_config(product).get("application_stage") or {}, photos))
+            state[labels[code]] = "Completed" if complete else "In Progress"
+        target = sales if readiness["ready"] else entry
+        state[sales] = "In Progress" if readiness["ready"] else "Pending"
+        connection.execute(stages.update().where(stages.c.id == case_id).values(
+            step_state=state, step=target, updated_at=now()))
+        if target != row["step"]:
+            history_entry(connection, case_id, user, "STEP_CHANGED", row["step"], target,
+                          row["status"], row["status"])
+        if row.get("legacy_application_id"):
+            summary = table("los", "los_summary")
+            connection.execute(summary.update().where(summary.c.application_id == row["legacy_application_id"],
+                summary.c.stage == "Application").values(sub_stage=target))
+        return readiness, state, target
+
     @router.get("/cases/{case_id}")
     def detail(case_id: int, user: int = Depends(actor_dependency)):
         row = get_case(case_id, user)
         with database("los").connect() as connection:
+            queries = case_queries(connection, row)
             sections_rows = connection.execute(select(sections).where(sections.c.case_id == case_id)).mappings().all()
             documents = connection.execute(select(docs).where(docs.c.case_id == case_id)
                 .order_by(docs.c.uploaded_at.desc())).mappings().all()
@@ -637,6 +705,11 @@ def create_application_stage_router(actor_dependency):
                 .order_by(history.c.created_at.desc())).mappings().all()
             psr_rows = connection.execute(select(psr_photos).where(psr_photos.c.case_id == case_id)
                 .order_by(psr_photos.c.uploaded_at.desc())).mappings().all()
+            canonical_ids = {}
+            if row.get("legacy_application_id"):
+                canonical = table("los", "application_documents")
+                canonical_ids = dict(connection.execute(select(canonical.c.storage_key, canonical.c.id).where(
+                    canonical.c.application_id == row["legacy_application_id"])).all())
         try:
             product_master = get_application_product(row["product_code"], row["sub_product_code"])
         except ProductUnavailable as exc:
@@ -649,7 +722,9 @@ def create_application_stage_router(actor_dependency):
             return {**row, "conversion_blocker": reason, "workflow_stages": [],
                     "product_configuration": {}, "sections": [], "document_checklist": [],
                     "application_readiness": {"ready": False, "items": [], "error": reason}}
-        workflow_stages = (application_workflow(row["product_code"])[2].get("stages") or [])
+        app_stage, _, master = application_workflow(row["product_code"])
+        workflow_stages = master.get("stages") or []
+        clocks = application_clocks(row, timeline, queries, app_stage, product_master.get("policies") or {}, now())
         branch_master = branch_snapshot(user, row["branch_id"])
         try:
             fee_breakup = calculate_fee_breakup({"application_id": case_id,
@@ -661,8 +736,8 @@ def create_application_stage_router(actor_dependency):
         saved_sections = {item["section_code"]: dict(item) for item in sections_rows}
         readiness_documents = [{**dict(item), "category": item.get("document_code")} for item in documents]
         application_readiness = evaluate_application_rules(configuration,
-            product_fields=row.get("payload") or {}, sections=saved_sections, documents=readiness_documents)
-        return {**row, "product_configuration": configuration,
+            product_fields=row.get("payload") or {}, sections=saved_sections, documents=readiness_documents, queries=queries, photos=psr_rows)
+        return {**row, "product_configuration": configuration, "queries": queries, "application_clocks": clocks,
             "branch_name": branch_master.get("name") if branch_master else None,
             "product_name": product_master.get("product_name"),
             "fee_breakup": fee_breakup,
@@ -670,7 +745,8 @@ def create_application_stage_router(actor_dependency):
             "document_checklist": product_master.get("document_checklist") or [],
             "application_readiness": application_readiness,
             "sections": [dict(x) for x in sections_rows],
-            "documents": [dict(x) for x in documents],
+            "documents": [{**{k:v for k,v in x.items() if k != "storage_key"},
+                "canonical_id": canonical_ids.get(x["storage_key"])} for x in documents],
             "timeline": [dict(x) for x in timeline], "psr_photos": [{key: value for key, value in dict(x).items() if key != "storage_key"} for x in psr_rows]}
 
     @router.put("/cases/{case_id}/sections/{section_code}")
@@ -689,12 +765,12 @@ def create_application_stage_router(actor_dependency):
             raise HTTPException(422, "This section is not configured for the approved product")
         payload = data.get("payload", data)
         if payload.get("mobile") and not valid_mobile(str(payload["mobile"])):
-            raise HTTPException(422, "Enter a valid 10-digit mobile number")
+            raise HTTPException(422, {"field": "mobile", "message": "Enter a valid 10-digit mobile number"})
         for key in rule.get("pincode_fields", []):
             if payload.get(key):
                 lookup = get_city_by_pincode(str(payload[key]))
                 if not lookup:
-                    raise HTTPException(422, "{} is not a valid serviceable pincode".format(key))
+                    raise HTTPException(422, {"field": key, "message": "Enter a serviceable pincode."})
         completion_status = data.get("completion_status", "DRAFT")
         if completion_status not in {"DRAFT", "COMPLETE"}:
             raise HTTPException(422, "Completion status must be DRAFT or COMPLETE")
@@ -741,6 +817,7 @@ def create_application_stage_router(actor_dependency):
                                           "missing_fields": missing})
         existing = None
         with database("los").begin() as connection:
+            row = lock_case(connection, case_id)
             existing = connection.execute(select(sections).where(sections.c.case_id == case_id,
                 sections.c.section_code == code).with_for_update()).mappings().one_or_none()
             values = {"payload": payload, "completion_status": completion_status,
@@ -784,40 +861,7 @@ def create_application_stage_router(actor_dependency):
                             connection.execute(canonical_sections.insert().values(
                                 application_id=row["legacy_application_id"], section_code="communication",
                                 **canonical_values))
-            old_step = row["step"]
-            app_stage, _, _ = application_workflow(row["product_code"])
-            configured_steps = app_stage.get("steps") or []
-            entry_step = next((item["label"] for item in configured_steps
-                               if item.get("code") == "application_entry"), None)
-            lead_step = next((item["label"] for item in configured_steps
-                              if item.get("code") == "lead_registration"), None)
-            if not entry_step or not lead_step:
-                raise HTTPException(503, "Application workflow steps are incomplete")
-            psr_step = workflow_step(row["product_code"], "psr_upload") if code == "psr" else None
-            step = psr_step["label"] if psr_step else (entry_step if row["application_number"] else lead_step)
-            state = dict(row["step_state"] or {})
-            current_sections = {item["section_code"]: dict(item) for item in connection.execute(
-                select(sections).where(sections.c.case_id == case_id)).mappings()}
-            current_docs = [{**dict(item), "category": item.get("document_code")} for item in connection.execute(
-                select(docs).where(docs.c.case_id == case_id)).mappings()]
-            readiness = evaluate_application_rules(application_readiness_config(product_master),
-                product_fields=row.get("payload") or {}, sections=current_sections, documents=current_docs)
-            entry_complete = bool(readiness.get("ready"))
-            if psr_step:
-                state[psr_step["label"]] = "Completed" if completion_status == "COMPLETE" else "In Progress"
-            else:
-                state[entry_step if row["application_number"] else lead_step] = "Completed" if entry_complete else "In Progress"
-            next_step = None
-            if entry_complete and row["application_number"] and row["step"] == entry_step:
-                step_rows = app_stage.get("steps") or []
-                entry_index = next((index for index, item in enumerate(step_rows)
-                                    if item.get("code") == "application_entry"), -1)
-                if entry_index >= 0 and entry_index + 1 < len(step_rows):
-                    next_step = step_rows[entry_index + 1].get("label")
-                    if next_step:
-                        state[next_step] = "In Progress"
-            connection.execute(stages.update().where(stages.c.id == case_id).values(
-                step_state=state, step=next_step or row["step"], updated_at=now()))
+            readiness, state, next_step = refresh_entry(connection, row, product_master, user)
             if row.get("legacy_application_id"):
                 canonical_sections = table("los", "application_sections")
                 legacy_section = connection.execute(select(canonical_sections).where(
@@ -837,7 +881,7 @@ def create_application_stage_router(actor_dependency):
         publish_change(user, "application_section", case_id, "UPDATE", row["branch_id"],
                        old_value=dict(existing) if existing else None, new_value={code: payload}, request=request)
         return {"case_id": case_id, "section_code": code, "completion_status": values["completion_status"],
-                "application_readiness": readiness, "next_step": next_step}
+                "application_readiness": readiness, "next_step": next_step, "step_state": state}
 
     @router.post("/cases/{case_id}/documents", status_code=201)
     async def upload_document(case_id: int, file: UploadFile = File(...),
@@ -851,7 +895,7 @@ def create_application_stage_router(actor_dependency):
         specification = next((item for item in checklist if item.get("document_code") == document_code
             or item.get("code") == document_code), None)
         if not specification:
-            raise HTTPException(422, "Document is not in this product's approved checklist")
+            raise HTTPException(422, {"field": "document_code", "message": "Document is not in this product's approved checklist"})
         content = await file.read()
         max_size_mb = specification.get("max_size_mb")
         formats = {str(value).lower().lstrip(".") for value in (specification.get("allowed_formats") or [])}
@@ -859,15 +903,17 @@ def create_application_stage_router(actor_dependency):
             raise HTTPException(409, "Document format and size limits are missing from the approved checklist")
         limit = int(Decimal(str(max_size_mb)) * 1024 * 1024)
         extension = (file.filename or "").rsplit(".", 1)[-1].lower()
-        if extension not in formats or len(content) > limit:
-            raise HTTPException(422, "File format or size is outside the approved checklist")
+        if not content or extension not in formats or len(content) > limit:
+            raise HTTPException(422, {"field": "file", "message": "File format or size is outside the approved checklist"})
         digest = hashlib.sha256(content).hexdigest()
         from app.modules.los.services.document_storage import put_private_object
         safe_filename = (file.filename or "upload")[-160:]
         storage_key = put_private_object(f"application/{case_id}/{uuid.uuid4().hex}_{safe_filename}", content,
                                          file.content_type or "application/octet-stream")
         stamp = now()
+        product_master = get_application_product(row["product_code"], row["sub_product_code"])
         with database("los").begin() as connection:
+            row = lock_case(connection, case_id)
             result = connection.execute(docs.insert().values(case_id=case_id, document_code=document_code,
                 file_name=file.filename or "upload", mime_type=file.content_type or "application/octet-stream",
                 size_bytes=len(content), sha256=digest, storage_key=storage_key,
@@ -884,28 +930,7 @@ def create_application_stage_router(actor_dependency):
                     size_bytes=len(content), sha256=digest, review_status="PENDING",
                     uploaded_by=user, uploaded_at=stamp,
                 ))
-            state = dict(row["step_state"] or {})
-            current_sections = {item["section_code"]: dict(item) for item in connection.execute(
-                select(sections).where(sections.c.case_id == case_id)).mappings()}
-            current_docs = [{**dict(item), "category": item.get("document_code")} for item in connection.execute(
-                select(docs).where(docs.c.case_id == case_id)).mappings()]
-            readiness = evaluate_application_rules(application_readiness_config(get_application_product(row["product_code"],
-                row["sub_product_code"],)), product_fields=row.get("payload") or {},
-                sections=current_sections, documents=current_docs)
-            state["Documents Upload"] = "Completed" if readiness.get("ready") else "In Progress"
-            current_step = row["step"]
-            if readiness.get("ready") and row["application_number"]:
-                app_stage, _, _ = application_workflow(row["product_code"])
-                app_steps = app_stage.get("steps") or []
-                entry_step = next((item.get("label") for item in app_steps if item.get("code") == "application_entry"), None)
-                sales_step = next((item.get("label") for item in app_steps if item.get("code") == "sales_submission"), None)
-                if entry_step:
-                    state[entry_step] = "Completed"
-                if sales_step:
-                    state[sales_step] = "In Progress"
-                    current_step = sales_step
-            connection.execute(stages.update().where(stages.c.id == case_id).values(
-                step_state=state, step=current_step, updated_at=stamp))
+            readiness, _, target = refresh_entry(connection, row, product_master, user)
             history_entry(connection, case_id, user, "DOCUMENT_UPLOADED", row["step"], row["step"],
                           row["status"], row["status"], {"document_id": doc_id, "document_code": document_code})
         publish_change(user, "application_document", doc_id, "UPLOAD", row["branch_id"],
@@ -924,7 +949,8 @@ def create_application_stage_router(actor_dependency):
         row = get_case(case_id, user, write=True)
         if row["sales_locked"]:
             raise HTTPException(423, "Application stage is locked after Sales Submission")
-        config = get_application_product(row["product_code"], row["sub_product_code"]).get("configuration") or {}
+        product_master = get_application_product(row["product_code"], row["sub_product_code"])
+        config = product_master.get("configuration") or {}
         app_config = config.get("application_stage") or {}
         allowed = {str(value).lower().lstrip(".") for value in app_config.get("psr_photo_allowed_formats", [])}
         max_mb = app_config.get("psr_photo_max_size_mb")
@@ -943,7 +969,7 @@ def create_application_stage_router(actor_dependency):
         if (not allowed or not allowed.issubset(configured_formats) or max_mb <= 0 or
                 min_count < 1 or max_count < min_count or not required_types):
             raise HTTPException(409, "PSR photo upload settings are missing. Ask an administrator to configure this product.")
-        max_bytes = int(max_mb) * 1024 * 1024
+        max_bytes = int(max_mb * 1024 * 1024)
         if len(photo_types) != len(files):
             raise HTTPException(422, {"message":"Select a photo type for every selected image.",
                 "photo_errors":[{"index":index,"field":"photo_type","message":"Choose this photo's type."}
@@ -992,12 +1018,18 @@ def create_application_stage_router(actor_dependency):
         if photo_errors:
             raise HTTPException(422, {"message":"One or more PSR photos need attention.","photo_errors":photo_errors})
         saved = []
-        for file, content, photo_type in prepared:
-            digest = hashlib.sha256(content).hexdigest()
-            key = put_private_object("application/{}/psr/{}_{}".format(case_id, uuid.uuid4().hex,
-                file.filename or "visit-photo"), content, file.content_type or "application/octet-stream")
-            stamp = now()
-            with database("los").begin() as connection:
+        with database("los").begin() as connection:
+            row = lock_case(connection, case_id)
+            current = connection.execute(select(psr_photos.c.id).where(
+                psr_photos.c.case_id == case_id)).all()
+            if len(current) + len(prepared) > max_count:
+                raise HTTPException(422, {"field": "files", "message": "Photo limit reached. Refresh and retry."})
+            events = []
+            for file, content, photo_type in prepared:
+                digest = hashlib.sha256(content).hexdigest()
+                key = put_private_object("application/{}/psr/{}_{}".format(case_id, uuid.uuid4().hex,
+                    file.filename or "visit-photo"), content, file.content_type or "application/octet-stream")
+                stamp = now()
                 result = connection.execute(psr_photos.insert().values(case_id=case_id,
                     file_name=file.filename or "visit-photo", mime_type=file.content_type,
                     photo_type=photo_type,
@@ -1010,6 +1042,9 @@ def create_application_stage_router(actor_dependency):
                     "latitude": str(latitude) if latitude is not None else None,
                     "longitude": str(longitude) if longitude is not None else None,
                     "captured_at": captured_at.isoformat() if captured_at else None})
+                events.append((photo_id, digest, content, key, file, photo_type, stamp))
+            refresh_entry(connection, row, product_master, user)
+        for photo_id, digest, content, key, file, photo_type, stamp in events:
             publish_change(user, "psr_photo", photo_id, "UPLOAD", row["branch_id"],
                 new_value={"sha256": digest, "latitude": str(latitude) if latitude is not None else None,
                     "longitude": str(longitude) if longitude is not None else None,
@@ -1072,57 +1107,13 @@ def create_application_stage_router(actor_dependency):
                     customer_id, now())
         if row["sales_locked"]:
             raise HTTPException(409, "Application has already been submitted")
-        with database("los").connect() as connection:
-            saved_sections = {item["section_code"]: item for item in connection.execute(
-                select(sections).where(sections.c.case_id == case_id)).mappings()}
-            uploaded = connection.execute(select(docs).where(docs.c.case_id == case_id)).mappings().all()
-        mandatory = [item for item in get_document_checklist(row["product_code"], row["sub_product_code"])
-                     if item.get("mandatory")]
-        missing_docs = [item.get("document_code") or item.get("code") for item in mandatory
-                        if not any(doc["document_code"] == (item.get("document_code") or item.get("code"))
-                                   and doc["review_status"] != "REJECTED" for doc in uploaded)]
         product_config = get_application_product(row["product_code"], row["sub_product_code"])
-        app_rules = (product_config.get("configuration") or {}).get("application_stage") or {}
-        required_sections = app_rules.get("mandatory_sections")
-        if not required_sections:
-            raise HTTPException(409, "Product Application tab requirements are not configured in the approved product master")
-        employment = (saved_sections.get("employment_income") or {}).get("payload") or {}
-        employment_aliases = {
-            "employment_type": "employment_type", "employer_name": "employer_name",
-            "employee_id": "employee_id", "employment_start_date": "employment_since",
-            "gross_monthly_salary": "gross_salary", "net_monthly_salary": "net_salary",
-            "salary_account_bank": "salary_bank_name",
-        }
-        missing_product_employment = []
-        for field in (product_config.get("configuration") or {}).get("fields", []):
-            key = field.get("key") if isinstance(field, dict) else None
-            if not key or not field.get("required"):
-                continue
-            source_key = employment_aliases.get(key, key)
-            if employment.get(source_key) is None or not str(employment.get(source_key)).strip():
-                missing_product_employment.append(field.get("label") or key)
-        if missing_product_employment:
-            raise HTTPException(409, {"message": "Financial tab is incomplete",
-                "missing_fields": [f"Financial · {label}" for label in missing_product_employment]})
-        missing_sections = [code for code in required_sections
-                            if code not in saved_sections or saved_sections[code]["completion_status"] != "COMPLETE"]
+        if not (product_config["configuration"].get("application_stage") or {}).get("mandatory_sections"):
+            raise HTTPException(409, "Configure mandatory Application tabs in the product master.")
         application_stage, pre_ops_stage, _ = application_workflow(row["product_code"])
-        state = dict(row["step_state"] or {})
-        documents_step = workflow_step(row["product_code"], "documents_upload")
         sales_step = workflow_step(row["product_code"], "sales_submission")
-        if missing_docs:
-            raise HTTPException(409, {"message": "Mandatory documents are incomplete", "missing_documents": missing_docs})
-        if documents_step:
-            state[documents_step["label"]] = "Completed"
-        required_steps = [item["label"] for item in application_stage.get("steps", [])
-                          if item.get("mandatory") and item.get("code") != "sales_submission"]
-        missing_steps = [label for label in required_steps
-                         if state.get(label) != "Completed" and label not in {item["label"] for item in application_stage.get("steps", []) if item.get("code") == "documents_upload"}]
-        if missing_sections or missing_steps:
-            raise HTTPException(409, {"message": "Application stage checklist is incomplete",
-                "missing_sections": missing_sections, "missing_steps": missing_steps})
         if not sales_step:
-            raise HTTPException(503, "Sales Submission is not configured for this product")
+            raise HTTPException(409, "Configure Sales Submission in the workflow.")
         stamp = now()
         next_stage_step = (pre_ops_stage.get("steps") or [{}])[0].get("label")
         if not next_stage_step:
@@ -1134,7 +1125,15 @@ def create_application_stage_router(actor_dependency):
         canonical_summary = table("los", "los_summary")
         canonical_history = table("los", "stage_history")
         with database("los").begin() as connection:
-            old_step = row["step"]
+            row = lock_case(connection, case_id)
+            readiness, state, old_step = refresh_entry(connection, row, product_config, user)
+            missing = [rule for rule in readiness["items"] if not rule["done"]]
+            steps = [step["label"] for step in application_stage["steps"] if step.get("mandatory")
+                     and step["code"] != "sales_submission" and state.get(step["label"]) != "Completed"]
+            if not readiness["ready"] or steps:
+                raise HTTPException(409, {"message": "Complete pending checks before Sales Submission.",
+                    "missing_steps": steps, "field_errors": [{"field": rule.get("field_key") or rule["field"],
+                    "message": rule["error"]} for rule in missing]})
             state[sales_step["label"]] = "Completed"
             connection.execute(stages.update().where(stages.c.id == case_id).values(
                 step=next_stage_step, stage="Pre-Ops", status="Submitted", step_state=state,

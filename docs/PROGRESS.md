@@ -4,7 +4,7 @@
 |---|---|---|---|---|
 | 0 — BASELINE AND TOOLING | Baseline recorded | MySQL 8.4.13, ten upgrades, two seeds, BM login and assigned lead, PDF, Ruff, compileall, tests, build | Windows PowerShell 5.1, existing DB upgrade, full UI | T05, U01–U05, A01–A10 |
 | 1 — UI FOUNDATION | Implemented with verification limits | Shared feedback, checklist, seeded role menus and BM preview | Windows, full live handoffs, every legacy form | U05, U06, A01–A10 |
-| 2 — APPLICATION STAGE DEFECTS | Waiting | — | All | See DEFECTS.md |
+| 2 — APPLICATION STAGE DEFECTS | Implemented; live happy path passed | Isolated MySQL lead conversion, Application forms, documents/PSR, linked nominee, query and Sales Submission to Pre-Ops | Windows, existing DB, exhaustive negative paths, downstream consumers and full click benchmark | A02, A04–A10 (partial / later scope), T05 |
 | 3 — PARTIES (MULTIPLE CO-APPLICANTS AND GUARANTORS) | Waiting | — | All | See DEFECTS.md |
 | 4 — ALLOCATION, TEAMS, NOTIFICATIONS | Waiting | — | All | See DEFECTS.md |
 | 5 — PRE-OPS | Waiting | — | All | See DEFECTS.md |
@@ -46,3 +46,56 @@ Use the existing local demo password. Sign out between accounts. Do not reset da
 3. Use CREDIT001, CREDITANALYST001, REGIONALCREDIT001, CCO001, PRESAN001, POSTOPS001 and DISBURSEMENT001 for the operations menu. Check POLICYMAKER01, POLICYAPPROVER01 and SUPER01 for Masters and Settings.
 4. In a local browser with DEMO_BM_HYD, go offline before opening Leads, restore the connection and click Retry. Check the error toast can be dismissed and the lead list returns. On a disposable draft open a party removal dialog and cancel. Confirm the party remains.
 5. With PREOPS001 open APP-PREOPS-KYC-DEMO-001. Check the consent explanation and pending checks. With CREDITANALYST001 open an assigned case. Collapse the stage panel and check that the return control, when available, stays inside it.
+
+
+## Phase 2 manual verification (PowerShell 5.1; Windows unverified)
+
+- Use a dedicated local database prefix or an existing development installation; never reset
+  a shared case. Run `git pull --ff-only origin development`, install requirements-dev.txt and
+  frontend dependencies, then run `scripts/test.ps1` and `scripts/e2e.ps1` with the real local
+  MySQL password in MYSQL_ROOT_PASSWORD. Ports 8000 and 5173 must be free for E2E.
+- For manual setup use `scripts/setup.ps1 -DatabasePrefix ayodhya_phase2`, then explicitly run
+  `scripts/seed.ps1` with DEMO_EMPLOYEE_PASSWORD set. Run `scripts/run-backend.ps1` in that
+  session and `npm --prefix frontend run dev` in another. Use existing SESSION_SECRET and
+  INTEGRATION_ADAPTER_ENCRYPTION_KEY or generate local keys before setup.
+- Sign in as POLICYMAKER01 and POLICYAPPROVER01 (separate accounts) to configure and approve
+  Personal / Employee STANDARD and its document checklist through Masters. Configure branch
+  working hours, holidays and TAT policies. The synthetic E2E catalogue is not for manual use.
+- DEMO_BM_HYD: choose Hyderabad and open LD-BM-HYD-DEMO-001. Convert, edit Borrower and wait
+  for Saved hh:mm, switch to Financial and back, confirm persisted data. Complete Borrower,
+  Financial, References, Parties, Nominee and Communication as required by approved policy.
+- Documents: upload allowed checklist files twice; check reset and success; try invalid
+  format and retry. PSR: enter visit data, upload house, business and selfie photos with
+  capture time and coordinates according to product rules.
+- Select a saved related party as nominee, confirm autofill and edit the party, reopen the
+  nominee. Check Other person, relationship and adult validation.
+- Raise a linked query, respond, ask SUPER01 to clear/reopen/clear it. Check the paused clock
+  and blocked submit while outstanding. Complete the remaining checks, confirm Application
+  Entry tick, then click Sales Submission. Check Pre-Ops / Document Scrutiny and that Sales is
+  locked. PREOPS001 is the existing Branch 1 practice login; Hyderabad requires a scoped
+  Pre-Ops employee through normal assignment. Do not start KYC as part of this phase.
+- Passwords for all demo logins are the configured demo seed password (not a published secret).
+
+
+## Phase 2 execution
+
+- Python backend: 194 passed, 6 subtests, 2 warnings. Whole pytest suite: 286 passed,
+  8 subtests, 5 warnings. Ruff F821/F401 and compileall passed. Frontend: 131 tests in
+  31 files passed; production build passed with lucide and chunk-size warnings.
+- Real local MySQL 8.4.13, all migrations, two seed runs (216 created then 0 created / 0
+  updated). Test-only synthetic catalogue and approved working hours in disposable schemas.
+  The normal seed still requires approved product configuration. No shared case was changed.
+- Full Playwright run initially had 30 passed, 1 failed (PSR upload). Two defects were
+  found in the live browser: capture timestamp alias and disabled multipart fields. Both
+  corrected. Final focused MySQL Playwright run passed 1/1 in 19.4 seconds, including seven
+  checklist uploads, three PSR photos, linked nominee, query round trip, draft persistence,
+  automatic Application Entry completion and Sales Submission to Pre-Ops with persisted lock.
+  Final complete regression run: 31 passed (1.1m), 18 live API tests (one full Application
+  workflow and 17 seeded role-navigation tests), 13 fixture API tests. No failures.
+- Click comparison for one draft editing/navigation task: old controls required opening
+  Borrower, Save draft, opening Financial (3 clicks); new browser test opens Borrower,
+  waits for autosave, opens Financial (2 clicks). This is a workflow action count, not a
+  full measured before/after UX benchmark.
+- Windows PowerShell scripts, existing local database upgrades, all negative UI paths,
+  every query link/assignee (currently role-based), nominee downstream consumer and full Pre-Ops processing remain
+  unverified. No Phase 3 work started.

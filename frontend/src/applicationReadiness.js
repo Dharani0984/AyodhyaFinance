@@ -15,22 +15,23 @@ const stageOrder = {APPLICATION: 1, 'APPLICATION ENTRY': 1, PRE_OPS: 2, 'PRE-OPS
 function normStage(value) { return String(value || 'APPLICATION').replaceAll('-', '_').replaceAll(' ', '_').toUpperCase(); }
 
 /** Group the server rule-registry output into the configured application tabs. */
-export function applicationTabStatuses(tabs = [], result = null) {
+export function applicationTabStatuses(tabs = [], result = null, saved = [], stepState = {}) {
   const rules = Array.isArray(result?.items) ? result.items : [];
   return tabs.map((item, index) => {
     const tab = typeof item === 'string' ? {label: item, code: item.toLowerCase().replaceAll(/[^a-z0-9]+/g, '_')} : item;
     const label = tab.label || tab.code || `Tab ${index + 1}`;
     const owner = tab.owner || 'Application';
     const requiredAt = tab.required_at_stage || 'Application';
-    const required = tab.required !== false;
+
     const futureOwner = (stageOrder[normStage(requiredAt)] || 1) > 1;
     const sectionCodes = new Set(tab.section_codes || (tab.section_code ? [tab.section_code] : []));
     const matching = rules.filter(rule => rule.tab === label || (rule.section_code && sectionCodes.has(rule.section_code)) ||
       (label === 'Documents' && rule.step === 'Documents Upload'));
+    const required = tab.required !== false || matching.length>0;
     if (futureOwner) return {code: tab.code || String(index), label, owner, required, done: false,
-      status: `Pending (${owner})`, pending: false, blocked_at_this_stage: false, rules: matching};
+      status: ['Bureau','Bank Summary'].includes(label)?'Pending (Pre-Ops)':`Pending (${owner})`, pending: false, blocked_at_this_stage: false, rules: matching};
     if (!required) return {code: tab.code || String(index), label, owner, required: false,
-      done: true, status: 'Optional', pending: false, blocked_at_this_stage: false, rules: matching};
+      done: label==='Summary' ? result?.ready===true : label==='PSR' ? stepState['PSR Upload']==='Completed' : saved.some(row=>sectionCodes.has(row.section_code)&&row.completion_status==='COMPLETE'), status: 'Optional', pending: false, blocked_at_this_stage: false, rules: matching};
     if (!matching.length) return {code: tab.code || String(index), label, owner, required: true,
       done: false, status: 'Not configured', pending: true, blocked_at_this_stage: true, rules: []};
     const done = matching.every(rule => rule.done === true);

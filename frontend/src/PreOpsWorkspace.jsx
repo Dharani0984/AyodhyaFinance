@@ -84,7 +84,7 @@ export default function PreOpsWorkspace({ request, base, number, branch, detail,
     if(matches.length&&(!screeningDedupe.reasonCode||!screeningDedupe.reason||!duplicateReasons.some(item=>item.code===screeningDedupe.reasonCode))){setError('Screening · Choose an active reason code and explain the duplicate review before continuing.');return false;}
     const result=await action(`${endpoint}/screening/run`,{duplicate_override_reason_code:screeningDedupe.reasonCode||null,duplicate_override_reason:screeningDedupe.reason||null,outcome:screenOutcome||null});return Boolean(result);
   };
-  const raiseQuery=async event=>{event.preventDefault();const form=event.currentTarget;const values=Object.fromEntries(new FormData(form));values.due_at=new Date(values.due_at).toISOString();const result=await action(`${base}/cases/${encodeURIComponent(number)}/queries`,values);if(result)form.reset();};
+  const raiseQuery=async event=>{event.preventDefault();const form=event.currentTarget;const values=Object.fromEntries(new FormData(form));values.due_at=new Date(values.due_at).toISOString();const result=await action(`${base}/cases/${encodeURIComponent(number)}/queries`,values);if(result&&form.isConnected)form.reset();};
 
   return <div className="preops-workspace">
     {ops&&<DocumentFieldCapture request={request} applicationId={detail?.id} source="preops"

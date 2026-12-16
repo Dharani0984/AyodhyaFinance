@@ -713,3 +713,12 @@ button,input,select{border-radius:6px}
 @media(max-width:720px){.application-party-card,.communication-channel-options{grid-template-columns:1fr}}
 @media(max-width:1100px){.allocation-filter-grid{grid-template-columns:repeat(3,minmax(120px,1fr));}.allocation-case-row{grid-template-columns:24px minmax(150px,1fr);}.allocation-actions{grid-column:2;grid-template-columns:repeat(2,minmax(120px,1fr));}}
 @media(max-width:640px){.allocation-filter-grid{grid-template-columns:repeat(2,minmax(0,1fr));}.allocation-search{grid-column:span 2;}.allocation-actions{grid-template-columns:1fr 1fr;}.allocation-case-row{grid-template-columns:20px minmax(0,1fr);}.allocation-bulk select,.allocation-bulk input{max-width:none;flex:1 1 100%;}}
+
+.entry-shortcuts{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
+.entry-shortcuts button{padding:6px 10px;min-height:34px;font-size:13px}
+.entry-shortcuts [aria-current=page]{color:#1749af;border-color:#376be3;background:#edf4ff}
+.entry-shortcuts small{display:block;font-size:11px}
+.entry-shortcuts .tab-complete,.application-stage-tabs .tab-complete{color:#126642}
+.application-stage-tabs .selected .tab-complete{color:white}
+.entry-clocks{display:flex;flex-wrap:wrap;gap:12px;font-size:13px;color:#45566b;margin:10px 0}
+.entry-fields{padding:0;margin:0;border:0;min-width:0}

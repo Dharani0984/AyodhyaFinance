@@ -1,0 +1,55 @@
+import {useEffect, useRef, useState} from 'react';
+
+export function readSection(form, code) {
+  const data = new FormData(form);
+  const payload = Object.fromEntries(data);
+  if (code === 'communication') payload.communication_channels = data.getAll('communication_channels');
+  for (const input of form.querySelectorAll('input[type=checkbox]')) {
+    if (input.name !== 'communication_channels') payload[input.name] = input.checked;
+  }
+  return payload;
+}
+
+// A final save waits for an in-flight draft, so a late draft cannot undo completion.
+export function useEntryDraft(detail, request, setDetail, onError) {
+  const pending = useRef(new Map());
+  const queue = useRef(Promise.resolve());
+  const [message, setMessage] = useState('');
+  const id = detail?.id;
+  useEffect(() => {
+    setMessage('');
+    const jobs = pending.current;
+    return () => { for (const job of jobs.values()) job.run(); };
+  }, [id]);
+  function schedule(code, payload) {
+    if (!id || detail.sales_locked) return;
+    clearTimeout(pending.current.get(code)?.timer);
+    setMessage('Saving…');
+    const run = () => {
+      clearTimeout(pending.current.get(code)?.timer);
+      pending.current.delete(code);
+      queue.current = queue.current.then(async () => {
+        try {
+          const completion_status = detail.sections?.find(s=>s.section_code===code)?.completion_status || 'DRAFT';
+          const result = await request('/los/application/cases/'+id+'/sections/'+code,{payload,completion_status},'PUT');
+          setDetail(current => current?.id !== id ? current : {...current,
+            application_readiness:result.application_readiness || current.application_readiness,
+            step:result.next_step || current.step, step_state:result.step_state || current.step_state,
+            sections:[...current.sections.filter(s=>s.section_code!==code),{section_code:code,payload,completion_status}]});
+          if (!pending.current.size) setMessage('Saved '+new Date().toTimeString().slice(0,5));
+        } catch(error) {
+          setMessage('Changes could not be saved. Check this tab.');
+          onError(error);
+        }
+      });
+    };
+    pending.current.set(code,{run,timer:setTimeout(run,900)});
+  }
+  function flush(replaced) {
+    clearTimeout(pending.current.get(replaced)?.timer);
+    pending.current.delete(replaced);
+    for (const job of pending.current.values()) job.run();
+    return queue.current;
+  }
+  return {schedule,flush,message,setMessage};
+}

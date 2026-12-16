@@ -95,6 +95,15 @@ transitions separately. Record the two sets of results separately in PROGRESS.md
 8. One Application Entry page with tabs (Borrower, Summary, Financial, Parties, Documents, PSR,
    Nominee), autosave with "Saved hh:mm", fewer clicks (report the click count before and after).
 
+### Phase 2 verification boundary
+
+The disposable MySQL E2E runner uses a synthetic Personal / Employee catalogue only with
+ENVIRONMENT=test, LOS_E2E=1 and randomly named local schemas. It is not a production policy
+approval or a replacement for maker-checker. Normal local installations require business-approved
+product and checklist configuration through Masters. No customer data or existing case is
+backfilled. The live scenario ends at Pre-Ops entry; later workflow fixture tests do not prove
+real later-stage completion.
+
 ## Phase 3 — PARTIES (MULTIPLE CO-APPLICANTS AND GUARANTORS)
 
 Party table (applicant, co-applicant, guarantor; sequence; personal, employment, income, address,

@@ -17,6 +17,7 @@ export function validatePsrPhotos(files, photoTypes, existingCount, policy, {lat
   selected.forEach((file,index)=>{
     const extension = String(file.name||'').split('.').pop().toLowerCase();
     if (!allowed.has(extension)) errors.push({field:'file',index,message:`${file.name}: only ${[...allowed].map(value=>value.toUpperCase()).join(', ')} files are allowed.`});
+    if (file.size === 0) errors.push({field:'file',index,message:'Choose a non-empty photo.'});
     if (file.size > maxBytes) errors.push({field:'file',index,message:`${file.name}: maximum size is ${policy.psr_photo_max_size_mb} MB.`});
     const type = photoTypes[index];
     if (!requiredTypes.includes(type)) errors.push({field:'photo_type',index,message:'Choose a required photo type.'});
@@ -25,7 +26,7 @@ export function validatePsrPhotos(files, photoTypes, existingCount, policy, {lat
   for (const type of requiredTypes) if (!selectedTypes.has(type) && !Array.from(policy?.existing_photo_types||[]).includes(type)) {
     errors.push({field:'photo_type',index:0,message:`Add a photo for ${String(type).replaceAll('_',' ')}.`});
   }
-  if (policy.psr_photo_geo_tag_required && (!String(latitude??'').trim() || !String(longitude??'').trim() || !Number.isFinite(Number(latitude)) || !Number.isFinite(Number(longitude)))) errors.push({field:'latitude',index:0,message:'GPS latitude and longitude are required.'});
+  if (policy.psr_photo_geo_tag_required && (!String(latitude??'').trim() || !String(longitude??'').trim() || !Number.isFinite(Number(latitude)) || !Number.isFinite(Number(longitude)) || Math.abs(Number(latitude))>90 || Math.abs(Number(longitude))>180)) errors.push({field:'latitude',index:0,message:'GPS latitude and longitude are required.'});
   if (policy.psr_photo_timestamp_required && !capturedAt) errors.push({field:'captured_at',index:0,message:'Capture date and time are required.'});
   return errors;
 }
