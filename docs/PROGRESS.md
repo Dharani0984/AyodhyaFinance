@@ -99,3 +99,10 @@ Use the existing local demo password. Sign out between accounts. Do not reset da
 - Windows PowerShell scripts, existing local database upgrades, all negative UI paths,
   every query link/assignee (currently role-based), nominee downstream consumer and full Pre-Ops processing remain
   unverified. No Phase 3 work started.
+
+## Phase 2 follow-up — consistent Application workspace navigation
+
+- Direct Application Register links and lead conversion now open the same intake workspace for linked Application-stage cases. The route uses the real server-returned link, not a guessed ID. No case data, permission or approval is updated by navigation.
+- Older string-only configurations display known informational and later-stage tabs with appropriate non-blocking metadata; structured product tab configuration and server validation remain authoritative.
+- Real isolated MySQL / Chromium verification: Hyderabad BM converted the assigned lead, reopened it by canonical case URL, saw the Application sections (including Bank Summary), and completed the same workflow through Sales Submission. Fixture SM test also reopens via the canonical route. Backend: 194 passed, 6 subtests passed, 2 warnings. Frontend: 133 passed, 31 files. Full Playwright suite: 31 passed (1.1m). Build and compileall passed.
+- Existing unlinked cases and Windows PowerShell 5.1 are unverified; no reset or backfill is required by this frontend change.

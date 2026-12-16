@@ -23,7 +23,7 @@ import AccordionSidebar, {SidebarIcon} from './AccordionSidebar';
 import CaseStageNavigation from './CaseStageNavigation.jsx';
 import {displayName, formatDate, formatIndianAmount} from './formatters';
 import {getConfiguredMenuSubmenus, getConfiguredStageMenus} from './workflowNavigation';
-import {applicationReadinessState} from './applicationReadiness';
+import {applicationReadinessState, intakeWorkspaceSearch} from './applicationReadiness';
 import {filterApplicationNavigation} from './applicationRoleNavigation';
 import {uploadAndResetForm} from './applicationUploads';
 import {applicationErrorToast, mapApplicationFieldErrors} from './applicationFieldErrors';
@@ -585,6 +585,14 @@ function App() {
           canManageSourcing ? request('/los/application/branches/'+branch+'/sourcing-employees').catch(failure=>({items:[],error:failure.message})) : Promise.resolve({items:[]}),
           request(path + '/readiness').then(response=>({response})).catch(failure=>({error:failure.message}))
         ]);
+        // Register and direct case links must use the same intake workspace as lead conversion.
+        // Unlinked legacy cases and cases already handed off to operations retain their existing workspace.
+        const intakeSearch=intakeWorkspaceSearch(record,stageHeader,branch);
+        if(intakeSearch && new URLSearchParams(location.search).get('case')===number){
+          window.history.replaceState({},'',location.pathname+intakeSearch);
+          setPage('application_stage');
+          return;
+        }
         setReadinessResult(readiness.response||null);
         setReadinessError(readiness.error||readiness.response?.error||'');
         const employeeItems=(staff.items||[]).map(item=>({...item,name:item.name||item.full_name,

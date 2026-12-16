@@ -41,6 +41,10 @@ test('SM completes Personal Loan Application stage from lead to Sales Submission
     const request=route.request(),url=new URL(request.url()),path=url.pathname,method=request.method();
     const json=(body,status=200)=>route.fulfill({status,contentType:'application/json',body:JSON.stringify(body)});
     if(path==='/api/branches/1/cases')return json([]);
+    if(path==='/api/branches/1/cases/BR1-PERSONA-2026-000001'&&converted)return json(detail());
+    if(path.startsWith('/api/branches/1/cases/BR1-PERSONA-2026-000001/'))return json([]);
+    if(path==='/api/los/application/case-header')return json({application_stage_case_id:10});
+
     if(path==='/api/login'&&method==='POST')return json(session);
     if(path==='/api/workflow-master')return json({configuration:{stages:workflow,products:{PERSONAL_LOAN:{stages:workflow}}},menu_catalog:[],revision:1,can_edit:false});
     if(path==='/api/los/application/options')return json({branches:[{id:1,name:'Branch 1',branch_code:'BR1'}],
@@ -85,6 +89,10 @@ test('SM completes Personal Loan Application stage from lead to Sales Submission
   await form.getByLabel('Source',{exact:true}).fill('walk-in');
   await form.getByRole('button',{name:'Save lead'}).click();
   await page.getByRole('button',{name:'Convert to Application'}).click();
+  await expect(page.locator('[name="current_address"]')).toBeVisible();
+  await page.goto('/?branch=1&case=BR1-PERSONA-2026-000001');
+  await expect(page).toHaveURL(/application_lead=10/);
+
 
   const applicationsNav=page.getByRole('navigation',{name:'Application sections'});
   await expect(page.locator('.application-tabs')).toHaveCount(0);

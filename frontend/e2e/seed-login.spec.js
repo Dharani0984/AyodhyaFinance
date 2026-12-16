@@ -36,7 +36,13 @@ test('isolated MySQL seed permits Hyderabad BM login and shows the assigned lead
   const conversion=await (await converted).json();
   const intakeUrl='/api/los/application/cases/'+conversion.id;
   await expect(page.locator('[name="current_address"]')).toBeVisible();
+  // Reopen via the canonical Application Register URL, not the original lead URL.
+  const openedBranch=(await (await page.request.get(intakeUrl)).json()).branch_id;
+  await page.goto('/?branch='+openedBranch+'&case='+encodeURIComponent(conversion.application_number));
+  await expect(page).toHaveURL(/application_lead=/);
+  await expect(page.locator('[name="current_address"]')).toBeVisible();
   const nav=page.getByRole('navigation',{name:'Application sections'});
+  await expect(nav.getByRole('button',{name:/Bank Summary/})).toBeVisible();
   await expect(page.getByText(/Application · Due/)).toBeVisible();
   await page.getByText(/Query inbox .*Raise a query/).click();
   await page.getByLabel('Question',{exact:true}).fill('Please confirm the address');

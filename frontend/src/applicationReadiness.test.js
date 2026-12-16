@@ -1,5 +1,5 @@
 import {describe, expect, it} from 'vitest';
-import {applicationReadinessState, applicationTabStatuses} from './applicationReadiness';
+import {applicationReadinessState, applicationTabStatuses, intakeWorkspaceSearch} from './applicationReadiness';
 
 describe('server rule-registry readiness state',()=>{
   it('fails closed when the readiness request failed',()=>{
@@ -30,4 +30,17 @@ describe('Application tab statuses from the rule registry',()=>{
       {status:'Pending (Pre-Ops)',pending:false,blocked_at_this_stage:false},
     ]);
   });
+});
+
+it('uses the same intake workspace for linked Application cases but not later or legacy cases',()=>{
+  expect(intakeWorkspaceSearch({stage:'Application'},{application_stage_case_id:10},5)).toBe('?branch=5&application_lead=10');
+  expect(intakeWorkspaceSearch({stage:'Pre-Ops'},{application_stage_case_id:10},5)).toBeNull();
+  expect(intakeWorkspaceSearch({stage:'Application'},{application_stage_case_id:null},5)).toBeNull();
+  expect(intakeWorkspaceSearch({stage:'Application'},null,5)).toBeNull();
+});
+it('interprets older string tab configurations without inventing mandatory tabs',()=>{
+  const states=applicationTabStatuses(['Borrower','Bureau','Bank Summary','Fees','TAT','PSR','Documents','Unknown'],
+    {items:[{section_code:'borrower',done:true},{tab:'Documents',done:false}]});
+  expect(states.map(s=>s.status)).toEqual(['Completed','Pending (Pre-Ops)','Pending (Pre-Ops)','Optional','Optional','Optional','Pending','Not configured']);
+  expect(states.filter(s=>s.pending).map(s=>s.label)).toEqual(['Documents','Unknown']);
 });

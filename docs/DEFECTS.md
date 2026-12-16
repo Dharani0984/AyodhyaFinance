@@ -25,3 +25,10 @@ Reported means the scenario is recorded but has not been reproduced on a seeded 
 | A08 | Medium | Navigate all Application tabs, edit, reload after autosave and compare persisted values, timestamp and clicks. | Live tab navigation persisted an autosaved borrower draft without explicit Save draft. One draft action removed (3 to 2 navigation/save clicks, based on prior form controls); full before/after timed benchmark unverified. |
 | A09 | High | Return a Sanction case for Pre-Ops rework. Compare banner, Aadhaar acceptance, readiness and KYC access. | Reported contradictory status. Live transition unverified. |
 | A10 | High | Create Hyderabad lead as admin, assign BM, open as BM and convert. | Live seeded Hyderabad BM lead conversion and Sales Submission passed. New admin-created lead assignment/reassignment and every cross-branch denial unverified. |
+
+## Phase 2 Application workspace follow-up
+
+| ID | Severity | Reproduction | Status |
+|---|---|---|---|
+| A11 | High | Convert an assigned Hyderabad BM lead, then reopen the same Application-stage case using its Application Register case URL. The legacy case shell only showed workflow steps, not the configured Application section tabs. | Fixed by routing linked Application-stage cases to the intake workspace using the server-confirmed intake ID. Unlinked legacy cases and later-stage routes remain unchanged. Isolated MySQL BM conversion, reopen, tab access and Sales Submission passed; existing Windows case data is unverified. |
+| A12 | Medium | Open a product version with legacy string-only Application tab configuration. Informational and later-stage sections incorrectly report "Not configured". | Legacy known labels now receive their Phase 2 display metadata; explicit product tab objects and server readiness gates remain authoritative. Unit regression passed. |
