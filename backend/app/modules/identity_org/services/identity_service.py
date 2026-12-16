@@ -113,14 +113,20 @@ def current_actor(ay_session: str | None = Cookie(default=None), ay_view_as: str
         raise HTTPException(401, "Session invalid")
 
 
+def effective_branch_conditions(branches):
+    """Match the branch availability rule used by every branch-scoped request."""
+    today = datetime.now(ZoneInfo("Asia/Kolkata")).date()
+    return (branches.c.status == "active", branches.c.deleted_at.is_(None),
+            (branches.c.effective_from.is_(None) | (branches.c.effective_from <= today)),
+            (branches.c.effective_to.is_(None) | (branches.c.effective_to >= today)))
+
+
 def branch_access(user_id: int, branch_id: int, allowed: set[str] | None = None):
     branches = table("identity", "branches")
     with database("identity").connect() as connection:
-        branch = connection.execute(select(branches).where(branches.c.id == branch_id)).mappings().one_or_none()
-    today = datetime.now(ZoneInfo("Asia/Kolkata")).date()
-    if (branch is None or branch["status"] != "active" or branch["deleted_at"] is not None
-        or (branch["effective_from"] and branch["effective_from"] > today)
-        or (branch["effective_to"] and branch["effective_to"] < today)):
+        branch = connection.execute(select(branches).where(
+            branches.c.id == branch_id, *effective_branch_conditions(branches))).mappings().one_or_none()
+    if branch is None:
         raise HTTPException(403, "Branch is inactive or outside its effective dates")
     global_super_admin = next(
         (assignment for assignment in identify(user_id) if assignment["code"] == "SUPER_ADMIN"), None

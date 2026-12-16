@@ -115,3 +115,12 @@ Use the existing local demo password. Sign out between accounts. Do not reset da
 - Verification: backend 195 passed (plus 6 subtests; 2 warnings), frontend 133 passed, build and compileall passed. Full Playwright on isolated MySQL with canonical review regression: 31 passed (1.1m). Existing Windows database and PowerShell 5.1 are unverified.
 
 - After the final layout adjustment, the focused BM (real MySQL) and SM browser regressions both passed (2 passed, 23.6s).
+
+## Phase 2 follow-up — stale branch selection and expanded navigation
+
+- The supplied Windows log was at commit `4160f8e`, before the independent workflow rail/checklist change, and showed successful Branch 5 requests followed by repeated Branch 1 denials.
+- Login and Application options exclude inactive, deleted, future and expired branches using the same predicate as branch authorization. Super Admin retains its existing global access to effective branches; ordinary employees retain only active role assignments. A read-only authenticated session refresh recovers from cached branch denials, while incompatible case links are cleared rather than rewritten into another branch.
+- Added an effective-date/access regression and browser coverage for stale branch URLs, cached branch choices, one Application section strip and non-overlapping stage buttons with the global sidebar expanded.
+- Backend: 196 passed, 6 subtests, 2 warnings. Frontend: 133 passed (31 files); production build and compileall passed. No data reset, new migration or privilege bypass; existing Windows branch configuration and PowerShell execution remain unverified.
+
+- Full Playwright suite on isolated MySQL: 31 passed (1.0m), including stale branch recovery and expanded Hyderabad BM navigation at three desktop widths.

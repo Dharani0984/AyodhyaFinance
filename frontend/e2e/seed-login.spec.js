@@ -3,12 +3,22 @@ import {test, expect} from '@playwright/test';
 test('isolated MySQL seed permits Hyderabad BM login and shows the assigned lead', async ({page,request}) => {
   test.skip(process.env.LOS_E2E !== '1', 'Requires the isolated MySQL runner');
   test.setTimeout(120000);
-  await page.goto('/');
+  await page.goto('/?branch=1&case=OLD-UNAVAILABLE-CASE');
   await page.getByLabel('Mobile number, email or employee code').fill('DEMO_BM_HYD');
   await page.getByLabel('Password').fill(process.env.DEMO_EMPLOYEE_PASSWORD);
   const login = page.waitForResponse(r => r.url().endsWith('/api/login') && r.request().method() === 'POST');
   await page.getByRole('button', {name:'Sign in'}).click();
-  expect((await login).status()).toBe(200);
+  const loginResponse=await login;
+  expect(loginResponse.status()).toBe(200);
+  const loginData=await loginResponse.json();
+  expect(loginData.branches).not.toContain(1);
+  await expect(page).not.toHaveURL(/OLD-UNAVAILABLE-CASE/);
+  // Even a stale localStorage branch must not survive a server denial.
+  await page.evaluate(()=>{const employee=JSON.parse(localStorage.getItem('employee'));employee.branches=[1,...employee.branches];localStorage.setItem('employee',JSON.stringify(employee));});
+  await page.goto('/?branch=1');
+  await expect(page.getByRole('banner').getByLabel('Branch',{exact:true})).toHaveValue(String(loginData.branches[0]));
+  await expect(page).not.toHaveURL(/branch=1(?:&|$)/);
+
   await expect(page.getByRole('navigation', {name:'Main navigation'})).toBeVisible();
   await page.getByRole('button', {name:'Leads', exact:true}).click();
   const lead=page.getByRole('row').filter({hasText:'LD-BM-HYD-DEMO-001'});
@@ -66,12 +76,21 @@ test('isolated MySQL seed permits Hyderabad BM login and shows the assigned lead
   const checklist=page.getByRole('region',{name:'Document checklist'});
   await expect(checklist.getByText(/Missing:/)).toBeVisible();
   const workflow=page.getByRole('navigation',{name:'Case workflow stages'});
+  await expect(workflow.getByRole('button',{name:/^Borrower/})).toHaveCount(0);
+  await expect(page.getByRole('navigation',{name:'Main navigation'}).getByRole('button',{name:/^Borrower/})).toHaveCount(0);
+  // Also reproduce the user's expanded global sidebar layout.
+  const expand=page.getByRole('button',{name:'Expand navigation',exact:true});
+  if(await expand.isVisible())await expand.click();
   const stageLabels=['Application','Pre-Ops','Credit','Pre-Sanction','Sanction','Post-Ops','QC','Disbursal'];
   for(const [width,height] of [[1366,768],[1536,864],[1920,1080]]){
     await page.setViewportSize({width,height});
+    let previousBottom=0;
     for(const label of stageLabels) {
       const stage=workflow.getByRole('button',{name:label,exact:true});
       await expect(stage).toBeInViewport({ratio:0.95});
+      const rect=await stage.boundingBox();
+      expect(rect.y).toBeGreaterThanOrEqual(previousBottom-1);
+      previousBottom=rect.y+rect.height;
       expect(await stage.evaluate(el=>getComputedStyle(el).backgroundColor)).not.toBe('rgba(0, 0, 0, 0)');
     }
     await page.screenshot({path:test.info().outputPath('document-checklist-'+width+'.png')});

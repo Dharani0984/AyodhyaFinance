@@ -6,31 +6,17 @@ from app.shared.db import database, table
 
 
 def accessible_branches(user_id: int):
+    from app.modules.identity_org.services.identity_service import identify, effective_branch_conditions
+    access = identify(user_id)
+    if not access:
+        return []
     branches = table("identity", "branches")
-    assignments = table("identity", "user_branch_roles")
-    roles = table("identity", "roles")
-    query = select(branches.c.id, branches.c.name, branches.c.branch_code).select_from(
-        branches.join(assignments, assignments.c.branch_id == branches.c.id)
-        .join(roles, roles.c.id == assignments.c.role_id)
-    ).where(branches.c.status == "active", branches.c.deleted_at.is_(None),
-            roles.c.status == "active")
+    query = select(branches.c.id, branches.c.name, branches.c.branch_code).where(
+        *effective_branch_conditions(branches))
+    if not any(row["code"] == "SUPER_ADMIN" for row in access):
+        query = query.where(branches.c.id.in_({row["branch_id"] for row in access}))
     with database("identity").connect() as connection:
-        rows = connection.execute(query.distinct().order_by(branches.c.name)).mappings().all()
-        global_admin = connection.scalar(select(roles.c.id).select_from(
-            assignments.join(roles, roles.c.id == assignments.c.role_id)
-        ).where(assignments.c.user_id == user_id, roles.c.code == "SUPER_ADMIN", roles.c.status == "active"))
-    if global_admin:
-        with database("identity").connect() as connection:
-            rows = connection.execute(select(branches.c.id, branches.c.name, branches.c.branch_code)
-                .where(branches.c.status == "active", branches.c.deleted_at.is_(None))
-                .order_by(branches.c.name)).mappings().all()
-    else:
-        assignments = table("identity", "user_branch_roles")
-        with database("identity").connect() as connection:
-            rows = connection.execute(select(branches.c.id, branches.c.name, branches.c.branch_code)
-                .select_from(branches.join(assignments, assignments.c.branch_id == branches.c.id))
-                .where(assignments.c.user_id == user_id, branches.c.status == "active",
-                       branches.c.deleted_at.is_(None)).distinct().order_by(branches.c.name)).mappings().all()
+        rows = connection.execute(query.order_by(branches.c.name)).mappings().all()
     return [dict(row) for row in rows]
 
 

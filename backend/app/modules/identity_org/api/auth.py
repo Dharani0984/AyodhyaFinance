@@ -3,7 +3,7 @@ from fastapi import APIRouter, Cookie, HTTPException, Request, Response
 from sqlalchemy import select
 
 from app.modules.identity_org.schemas.auth import Login
-from app.modules.identity_org.services.identity_service import authenticate, identify, issue_session_token, permission_codes, role_codes, view_as_allowed
+from app.modules.identity_org.services.identity_service import authenticate, current_actor, identify, issue_session_token, permission_codes, role_codes, view_as_allowed
 from app.shared.db import database, table
 from app.shared.security import session_secret
 from app.modules.audit.public import make_event, publish_event
@@ -20,6 +20,9 @@ def session_payload(user_id):
     with database("identity").connect() as connection:
         user = connection.execute(select(users.c.id, users.c.employee_code, users.c.full_name).where(users.c.id == user_id)).mappings().one()
     access = identify(user_id)
+    from app.modules.identity_org.services.application_context import accessible_branches
+    branch_ids = sorted(row["id"] for row in accessible_branches(user_id))
+    branch_access_rows = [row for row in access if row["branch_id"] in branch_ids]
     teams, members = table("identity", "allocation_teams"), table("identity", "team_members")
     today = datetime.now(ZoneInfo("Asia/Kolkata")).date()
     with database("identity").connect() as connection:
@@ -36,11 +39,11 @@ def session_payload(user_id):
         "can_check_approvals": any(row["code"] in {"SUPER_ADMIN", "ADMIN", "POLICY_APPROVER", "CREDIT", "QC", "ACCOUNTS"} for row in access),
         "can_edit_policy": any(row["code"] in {"SUPER_ADMIN", "ADMIN", "POLICY_MAKER"} for row in access),
         "can_approve_policy": any(row["code"] in {"SUPER_ADMIN", "ADMIN", "POLICY_APPROVER"} for row in access),
-        "stage_roles": [[row["branch_id"], row["code"]] for row in access],
-        "review_roles": [[row["branch_id"], row["code"]] for row in access if row["code"] in {"CREDIT", "PRESANCTION", "SANCTION"}],
-        "branches": sorted({row["branch_id"] for row in access}), "access_admin": any(row["code"] in {"SUPER_ADMIN", "ADMIN"} for row in access),
-        "entry_branches": sorted({row["branch_id"] for row in access if row["code"] in {"SM", "BM"}}),
-        "preops_branches": sorted({row["branch_id"] for row in access if row["code"] == "PREOPS"}),
+        "stage_roles": [[row["branch_id"], row["code"]] for row in branch_access_rows],
+        "review_roles": [[row["branch_id"], row["code"]] for row in branch_access_rows if row["code"] in {"CREDIT", "PRESANCTION", "SANCTION"}],
+        "branches": branch_ids, "access_admin": any(row["code"] in {"SUPER_ADMIN", "ADMIN"} for row in access),
+        "entry_branches": sorted({row["branch_id"] for row in branch_access_rows if row["code"] in {"SM", "BM"}}),
+        "preops_branches": sorted({row["branch_id"] for row in branch_access_rows if row["code"] == "PREOPS"}),
         "allocation_manager": is_allocation_manager,
     }
 
@@ -77,6 +80,16 @@ def login(data: Login, response: Response, request: Request):
         entity_id=str(user["id"]), action="LOGIN", ip_address=request.client.host if request.client else None,
         request_id=request.headers.get("x-request-id")))
     return session_payload(user["id"])
+
+
+@router.get("/api/session")
+def refresh_session(ay_session: str | None = Cookie(default=None), ay_view_as: str | None = Cookie(default=None)):
+    user_id = current_actor(ay_session, ay_view_as)
+    payload = session_payload(user_id)
+    if ay_view_as:
+        admin_id = current_actor(ay_session, None)
+        payload.update(view_as=True, view_as_admin={"user_id": admin_id, "name": session_payload(admin_id)["full_name"]})
+    return payload
 
 
 @router.get("/api/view-as/users")

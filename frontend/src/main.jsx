@@ -496,6 +496,17 @@ function rowsOf(result) {
   throw new Error('The server returned an incomplete list. Please retry.');
 }
 
+function workspaceBranch(session, preferred) {
+  const ids=session?.branches||[];
+  return ids.find(id=>Number(id)===Number(preferred))??ids[0];
+}
+
+function replaceBranchRoute(branch, preserveCase=false) {
+  const params=preserveCase?new URLSearchParams(location.search):new URLSearchParams();
+  if(branch)params.set('branch',String(branch));else params.delete('branch');
+  window.history.replaceState({},'',location.pathname+(params.size?'?'+params.toString():''));
+}
+
 function App() {
   const [session, setSession] = useState(readEmployeeSession);
   const [sidebarCollapsed,setSidebarCollapsed]=useState(()=>{
@@ -513,7 +524,7 @@ function App() {
     try { localStorage.setItem(`ayodhya-sidebar:${session?.employee_code||'guest'}:${isCaseDetailPage?'case':'workspace'}`,String(next)); } catch { /* storage can be disabled */ }
     return next;
   });
-  const [branch, setBranch] = useState(() => Number(new URLSearchParams(location.search).get('branch')) || session?.branches?.[0]);
+  const [branch, setBranch] = useState(() => workspaceBranch(session,new URLSearchParams(location.search).get('branch')));
   const [cases, setCases] = useState([]);
   const [applicationLeads,setApplicationLeads]=useState([]);
   const [options, setOptions] = useState(null);
@@ -543,7 +554,7 @@ function App() {
   const [subStageFilter, setSubStageFilter] = useState('');
   const [search, setSearch] = useState('');
   const [busy, setBusy] = useState(false);
-  const [page, setPage] = useState(()=>new URLSearchParams(location.search).has('application_lead')?'application_stage':'dashboard');
+  const [page, setPage] = useState(()=>new URLSearchParams(location.search).has('application_lead')&&Number(new URLSearchParams(location.search).get('branch'))===Number(branch)?'application_stage':'dashboard');
   const [registerMetric,setRegisterMetric]=useState('');
   const [adminScreen,setAdminScreen]=useState('Branches');
   const [workflowData,setWorkflowData]=useState({configuration:null,menu_catalog:[],revision:0,can_edit:false});
@@ -567,7 +578,8 @@ function App() {
   const [sourcingChange,setSourcingChange]=useState({employee_id:'',reason:''});
   const [sourcingNotice,setSourcingNotice]=useState('');
   const [sourcingLoadError,setSourcingLoadError]=useState('');
-  const number = new URLSearchParams(location.search).get('case');
+  const requestedBranch = new URLSearchParams(location.search).get('branch');
+  const number = (!requestedBranch||Number(requestedBranch)===Number(branch))?new URLSearchParams(location.search).get('case'):null;
   const base = '/branches/' + branch;
   const canManageSourcing=Boolean(session?.access_admin||(session?.role_codes||[]).some(role=>['BM','ADMIN','SUPER_ADMIN'].includes(role)));
   const creditAnalystOnly=isCreditAnalystOnly(session);
@@ -651,8 +663,30 @@ function App() {
         setCases(rowsOf(canonicalCases));
         setApplicationLeads(leads);
       }
-    } catch (failure) {setLoadError(true);setError(failure.message);}
+     } catch (failure) {
+      if(failure.status===403 && (!number||failure.message==='Branch is inactive or outside its effective dates')){
+        try {
+          const fresh=await request('/session');
+          if(Array.isArray(fresh.branches)&&!fresh.branches.includes(branch)){
+            const next=workspaceBranch(fresh,branch);
+            localStorage.setItem('employee',JSON.stringify(fresh));
+            replaceBranchRoute(next);setBranch(next);setSession(fresh);setPage('dashboard');setRibbonContext(null);
+            notify('error',next?'The previous branch is no longer available. Switched to your active branch.':'No active branch is assigned. Contact your administrator.');
+            return;
+          }
+        }catch{/* retain the original denial; never bypass access */}
+      }
+      setLoadError(true);setError(failure.message);
+    }
   }
+  useEffect(() => {
+    if(!session)return;
+    if(requestedBranch&&Number(requestedBranch)!==Number(branch)){
+      replaceBranchRoute(branch);
+      setPage('dashboard');
+      notify('error','The requested branch is not available to your login. Choose an active branch.');
+    }
+  },[session,branch]);
   useEffect(() => {
     setOptions(null); setCases([]); setApplicationLeads([]); setDetail(null); setError('');setReadinessResult(null);setReadinessError('');
     load();
@@ -742,14 +776,18 @@ function App() {
     try {
       const data = await request('/login', Object.fromEntries(new FormData(event.currentTarget)));
       localStorage.setItem('employee', JSON.stringify(data));
-      setPage('dashboard');
-      setBranch(data.branches.includes(branch) ? branch : data.branches[0]); setSession(data);
+      const params=new URLSearchParams(location.search);
+      const next=workspaceBranch(data,params.get('branch')||branch);
+      const validLink=Boolean(next&&Number(params.get('branch'))===Number(next));
+      replaceBranchRoute(next,validLink);
+      setPage(validLink&&params.has('application_lead')?'application_stage':'dashboard');
+      setBranch(next); setSession(data);
     } catch (failure) {setError(failure.message);} finally {setBusy(false);}
   }
   async function enterViewAs(nextSession) {
     localStorage.setItem('employee', JSON.stringify(nextSession));
     setSession(nextSession);
-    setBranch(nextSession.branches?.[0]);
+    replaceBranchRoute(nextSession.branches?.[0]);setBranch(nextSession.branches?.[0]);
     selectAdminPage('dashboard');
   }
   async function exitViewAs() {
@@ -757,7 +795,7 @@ function App() {
     try {
       const original=await request('/view-as/exit',{},'POST');
       localStorage.setItem('employee',JSON.stringify(original));
-      setSession(original);setBranch(original.branches?.[0]);selectAdminPage('dashboard');
+      setSession(original);replaceBranchRoute(original.branches?.[0]);setBranch(original.branches?.[0]);selectAdminPage('dashboard');
     } catch(failure) {setError(failure.message||'Could not exit user view. Retry.');}
     finally {setBusy(false);}
   }
@@ -1282,7 +1320,7 @@ function App() {
       <div className="top-tools">
         <form className="ribbon-search" role="search" onSubmit={goGlobalSearch}><SidebarIcon name="search" size={16}/><input aria-label="Search workspace" placeholder="Search applications" value={globalSearch} onChange={event=>setGlobalSearch(event.target.value)}/></form>
         {(page==='dashboard'||page==='register')&&(session?.entry_branches?.includes(branch)??true)&&<button className="ribbon-create-button" type="button" onClick={openEntry}>+ New</button>}
-        {!number && branch && <label className="branch-switch">Branch<select aria-label="Branch" value={branch} onChange={event => setBranch(Number(event.target.value))}>{session?.branches.map(id => <option key={id} value={id}>Branch {id}</option>)}</select></label>}
+        {!number && branch && <label className="branch-switch">Branch<select aria-label="Branch" value={branch} onChange={event => {const next=Number(event.target.value);replaceBranchRoute(next);setBranch(next);setRibbonContext(null);}}>{session?.branches.map(id => <option key={id} value={id}>Branch {id}</option>)}</select></label>}
         <details className="ribbon-notifications"><summary aria-label="Notifications" title="Notifications"><SidebarIcon name="notifications" size={18}/>{notificationItems.length>0&&<small>{notificationItems.length}</small>}</summary><div className="ribbon-notification-list">{notificationItems.length?notificationItems.slice(0,5).map(item=><div key={item.key}><strong>{item.title}</strong><span>{item.detail}</span></div>):<span>No new notifications</span>}</div></details>
         <details className="profile-menu"><summary><span className="avatar" aria-hidden="true">{session?.employee_code?.slice(0, 2)||'AF'}</span><span className="profile-label">{session?.full_name||'Profile'}</span></summary>
           <div className="profile-popover"><strong>{session?.full_name||session?.employee_code}</strong><small>{(session?.role_codes||[]).join(', ')||'Employee'}</small><small>Branch · {branch||session?.branches?.[0]||'—'}</small><button onClick={signOut}>Sign out</button></div>
@@ -1296,7 +1334,7 @@ function App() {
       {loadError?<LoadState error="Could not load the workspace." onRetry={load}/>:number&&!detail&&<LoadState pending/>}
       {number&&detail&&!session?.view_as&&(session?.role_codes||[]).includes('SUPER_ADMIN')&&<div className="view-as-banner" role="status">You can view this case. Decisions are made by the assigned authority role.</div>}
       {session?.view_as&&<div className="view-as-banner" role="status">Viewing as {session.full_name} · testing only <button className="secondary" disabled={busy} onClick={exitViewAs}>Exit</button></div>}
-      {page === 'allocation' && (session?.role_codes?.includes('SUPER_ADMIN')||session?.allocation_manager) ? <AllocationOverview request={request} session={session} onViewAs={enterViewAs} /> : page === 'settings_hub' ? <SettingsHub groups={settingsGroups} onSelect={(target,screen)=>{selectAdminPage(target,screen);setProductFilter('');setSubProductFilter('');}} /> : page === 'developer_tools' && session?.role_codes?.includes('SUPER_ADMIN') && testingToolsAvailable ? <DeveloperTools request={request} session={session} /> : page === 'loan_number_master' && session?.role_codes?.includes('SUPER_ADMIN') ? <LoanNumberMaster request={request} session={session} /> : page === 'audit' && (session?.policy_admin||session?.can_check_approvals) ? <AuditApprovals request={request} mode={adminScreen==='approvals'?'approvals':'audit'} session={session} /> : page === 'support_master' && session?.access_admin && adminScreen==='negative_list' ? <ScreeningMaster request={request} session={session} /> : page === 'support_master' && session?.access_admin ? <MasterAdmin key={adminScreen} request={request} session={session} branch={branch} screen={adminScreen} /> : page === 'settings' && session?.access_admin ? <section className="admin-settings-page"><div className="page-heading"><div><span className="eyebrow">ADMINISTRATION</span><h1>Settings</h1><p>Session and workspace access information.</p></div></div><section className="panel admin-settings-card"><dl><div><dt>Employee</dt><dd>{session?.full_name} · {session?.employee_code}</dd></div><div><dt>Roles</dt><dd>{(session?.role_codes||[]).join(', ')||'—'}</dd></div><div><dt>Granted permissions</dt><dd>{(session?.permissions||[]).length} permission entries</dd></div><div><dt>Accessible branches</dt><dd>{session?.branches.map(id=>`Branch ${id}`).join(', ')||'—'}</dd></div></dl><button className="secondary" onClick={signOut}>Sign out</button></section></section> : page === 'checklist' ? <ProjectChecklist items={checklistItems} canEdit={checklistCanEdit} loading={checklistLoading} savingKey={checklistSaving} onSave={saveChecklistItem} /> : page === 'workflow' && session?.access_admin ? <WorkflowMaster request={request} data={workflowData} onSaved={setWorkflowData} setError={setError} session={session} /> : page === 'products' && (session?.access_admin||session?.policy_admin) ? <ProductMasters request={request} session={session} initialTab={adminScreen} /> : page === 'organization' && session?.access_admin ? <OrgMasters request={request} initialTab={adminScreen} /> : page === 'access' && session?.access_admin ? <EmployeeAccess key={branch} branch={branch} request={request} /> : page === 'policies' && session?.policy_admin ? <PolicyMaster request={request} session={session} /> : page === 'application_stage' ? <ApplicationStage request={request} branch={branch} session={session} onBranchChange={setBranch} onRibbonContext={setRibbonContext} initialLeadId={Number(new URLSearchParams(location.search).get('application_lead'))||null} /> : !branch ? <p>No branch assigned.</p> : number ? detail && <>
+      {page === 'allocation' && (session?.role_codes?.includes('SUPER_ADMIN')||session?.allocation_manager) ? <AllocationOverview request={request} session={session} onViewAs={enterViewAs} /> : page === 'settings_hub' ? <SettingsHub groups={settingsGroups} onSelect={(target,screen)=>{selectAdminPage(target,screen);setProductFilter('');setSubProductFilter('');}} /> : page === 'developer_tools' && session?.role_codes?.includes('SUPER_ADMIN') && testingToolsAvailable ? <DeveloperTools request={request} session={session} /> : page === 'loan_number_master' && session?.role_codes?.includes('SUPER_ADMIN') ? <LoanNumberMaster request={request} session={session} /> : page === 'audit' && (session?.policy_admin||session?.can_check_approvals) ? <AuditApprovals request={request} mode={adminScreen==='approvals'?'approvals':'audit'} session={session} /> : page === 'support_master' && session?.access_admin && adminScreen==='negative_list' ? <ScreeningMaster request={request} session={session} /> : page === 'support_master' && session?.access_admin ? <MasterAdmin key={adminScreen} request={request} session={session} branch={branch} screen={adminScreen} /> : page === 'settings' && session?.access_admin ? <section className="admin-settings-page"><div className="page-heading"><div><span className="eyebrow">ADMINISTRATION</span><h1>Settings</h1><p>Session and workspace access information.</p></div></div><section className="panel admin-settings-card"><dl><div><dt>Employee</dt><dd>{session?.full_name} · {session?.employee_code}</dd></div><div><dt>Roles</dt><dd>{(session?.role_codes||[]).join(', ')||'—'}</dd></div><div><dt>Granted permissions</dt><dd>{(session?.permissions||[]).length} permission entries</dd></div><div><dt>Accessible branches</dt><dd>{session?.branches.map(id=>`Branch ${id}`).join(', ')||'—'}</dd></div></dl><button className="secondary" onClick={signOut}>Sign out</button></section></section> : page === 'checklist' ? <ProjectChecklist items={checklistItems} canEdit={checklistCanEdit} loading={checklistLoading} savingKey={checklistSaving} onSave={saveChecklistItem} /> : page === 'workflow' && session?.access_admin ? <WorkflowMaster request={request} data={workflowData} onSaved={setWorkflowData} setError={setError} session={session} /> : page === 'products' && (session?.access_admin||session?.policy_admin) ? <ProductMasters request={request} session={session} initialTab={adminScreen} /> : page === 'organization' && session?.access_admin ? <OrgMasters request={request} initialTab={adminScreen} /> : page === 'access' && session?.access_admin ? <EmployeeAccess key={branch} branch={branch} request={request} /> : page === 'policies' && session?.policy_admin ? <PolicyMaster request={request} session={session} /> : page === 'application_stage' ? <ApplicationStage request={request} branch={branch} session={session} onBranchChange={next=>{replaceBranchRoute(next);setBranch(next);}} onRibbonContext={setRibbonContext} initialLeadId={Number(new URLSearchParams(location.search).get('application_lead'))||null} /> : !branch ? <p>No active branch assigned. Contact your administrator to check the branch status, effective dates and employee assignment.</p> : number ? detail && <>
         <section className="case-summary-strip" aria-label="Application summary">
           <button type="button" className="case-id-chip" title="Copy application number" onClick={async()=>{try{await navigator.clipboard.writeText(detail.application_number||number);setCopiedApplicationId(true);setTimeout(()=>setCopiedApplicationId(false),1400);}catch{setCopiedApplicationId(false);}}}>
             <span>Application ID</span><strong title={detail.application_number||number}>{detail.application_number||number}</strong><small>{copiedApplicationId?'Copied':'Copy'}</small>
@@ -1519,7 +1557,7 @@ function App() {
           <section className="dashboard-toolbar" aria-label="Dashboard filters">
             <div className="dashboard-filters">
               <label className="period-filter"><span className="sr-only">Date period</span><select aria-label="Date period" value={period} onChange={event=>{setPeriod(event.target.value);setStage('');}}>{periods.map(value=><option key={value}>{value}</option>)}</select></label>
-              <label>Branch<select aria-label="Branch" value={branch} onChange={event=>setBranch(Number(event.target.value))}>{session?.branches.map(id=><option key={id} value={id}>Branch {id}</option>)}</select></label>
+              <label>Branch<select aria-label="Branch" value={branch} onChange={event=>{const next=Number(event.target.value);replaceBranchRoute(next);setBranch(next);setRibbonContext(null);}}>{session?.branches.map(id=><option key={id} value={id}>Branch {id}</option>)}</select></label>
               <label>Product<select aria-label="Product" value={productFilter} onChange={event=>{setProductFilter(event.target.value);setStage('');}}><option value="">All Products</option>{[...new Set(dashboardMatchingCases.map(row=>row.product_code))].sort().map(value=><option key={value}>{value}</option>)}</select></label>
               <label>Sub product<select aria-label="Sub product" value={subProductFilter} onChange={event=>{setSubProductFilter(event.target.value);setStage('');}}><option value="">Select Sub Product</option>{[...new Set(dashboardMatchingCases.filter(row=>!productFilter||row.product_code===productFilter).map(row=>row.sub_product_code))].sort().map(value=><option key={value}>{value}</option>)}</select></label>
               <button className="accent" type="button" onClick={()=>setSearch('')}>Go</button>
