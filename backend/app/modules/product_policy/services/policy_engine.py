@@ -21,6 +21,10 @@ def _effective(row, day, test_mode):
     start, end = row.get("effective_from"), row.get("effective_to")
     return status in allowed and (start is None or start <= day) and (end is None or end >= day)
 
+class ProductUnavailable(LookupError):
+    """There is no effective product matching this request."""
+
+
 def _resolve(application, test_mode=False):
     today = application.get("as_of_date") or date.today()
     if isinstance(today, str): today = date.fromisoformat(today)
@@ -36,7 +40,7 @@ def _resolve(application, test_mode=False):
                 products.c.sub_product_code == "STANDARD", products.c.is_active.is_(True))).mappings().all()
             product_rows = [dict(row) for row in product_rows if _effective(dict(row), today, test_mode)]
         if not product_rows:
-            raise LookupError(f"No effective approved product configuration for {code}/{subcode}")
+            raise ProductUnavailable(f"No effective approved product configuration for {code}/{subcode}")
         product = max(product_rows, key=lambda item: item["version"])
         rows = connection.execute(select(policies).where(
             policies.c.product_code.in_([code, "GLOBAL", "GLOBAL_DEFAULT"]))).mappings().all()

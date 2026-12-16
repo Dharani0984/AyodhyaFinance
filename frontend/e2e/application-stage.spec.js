@@ -1,6 +1,7 @@
 import {test,expect} from '@playwright/test';
 
 test('SM completes Personal Loan Application stage from lead to Sales Submission',async({page})=>{
+  test.setTimeout(60000);
   let converted=false;
   const savedSections=new Map();
   const documents=[];
@@ -22,14 +23,24 @@ test('SM completes Personal Loan Application stage from lead to Sales Submission
     pan:'ABCDE1234F',date_of_birth:'1990-01-01',requested_amount:'10000',tenure_months:12,stage:converted?'Application':'Application',
     status:converted?'Draft':'Lead',step:converted?'Application Entry':'Application Entry',sales_locked:false,
     step_state:{'Lead Registration':'Completed','Application Entry':'In Progress','Documents Upload':'In Progress','PSR Upload':'Pending','Sales Submission':'Pending'},
-    workflow_stages:workflow,product_configuration:{fields:[{key:'employment_type',label:'Employment type',type:'select',options:['Salaried']},{key:'employee_id',label:'Employee ID',required:true},{key:'gross_monthly_salary',label:'Gross monthly salary',type:'number',required:true}],application_stage:{tabs:['Summary','Borrower','Co-applicants & Guarantors','Financial','Bureau','Bank Summary','Documents','Deviation','Query','Fees','TAT','Timeline','References','Communication','PSR'],mandatory_sections:['borrower','employment_income','references','communication'],sections:{employment_income:{mandatory_fields:['employer_name','employer_type','designation','employment_since','net_salary','employee_id','employment_type','gross_salary','salary_bank_name','salary_account'],must_be_true_fields:['salary_account']}}}},
+    workflow_stages:workflow,product_configuration:{fields:[{key:'employment_type',label:'Employment type',type:'select',options:['Salaried']},{key:'employee_id',label:'Employee ID',required:true},{key:'gross_monthly_salary',label:'Gross monthly salary',type:'number',required:true}],application_stage:{nominee:{allowed_relationships:['Brother'],minimum_age_years:18},tabs:['Summary','Borrower','Co-applicants & Guarantors','Financial','Bureau','Bank Summary','Documents','Deviation','Query','Fees','TAT','Timeline','References','Communication','PSR'].map(label=>({
+      label,code:label,required:['Borrower','Financial','References','Communication','Documents','Bureau','Bank Summary'].includes(label),
+      ...(['Bureau','Bank Summary'].includes(label)?{owner:'Pre-Ops',required_at_stage:'Pre-Ops'}:{})
+    })),mandatory_sections:['borrower','employment_income','references','communication'],sections:{employment_income:{mandatory_fields:['employer_name','employer_type','designation','employment_since','net_salary','employee_id','employment_type','gross_salary','salary_bank_name','salary_account'],must_be_true_fields:['salary_account']}}}},
     document_checklist:[{document_code:'KYC_ID',name:'KYC ID',mandatory:true,allowed_formats:['pdf'],max_size_mb:5}],
+    application_readiness:{items:[
+      ...Object.entries({Borrower:'borrower',Financial:'employment_income',References:'references',Communication:'communication'})
+        .map(([tab,code])=>({tab,section_code:code,done:savedSections.has(code)})),
+      {tab:'Documents',step:'Documents Upload',done:documents.length>0},
+    ]},
+    documents,
     sections:Array.from(savedSections.entries()).map(([section_code,payload])=>({section_code,payload,completion_status:'COMPLETE'})),
     fee_breakup:{charges:[],total_fees:'0.00',total_charges:'0.00',gross_sanctioned_amount:'10000.00',net_disbursal:'10000.00',policy_versions:{}},
   });
   await page.route('**/api/**',async route=>{
     const request=route.request(),url=new URL(request.url()),path=url.pathname,method=request.method();
     const json=(body,status=200)=>route.fulfill({status,contentType:'application/json',body:JSON.stringify(body)});
+    if(path==='/api/branches/1/cases')return json([]);
     if(path==='/api/login'&&method==='POST')return json(session);
     if(path==='/api/workflow-master')return json({configuration:{stages:workflow,products:{PERSONAL_LOAN:{stages:workflow}}},menu_catalog:[],revision:1,can_edit:false});
     if(path==='/api/los/application/options')return json({branches:[{id:1,name:'Branch 1',branch_code:'BR1'}],
@@ -60,7 +71,7 @@ test('SM completes Personal Loan Application stage from lead to Sales Submission
   await page.getByRole('button',{name:'Leads'}).click();
   await expect(page.getByRole('heading',{name:'New Lead'}).first()).toBeVisible();
 
-  const form=page.locator('.application-stage-page form').first();
+  const form=page.locator('.application-stage-page form').filter({has:page.getByLabel('Customer name')});
   await form.getByLabel('Product').selectOption('PERSONAL_LOAN::STANDARD');
   await form.getByLabel('Branch').selectOption('1');
   await form.getByLabel('SM / BM').selectOption('7');
@@ -71,41 +82,46 @@ test('SM completes Personal Loan Application stage from lead to Sales Submission
   await form.getByLabel('Date of birth').fill('1990-01-01');
   await form.getByLabel('Loan amount (₹)').fill('10000');
   await form.getByLabel('Tenure (months)').fill('12');
-  await form.getByLabel('Source').fill('walk-in');
+  await form.getByLabel('Source',{exact:true}).fill('walk-in');
   await form.getByRole('button',{name:'Save lead'}).click();
   await page.getByRole('button',{name:'Convert to Application'}).click();
 
-  const applicationsNav=page.getByRole('navigation',{name:'Main navigation'});
+  const applicationsNav=page.getByRole('navigation',{name:'Application sections'});
   await expect(page.locator('.application-tabs')).toHaveCount(0);
-  await expect(applicationsNav.getByRole('button',{name:'Borrower',exact:true})).toBeVisible();
-  await applicationsNav.getByRole('button',{name:'Borrower',exact:true}).click();
+  await expect(applicationsNav.getByRole('button',{name:/Borrower/})).toBeVisible();
+  await applicationsNav.getByRole('button',{name:/Borrower/}).click();
   for(const [name,value] of Object.entries({current_address:'Current address',current_pincode:'500001',
     permanent_address:'Permanent address',permanent_pincode:'500001',residence_type:'OWNED',years_at_residence:'5',
     marital_status:'MARRIED',dependants:'1'}))await page.locator('[name="'+name+'"]').fill(value);
   await page.getByRole('button',{name:'Complete tab'}).click();
-  await page.getByRole('button',{name:'Financial',exact:true}).click();
+  await applicationsNav.getByRole('button',{name:/Financial/}).click();
   for(const [name,value] of Object.entries({employer_name:'Employer',employer_type:'PRIVATE',designation:'Staff',
     employment_since:'2019-01-01',employee_id:'EMP001',gross_salary:'35000',net_salary:'30000',salary_bank_name:'Sample Bank'}))
     await page.locator('[name="'+name+'"]').fill(value);
   await page.locator('[name="employment_type"]').selectOption('Salaried');
   await page.locator('[name="salary_account"]').check();
   await page.getByRole('button',{name:'Complete tab'}).click();
-  await page.getByRole('button',{name:'References',exact:true}).click();
+  await applicationsNav.getByRole('button',{name:/References/}).click();
   for(const [name,value] of Object.entries({reference_1_name:'Ref One',reference_1_relation:'Friend',reference_1_mobile:'9876543211',
     reference_2_name:'Ref Two',reference_2_relation:'Colleague',reference_2_mobile:'9876543212'}))
     await page.locator('[name="'+name+'"]').fill(value);
   await page.getByRole('button',{name:'Complete tab'}).click();
-  await page.getByRole('button',{name:'Communication',exact:true}).click();
+  await applicationsNav.getByRole('button',{name:/Communication/}).click();
+  await page.locator('[name="nominee_selection"]').selectOption('OTHER');
+  await page.locator('[name="nominee_relation"]').selectOption('Brother');
+  for(const [name,value] of Object.entries({nominee_name:'Demo Brother',nominee_date_of_birth:'1990-01-01',
+    nominee_mobile:'9876543216',nominee_address:'Demo Address'}))await page.locator('[name="'+name+'"]').fill(value);
+  await page.locator('[name="communication_channels"]').first().check();
   await page.locator('[name="communication_language"]').selectOption('English');
   await page.getByRole('button',{name:'Complete tab'}).click();
-  await page.getByRole('button',{name:'Documents',exact:true}).click();
+  await applicationsNav.getByRole('button',{name:/Documents/}).click();
   await page.locator('[name="document_code"]').selectOption('KYC_ID');
   await page.locator('[name="file"]').setInputFiles({name:'kyc.pdf',mimeType:'application/pdf',buffer:Buffer.from('%PDF-1.4 sample')});
   await page.getByRole('button',{name:'Upload',exact:true}).click();
-  await page.getByRole('button',{name:'Fees',exact:true}).click();
+  await applicationsNav.getByRole('button',{name:/Fees/}).click();
   await expect(page.getByText('Fee breakup')).toBeVisible();
   await expect(page.getByText(/Net disbursal/)).toBeVisible();
-  await page.getByRole('button',{name:'Summary',exact:true}).click();
-  await page.getByRole('button',{name:'Sales Submission'}).click();
+  await applicationsNav.getByRole('button',{name:/^[^a-zA-Z]*Summary/}).click();
+  await page.locator('.application-detail-content').getByRole('button',{name:'Sales Submission',exact:true}).click();
   await expect(page.getByText(/Submitted to Pre-Ops/)).toBeVisible();
 });

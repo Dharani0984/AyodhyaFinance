@@ -16,7 +16,7 @@ async function openAdmin(page){
 }
 
 test('Organisation menu opens Branches',async({page})=>{await openAdmin(page);await page.getByRole('button',{name:'Masters'}).click();await page.getByRole('button',{name:'Branches'}).click();await expect(page.getByText('BRANCH MASTER')).toBeVisible();});
-test('Products menu opens Product master',async({page})=>{await openAdmin(page);await page.getByRole('button',{name:'Masters'}).click();await page.getByRole('button',{name:'Products',exact:true}).click();await expect(page.getByRole('heading',{name:'Product setup'})).toBeVisible();});
+test('Products menu opens Product master',async({page})=>{await openAdmin(page);await page.getByRole('button',{name:'Masters'}).click();await page.getByRole('button',{name:'Products',exact:true}).click();await expect(page.getByRole('heading',{name:'Product masters'})).toBeVisible();});
 test('Vendors & Partners menu opens Vendors',async({page})=>{await openAdmin(page);await page.getByRole('button',{name:'Masters'}).click();await page.getByRole('button',{name:'Vendors'}).click();await expect(page.getByRole('heading',{name:'Vendors'})).toBeVisible();});
 test('Geography menu opens States',async({page})=>{await openAdmin(page);await page.getByRole('button',{name:'Masters'}).click();await page.getByRole('button',{name:'States'}).click();await expect(page.getByRole('heading',{name:'States'})).toBeVisible();});
 test('Support menu opens Reason Codes',async({page})=>{await openAdmin(page);await page.getByRole('button',{name:'Masters'}).click();await page.getByRole('button',{name:'Reason Codes'}).click();await expect(page.getByRole('heading',{name:'Reason codes'})).toBeVisible();});

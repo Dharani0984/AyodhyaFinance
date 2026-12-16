@@ -1,3 +1,4 @@
+import {FeedbackProvider, LoadState, useToast} from './WorkflowUI.jsx';
 import React, {useEffect, useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {formatApiError} from './apiError';
@@ -43,10 +44,13 @@ function PackStatus({packId}) {
 
 function DocumentPackPanel({documentPacks,insuranceStatus,busy,onGenerate,canGenerate,generationUnavailable=false,
   readiness,packFailure,onNavigate,onRefresh}) {
+  if (readiness && (typeof readiness.ready !== 'boolean' || !Array.isArray(readiness.items))) {
+    readiness = {ready:false,error:true,items:[]};
+  }
   return <section className="pack-management">
     <div className="section-title"><div><span className="eyebrow">SANCTION · POST-OPS</span><h3>Document pack, e-stamp &amp; e-sign</h3></div>{canGenerate?<button type="button" className="accent" onClick={onGenerate} disabled={busy||!readiness?.ready}>Generate pre-disbursal pack</button>:generationUnavailable&&<small className="muted-copy">Only Sanction or Operations staff can generate this pack.</small>}</div>
     {canGenerate&&readiness&&<div className={`pack-readiness ${readiness.ready?'is-ready':'is-missing'}`} aria-live="polite">
-      {readiness.error?<p role="alert">Document readiness could not be checked. Generation is disabled.</p>:readiness.ready?<p>Ready to generate the pre-disbursal pack.</p>:<>
+      {readiness.error?<p role="alert">Document readiness could not be checked. Generation is disabled. <button type="button" onClick={onRefresh}>Retry</button></p>:readiness.ready?<p>Ready to generate the pre-disbursal pack.</p>:<>
         <strong>{readiness.missing_count} {readiness.missing_count===1?'item':'items'} missing</strong>
         <button type="button" className="secondary pack-readiness-refresh" disabled={busy} onClick={onRefresh}>Refresh readiness</button>
         <ul>{readiness.items.map((item,index)=><li key={`${item.owner_stage}-${item.field}-${index}`}>
@@ -486,6 +490,12 @@ function WorkflowMaster({request,data,onSaved,setError,session}) {
   </section>;
 }
 
+function rowsOf(result) {
+  if (Array.isArray(result)) return result;
+  if (Array.isArray(result?.items)) return result.items;
+  throw new Error('The server returned an incomplete list. Please retry.');
+}
+
 function App() {
   const [session, setSession] = useState(readEmployeeSession);
   const [sidebarCollapsed,setSidebarCollapsed]=useState(()=>{
@@ -523,8 +533,10 @@ function App() {
   const [selectedProduct, setSelectedProduct] = useState('');
   const [documentStage, setDocumentStage] = useState('');
   const [documentSubstage, setDocumentSubstage] = useState('');
-  const [error, setError] = useState('');
-  const [appNotice,setAppNotice]=useState('');
+  const notify=useToast();
+  const setError=React.useCallback(text=>notify('error',text),[notify]);
+  const [loadError,setLoadError]=useState(false);
+  const setAppNotice=React.useCallback(text=>notify('success',text),[notify]);
   const [period, setPeriod] = useState('Select Period');
   const [inspectedStage, inspectStage] = useState('');
   const [stage, setStage] = useState('');
@@ -560,6 +572,7 @@ function App() {
   const canManageSourcing=Boolean(session?.access_admin||(session?.role_codes||[]).some(role=>['BM','ADMIN','SUPER_ADMIN'].includes(role)));
   const creditAnalystOnly=isCreditAnalystOnly(session);
   async function load() {
+    setLoadError(false);
     if (!session || !branch) return;
     try {
       if (number) {
@@ -591,6 +604,12 @@ function App() {
           sourcing_employee_name_snapshot:stageHeader?.sourcing_employee_name_snapshot||sourcedByEmployee?.name||record.sourcing_employee_name_snapshot||null,
           sourcing_employee_code_snapshot:stageHeader?.sourcing_employee_code_snapshot||sourcedByEmployee?.emp_code||record.sourcing_employee_code_snapshot||null,
           sourcing_employee_role_snapshot:stageHeader?.sourcing_employee_role_snapshot||sourcedByEmployee?.role||record.sourcing_employee_role_snapshot||null};
+        if(detail && detail.id===enrichedRecord.id &&
+          (detail.stage!==enrichedRecord.stage || detail.sub_stage!==enrichedRecord.sub_stage)){
+          inspectStage('');
+          setViewedSubstage('');
+          setDetailTab('Stage');
+        }
         setDetail(enrichedRecord);
         if(canManageSourcing){
           const activeStaff=employeeItems.filter(item=>Number(item.branch_id)===Number(branch)
@@ -598,10 +617,10 @@ function App() {
           setSourcingEmployees(activeStaff);
           setSourcingLoadError(staff.error||'');
         } else {setSourcingEmployees([]);setSourcingLoadError('');}
-        setHistory(movements);
-        setSections(Object.fromEntries(savedSections.map(item => [item.section_code, item])));
-        setDocuments(files);
-        setQueries(openQueries);
+        setHistory(rowsOf(movements));
+        setSections(Object.fromEntries(rowsOf(savedSections).map(item => [item.section_code, item])));
+        setDocuments(rowsOf(files));
+        setQueries(rowsOf(openQueries));
       }
       else {
         if(creditAnalystOnly){
@@ -621,10 +640,10 @@ function App() {
             leads.push(...(result.items||[]));total=result.total||0;currentPage+=1;
           } while(leads.length<total);
         }
-        setCases(canonicalCases);
+        setCases(rowsOf(canonicalCases));
         setApplicationLeads(leads);
       }
-    } catch (failure) {setError(failure.message);}
+    } catch (failure) {setLoadError(true);setError(failure.message);}
   }
   useEffect(() => {
     setOptions(null); setCases([]); setApplicationLeads([]); setDetail(null); setError('');setReadinessResult(null);setReadinessError('');
@@ -805,7 +824,7 @@ function App() {
   const stageLabels=Object.fromEntries(stageDefinitions.map(item=>[item.code,item.label]));
   const openWorkflowStage = stageName => {
     inspectStage(stageName);
-    setViewedSubstage(stageName === effectiveCaseStage ? currentCaseSubstage : stageDefinitions.find(item=>item.code===stageName)?.entry_substage || stageSubstages[stageName]?.[0] || '');
+    setViewedSubstage(stageName === effectiveCaseStage ? currentCaseSubstage : stageDefinitions.find(item=>item.code===stageName)?.entry_substage || stageDefinitions.find(item=>item.code===stageName)?.steps?.[0]?.label || stageSubstages[stageName]?.[0] || '');
     setDetailTab('Stage');
   };
   const review = {
@@ -890,7 +909,12 @@ function App() {
     caseSectionChildren.push({id:'case-query',label:'Query',icon:'query',onSelect:()=>setDetailTab(resolveCaseScreen('Query'))});
   }
   useEffect(()=>{
-    if(!number||!detail||!visibleStageMenus.length)return;
+    if(!number||!detail)return;
+    if(['Documents','Evidence','History','Query','Stage','PSR'].includes(detailTab))return;
+    if(!visibleStageMenus.length){
+      if(viewedStage!=='Application' && (!detailTab||detailTab==='Borrower'))setDetailTab('Stage');
+      return;
+    }
     const configured=visibleStageMenus.find(item=>item.screen_key==='Custom'
       ?detailTab==='Custom'&&item.code===selectedCustomMenu
       :item.screen_key===detailTab);
@@ -1000,7 +1024,6 @@ function App() {
   const lastUpdated = row => formatDate(row.created_at);
   const caseLink = row => '?branch=' + branch + '&case=' + encodeURIComponent(row.application_number);
   const leadCaseLink = row => '?branch=' + branch + '&application_lead=' + encodeURIComponent(row.id);
-  const alert = error && <div className="app-toast error" role="alert">{error}<button type="button" aria-label="Dismiss message" onClick={()=>setError('')}>×</button></div>;
   const permissionSet=new Set(session?.permissions||[]);
   const allowed=(permission,fallback=false)=>permissionSet.has('*')||permissionSet.has(permission)||Boolean(fallback);
   const adminNavGroups=[
@@ -1238,7 +1261,6 @@ function App() {
     <section className="login-content">
       <form className="login-form" onSubmit={signIn}>
         <h2>Employee sign in</h2>
-        {alert}
         <label>Mobile number, email or employee code<input name="identifier" required autoComplete="username" placeholder="Enter your sign-in ID" /></label>
         <label>Password<input name="password" type="password" required autoComplete="current-password" placeholder="Enter your password" /></label>
         <button className="accent" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
@@ -1265,8 +1287,7 @@ function App() {
     {mobileDrawerOpen&&<button type="button" className="drawer-backdrop" aria-label="Close navigation" onClick={()=>setMobileDrawerOpen(false)}/>}
     <aside className={`branch-sidebar admin-sidebar app-sidebar${mobileDrawerOpen?' drawer-open':''}`}><AccordionSidebar items={visibleGlobalNavItems} collapsed={sidebarCollapsed&&!mobileDrawerOpen} activeId={activeGlobalNavId} permissions={session?.permissions||[]} ariaLabel="Main navigation" onToggleCollapsed={toggleSidebar} mobileOpen={mobileDrawerOpen} onCloseMobile={()=>setMobileDrawerOpen(false)}/></aside>
     <main className="workspace">
-      {alert}
-      {appNotice&&<div className="app-toast success" role="status">{appNotice}<button type="button" aria-label="Dismiss message" onClick={()=>setAppNotice('')}>×</button></div>}
+      {loadError?<LoadState error="Could not load the workspace." onRetry={load}/>:number&&!detail&&<LoadState pending/>}
       {number&&detail&&!session?.view_as&&(session?.role_codes||[]).includes('SUPER_ADMIN')&&<div className="view-as-banner" role="status">You can view this case. Decisions are made by the assigned authority role.</div>}
       {session?.view_as&&<div className="view-as-banner" role="status">Viewing as {session.full_name} · testing only <button className="secondary" disabled={busy} onClick={exitViewAs}>Exit</button></div>}
       {page === 'allocation' && (session?.role_codes?.includes('SUPER_ADMIN')||session?.allocation_manager) ? <AllocationOverview request={request} session={session} onViewAs={enterViewAs} /> : page === 'settings_hub' ? <SettingsHub groups={settingsGroups} onSelect={(target,screen)=>{selectAdminPage(target,screen);setProductFilter('');setSubProductFilter('');}} /> : page === 'developer_tools' && session?.role_codes?.includes('SUPER_ADMIN') && testingToolsAvailable ? <DeveloperTools request={request} session={session} /> : page === 'loan_number_master' && session?.role_codes?.includes('SUPER_ADMIN') ? <LoanNumberMaster request={request} session={session} /> : page === 'audit' && (session?.policy_admin||session?.can_check_approvals) ? <AuditApprovals request={request} mode={adminScreen==='approvals'?'approvals':'audit'} session={session} /> : page === 'support_master' && session?.access_admin && adminScreen==='negative_list' ? <ScreeningMaster request={request} session={session} /> : page === 'support_master' && session?.access_admin ? <MasterAdmin key={adminScreen} request={request} session={session} branch={branch} screen={adminScreen} /> : page === 'settings' && session?.access_admin ? <section className="admin-settings-page"><div className="page-heading"><div><span className="eyebrow">ADMINISTRATION</span><h1>Settings</h1><p>Session and workspace access information.</p></div></div><section className="panel admin-settings-card"><dl><div><dt>Employee</dt><dd>{session?.full_name} · {session?.employee_code}</dd></div><div><dt>Roles</dt><dd>{(session?.role_codes||[]).join(', ')||'—'}</dd></div><div><dt>Granted permissions</dt><dd>{(session?.permissions||[]).length} permission entries</dd></div><div><dt>Accessible branches</dt><dd>{session?.branches.map(id=>`Branch ${id}`).join(', ')||'—'}</dd></div></dl><button className="secondary" onClick={signOut}>Sign out</button></section></section> : page === 'checklist' ? <ProjectChecklist items={checklistItems} canEdit={checklistCanEdit} loading={checklistLoading} savingKey={checklistSaving} onSave={saveChecklistItem} /> : page === 'workflow' && session?.access_admin ? <WorkflowMaster request={request} data={workflowData} onSaved={setWorkflowData} setError={setError} session={session} /> : page === 'products' && (session?.access_admin||session?.policy_admin) ? <ProductMasters request={request} session={session} initialTab={adminScreen} /> : page === 'organization' && session?.access_admin ? <OrgMasters request={request} initialTab={adminScreen} /> : page === 'access' && session?.access_admin ? <EmployeeAccess key={branch} branch={branch} request={request} /> : page === 'policies' && session?.policy_admin ? <PolicyMaster request={request} session={session} /> : page === 'application_stage' ? <ApplicationStage request={request} branch={branch} session={session} onBranchChange={setBranch} onRibbonContext={setRibbonContext} initialLeadId={Number(new URLSearchParams(location.search).get('application_lead'))||null} /> : !branch ? <p>No branch assigned.</p> : number ? detail && <>
@@ -1544,4 +1565,4 @@ function App() {
   </>;
 }
 
-createRoot(document.getElementById('root')).render(<App />);
+createRoot(document.getElementById('root')).render(<FeedbackProvider><App /></FeedbackProvider>);

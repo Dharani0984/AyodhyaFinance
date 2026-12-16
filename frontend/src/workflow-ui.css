@@ -1,0 +1,48 @@
+.app-shell,.feedback-stack,.workflow-confirm{--space:8px;--pad:16px;--gutter:24px}
+.feedback-stack{position:fixed;inset:auto 16px 16px auto;width:min(400px,calc(100vw - 32px));display:grid;gap:var(--space);max-height:60vh;overflow:auto;z-index:10000}
+.feedback-item{display:flex;align-items:center;gap:var(--space);padding:var(--pad);background:#1945ac;color:white;border-radius:8px;overflow-wrap:anywhere}
+.feedback-item strong{text-transform:capitalize}
+.feedback-item.success{background:#116148}
+.feedback-item.warning{background:#854600}
+.feedback-item.error{background:#a32424}
+.feedback-item button{color:white;background:transparent;border:1px solid currentColor;margin-left:auto;min-width:32px;padding:4px}
+.workflow-confirm{border:0;border-radius:16px;padding:var(--gutter);max-width:min(440px,90vw)}
+.workflow-confirm::backdrop{background:#101b3080}
+.workflow-confirm footer,.workflow-retry{display:flex;align-items:center;gap:var(--space);flex-wrap:wrap}
+.workflow-confirm footer{justify-content:flex-end}
+.workflow-confirm .danger{background:#aa2424;color:white}
+.workflow-skeleton{padding:24px;color:#405170;background:linear-gradient(110deg,#f1f5fb,#fff,#ecf1fa);border-radius:8px;min-height:96px}
+.workflow-step{min-width:0;padding:var(--pad)}
+.workflow-step .is-done{background:#d7f6ed;color:#105544}
+.workflow-reason{display:block;color:#556276;overflow-wrap:anywhere}
+.app-shell .workspace .page-heading>div:first-child{display:block!important}
+.app-shell .app-sidebar .accordion-sidebar{display:flex;flex-direction:column;min-height:0;height:100%}
+.app-shell .app-sidebar .accordion-sidebar-scroll{min-height:0;flex:auto;overflow-y:auto}
+.app-shell .app-sidebar .accordion-sidebar:not(.is-collapsed) .accordion-main-label{white-space:normal;overflow-wrap:anywhere;min-width:0}
+@media(min-width:1025px){
+  .app-shell .workspace:has(>.case-summary-strip){display:flex;flex-direction:column;height:calc(100dvh - 56px);min-width:0;padding:0!important}
+  .app-shell .workspace>.case-summary-strip{position:relative!important;top:auto!important;flex:none;margin:0 0 8px!important}
+  .app-shell .workspace>.application-detail-layout{flex:1;min-height:0;grid-template-columns:232px minmax(0,1fr)!important;gap:8px!important}
+  .app-shell .workspace>.application-detail-layout:has(.is-tracker){grid-template-columns:44px minmax(0,1fr)!important;gap:4px!important}
+  .app-shell .workspace>.application-detail-layout>.application-detail-content{overflow:auto;min-width:0;min-height:0}
+  .app-shell .workspace>.application-detail-layout .application-detail-menu{position:relative!important;top:auto!important;min-height:0;height:100%!important;max-height:100%!important}
+}
+
+.case-stage-navigation.is-tracker .case-return-action{padding:4px}
+.case-stage-navigation.is-tracker .case-return-action>button{display:grid;place-items:center;padding:0;width:32px;min-width:0;height:32px}
+.case-stage-navigation .case-return-action{max-height:50%;overflow:auto;flex-shrink:0}
+.case-stage-navigation .case-return-action :is(select,textarea,label){max-width:100%;min-width:0}
+.case-stage-navigation.is-tracker .case-return-action form{position:fixed;inset:auto 16px 16px;max-width:400px;padding:16px;background:white;box-shadow:0 4px 24px #22334e36;z-index:40}
+
+.application-stage-page:has(>.case-summary-strip)>.application-stage-filters{display:none}
+.application-stage-page>.case-summary-strip{position:relative;top:auto}
+@media(min-width:1025px){
+  .app-shell .application-stage-page:has(>.case-summary-strip){display:flex;flex-direction:column;height:calc(100dvh - 88px);min-height:0}
+  .app-shell .application-stage-page>.application-detail-layout{min-height:0;flex:1;grid-template-columns:232px minmax(0,1fr)!important;gap:8px!important}
+  .app-shell .application-stage-page>.application-detail-layout>:is(.application-detail-menu,.application-detail-content){position:relative!important;top:auto!important;overflow:auto;min-height:0;max-height:100%}
+  .app-shell .application-stage-page>.case-summary-strip{flex:none;margin-block:0 8px}
+}
+.app-shell .application-stage-page>.application-detail-layout:has(.application-conversion-prompt .workflow-reason):not(:has(.application-stage-tabs,.application-sourcing-change,.accordion-main)){
+  grid-template-columns:minmax(0,1fr)!important;
+}
+.application-stage-page .application-detail-menu:not(:has(.application-stage-tabs,.application-sourcing-change,.accordion-main)){display:none}

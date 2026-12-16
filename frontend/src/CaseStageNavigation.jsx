@@ -1,3 +1,4 @@
+import {ExplainedAction, FieldError} from './WorkflowUI.jsx';
 import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {AlertCircle, Check, ChevronLeft, ChevronRight, Circle, LockKeyhole, RotateCcw} from 'lucide-react';
 import AccordionSidebar from './AccordionSidebar.jsx';
@@ -90,7 +91,7 @@ export default function CaseStageNavigation({items = [], activeId, permissions =
       })}
     </nav> : <AccordionSidebar items={items} ariaLabel="Case workflow stages" defaultOpenId={visible.find(item => item.status === 'current')?.id} activeId={activeId} permissions={permissions} className="case-workflow-accordion" onToggleCollapsed={modeToggle} collapsed={false}/>}
     {canReturn&&<div className="case-return-action">
-      {!showReturnForm?<button type="button" className="text-button" disabled={!returnTargets.length} title={!returnTargets.length?'There is no earlier workflow step to return to.':undefined} onClick={()=>setShowReturnForm(true)}>Return to an earlier step</button>:
+      {!showReturnForm?<ExplainedAction type="button" className="text-button" reason={!returnTargets.length?'There is no earlier workflow step to return to.':undefined} aria-label="Return to an earlier step" title="Return to an earlier step" onClick={()=>{if(collapsed&&!narrowViewport)setCollapsed(false);setShowReturnForm(true);}}>{trackerMode?<RotateCcw size={16}/>:"Return to an earlier step"}</ExplainedAction>:
         <form onSubmit={submitReturn}>
           <label>Return case to<select value={returnTarget} required onChange={event=>setReturnTarget(event.target.value)}>
             <option value="">Choose an earlier step</option>
@@ -98,7 +99,8 @@ export default function CaseStageNavigation({items = [], activeId, permissions =
           </select></label>
           <label>Reason for return<textarea value={returnReason} maxLength={500} minLength={3} required onChange={event=>setReturnReason(event.target.value)}/></label>
           <small>Choose a step the case has already passed. Enter a reason of at least 3 characters. Saved data stays available and later steps are marked as needing redo.</small>
-          <button type="submit" className="accent" disabled={returnBusy||!returnTarget||returnReason.trim().length<3}>Return case</button>
+          <FieldError message={returnReason.length>0&&returnReason.trim().length<3?'Enter at least 3 characters.':''}/>
+          <ExplainedAction type="submit" className="accent" reason={returnBusy?'Returning case…':!returnTarget?'Choose an earlier step.':returnReason.trim().length<3?'A reason is required.':''}>Return case</ExplainedAction>
           <button type="button" className="text-button" disabled={returnBusy} onClick={()=>setShowReturnForm(false)}>Cancel</button>
           {returnError&&<p className="field-error" role="alert">{returnError}</p>}
         </form>}

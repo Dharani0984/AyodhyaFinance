@@ -30,7 +30,8 @@ test('Sanction case opens its configured maker-checker workspace',async({page})=
   await page.goto('/?branch=1&case=APP-DEMO-003');
   await expect(page.getByLabel('Page breadcrumb')).toContainText('APP-DEMO-003');
   await page.getByRole('button',{name:'Expand stage panel'}).click();
-  await page.getByRole('button',{name:'Sanction',exact:true}).click();
+  const stageToggle=page.getByRole('button',{name:'Sanction',exact:true});
+  if(await stageToggle.getAttribute('aria-expanded')!=='true') await stageToggle.click();
   await page.getByRole('button',{name:'Sanction Decision',exact:true}).click();
   await expect(page.getByRole('heading',{name:'Approved Credit decision'})).toBeVisible();
   await expect(page.getByRole('button',{name:'Submit sanction for checker'})).toBeVisible();

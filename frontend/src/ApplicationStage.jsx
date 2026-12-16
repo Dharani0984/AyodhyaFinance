@@ -1,3 +1,4 @@
+import {ConfirmAction, ExplainedAction, LoadState, PartyCard, useToast} from './WorkflowUI.jsx';
 import React, {useEffect, useMemo, useState} from 'react';
 import AccordionSidebar from './AccordionSidebar';
 import {displayName, formatDate, formatIndianAmount, maskMobile} from './formatters';
@@ -43,6 +44,8 @@ export default function ApplicationStage({request, branch, session, onBranchChan
   const [selectedBranch,setSelectedBranch]=useState(branch||'');
   const [employees,setEmployees]=useState([]);
   const [leads,setLeads]=useState([]);
+  const [leadStatus,setLeadStatus]=useState('pending');
+  const leadRequest=React.useRef(0);
   const [tasks,setTasks]=useState([]);
   const [duplicateMatches,setDuplicateMatches]=useState([]);
   const [sourcingChange,setSourcingChange]=useState({employee_id:'',reason:''});
@@ -60,8 +63,11 @@ export default function ApplicationStage({request, branch, session, onBranchChan
   const [customSubTab,setCustomSubTab]=useState('');
   const [draft,setDraft]=useState({});
   const [busy,setBusy]=useState(false);
-  const [error,setError]=useState('');
-  const [notice,setNotice]=useState('');
+  const [error,saveError]=useState('');
+  const [removing,setRemoving]=useState(null);
+  const notify=useToast();
+  const setError=text=>{saveError(text);notify('error',text);};
+  const setNotice=text=>notify('success',text);
   const [fieldErrors,setFieldErrors]=useState({});
   const [preview,setPreview]=useState(null);
   const [partyDraft,setPartyDraft]=useState([]);
@@ -76,6 +82,8 @@ export default function ApplicationStage({request, branch, session, onBranchChan
     } catch(e) {setError(e.message);}
   }
   async function loadLeads() {
+    const id=++leadRequest.current;
+    setLeadStatus('pending');
     try {
       const query=new URLSearchParams();
       if(selectedBranch)query.set('branch_id',selectedBranch);
@@ -87,8 +95,15 @@ export default function ApplicationStage({request, branch, session, onBranchChan
       if(filters.to_date)query.set('to_date',filters.to_date);
       if(filters.search)query.set('search',filters.search);
       const data=await request('/los/application/leads?'+query.toString());
-      setLeads(data.items||[]);
-    } catch(e) {setError(e.message);}
+      if(id!==leadRequest.current)return;
+      if(!Array.isArray(data.items))throw new Error('The lead list is unavailable. Please retry.');
+      setLeads(data.items);
+      setLeadStatus('ready');
+    } catch(e) {
+      if(id!==leadRequest.current)return;
+      setLeadStatus('error');
+      setError(e.message);
+    }
   }
   async function loadTasks() {
     try {const result=await request('/los/application/tasks'+(selectedBranch?'?branch_id='+encodeURIComponent(selectedBranch):''));setTasks(result.items||[]);}
@@ -204,7 +219,11 @@ export default function ApplicationStage({request, branch, session, onBranchChan
   }
   function renderParties(){
     return <section className="panel entry application-stage-form"><div className="register-head"><div><h2>Co-applicants and guarantors</h2><small>These saved party records can be selected as the nominee. Updating a selected party updates the linked nominee details.</small></div><span className="status-pill">{detail?.sections?.find(x=>x.section_code==='co_applicants_guarantors')?.completion_status||'Not started'}</span></div>
-      <form className="form-grid" noValidate onSubmit={saveParties}>{partyDraft.map((party,index)=><fieldset className="application-party-card" key={party.party_id}><legend>{party.party_type==='GUARANTOR'?'Guarantor':'Co-applicant'} {index+1}</legend><label>Party type<select value={party.party_type} onChange={event=>updateParty(index,'party_type',event.target.value)} disabled={busy}><option value="CO_APPLICANT">Co-applicant</option><option value="GUARANTOR">Guarantor</option></select></label><label>Full name<input name={`party_${index}_full_name`} value={party.full_name} onChange={event=>updateParty(index,'full_name',event.target.value)} required disabled={busy}/></label><label>Relationship to applicant<input name={`party_${index}_relationship`} value={party.relationship} onChange={event=>updateParty(index,'relationship',event.target.value)} required disabled={busy}/></label><label>Date of birth<input name={`party_${index}_date_of_birth`} type="date" value={party.date_of_birth} onChange={event=>updateParty(index,'date_of_birth',event.target.value)} disabled={busy}/></label><label>Mobile<input name={`party_${index}_mobile`} type="tel" value={party.mobile} onChange={event=>updateParty(index,'mobile',event.target.value)} disabled={busy}/></label><label className="field-wide">Current address<textarea name={`party_${index}_current_address`} value={party.current_address} onChange={event=>updateParty(index,'current_address',event.target.value)} rows="2" disabled={busy}/></label><button type="button" className="secondary" disabled={busy} onClick={()=>setPartyDraft(current=>current.filter((_,partyIndex)=>partyIndex!==index))}>Remove party</button></fieldset>)}
+      <form className="form-grid" noValidate onSubmit={saveParties}>{partyDraft.map((party,index)=><PartyCard key={party.party_id} title={<>{party.party_type==='GUARANTOR'?'Guarantor':'Co-applicant'} {index+1}</>} ><label>Party type<select value={party.party_type} onChange={event=>updateParty(index,'party_type',event.target.value)} disabled={busy}><option value="CO_APPLICANT">Co-applicant</option><option value="GUARANTOR">Guarantor</option></select></label><label>Full name<input name={`party_${index}_full_name`} value={party.full_name} onChange={event=>updateParty(index,'full_name',event.target.value)} required disabled={busy}/></label><label>Relationship to applicant<input name={`party_${index}_relationship`} value={party.relationship} onChange={event=>updateParty(index,'relationship',event.target.value)} required disabled={busy}/></label><label>Date of birth<input name={`party_${index}_date_of_birth`} type="date" value={party.date_of_birth} onChange={event=>updateParty(index,'date_of_birth',event.target.value)} disabled={busy}/></label><label>Mobile<input name={`party_${index}_mobile`} type="tel" value={party.mobile} onChange={event=>updateParty(index,'mobile',event.target.value)} disabled={busy}/></label><label className="field-wide">Current address<textarea name={`party_${index}_current_address`} value={party.current_address} onChange={event=>updateParty(index,'current_address',event.target.value)} rows="2" disabled={busy}/></label><button type="button" className="secondary" disabled={busy} onClick={()=>setRemoving(party)}>Remove party</button></PartyCard>)}
+        {removing&&<ConfirmAction title="Remove this party?" action="Remove party" onCancel={()=>setRemoving(null)}
+          onConfirm={()=>{setPartyDraft(current=>current.filter(item=>item.party_id!==removing.party_id));setRemoving(null);}}>
+          This removes {removing.full_name||'this person'} from the draft. Save the form to keep this change.
+        </ConfirmAction>}
         <div className="form-actions"><button type="button" disabled={busy} onClick={()=>setPartyDraft(current=>[...current,{party_id:globalThis.crypto?.randomUUID?.()||`party-${Date.now()}-${Math.random().toString(16).slice(2)}`,party_type:'CO_APPLICANT',full_name:'',date_of_birth:'',relationship:'',mobile:'',current_address:''}])}>Add co-applicant or guarantor</button><button type="submit" value="DRAFT" disabled={busy}>Save draft</button><button type="submit" value="COMPLETE" className="accent" disabled={busy}>Save parties</button></div>
       </form>
     </section>;
@@ -294,7 +313,6 @@ export default function ApplicationStage({request, branch, session, onBranchChan
     return ()=>onRibbonContext?.(null);
   },[detail?.application_number,detail?.lead_number,detail?.stage,detail?.step,directDetail,onRibbonContext,visibleTabs,tab,psrSubTab,customSubTab]);
   return <div className={"application-stage-page"+(directDetail?" application-detail-mode":"")}>
-    {error&&<div className="application-stage-toast error" role="alert">{error}<button type="button" aria-label="Dismiss message" onClick={()=>setError('')}>×</button></div>}{notice&&<div className="application-stage-toast success" role="status">{notice}<button type="button" aria-label="Dismiss message" onClick={()=>setNotice('')}>×</button></div>}
     {!directDetail&&<section className="panel application-stage-filters">
       <label>Branch<select value={selectedBranch} onChange={e=>{setSelectedBranch(e.target.value);onBranchChange?.(Number(e.target.value));setLead(current=>({...current,branch_id:e.target.value,sourcing_employee_id:''}));}}>{options.branches.map(x=><option key={x.id} value={x.id}>{x.name} · {x.branch_code}</option>)}</select></label>
       <label>Search<input type="search" value={filters.search} placeholder="Name, mobile, PAN or application number" onChange={e=>setFilters({...filters,search:e.target.value})}/></label>
@@ -328,8 +346,9 @@ export default function ApplicationStage({request, branch, session, onBranchChan
         <button className="accent" disabled={busy||!canCreate}>{busy?'Saving…':'Save lead'}</button>
       </form>
     </section>}
-    {!detail&&!directDetail&&<section className="panel register"><div className="register-head"><div><h2>Leads and applications</h2><small>{leads.length} records</small></div><a href={'/api/los/application/leads/export.csv?'+new URLSearchParams({...filters,...(selectedBranch?{branch_id:String(selectedBranch)}:{})}).toString()} target="_blank" rel="noreferrer">Export CSV</a></div><div className="table-scroll"><table><thead><tr><th>Lead / Application</th><th>Customer</th><th>Branch</th><th>SM / BM</th><th>Product</th><th>Amount</th><th>Stage</th><th>Status</th><th>Open</th></tr></thead><tbody>{leads.map(x=><tr key={x.id}><td>{x.application_number||x.lead_number}</td><td>{x.customer_name}<small>{maskMobile(x.mobile)} · {x.pan||'PAN pending'}</small></td><td>{x.branch_name_snapshot}</td><td>{x.sourcing_employee_name_snapshot}<small>{x.sourcing_employee_code_snapshot} · {x.sourcing_employee_role_snapshot}</small></td><td>{x.product_name||x.product_code} / {x.sub_product_code}</td><td>{formatIndianAmount(x.requested_amount)}</td><td>{x.stage} · {x.step}</td><td>{x.status}</td><td><button type="button" onClick={()=>loadCase(x.id)}>Open</button></td></tr>)}</tbody></table></div></section>}
-    {directDetail&&!detail&&!error&&<section className="panel entry"><p>Loading the selected application workflow…</p></section>}
+    {!detail&&!directDetail&&<section className="panel register"><div className="register-head"><div><h2>Leads and applications</h2><small>{leads.length} records</small></div><a href={'/api/los/application/leads/export.csv?'+new URLSearchParams({...filters,...(selectedBranch?{branch_id:String(selectedBranch)}:{})}).toString()} target="_blank" rel="noreferrer">Export CSV</a></div>
+      {leadStatus!=='ready'||!leads.length?<LoadState pending={leadStatus==='pending'} error={leadStatus==='error'?'Could not load leads.':''} empty="No leads match these filters." onRetry={loadLeads}/>:<div className="table-scroll"><table><thead><tr><th>Lead / Application</th><th>Customer</th><th>Branch</th><th>SM / BM</th><th>Product</th><th>Amount</th><th>Stage</th><th>Status</th><th>Open</th></tr></thead><tbody>{leads.map(x=><tr key={x.id}><td>{x.application_number||x.lead_number}</td><td>{x.customer_name}<small>{maskMobile(x.mobile)} · {x.pan||'PAN pending'}</small></td><td>{x.branch_name_snapshot}</td><td>{x.sourcing_employee_name_snapshot}<small>{x.sourcing_employee_code_snapshot} · {x.sourcing_employee_role_snapshot}</small></td><td>{x.product_name||x.product_code} / {x.sub_product_code}</td><td>{formatIndianAmount(x.requested_amount)}</td><td>{x.stage} · {x.step}</td><td>{x.status}</td><td><button type="button" onClick={()=>loadCase(x.id)}>Open</button></td></tr>)}</tbody></table></div>}</section>}
+    {directDetail&&!detail&&<LoadState pending={!error} error="Could not open the application." onRetry={()=>{setError('');loadCase(initialLeadId);}}/>}
     {detail&&<><section className="case-summary-strip" aria-label="Application summary">
       <div className="case-id-chip static"><span>Application ID</span><strong>{detail.application_number||detail.lead_number}</strong></div>
       <div className="case-summary-item"><span>Branch</span><strong>{detail.branch_name||detail.branch_name_snapshot||`Branch ${detail.branch_id||branch}`}</strong></div>
@@ -346,7 +365,9 @@ export default function ApplicationStage({request, branch, session, onBranchChan
       {sectionItems.length>0&&<div className="application-stage-tabs" role="navigation" aria-label="Application sections">{sectionItems.map(item=><button key={item.id} type="button" className={item.active?'selected':''} aria-current={item.active?'page':undefined} onClick={()=>{setSelectedWorkflowStage(currentStage?.code||currentStage?.label||'Application');setSelectedWorkflowStep(({Summary:'Sales Submission',Documents:'Documents Upload',PSR:'PSR Upload'})[item.label]||'Application Entry');item.onSelect();}}><span className={item.status==='Completed'?'tab-complete':item.status==='In Progress'?'tab-pending':''}>{item.status==='Completed'?'✓ ':item.status==='In Progress'?'○ ':''}{item.label}</span><small>{item.meta}</small></button>)}</div>}
       </aside><main className="application-detail-content">
       {!detail.application_number&&!detail.legacy_application_id&&tab==='Summary'&&<section className="panel application-lead-preview"><h2>Lead details</h2><dl><div><dt>Customer</dt><dd>{detail.customer_name||'—'}</dd></div><div><dt>Mobile</dt><dd>{maskMobile(detail.mobile)}</dd></div><div><dt>PAN</dt><dd>{detail.pan||'Not provided'}</dd></div><div><dt>Email</dt><dd>{detail.email||'—'}</dd></div><div><dt>Purpose</dt><dd>{detail.loan_purpose||'—'}</dd></div><div><dt>Source</dt><dd>{detail.source||'—'}</dd></div></dl></section>}
-      {!detail.application_number&&!detail.legacy_application_id&&<section className="panel application-conversion-prompt"><div><h2>This record is still a lead</h2><p>Its number starts with LD and its status is Lead. Convert it to create an application number and unlock application entry.</p></div><button className="accent" onClick={convert} disabled={busy}>{busy?'Converting…':'Convert to Application'}</button></section>}
+      {!detail.application_number&&!detail.legacy_application_id&&<section className="panel application-conversion-prompt"><div><h2>This record is still a lead</h2><p>Conversion creates the application number and unlocks application entry.</p></div>
+        <ExplainedAction type="button" className="accent" onClick={convert} reason={detail.conversion_blocker||(busy?'Conversion in progress.':'')}>Convert to Application</ExplainedAction>
+        {detail.conversion_blocker&&<button type="button" onClick={()=>loadCase(activeCase)}>Retry</button>}</section>}
       {detail.application_number&&<>
         {tab==='Borrower'&&renderFields(borrowerFields,'borrower','Borrower')}
         {tab==='Financial'&&renderFields(financialFields,'employment_income','Employment and Income')}

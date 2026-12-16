@@ -18,6 +18,7 @@ from app.modules.identity_org.public import (
     employee_snapshot, employee_brief, has_role, identify,
 )
 from app.modules.product_policy.public import (
+    ProductUnavailable,
     calculate_fee_breakup, get_application_product,
     get_document_checklist, list_application_products,
 )
@@ -577,6 +578,10 @@ def create_application_stage_router(actor_dependency):
         row = get_case(case_id, user, write=True)
         if row["application_number"] and row.get("legacy_application_id"):
             return {"id": case_id, "application_number": row["application_number"], "status": row["status"]}
+        try:
+            get_application_product(row["product_code"], row["sub_product_code"])
+        except ProductUnavailable as exc:
+            raise HTTPException(409, "An approved product version is required before conversion. Check Masters > Products.") from exc
         year = date.today().year
         counters = table("los", "application_number_counters")
         customer_id = ensure_customer(row)
@@ -632,7 +637,18 @@ def create_application_stage_router(actor_dependency):
                 .order_by(history.c.created_at.desc())).mappings().all()
             psr_rows = connection.execute(select(psr_photos).where(psr_photos.c.case_id == case_id)
                 .order_by(psr_photos.c.uploaded_at.desc())).mappings().all()
-        product_master = get_application_product(row["product_code"], row["sub_product_code"])
+        try:
+            product_master = get_application_product(row["product_code"], row["sub_product_code"])
+        except ProductUnavailable as exc:
+            reason = ("No approved product version is in effect for "
+                      f"{row['product_code']} / {row['sub_product_code']}. "
+                      "Ask the product administrator to check Masters > Products, then retry.")
+            if row.get("application_number") or row.get("legacy_application_id"):
+                raise HTTPException(409, reason) from exc
+            # Only expose the existing lead. Never construct terms from an unapproved version.
+            return {**row, "conversion_blocker": reason, "workflow_stages": [],
+                    "product_configuration": {}, "sections": [], "document_checklist": [],
+                    "application_readiness": {"ready": False, "items": [], "error": reason}}
         workflow_stages = (application_workflow(row["product_code"])[2].get("stages") or [])
         branch_master = branch_snapshot(user, row["branch_id"])
         try:

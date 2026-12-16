@@ -23,10 +23,11 @@ test('Credit application opens the configured allocation workspace',async({page}
   });
   await page.goto('/?branch=1&case=APP-DEMO-003');
   await page.getByRole('button',{name:'Expand stage panel'}).click();
-  await page.getByRole('button',{name:'Credit',exact:true}).click();
+  const stageToggle=page.getByRole('button',{name:'Credit',exact:true});
+  if(await stageToggle.getAttribute('aria-expanded')!=='true') await stageToggle.click();
   await page.getByRole('button',{name:'Credit Allocation',exact:true}).click();
   await expect(page.getByRole('heading',{name:'Cases to assign · Branch 1'})).toBeVisible();
-  await expect(page.getByText('TAT not started')).toBeVisible();
+  await expect(page.getByText('TAT not started',{exact:true})).toBeVisible();
   await expect(page.getByRole('navigation',{name:'Case workflow stages'}).getByRole('button',{name:'Credit Allocation'})).toBeVisible();
   await page.getByLabel('Credit Analyst for APP-DEMO-003').selectOption('9');
   await page.getByRole('button',{name:'Assign',exact:true}).click();
@@ -58,12 +59,12 @@ test('Credit application opens the configured allocation workspace',async({page}
   ]){
     currentStep=step;
     await page.getByRole('button',{name:step,exact:true}).click();
-    await expect(page.getByRole('heading',{name:heading,exact:true})).toBeVisible();
+    await expect(page.getByRole('heading',{name:heading,exact:true,...(step==='Recommendation'?{level:2}:{})})).toBeVisible();
     if(step!=='Credit Allocation'){
       await expect(page.getByLabel('CIBIL score')).toHaveCount(0);
       if(step==='Credit Approval') await expect(page.getByRole('heading',{name:'Required approval levels'})).toBeVisible();
       else if(step==='Deviations') await expect(page.getByText('No policy deviations were found.')).toBeVisible();
-      else if(step==='Recommendation') await expect(page.getByRole('heading',{name:'Recommendation',exact:true})).toBeVisible();
+      else if(step==='Recommendation') await expect(page.getByRole('heading',{name:'Recommendation',exact:true,level:3})).toBeVisible();
     }
   }
 });

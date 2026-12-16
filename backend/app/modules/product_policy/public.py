@@ -6,6 +6,7 @@ from sqlalchemy import select
 
 from app.shared.db import database, table
 from app.shared.events.bus import event_bus
+from .services.policy_engine import ProductUnavailable
 from app.shared.events.contracts import (
     POLICY_DECISION_RECORDED, POLICY_DECISION_RECORDED_VERSION,
     PRODUCT_POLICY_SNAPSHOT_UPDATED, PRODUCT_POLICY_SNAPSHOT_UPDATED_VERSION,
@@ -303,7 +304,7 @@ def create_router(actor_dependency):
     from app.modules.product_policy.api.router import create_router as build
     return build(actor_dependency)
 
-__all__ = ["reconcile_policy_snapshots", "calculate_application_fees", "calculate_fee_breakup", "fee_breakups_match", "validate_net_payout", "calculate_emi_schedule", "calculate_schedule",
+__all__ = ["ProductUnavailable", "reconcile_policy_snapshots", "calculate_application_fees", "calculate_fee_breakup", "fee_breakups_match", "validate_net_payout", "calculate_emi_schedule", "calculate_schedule",
            "calculate_stage_tat", "check_eligibility", "consume_snapshot", "create_router", "get_product",
            "get_application_product", "get_document_checklist", "list_application_products",
            "publish_snapshot", "record_decision", "subscribe_snapshot_consumer"]

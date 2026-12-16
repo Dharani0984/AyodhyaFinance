@@ -1,4 +1,4 @@
-# Phase 0 defect register
+# Defect register
 
 Reported means the scenario is recorded but has not been reproduced on a seeded browser. A passing helper test does not close a screen issue.
 
@@ -9,11 +9,12 @@ Reported means the scenario is recorded but has not been reproduced on a seeded 
 | T03 | High | Run the architecture check. Insurance imports private LOS services and policy reconciliation was missing from public exports. | Reproduced and corrected. |
 | T04 | High | Run required_field registry test with employer_name and no section list. Missing employer is omitted. | Reproduced and corrected for fields-only configs. |
 | T05 | Medium | Start API, open OpenAPI schema. Duplicate list_cases operation ID warning. | Open, check duplicate route registration. |
-| U01 | High | Run admin-menu-groups with fixtures. Main navigation, Masters, Governance or Settings unavailable or detached. | Open, 7 failures. Check mock session and render lifecycle before attributing to live UI. |
-| U02 | High | DEMO_BM_HYD, open Leads, expand and collapse the menu and scroll case header at 1366, 1536, 1920. | Login and assigned lead passed in Chromium. Reported clipping and sticky strip overlap unverified. |
-| U03 | High | Run case-detail-shell and credit-analyst-cases. Case tabs and Credit Appraisal Memo not visible. | Open, 2 fixture failures. |
-| U04 | High | Run application-stage, credit-stage, preops-workflow and post-sanction-workflow. Leads, Credit Allocation, Document Scrutiny and Sanction Decision clicks time out. | Open, 4 fixture failures. |
-| U05 | Medium | Trigger loading, network failure, disabled input and destructive action. Check retry, accessible stacking toasts, confirmation and inline reason. | Full screen coverage unverified. |
+| U01 | High | Run admin-menu-groups with fixtures. Main navigation, Masters, Governance or Settings unavailable or detached. | Admin fixture checks passed after normalising case lists and restoring headings. |
+| U02 | High | DEMO_BM_HYD, open Leads, expand and collapse the menu and scroll case header at 1366, 1536, 1920. | Hyderabad BM login, lead and menu checked at all three widths. The collapsed return action now fits in the rail. |
+| U03 | High | Run case-detail-shell and credit-analyst-cases. Case tabs and Credit Appraisal Memo not visible. | Fixture checks passed. Workflow screens now stay selected when they have no corresponding submenu. |
+| U04 | High | Run application-stage, credit-stage, preops-workflow and post-sanction-workflow. Leads, Credit Allocation, Document Scrutiny and Sanction Decision clicks time out. | Fixture scenarios passed together in the final run. Sales and Pre-Ops tests now follow actual tabs and wait for consent and query state. Real handoffs remain unverified. |
+| U05 | Medium | Trigger loading, network failure, disabled input and destructive action. Check retry, accessible stacking toasts, confirmation and inline reason. | Shared components tested for messages, retry, disabled reasons and confirmation. Full screen coverage unverified. |
+| U06 | High | Open LD-BM-HYD-DEMO-001 after fresh migrations and seed. No effective PERSONAL_EMPLOYEE / STANDARD version caused a server error. | Preview fixed. Until product approval, conversion stays blocked. Tested the explanation, branch check and HTTP 409. Product setup remains open for Phase 2. |
 | A01 | High | Upload twice on Documents, simulate server failure and retry. Check progress, reset and preserved input on error. | Reported null reset not reproduced in helper tests. U04 blocks workflow. |
 | A02 | High | Save invalid borrower fields and a non-field error. Verify field focus, counts and no page jump. | Mapping tests pass. UI unverified. |
 | A03 | High | Complete mandatory tabs with Bank Summary and Bureau pending. Compare sidebar, tabs and next step. | Reported stall, UI unverified. |

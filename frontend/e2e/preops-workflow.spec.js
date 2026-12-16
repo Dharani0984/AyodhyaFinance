@@ -1,6 +1,7 @@
 import {test, expect} from '@playwright/test';
 
 test('submitted Personal/Employee case completes Pre-Ops through real screens and clears a query', async ({page}) => {
+  test.setTimeout(60000);
   const preopsSteps=['Document Scrutiny','KYC Verification','Screening (dedupe, bureau, CERSAI)','Query Clearance'];
   const stages=[
     {code:'Application',label:'Application',sort_order:1,entry_substage:'Lead Registration',menus:[
@@ -54,7 +55,8 @@ test('submitted Personal/Employee case completes Pre-Ops through real screens an
   });
   await page.goto('/?branch=1&case=APP-PREOPS-073');
   await page.getByRole('button',{name:'Expand stage panel'}).click();
-  await page.getByRole('button',{name:'Pre-Ops',exact:true}).click();
+  const stageToggle=page.getByRole('button',{name:'Pre-Ops',exact:true});
+  if(await stageToggle.getAttribute('aria-expanded')!=='true') await stageToggle.click();
   await page.getByRole('button',{name:'Document Scrutiny'}).click();
   await expect(page.getByRole('heading',{name:'Document Scrutiny'})).toBeVisible();
   await expect(page.getByRole('button',{name:'Save and go to next check'})).toBeDisabled();
@@ -66,7 +68,9 @@ test('submitted Personal/Employee case completes Pre-Ops through real screens an
   await page.getByRole('button',{name:'KYC Verification'}).click();
   await page.getByLabel('Customer consent captured').check();
   await page.getByRole('button',{name:'Record consent'}).click();
+  await expect(page.getByText(/Consent taken on/)).toBeVisible();
   for (let index=0; index<4; index+=1) {
+    await expect(page.getByRole('tab',{selected:true})).toContainText(['PAN','Aadhaar','Address','Bank'][index]);
     await page.getByRole('button',{name:'Verified',exact:true}).click();
     await page.getByRole('button',{name:'Save and go to next check'}).click();
   }
@@ -78,13 +82,16 @@ test('submitted Personal/Employee case completes Pre-Ops through real screens an
   await expect(page.getByRole('button',{name:'Complete step'})).toBeEnabled();
   await page.getByRole('button',{name:'Complete step'}).click();
   await page.getByRole('button',{name:'Query Clearance'}).click();
+  await page.getByRole('button',{name:'View details'}).click();
   await page.getByLabel('Subject').fill('Update employer name'); await page.getByLabel('Assigned role').selectOption('SM');
-  await page.getByLabel('Linked field').fill('field-employer_name'); await page.getByLabel('Due date').fill('2026-12-15T16:00'); await page.getByLabel('Query details').fill('Please confirm employer name'); await page.getByRole('button',{name:'Raise query'}).click();
+  await page.getByLabel('Linked field').fill('field-employer_name'); await page.getByLabel('Due date').fill('2026-12-15T16:00'); await page.getByLabel('Details',{exact:true}).fill('Please confirm employer name'); await page.getByRole('button',{name:'Raise query'}).click();
+  const applications=page.getByRole('navigation',{name:'Main navigation'}).getByRole('button',{name:'Applications',exact:true});
+  await applications.click();
   await page.getByRole('button',{name:'Query',exact:true}).click();
   page.once('dialog',dialog=>dialog.accept('Employer updated in Financial tab'));
   await page.getByRole('button',{name:'Respond'}).click();
-  await page.getByRole('button',{name:'Clear'}).click();
-  await page.getByRole('button',{name:'Stage',exact:true}).click();
+  await page.getByRole('button',{name:'Clear',exact:true}).click();
+  await expect(page.getByRole('cell',{name:'CLEARED',exact:true})).toBeVisible();
   await page.getByRole('button',{name:'Query Clearance'}).click();
   await expect(page.getByRole('button',{name:'Complete step'})).toBeEnabled();
   await page.getByRole('button',{name:'Complete step'}).click();

@@ -7,7 +7,7 @@ test('application case opens with compact ribbon, summary and configured workflo
       {code:'borrower',label:'Borrower details',screen_key:'Borrower',sort_order:1,active:true,submenus:[]},
       {code:'financial',label:'Financial',screen_key:'Financial',sort_order:2,active:true,submenus:[]},
       {code:'documents',label:'Documents',screen_key:'Rejected Docs',sort_order:3,active:true,submenus:[]},
-    ],steps:[{code:'lead-registration',label:'Lead Registration',sort_order:1},{code:'application-entry',label:'Application Entry',sort_order:2}]},
+    ],steps:[{code:'lead-registration',label:'Lead Registration',sort_order:1},{code:'application-entry',label:'Application Entry',sort_order:2},{code:'documents_upload',label:'Documents Upload',sort_order:3}]},
     {code:'Pre-Ops',label:'Pre-Ops',sort_order:2,steps:[{code:'document-scrutiny',label:'Document Scrutiny',sort_order:1}]},
     ...['Credit','Pre-Sanction','Sanction','Post-Ops','QC','Disbursal'].map((label,index)=>({code:label,label,sort_order:index+3,steps:[{code:label.toLowerCase(),label:`${label} review`,sort_order:1}]})),
   ];
@@ -40,12 +40,27 @@ test('application case opens with compact ribbon, summary and configured workflo
   await expect(page.getByLabel('Page breadcrumb')).toContainText('APP-DEMO-003');
   await expect(page.getByLabel('Application summary')).toContainText('Branch 1');
   await expect(page.getByLabel('Application summary')).toContainText('₹ 3,00,000');
-  await expect(page.getByRole('navigation',{name:'Case tabs'})).toBeVisible();
+  await expect(page.getByRole('navigation',{name:'Case workflow stages'})).toBeVisible();
   await expect(page.locator('.case-stage-navigation.is-tracker')).toBeVisible();
   await expect(page.locator('.app-shell .app-sidebar')).toHaveCSS('width','56px');
   await expect(page.locator('.application-detail-menu.case-stage-navigation')).toHaveCSS('width','44px');
   const narrowContentWidth=await page.locator('.application-detail-content').evaluate(element=>element.getBoundingClientRect().width);
   expect(narrowContentWidth).toBeGreaterThanOrEqual(1260);
+  for(const [width,height] of [[1366,768],[1536,864],[1920,1080]]){
+    await page.setViewportSize({width,height});
+    const content=page.locator('.application-detail-content');
+    await content.evaluate(node=>node.scrollTop=200);
+    const dimensions=await page.evaluate(()=>({
+      summary:document.querySelector('.case-summary-strip').getBoundingClientRect().bottom,
+      content:document.querySelector('.application-detail-content').getBoundingClientRect().top,
+      pageWidth:document.documentElement.scrollWidth
+    }));
+    expect(dimensions.summary).toBeLessThanOrEqual(dimensions.content);
+    expect(dimensions.pageWidth).toBeLessThanOrEqual(width);
+    await page.screenshot({path:test.info().outputPath('case-'+width+'.png')});
+    await content.evaluate(node=>node.scrollTop=0);
+  }
+  await page.setViewportSize({width:1366,height:900});
   await page.getByRole('button',{name:'Expand stage panel'}).click();
   await expect(page.getByRole('navigation',{name:'Case workflow stages'})).toBeVisible();
   await expect(page.getByRole('button',{name:'Application Entry'})).toBeVisible();
@@ -78,7 +93,7 @@ test('application case opens with compact ribbon, summary and configured workflo
   await page.getByRole('button',{name:'Sanction',exact:true}).click();
   await expect(page.locator('.pack-management')).toBeVisible();
   await page.getByRole('button',{name:'Pre-Ops',exact:true}).click();
-  await expect(page.getByText('No activity recorded for this sub-stage yet.')).toBeVisible();
+  await expect(page.getByRole('heading',{name:'Document Scrutiny'})).toBeVisible();
   expect(pageErrors).toEqual([]);
   await page.screenshot({path:'test-results/case-detail-shell.png',fullPage:true});
   await page.evaluate(()=>localStorage.removeItem('ayodhya-case-stage-panel:ADMIN09'));

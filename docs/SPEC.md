@@ -65,6 +65,13 @@ overlaps content. Menu tests for every seeded role. Reusable components: StepLay
 (status icons, auto-advance, collapse when done), ReadinessLine (driven by the rule registry),
 PartyCard, StatusChip. Screenshot checks at the three widths.
 
+### Phase 1 verification boundary
+
+Run the menu checks with a fresh MySQL seed at 1366×768, 1536×864 and 1920×1080. Check the
+Hyderabad BM lead detail as well as the dashboard. A missing approved product must leave the
+authorised lead readable and block conversion with a reason. Fixture screens exercise UI
+transitions separately. Record the two sets of results separately in PROGRESS.md.
+
 ## Phase 2 — APPLICATION STAGE DEFECTS
 
 1. Upload error "Cannot read properties of null (reading 'reset')": find every place where a form
