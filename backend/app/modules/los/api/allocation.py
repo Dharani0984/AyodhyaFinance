@@ -123,7 +123,7 @@ def create_allocation_router(actor_dependency):
             ("allocation_teams", "team_members", "users", "stage_team_map"))
         latest = select(assignments.c.id).where(assignments.c.application_id == cases.c.id,
             assignments.c.stage_code == summary.c.stage,
-            assignments.c.status.in_(("OPEN", "UNASSIGNED"))).order_by(assignments.c.id.desc()).limit(1).scalar_subquery()
+            assignments.c.status.in_(("OPEN", "UNASSIGNED"))).correlate(cases, summary).order_by(assignments.c.id.desc()).limit(1).scalar_subquery()
         query = select(cases.c.id.label("application_id"), cases.c.application_number,cases.c.sourced_by_user_id,
             summary.c.stage, summary.c.status.label("case_status"), cases.c.branch_id,
             summary.c.stage_entered_at, requirements.c.requested_amount, products.c.product_code,
