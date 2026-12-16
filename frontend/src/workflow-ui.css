@@ -46,3 +46,20 @@
   grid-template-columns:minmax(0,1fr)!important;
 }
 .application-stage-page .application-detail-menu:not(:has(.application-stage-tabs,.application-sourcing-change,.accordion-main)){display:none}
+
+/* Keep the workflow rail independent of the Application section tabs. */
+.app-shell .application-stage-page .intake-stage-panel{display:block;align-self:stretch;min-height:0;overflow-y:auto}
+.intake-stage-panel .case-workflow-accordion{max-height:none!important;overflow:visible}
+.intake-stage-panel .accordion-sidebar-scroll{max-height:none!important;overflow:visible;padding-top:4px!important}
+.application-section-strip{position:sticky;top:0;z-index:5;background:#fff;flex-wrap:wrap;overflow:visible;margin-bottom:8px;padding:8px 4px;border-bottom:1px solid #e3e8ef}
+.application-section-strip button{min-height:32px;max-width:100%;white-space:normal;gap:5px}
+.application-document-checklist{padding:12px 0;margin-bottom:12px;border-bottom:1px solid #e3e8ef}
+.application-document-checklist h3{font-size:15px;margin:8px 0}
+.application-document-checklist progress{width:min(100%,420px);height:10px;accent-color:#187044}
+.application-document-checklist td small{display:block;white-space:normal}
+.application-document-checklist .tab-complete{color:#187044;font-weight:650}
+.application-document-checklist .tab-pending{color:#8a4b18;font-weight:650}
+/* A long readiness note must not overlap the step label. */
+.intake-stage-panel .accordion-child{display:grid!important;grid-template-columns:15px minmax(0,1fr) auto;align-items:center;text-align:left;height:auto!important}
+.intake-stage-panel .accordion-child>span{min-width:0;overflow-wrap:anywhere;white-space:normal}
+.intake-stage-panel .accordion-child>small{position:static!important;max-width:85px;white-space:normal;text-align:right;line-height:1.2}

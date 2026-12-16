@@ -63,6 +63,20 @@ test('isolated MySQL seed permits Hyderabad BM login and shows the assigned lead
   expect((await page.request.post(queryUrl+'/respond',{data:{response_text:'Checked again'}})).ok()).toBeTruthy();
   expect((await request.post(queryUrl+'/clear')).ok()).toBeTruthy();
   await nav.getByRole('button',{name:/Documents/}).click();
+  const checklist=page.getByRole('region',{name:'Document checklist'});
+  await expect(checklist.getByText(/Missing:/)).toBeVisible();
+  const workflow=page.getByRole('navigation',{name:'Case workflow stages'});
+  const stageLabels=['Application','Pre-Ops','Credit','Pre-Sanction','Sanction','Post-Ops','QC','Disbursal'];
+  for(const [width,height] of [[1366,768],[1536,864],[1920,1080]]){
+    await page.setViewportSize({width,height});
+    for(const label of stageLabels) {
+      const stage=workflow.getByRole('button',{name:label,exact:true});
+      await expect(stage).toBeInViewport({ratio:0.95});
+      expect(await stage.evaluate(el=>getComputedStyle(el).backgroundColor)).not.toBe('rgba(0, 0, 0, 0)');
+    }
+    await page.screenshot({path:test.info().outputPath('document-checklist-'+width+'.png')});
+  }
+  await expect(page.getByRole('navigation',{name:'Application sections'})).toHaveCount(1);
   const upload=page.locator('input[name="file"]');
   const codes=await page.locator('select[name="document_code"] option').evaluateAll(nodes=>nodes.map(n=>n.value).filter(Boolean));
   expect(codes.length).toBeGreaterThan(0);
@@ -75,6 +89,12 @@ test('isolated MySQL seed permits Hyderabad BM login and shows the assigned lead
     await expect(upload).toHaveValue('');
     await expect(page.getByRole('link',{name:code+'.pdf',exact:true})).toBeVisible();
   }
+  const documentState=await (await page.request.get(intakeUrl)).json();
+  expect(documentState.document_requirements.filter(item=>item.mandatory&&!item.uploaded)).toEqual([]);
+  await expect(checklist.getByText(/of [0-9]+ mandatory documents uploaded/)).toBeVisible();
+  await expect(checklist.getByText(/Missing:/)).toHaveCount(0);
+  await expect(checklist.getByText('Pending Pre-Ops verification').first()).toBeVisible();
+  expect(documentState.step_state['Documents Upload']).toBe('Completed');
   await nav.getByRole('button',{name:/PSR/}).click();
   await expect(page.getByText(/minimum 3/i)).toBeVisible();
   const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR1EAAAAASUVORK5CYII=','base64');
@@ -159,6 +179,18 @@ test('isolated MySQL seed permits Hyderabad BM login and shows the assigned lead
   expect(persisted.stage).toBe('Pre-Ops');
   expect(persisted.sales_locked).toBeTruthy();
   expect(persisted.application_clocks.stage.status).toBe('Completed');
+  // Operations reviews the canonical copy after the proper stage handoff.
+  const reviewDoc=persisted.documents.find(doc=>doc.canonical_id&&doc.review_status==='PENDING');
+  expect(reviewDoc).toBeTruthy();
+  const reviewPath='/api/branches/'+openedBranch+'/cases/'+encodeURIComponent(conversion.application_number)+'/documents/'+reviewDoc.canonical_id;
+  const reviewBody={data:{review_status:'VERIFIED',remarks:'Isolated regression verification'}};
+  expect((await page.request.patch(reviewPath,reviewBody)).status()).toBe(403);
+  const reviewResponse=await request.patch(reviewPath,reviewBody);
+  expect(reviewResponse.status(),await reviewResponse.text()).toBe(200);
+  const reviewed=await (await page.request.get(intakeUrl)).json();
+  expect(reviewed.documents.find(doc=>doc.id===reviewDoc.id).review_status).toBe('VERIFIED');
+  expect(reviewed.document_requirements.some(item=>item.review_status==='VERIFIED'&&item.uploaded)).toBeTruthy();
+
   expect((await page.request.put(intakeUrl+'/sections/borrower',{data:{payload:{},completion_status:'DRAFT'}})).status()).toBeGreaterThanOrEqual(400);
   expect(await page.pageErrors()).toEqual([]);
 });

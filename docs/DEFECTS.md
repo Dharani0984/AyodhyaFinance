@@ -32,3 +32,10 @@ Reported means the scenario is recorded but has not been reproduced on a seeded 
 |---|---|---|---|
 | A11 | High | Convert an assigned Hyderabad BM lead, then reopen the same Application-stage case using its Application Register case URL. The legacy case shell only showed workflow steps, not the configured Application section tabs. | Fixed by routing linked Application-stage cases to the intake workspace using the server-confirmed intake ID. Unlinked legacy cases and later-stage routes remain unchanged. Isolated MySQL BM conversion, reopen, tab access and Sales Submission passed; existing Windows case data is unverified. |
 | A12 | Medium | Open a product version with legacy string-only Application tab configuration. Informational and later-stage sections incorrectly report "Not configured". | Legacy known labels now receive their Phase 2 display metadata; explicit product tab objects and server readiness gates remain authoritative. Unit regression passed. |
+
+## Phase 2 document checklist and stage rail follow-up
+
+| ID | Severity | Reproduction | Status |
+|---|---|---|---|
+| A13 | High | Upload the same Aadhaar category repeatedly; the Documents tab remains pending without identifying which mandatory document is missing. | The checklist projects the exact Sales readiness rules and the approved product catalogue, deduplicates document categories with the shared normalizer, and displays missing labels, upload count and separate review state. Missing catalogue entries or limits explain the product admin action; no policy is bypassed. Canonical review decisions are read for linked intake documents. |
+| A14 | High | Reopen an Application draft as BM, select Documents; the stage list is clipped and Application sections are duplicated in the global and case sidebars. | Dedicated coloured case workflow rail and one sticky Application section strip. No future-step write access is introduced. Real BM browser regression validates all eight stages at 1366, 1536 and 1920px widths. |

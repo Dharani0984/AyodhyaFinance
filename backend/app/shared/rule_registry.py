@@ -260,6 +260,41 @@ def evaluate_application_rules(configuration, product_fields=None, sections=None
             "ready": bool(rules) and all(rule["done"] for rule in rules), "error": error}
 
 
+def application_document_requirements(checklist, readiness, documents):
+    """Project approved catalogue entries and the exact Sales document rules.
+
+    A pending review is not a missing upload. Match legacy codes using the
+    same normalizer as Sales readiness; do not count duplicate uploads twice.
+    """
+    by_code = {}
+    for specification in checklist or []:
+        raw_code = specification.get("document_code") or specification.get("code")
+        code = normalize_document_code(raw_code)
+        if code:
+            by_code.setdefault(code, {"code": code, "label": specification.get("name") or
+                specification.get("document_type") or raw_code, "upload_code": raw_code,
+                "mandatory": False, "rules": [], "allowed_formats": specification.get("allowed_formats") or [],
+                "max_size_mb": specification.get("max_size_mb")})
+    for rule in (readiness or {}).get("items", []):
+        if not rule.get("document_code"):
+            continue
+        code = normalize_document_code(rule["document_code"])
+        item = by_code.setdefault(code, {"code": code, "label": rule["label"],
+            "upload_code": None, "mandatory": False, "rules": [], "allowed_formats": [], "max_size_mb": None})
+        item["mandatory"] = True
+        item["rules"].append({"rule_code": rule["rule_code"], "done": rule["done"]})
+    for item in by_code.values():
+        matching = [doc for doc in documents or []
+                    if normalize_document_code(doc.get("category") or doc.get("document_code")) == item["code"]]
+        usable = [doc for doc in matching if doc.get("review_status") != "REJECTED"]
+        item["uploaded"] = all(rule["done"] for rule in item["rules"]) if item["mandatory"] else bool(usable)
+        item["upload_count"] = len(matching)
+        statuses = {doc.get("review_status") for doc in usable}
+        item["review_status"] = ("VERIFIED" if statuses & {"VERIFIED", "ACCEPTED"} else
+            "PENDING" if usable else "REJECTED" if matching else "NOT_UPLOADED")
+    return sorted(by_code.values(), key=lambda item: (not item["mandatory"], item["label"]))
+
+
 def missing_required_fields(rule, payload):
     """Section save validator using the registry's required-value semantics."""
     missing = [key for key in rule.get("mandatory_fields", []) if not _present(payload.get(key))]

@@ -28,6 +28,7 @@ test('SM completes Personal Loan Application stage from lead to Sales Submission
       ...(['Bureau','Bank Summary'].includes(label)?{owner:'Pre-Ops',required_at_stage:'Pre-Ops'}:{})
     })),mandatory_sections:['borrower','employment_income','references','communication'],sections:{employment_income:{mandatory_fields:['employer_name','employer_type','designation','employment_since','net_salary','employee_id','employment_type','gross_salary','salary_bank_name','salary_account'],must_be_true_fields:['salary_account']}}}},
     document_checklist:[{document_code:'KYC_ID',name:'KYC ID',mandatory:true,allowed_formats:['pdf'],max_size_mb:5}],
+    document_requirements:[{code:'kyc_id',label:'KYC ID',upload_code:'KYC_ID',mandatory:true,allowed_formats:['pdf'],max_size_mb:5,uploaded:documents.length>0,review_status:documents.length?'PENDING':'NOT_UPLOADED'}],
     application_readiness:{items:[
       ...Object.entries({Borrower:'borrower',Financial:'employment_income',References:'references',Communication:'communication'})
         .map(([tab,code])=>({tab,section_code:code,done:savedSections.has(code)})),
@@ -123,9 +124,13 @@ test('SM completes Personal Loan Application stage from lead to Sales Submission
   await page.locator('[name="communication_language"]').selectOption('English');
   await page.getByRole('button',{name:'Complete tab'}).click();
   await applicationsNav.getByRole('button',{name:/Documents/}).click();
+  const checklist=page.getByRole('region',{name:'Document checklist'});
+  await expect(checklist.getByText('Missing: KYC ID')).toBeVisible();
   await page.locator('[name="document_code"]').selectOption('KYC_ID');
   await page.locator('[name="file"]').setInputFiles({name:'kyc.pdf',mimeType:'application/pdf',buffer:Buffer.from('%PDF-1.4 sample')});
   await page.getByRole('button',{name:'Upload',exact:true}).click();
+  await expect(checklist.getByText('1 of 1 mandatory documents uploaded')).toBeVisible();
+  await expect(checklist.getByText('Pending Pre-Ops verification')).toBeVisible();
   await applicationsNav.getByRole('button',{name:/Fees/}).click();
   await expect(page.getByText('Fee breakup')).toBeVisible();
   await expect(page.getByText(/Net disbursal/)).toBeVisible();

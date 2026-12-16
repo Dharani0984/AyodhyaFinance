@@ -25,7 +25,7 @@ from app.modules.product_policy.public import (
 from app.modules.masters.public import get_reason_code, list_reason_codes, get_city_by_pincode, add_working_hours
 from app.modules.audit.public import make_event, publish_event
 from app.shared.db import database, table
-from app.shared.rule_registry import evaluate_application_rules, psr_photos_complete
+from app.shared.rule_registry import application_document_requirements, evaluate_application_rules, psr_photos_complete
 from app.shared.events.bus import event_bus
 from app.shared.events.contracts import NOTIFICATION_REQUESTED, NOTIFICATION_REQUESTED_VERSION, NotificationRequestedV1
 from app.modules.los.schemas.application_stage import LeadInput
@@ -106,7 +106,7 @@ def create_application_stage_router(actor_dependency):
         pre_ops_stage = by_label.get("Pre-Ops")
         if not application_stage or not pre_ops_stage:
             raise HTTPException(503, "Application and Pre-Ops workflow steps are not configured")
-        return application_stage, pre_ops_stage, product_config
+        return application_stage, pre_ops_stage, {**product_config, "stages": normalized_stages}
 
 
     def workflow_step(product_code, step_code):
@@ -651,12 +651,30 @@ def create_application_stage_router(actor_dependency):
             raise HTTPException(423, "Sales Submission is complete. Reload to view this case.")
         return dict(current)
 
+    def intake_documents(connection, row):
+        # The canonical copy receives Pre-Ops review decisions. Read that
+        # decision by the same storage key and application ID, without
+        # modifying or backfilling either document record.
+        uploaded = [dict(item) for item in connection.execute(
+            select(docs).where(docs.c.case_id == row["id"]).order_by(docs.c.uploaded_at.desc())).mappings()]
+        canonical_by_key = {}
+        if row.get("legacy_application_id"):
+            canonical = table("los", "application_documents")
+            canonical_by_key = {item["storage_key"]: item for item in connection.execute(
+                select(canonical.c.storage_key, canonical.c.id, canonical.c.review_status).where(
+                    canonical.c.application_id == row["legacy_application_id"])).mappings()}
+        for item in uploaded:
+            linked = canonical_by_key.get(item["storage_key"])
+            item["canonical_id"] = linked["id"] if linked else None
+            if linked and linked["review_status"]:
+                item["review_status"] = linked["review_status"]
+        return uploaded
+
     def refresh_entry(connection, row, product, user):
         case_id = row["id"]
         saved = {item["section_code"]: dict(item) for item in connection.execute(
             select(sections).where(sections.c.case_id == case_id)).mappings()}
-        uploaded = [{**item, "category": item["document_code"]} for item in connection.execute(
-            select(docs).where(docs.c.case_id == case_id)).mappings()]
+        uploaded = [{**item, "category": item["document_code"]} for item in intake_documents(connection, row)]
         photos = connection.execute(select(psr_photos).where(psr_photos.c.case_id == case_id)).mappings().all()
         readiness = evaluate_application_rules(application_readiness_config(product),
             product_fields=row.get("payload") or {}, sections=saved, documents=uploaded,
@@ -699,17 +717,11 @@ def create_application_stage_router(actor_dependency):
         with database("los").connect() as connection:
             queries = case_queries(connection, row)
             sections_rows = connection.execute(select(sections).where(sections.c.case_id == case_id)).mappings().all()
-            documents = connection.execute(select(docs).where(docs.c.case_id == case_id)
-                .order_by(docs.c.uploaded_at.desc())).mappings().all()
+            documents = intake_documents(connection, row)
             timeline = connection.execute(select(history).where(history.c.case_id == case_id)
                 .order_by(history.c.created_at.desc())).mappings().all()
             psr_rows = connection.execute(select(psr_photos).where(psr_photos.c.case_id == case_id)
                 .order_by(psr_photos.c.uploaded_at.desc())).mappings().all()
-            canonical_ids = {}
-            if row.get("legacy_application_id"):
-                canonical = table("los", "application_documents")
-                canonical_ids = dict(connection.execute(select(canonical.c.storage_key, canonical.c.id).where(
-                    canonical.c.application_id == row["legacy_application_id"])).all())
         try:
             product_master = get_application_product(row["product_code"], row["sub_product_code"])
         except ProductUnavailable as exc:
@@ -743,10 +755,11 @@ def create_application_stage_router(actor_dependency):
             "fee_breakup": fee_breakup,
             "workflow_stages": workflow_stages,
             "document_checklist": product_master.get("document_checklist") or [],
+            "document_requirements": application_document_requirements(product_master.get("document_checklist"),
+                application_readiness, readiness_documents),
             "application_readiness": application_readiness,
             "sections": [dict(x) for x in sections_rows],
-            "documents": [{**{k:v for k,v in x.items() if k != "storage_key"},
-                "canonical_id": canonical_ids.get(x["storage_key"])} for x in documents],
+            "documents": [{k:v for k,v in x.items() if k != "storage_key"} for x in documents],
             "timeline": [dict(x) for x in timeline], "psr_photos": [{key: value for key, value in dict(x).items() if key != "storage_key"} for x in psr_rows]}
 
     @router.put("/cases/{case_id}/sections/{section_code}")

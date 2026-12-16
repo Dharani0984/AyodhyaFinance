@@ -26,3 +26,31 @@ def test_mandatory_psr_photos_fail_closed():
     assert not evaluate_application_rules(config, sections=sections)["ready"]
     photos = [{"photo_type": name} for name in ["house", "business", "selfie_with_customer"]]
     assert evaluate_application_rules(config, sections=sections, photos=photos)["ready"]
+
+
+def test_document_checklist_projects_sales_rules_and_review_status_separately():
+    from app.shared.rule_registry import application_document_requirements
+    config = {"required_documents": ["aadhaar_kyc", "salary_slips_3m", "pan"]}
+    checklist = [
+        {"document_code": "AADHAAR", "name": "Aadhaar", "mandatory": True},
+        {"document_code": "salary_slips", "name": "Salary slips", "mandatory": True},
+        {"document_code": "photograph", "name": "Photo", "mandatory": False},
+    ]
+    documents = [
+        {"category": "aadhaar", "review_status": "PENDING"},
+        {"category": "AADHAAR", "review_status": "PENDING"},
+        {"category": "salary_slips", "review_status": "REJECTED"},
+    ]
+    readiness = evaluate_application_rules(config, documents=documents)
+    result = {item["code"]: item for item in application_document_requirements(checklist, readiness, documents)}
+    assert result["aadhaar"]["uploaded"] and result["aadhaar"]["upload_count"] == 2
+    assert result["aadhaar"]["review_status"] == "PENDING"
+    assert not result["salary_slips"]["uploaded"] and result["salary_slips"]["review_status"] == "REJECTED"
+    assert result["pan"]["mandatory"] and result["pan"]["upload_code"] is None
+    assert not result["photograph"]["mandatory"]
+    assert not readiness["ready"]
+    documents += [{"category": "salary_slips", "review_status": "PENDING"},
+                  {"category": "pan", "review_status": "VERIFIED"}]
+    readiness = evaluate_application_rules(config, documents=documents)
+    result = application_document_requirements(checklist, readiness, documents)
+    assert readiness["ready"] and all(item["uploaded"] for item in result if item["mandatory"])

@@ -106,3 +106,12 @@ Use the existing local demo password. Sign out between accounts. Do not reset da
 - Older string-only configurations display known informational and later-stage tabs with appropriate non-blocking metadata; structured product tab configuration and server validation remain authoritative.
 - Real isolated MySQL / Chromium verification: Hyderabad BM converted the assigned lead, reopened it by canonical case URL, saw the Application sections (including Bank Summary), and completed the same workflow through Sales Submission. Fixture SM test also reopens via the canonical route. Backend: 194 passed, 6 subtests passed, 2 warnings. Frontend: 133 passed, 31 files. Full Playwright suite: 31 passed (1.1m). Build and compileall passed.
 - Existing unlinked cases and Windows PowerShell 5.1 are unverified; no reset or backfill is required by this frontend change.
+
+## Phase 2 follow-up — mandatory document checklist and visible workflow rail
+
+- Application case details now return the approved document catalogue projected against the same rule registry as Sales Submission. Mandatory/optional rows are separate; duplicate uploads cannot count as different requirements. Upload-ready rows distinguish upload evidence from Pre-Ops review. Required codes missing approved upload configuration are explicitly identified; no documents or product policies are invented or backfilled.
+- Linked canonical review decisions are read by the case's storage key, matching the same physical upload without changing data. Rejected-only categories no longer count as uploaded; pending review is accepted for Sales readiness. BM is denied review; an authorised admin review after the Pre-Ops handoff is reflected by the checklist.
+- Application sections are now a single sticky tab strip, with a separate coloured workflow rail. Future stages stay visible and locked; the real BM browser test verifies all eight stages at 1366/1536/1920px. No database migration, reset, or permission change is needed for this fix.
+- Verification: backend 195 passed (plus 6 subtests; 2 warnings), frontend 133 passed, build and compileall passed. Full Playwright on isolated MySQL with canonical review regression: 31 passed (1.1m). Existing Windows database and PowerShell 5.1 are unverified.
+
+- After the final layout adjustment, the focused BM (real MySQL) and SM browser regressions both passed (2 passed, 23.6s).
