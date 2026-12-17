@@ -49,7 +49,7 @@ from app.modules.notification.public import consume_notification_requested
 from app.modules.audit.public import create_router as create_audit_router, subscribe_audit_consumer, make_event, publish_event
 from app.modules.product_policy.public import (
     calculate_application_fees, calculate_fee_breakup, fee_breakups_match, validate_net_payout, calculate_schedule, check_eligibility, get_application_product, create_router as create_policy_engine_router,
-    reconcile_policy_snapshots, subscribe_snapshot_consumer,
+    ProductUnavailable, reconcile_policy_snapshots, subscribe_snapshot_consumer,
 )
 from app.shared.maker_checker import register_approval_handler, request_change
 
@@ -877,6 +877,8 @@ def case_eligibility(branch: int, number: str, user: Actor):
     branch_record = branch_snapshot(user, branch)
     try:
         product_record = get_application_product(record["product_code"], record["sub_product_code"])
+    except ProductUnavailable as exc:
+        raise HTTPException(409, product_configuration_message(record)) from exc
     except (HTTPException, KeyError, ValueError):
         product_record = {}
     product_fields = record.get("product_fields") or {}
@@ -930,8 +932,18 @@ def list_cases(branch: int, user: Actor):
         for row in include_customer_names(rows)]
 
 
+def product_configuration_message(record):
+    return (f"Product {record['product_code']}/{record.get('sub_product_code') or 'STANDARD'} "
+            "has no active, effective, approved configuration. Ask the product administrator "
+            "to review Masters > Products and obtain maker-checker approval. Workflow actions are blocked.")
+
+
 @app.get("/api/branches/{branch}/cases/{number}")
-def case_detail(branch: int, number: str, user: Actor):
+def read_case_detail(branch: int, number: str, user: Actor):
+    return case_detail(branch, number, user, allow_unavailable=True)
+
+
+def case_detail(branch: int, number: str, user: Actor, *, allow_unavailable=False):
     branch_access(user, branch)
     query, cases = case_query()
     credit_state = table("los", "credit_workflow_state")
@@ -996,6 +1008,20 @@ def case_detail(branch: int, number: str, user: Actor):
     branch_record = branch_snapshot(user, branch)
     try:
         product_record = get_application_product(record["product_code"], record["sub_product_code"])
+    except ProductUnavailable as exc:
+        message = product_configuration_message(record)
+        if not allow_unavailable:
+            raise HTTPException(409, message) from exc
+        # Only the dedicated GET route can view an unconfigured case.
+        # Do not expose stale product rules as an effective configuration.
+        return record | {
+            "branch_name": branch_record.get("name") if branch_record else None,
+            "product_name": record.get("product_code"),
+            "configuration": {}, "product_configuration": {}, "document_checklist": [],
+            "product_configuration_unavailable": True, "product_configuration_message": message,
+            "loan_number": loan_number_row["loan_number"] if loan_number_row else None,
+            "loan_number_status": loan_number_row["status"] if loan_number_row else None,
+        }
     except (HTTPException, KeyError, ValueError):
         product_record = {}
     product_fields = record.get("product_fields") or {}
@@ -1854,11 +1880,16 @@ def complete_preops(branch: int, number: str, data: ReviewInput, user: Actor):
 
 @app.get("/api/branches/{branch}/cases/{number}/history")
 def case_history(branch: int, number: str, user: Actor):
-    record = case_detail(branch, number, user)
+    branch_access(user, branch)
+    cases = table("los", "application_details")
     history = table("los", "stage_history")
     with database("los").connect() as connection:
+        case_id = connection.scalar(select(cases.c.id).where(
+            cases.c.branch_id == branch, cases.c.application_number == number))
+        if case_id is None:
+            raise HTTPException(404, "Application not found")
         return connection.execute(select(history).where(
-            history.c.application_id == record["id"]
+            history.c.application_id == case_id
         ).order_by(history.c.id.desc())).mappings().all()
 
 REVIEW_STEPS = {

@@ -1089,7 +1089,7 @@
           }
         },
         {
-          "name": "Convert lead to application",
+          "name": "Submit customer profile and convert lead to application",
           "request": {
             "method": "POST",
             "header": [
@@ -1100,7 +1100,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{}"
+              "raw": "{\"profile\":{\"prefix\":\"Mr\",\"first_name\":\"Sample\",\"last_name\":\"Applicant\",\"father_name\":\"Sample Father\",\"mother_name\":\"Sample Mother\",\"gender\":\"Male\",\"marital_status\":\"Single\",\"residential_status\":\"Resident\",\"occupation_type\":\"Salaried\",\"sub_occupation_type\":\"Private employee\",\"income_category\":\"Salary\",\"email\":\"sample@example.invalid\",\"pan\":\"ABCDE1234F\",\"current_house\":\"1\",\"current_street\":\"Test Street\",\"current_landmark\":\"Test Landmark\",\"current_place\":\"Hyderabad\",\"current_pincode\":\"500001\",\"current_district\":\"Hyderabad\",\"current_proof\":\"AADHAAR\",\"same_address\":true}}"
             },
             "url": "{{baseUrl}}/los/application/leads/{{applicationCaseId}}/convert"
           }

@@ -1,3 +1,4 @@
+import {completeCustomer} from './customer-onboarding';
 import {test,expect} from '@playwright/test';
 
 test('SM completes Personal Loan Application stage from lead to Sales Submission',async({page})=>{
@@ -58,7 +59,7 @@ test('SM completes Personal Loan Application stage from lead to Sales Submission
     if(path==='/api/los/application/leads/export.csv')return route.fulfill({status:200,contentType:'text/csv',body:'application_number,customer_name'});
     if(path==='/api/los/application/dedupe')return json({matches:[],active_same_product_pan:[],admin_override_required:false});
     if(path==='/api/los/application/leads'&&method==='POST')return json({...detail(),id:10},201);
-    if(path==='/api/los/application/leads/10/convert'){converted=true;return json({id:10,application_number:detail().application_number,status:'Draft'});}
+    if(path==='/api/los/application/leads/10/convert'){converted=true;return json({id:10,application_number:detail().application_number,status:'Draft',customer_code:'CUS-TEST12345678',customer_id:99});}
     if(path==='/api/los/application/cases/10'&&method==='GET')return json(detail());
     if(path.match(/\/sections\/[a-z_]+$/)&&method==='PUT'){
       const code=path.split('/').pop(),body=request.postDataJSON();savedSections.set(code,body.payload||{});return json({case_id:10,section_code:code,completion_status:'COMPLETE'});
@@ -89,7 +90,7 @@ test('SM completes Personal Loan Application stage from lead to Sales Submission
   await form.getByLabel('Tenure (months)').fill('12');
   await form.getByLabel('Source',{exact:true}).fill('walk-in');
   await form.getByRole('button',{name:'Save lead'}).click();
-  await page.getByRole('button',{name:'Convert to Application'}).click();
+  await completeCustomer(page);
   await expect(page.locator('[name="current_address"]')).toBeVisible();
   await page.goto('/?branch=1&case=BR1-PERSONA-2026-000001');
   await expect(page).toHaveURL(/application_lead=10/);

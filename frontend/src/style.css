@@ -774,3 +774,32 @@ button,input,select{border-radius:6px}
 .allocation-case-main{min-width:0;overflow-wrap:anywhere}
 .allocation-case-row{grid-template-columns:24px minmax(0,1fr) minmax(0,1.35fr)}
 @media(max-width:1100px){.allocation-case-row{grid-template-columns:24px minmax(0,1fr)}}
+
+.customer-onboarding .register-head p{margin:4px 0;color:#52637b;font-size:13px}
+.customer-steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:14px 0}
+.customer-steps button{display:flex;flex-direction:column;text-align:left;align-items:flex-start;gap:4px;padding:12px;white-space:normal;min-width:0}
+.customer-steps button.selected{border-color:#355be4;background:#eef3ff;color:#244ab4}
+.customer-steps small{font-weight:normal;color:#64748b;font-size:12px}
+.customer-profile-fields{border:0;padding:0;margin:0;min-width:0}
+.customer-profile-fields h3,.lead-group-heading{font-size:14px;color:#253c65;margin:12px 0 8px;padding:8px 0;border-bottom:1px solid #e0e7ef}
+.application-detail-content .customer-onboarding .form-grid{grid-template-columns:repeat(3,minmax(0,1fr));margin-bottom:18px}
+.customer-required{color:#a72e2e}
+.customer-same-address{display:flex;align-items:center;gap:8px;margin:18px 0;color:#344861}
+.customer-same-address input{width:17px;height:17px;min-height:0}
+.customer-onboarding input[readonly]{background:#f1f5fa;color:#536278}
+.customer-onboarding-actions{align-items:center;flex-wrap:wrap;margin-top:20px;padding-top:12px;border-top:1px solid #e0e7ef}
+.customer-onboarding-actions small{color:#52637b}
+.customer-review{padding:12px;border:1px solid #e0e7ef;border-radius:8px;background:#f8fafc}
+.customer-registered{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;padding:10px 14px;border-left:3px solid #188b5d;color:#176a48}
+.customer-registered span{font-size:12px;color:#52637b}
+@media(max-width:1000px){.application-detail-content .customer-onboarding .form-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:560px){.application-detail-content .customer-onboarding .form-grid,.customer-steps{grid-template-columns:1fr}}
+.customer-profile-summary{margin-bottom:12px}
+.customer-profile-summary summary{cursor:pointer;font-weight:650;color:#304874}
+.customer-profile-summary p{color:#64748b;font-size:12px}
+.customer-profile-summary h3{font-size:14px;margin-top:14px}
+.customer-profile-summary-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px}
+.customer-profile-summary-grid div{padding:8px;border:1px solid #e0e7ef;border-radius:6px;overflow-wrap:anywhere}
+.customer-profile-summary-grid dt{font-size:11px;color:#64748b}
+.customer-profile-summary-grid dd{margin:3px 0 0;color:#263a56;font-weight:600}
+.customer-help{color:#64748b;font-size:12px;margin:0 0 10px}

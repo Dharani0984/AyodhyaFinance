@@ -590,6 +590,11 @@ function App() {
       if (number) {
         const path = base + '/cases/' + encodeURIComponent(number);
         const [record, movements] = await Promise.all([request(path), request(path + '/history')]);
+        if(record.product_configuration_unavailable){
+          setDetail(record);setHistory(rowsOf(movements));setSections({});setDocuments([]);setQueries([]);
+          setReadinessResult(null);setReadinessError(record.product_configuration_message);
+          return;
+        }
         const [savedSections, files, openQueries, stageHeader, staff, readiness] = await Promise.all([
           request(path + '/sections').catch(()=>[]), request(path + '/documents').catch(()=>[]),
           request(path + '/queries').catch(()=>[]),
@@ -693,16 +698,16 @@ function App() {
   }, [session, branch, page]);
   useEffect(()=>{const expire=()=>{localStorage.removeItem('employee');setSession(null);setBranch(undefined);setPage('dashboard');setError('Your session expired. Sign in again.');};window.addEventListener('ayodhya-session-expired',expire);return()=>window.removeEventListener('ayodhya-session-expired',expire);},[]);
   useEffect(()=>{
-    if(!session||!detail?.id)return;
+    if(!session||!detail?.id||detail.product_configuration_unavailable)return;
     let active=true;
     Promise.all([
       request('/documents/applications/'+detail.id+'/packs').catch(()=>({items:[]})),
       request('/insurance/applications/'+detail.id+'/status').catch(()=>({items:[]})),
     ]).then(([packs,insurance])=>{if(active){setDocumentPacks(packs.items||[]);setInsuranceStatus(insurance.items||[]);}});
     return()=>{active=false;};
-  },[session,detail?.id]);
+  },[session,detail?.id,detail?.product_configuration_unavailable]);
   useEffect(()=>{
-    if(!session||!detail?.id)return;
+    if(!session||!detail?.id||detail.product_configuration_unavailable)return;
     const allowed=(session.role_codes||[]).some(role=>['SANCTION','OPS','POSTOPS','POST_OPS','ADMIN','SUPER_ADMIN'].includes(role));
     if(!allowed){setPackReadiness(null);return;}
     let active=true;
@@ -712,7 +717,7 @@ function App() {
       if(active)setPackReadiness({ready:false,missing_count:0,items:[],error:failure.message});
     });
     return()=>{active=false;};
-  },[session,detail?.id]);
+  },[session,detail?.id,detail?.product_configuration_unavailable]);
   async function generateDocumentPack(){
     if(!detail?.id)return;
     setBusy(true);setError('');setPackFailure(null);
@@ -1334,7 +1339,16 @@ function App() {
       {loadError?<LoadState error="Could not load the workspace." onRetry={load}/>:number&&!detail&&<LoadState pending/>}
       {number&&detail&&!session?.view_as&&(session?.role_codes||[]).includes('SUPER_ADMIN')&&<div className="view-as-banner" role="status">You can view this case. Decisions are made by the assigned authority role.</div>}
       {session?.view_as&&<div className="view-as-banner" role="status">Viewing as {session.full_name} · testing only <button className="secondary" disabled={busy} onClick={exitViewAs}>Exit</button></div>}
-      {page === 'allocation' && (session?.role_codes?.includes('SUPER_ADMIN')||session?.allocation_manager) ? <AllocationOverview request={request} session={session} onViewAs={enterViewAs} /> : page === 'settings_hub' ? <SettingsHub groups={settingsGroups} onSelect={(target,screen)=>{selectAdminPage(target,screen);setProductFilter('');setSubProductFilter('');}} /> : page === 'developer_tools' && session?.role_codes?.includes('SUPER_ADMIN') && testingToolsAvailable ? <DeveloperTools request={request} session={session} /> : page === 'loan_number_master' && session?.role_codes?.includes('SUPER_ADMIN') ? <LoanNumberMaster request={request} session={session} /> : page === 'audit' && (session?.policy_admin||session?.can_check_approvals) ? <AuditApprovals request={request} mode={adminScreen==='approvals'?'approvals':'audit'} session={session} /> : page === 'support_master' && session?.access_admin && adminScreen==='negative_list' ? <ScreeningMaster request={request} session={session} /> : page === 'support_master' && session?.access_admin ? <MasterAdmin key={adminScreen} request={request} session={session} branch={branch} screen={adminScreen} /> : page === 'settings' && session?.access_admin ? <section className="admin-settings-page"><div className="page-heading"><div><span className="eyebrow">ADMINISTRATION</span><h1>Settings</h1><p>Session and workspace access information.</p></div></div><section className="panel admin-settings-card"><dl><div><dt>Employee</dt><dd>{session?.full_name} · {session?.employee_code}</dd></div><div><dt>Roles</dt><dd>{(session?.role_codes||[]).join(', ')||'—'}</dd></div><div><dt>Granted permissions</dt><dd>{(session?.permissions||[]).length} permission entries</dd></div><div><dt>Accessible branches</dt><dd>{session?.branches.map(id=>session?.branch_options?.find(item=>item.id===id)?.name||`Branch ${id}`).join(', ')||'—'}</dd></div></dl><button className="secondary" onClick={signOut}>Sign out</button></section></section> : page === 'checklist' ? <ProjectChecklist items={checklistItems} canEdit={checklistCanEdit} loading={checklistLoading} savingKey={checklistSaving} onSave={saveChecklistItem} /> : page === 'workflow' && session?.access_admin ? <WorkflowMaster request={request} data={workflowData} onSaved={setWorkflowData} setError={setError} session={session} /> : page === 'products' && (session?.access_admin||session?.policy_admin) ? <ProductMasters request={request} session={session} initialTab={adminScreen} /> : page === 'organization' && session?.access_admin ? <OrgMasters request={request} initialTab={adminScreen} /> : page === 'access' && session?.access_admin ? <EmployeeAccess key={branch} branch={branch} branches={session?.branch_options||[]} onBranchChange={next=>{replaceBranchRoute(next);setBranch(next);}} request={request} /> : page === 'policies' && session?.policy_admin ? <PolicyMaster request={request} session={session} /> : page === 'application_stage' ? <ApplicationStage request={request} branch={branch} session={session} onBranchChange={next=>{replaceBranchRoute(next);setBranch(next);}} onRibbonContext={setRibbonContext} initialLeadId={Number(new URLSearchParams(location.search).get('application_lead'))||null} /> : !branch ? <p>No active branch assigned. Contact your administrator to check the branch status, effective dates and employee assignment.</p> : number ? detail && <>
+      {page === 'allocation' && (session?.role_codes?.includes('SUPER_ADMIN')||session?.allocation_manager) ? <AllocationOverview request={request} session={session} onViewAs={enterViewAs} /> : page === 'settings_hub' ? <SettingsHub groups={settingsGroups} onSelect={(target,screen)=>{selectAdminPage(target,screen);setProductFilter('');setSubProductFilter('');}} /> : page === 'developer_tools' && session?.role_codes?.includes('SUPER_ADMIN') && testingToolsAvailable ? <DeveloperTools request={request} session={session} /> : page === 'loan_number_master' && session?.role_codes?.includes('SUPER_ADMIN') ? <LoanNumberMaster request={request} session={session} /> : page === 'audit' && (session?.policy_admin||session?.can_check_approvals) ? <AuditApprovals request={request} mode={adminScreen==='approvals'?'approvals':'audit'} session={session} /> : page === 'support_master' && session?.access_admin && adminScreen==='negative_list' ? <ScreeningMaster request={request} session={session} /> : page === 'support_master' && session?.access_admin ? <MasterAdmin key={adminScreen} request={request} session={session} branch={branch} screen={adminScreen} /> : page === 'settings' && session?.access_admin ? <section className="admin-settings-page"><div className="page-heading"><div><span className="eyebrow">ADMINISTRATION</span><h1>Settings</h1><p>Session and workspace access information.</p></div></div><section className="panel admin-settings-card"><dl><div><dt>Employee</dt><dd>{session?.full_name} · {session?.employee_code}</dd></div><div><dt>Roles</dt><dd>{(session?.role_codes||[]).join(', ')||'—'}</dd></div><div><dt>Granted permissions</dt><dd>{(session?.permissions||[]).length} permission entries</dd></div><div><dt>Accessible branches</dt><dd>{session?.branches.map(id=>session?.branch_options?.find(item=>item.id===id)?.name||`Branch ${id}`).join(', ')||'—'}</dd></div></dl><button className="secondary" onClick={signOut}>Sign out</button></section></section> : page === 'checklist' ? <ProjectChecklist items={checklistItems} canEdit={checklistCanEdit} loading={checklistLoading} savingKey={checklistSaving} onSave={saveChecklistItem} /> : page === 'workflow' && session?.access_admin ? <WorkflowMaster request={request} data={workflowData} onSaved={setWorkflowData} setError={setError} session={session} /> : page === 'products' && (session?.access_admin||session?.policy_admin) ? <ProductMasters request={request} session={session} initialTab={adminScreen} /> : page === 'organization' && session?.access_admin ? <OrgMasters request={request} initialTab={adminScreen} /> : page === 'access' && session?.access_admin ? <EmployeeAccess key={branch} branch={branch} branches={session?.branch_options||[]} onBranchChange={next=>{replaceBranchRoute(next);setBranch(next);}} request={request} /> : page === 'policies' && session?.policy_admin ? <PolicyMaster request={request} session={session} /> : page === 'application_stage' ? <ApplicationStage request={request} branch={branch} session={session} onBranchChange={next=>{replaceBranchRoute(next);setBranch(next);}} onRibbonContext={setRibbonContext} initialLeadId={Number(new URLSearchParams(location.search).get('application_lead'))||null} /> : !branch ? <p>No active branch assigned. Contact your administrator to check the branch status, effective dates and employee assignment.</p> : number && detail?.product_configuration_unavailable ? <section className="panel">
+        <h1>{detail.application_number}</h1>
+        <p>{detail.customer_name} · {detail.branch_name||`Branch ${branch}`} · {detail.product_code}/{detail.sub_product_code||'STANDARD'}</p>
+        <p>Current stage: <strong>{detail.stage} · {detail.status}</strong></p>
+        <div className="view-as-banner" role="alert"><strong>Product configuration required — read only</strong><p>{detail.product_configuration_message}</p></div>
+        <button type="button" className="secondary" onClick={load}>Retry after configuration approval</button>
+        <h2>Application history</h2>
+        <div className="table-scroll"><table><thead><tr><th>From</th><th>To</th><th>Remarks</th><th>Moved at</th></tr></thead><tbody>{history.map(item=><tr key={item.id}><td>{item.from_stage} · {item.from_sub_stage}</td><td>{item.to_stage} · {item.to_sub_stage}</td><td>{item.remarks||'—'}</td><td>{formatDate(item.created_at)}</td></tr>)}</tbody></table></div>
+        {!history.length&&<p>No stage history recorded.</p>}
+      </section> : number ? detail && <>
         <section className="case-summary-strip" aria-label="Application summary">
           <button type="button" className="case-id-chip" title="Copy application number" onClick={async()=>{try{await navigator.clipboard.writeText(detail.application_number||number);setCopiedApplicationId(true);setTimeout(()=>setCopiedApplicationId(false),1400);}catch{setCopiedApplicationId(false);}}}>
             <span>Application ID</span><strong title={detail.application_number||number}>{detail.application_number||number}</strong><small>{copiedApplicationId?'Copied':'Copy'}</small>

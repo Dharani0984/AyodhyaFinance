@@ -1,3 +1,4 @@
+import {completeCustomer} from './customer-onboarding';
 import {test, expect} from '@playwright/test';
 
 test('isolated MySQL seed permits Hyderabad BM login and shows the assigned lead', async ({page,request}) => {
@@ -27,9 +28,13 @@ test('isolated MySQL seed permits Hyderabad BM login and shows the assigned lead
   const summary=page.getByRole('region',{name:'Application summary'});
   await expect(summary).toContainText('LD-BM-HYD-DEMO-001');
   await expect(page.getByRole('heading',{name:'Lead details'})).toBeVisible();
-  const convert=page.getByRole('button',{name:'Convert to Application'});
-  await expect(convert).toBeVisible();
-  await expect(convert).toBeEnabled();
+  const leadList=await (await page.request.get('/api/los/application/leads')).json();
+  const intakeId=leadList.items.find(item=>item.lead_number==='LD-BM-HYD-DEMO-001').id;
+  const leadUrl='/api/los/application/leads/'+intakeId;
+  expect((await page.request.post(leadUrl+'/convert',{data:{}})).status()).toBe(422);
+  const before=await (await page.request.get('/api/los/application/cases/'+intakeId)).json();
+  expect(before.application_number).toBeNull();
+  expect(before.customer_id).toBeUndefined();
   for(const [width,height] of [[1366,768],[1536,864],[1920,1080]]){
     await page.setViewportSize({width,height});
     await page.evaluate(()=>window.scrollTo(0,document.body.scrollHeight));
@@ -41,11 +46,24 @@ test('isolated MySQL seed permits Hyderabad BM login and shows the assigned lead
   page.on('response',async r=>{
     if (r.status()>=400 && r.url().includes('/api/')) console.log(r.url(),r.status(),(await r.text()).slice(0,280));
   });
-  const converted = page.waitForResponse(r=>r.url().endsWith('/convert')&&r.request().method()==='POST');
-  await convert.click();
-  const conversion=await (await converted).json();
+  const conversion=await completeCustomer(page,{pan:'HYDPA1234Z',verifyDraft:true});
+  const retry=await (await page.request.post(leadUrl+'/convert',{data:{}})).json();
+  expect(retry.customer_id).toBe(conversion.customer_id);
+  expect(retry.customer_code).toBe(conversion.customer_code);
+  expect(retry.application_number).toBe(conversion.application_number);
+  const registered=await (await page.request.get('/api/los/application/cases/'+conversion.id)).json();
+  expect(registered.customer_code).toBe(conversion.customer_code);
+  expect(registered.customer_profile.father_name).toBe('Synthetic Father');
+  expect(registered.customer_profile.current_state).toBe('Telangana');
+  const borrower=registered.sections.find(item=>item.section_code==='borrower').payload;
+  expect(borrower.father_name).toBe('Synthetic Father');
+  expect(borrower.current_address).toContain('Demo Street');
+  expect(borrower.permanent_address).toBe(borrower.current_address);
+  expect(borrower.pan).toBe('HYDPA1234Z');
   const intakeUrl='/api/los/application/cases/'+conversion.id;
   await expect(page.locator('[name="current_address"]')).toBeVisible();
+  await page.getByText('View registered customer profile',{exact:true}).click();
+  await expect(page.getByText('Synthetic Father',{exact:true})).toBeVisible();
   // Reopen via the canonical Application Register URL, not the original lead URL.
   const openedBranch=(await (await page.request.get(intakeUrl)).json()).branch_id;
   await page.goto('/?branch='+openedBranch+'&case='+encodeURIComponent(conversion.application_number));

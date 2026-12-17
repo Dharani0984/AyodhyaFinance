@@ -12,6 +12,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Uplo
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from sqlalchemy import or_, select, text
+from sqlalchemy.exc import IntegrityError
 
 from app.modules.identity_org.public import (
     accessible_branches, branch_snapshot, branch_sourcing_employees,
@@ -32,6 +33,7 @@ from app.modules.los.schemas.application_stage import LeadInput
 from app.modules.los.services.application_clock import application_clocks
 from app.modules.los.services.application_rules import active_product_pan_matches, age_in_years, matches_step_owner, product_limit_failures, valid_mobile
 from app.modules.los.services.rule_registry import missing_required_fields, section_validation_rule
+from app.modules.los.services.customer_onboarding import clean_draft, validate_profile, borrower_projection
 from app.modules.los.services.nominee import application_parties, sync_nominee_from_party, validate_nominee
 
 logger = logging.getLogger("ayodhya.application_stage")
@@ -210,6 +212,67 @@ def create_application_stage_router(actor_dependency):
                 customer_type="INDIVIDUAL", created_at=stamp,
             ))
             return result.inserted_primary_key[0]
+
+    def submit_customer_profile(row, profile):
+        """Idempotent customer creation, never identify a person by mobile alone."""
+        customers = table("customer", "customers")
+        try:
+            with database("customer").begin() as connection:
+                matches = connection.execute(select(customers).where(or_(
+                    customers.c.onboarding_lead_number == row["lead_number"],
+                    customers.c.onboarding_pan == profile["pan"],
+                    customers.c.mobile == profile["mobile"],
+                )).with_for_update()).mappings().all()
+                if matches:
+                    if len(matches) == 1:
+                        existing = matches[0]
+                        saved = existing["onboarding_profile"] or {}
+                        if (existing["onboarding_pan"] == profile["pan"]
+                                and existing["mobile"] == profile["mobile"]
+                                and saved.get("date_of_birth") == profile["date_of_birth"]
+                                and existing["full_name"].casefold() == profile["full_name"].casefold()):
+                            return existing["id"], existing["customer_code"]
+                    raise HTTPException(409, "A customer already matches this PAN or mobile. Ask the authorised team to resolve the identity before creating another customer.")
+                code = "CUS-" + uuid.uuid4().hex[:12].upper()
+                result = connection.execute(customers.insert().values(
+                    customer_code=code, full_name=profile["full_name"], mobile=profile["mobile"],
+                    email=profile["email"], customer_type="INDIVIDUAL", created_at=now(),
+                    onboarding_profile=profile, onboarding_pan=profile["pan"],
+                    onboarding_lead_number=row["lead_number"],
+                ))
+                return result.inserted_primary_key[0], code
+        except IntegrityError as exc:
+            raise HTTPException(409, "Customer identity was created concurrently. Reload and retry.") from exc
+
+    def linked_customer(row, connection=None, include_profile=False):
+        if not row.get("legacy_application_id"):
+            return {}
+        canonical = table("los", "application_details")
+        if connection is None:
+            with database("los").connect() as db:
+                customer_id = db.scalar(select(canonical.c.customer_id).where(canonical.c.id == row["legacy_application_id"]))
+        else:
+            customer_id = connection.scalar(select(canonical.c.customer_id).where(canonical.c.id == row["legacy_application_id"]))
+        customers = table("customer", "customers")
+        with database("customer").connect() as db:
+            columns = [customers.c.customer_code]
+            if include_profile:
+                columns.append(customers.c.onboarding_profile)
+            record = db.execute(select(*columns).where(customers.c.id == customer_id)).mappings().one_or_none() or {}
+        return {"customer_id": customer_id, "customer_code": record.get("customer_code"),
+                **({"customer_profile": record.get("onboarding_profile")} if include_profile else {})}
+
+    @router.put("/leads/{case_id}/customer-profile")
+    def save_customer_profile(case_id: int, data: dict, user: int = Depends(actor_dependency)):
+        get_case(case_id, user, write=True)
+        draft = clean_draft(data)
+        with database("los").begin() as connection:
+            row = lock_case(connection, case_id)
+            if row["application_number"] or row.get("legacy_application_id"):
+                raise HTTPException(409, "Customer onboarding is already submitted")
+            payload = {**(row.get("payload") or {}), "customer_onboarding_draft": draft}
+            connection.execute(stages.update().where(stages.c.id == case_id).values(payload=payload, updated_at=now()))
+        return {"status": "DRAFT", "profile": draft}
 
     def ensure_canonical_case(connection, row, application_number, user_id, customer_id, stamp):
         """Create the standard LOS records without cross-module SQL or joins."""
@@ -585,23 +648,50 @@ def create_application_stage_router(actor_dependency):
         return {"items": [dict(row) for row in rows], "page": page, "page_size": page_size, "total": total}
 
     @router.post("/leads/{case_id}/convert")
-    def convert_lead(case_id: int, request: Request, user: int = Depends(actor_dependency)):
+    def convert_lead(case_id: int, request: Request, data: dict, user: int = Depends(actor_dependency)):
         row = get_case(case_id, user, write=True)
         if row["application_number"] and row.get("legacy_application_id"):
-            return {"id": case_id, "application_number": row["application_number"], "status": row["status"]}
+            return {"id": case_id, "application_number": row["application_number"], "status": row["status"], **linked_customer(row)}
         try:
             get_application_product(row["product_code"], row["sub_product_code"])
         except ProductUnavailable as exc:
             raise HTTPException(409, "An approved product version is required before conversion. Check Masters > Products.") from exc
         year = date.today().year
         counters = table("los", "application_number_counters")
-        customer_id = ensure_customer(row)
         legacy_application_id = None
+        customer_code = None
         with database("los").begin() as connection:
             current = connection.execute(select(stages).where(stages.c.id == case_id).with_for_update()).mappings().one()
+            if current["application_number"] and current.get("legacy_application_id"):
+                return {"id": case_id, "application_number": current["application_number"],
+                        "status": current["status"], **linked_customer(current, connection)}
+            if current["sales_locked"]:
+                raise HTTPException(423, "Sales Submission is complete")
             if current["application_number"]:
+                # Compatibility for already-numbered legacy cases only.
                 number = current["application_number"]
+                customer_id = ensure_customer(current)
             else:
+                if not any(item["code"] in {"BM", "SM", "ADMIN", "SUPER_ADMIN"}
+                           for item in identify(user, current["branch_id"])):
+                    raise HTTPException(403, "An active branch role is required to create the LOS case")
+                profile, errors = validate_profile(data.get("profile") or (current.get("payload") or {}).get(
+                    "customer_onboarding_draft", {}), current, get_city_by_pincode)
+                if errors:
+                    raise HTTPException(422, {"message": "Complete customer personal and address details before submission.",
+                        "field_errors": [{"field": key, "message": value} for key, value in errors.items()]})
+                # A PAN first captured during onboarding must not bypass the lead duplicate review.
+                if not current["pan"]:
+                    matches = connection.execute(select(stages).where(stages.c.pan == profile["pan"],
+                        stages.c.id != case_id, stages.c.deleted_at.is_(None))).mappings().all()
+                    if active_product_pan_matches(matches, current["product_code"], profile["pan"]):
+                        raise HTTPException(409, "An active same-product PAN match exists. Resolve the duplicate lead before submission.")
+                customer_id, customer_code = submit_customer_profile(current, profile)
+                retained = {key: value for key, value in (current.get("payload") or {}).items()
+                            if key != "customer_onboarding_draft"}
+                retained["customer_onboarding_submitted"] = True
+                connection.execute(stages.update().where(stages.c.id == case_id).values(
+                    payload=retained, customer_name=profile["full_name"], pan=profile["pan"], email=profile["email"]))
                 connection.execute(text("INSERT INTO application_number_counters (branch_id, product_code, `year`, `last_value`) VALUES (:branch, :product, :year, 0) ON DUPLICATE KEY UPDATE `last_value`=`last_value`"),
                     {"branch": current["branch_id"], "product": current["product_code"], "year": year})
                 counter = connection.execute(select(counters).where(counters.c.branch_id == current["branch_id"],
@@ -630,13 +720,27 @@ def create_application_stage_router(actor_dependency):
             legacy_application_id = ensure_canonical_case(
                 connection, {**current, "step": current["step"] if current["application_number"] else entry_step}, number, user, customer_id, now()
             )
+            if customer_code is not None:
+                # Existing downstream borrower fields are copied from the submitted customer profile.
+                # The Borrower review remains a draft until the product's own rules are satisfied.
+                values = {"payload": borrower_projection(profile), "completion_status": "DRAFT",
+                          "updated_by": user, "updated_at": now()}
+                previous = connection.execute(select(sections.c.id).where(
+                    sections.c.case_id == case_id, sections.c.section_code == "borrower")).scalar_one_or_none()
+                if previous:
+                    connection.execute(sections.update().where(sections.c.id == previous).values(**values))
+                else:
+                    connection.execute(sections.insert().values(case_id=case_id, section_code="borrower", **values))
+                canonical_sections = table("los", "application_sections")
+                connection.execute(canonical_sections.insert().values(application_id=legacy_application_id,
+                    section_code="borrower", **values))
         if not row["application_number"]:
             publish_change(user, "application", case_id, "CONVERT", current["branch_id"],
                            old_value={"status": current["status"]},
                            new_value={"application_number": number, "status": "Draft",
                                       "legacy_application_id": legacy_application_id}, request=request)
         return {"id": case_id, "application_number": number, "status": "Draft",
-                "legacy_application_id": legacy_application_id}
+                "legacy_application_id": legacy_application_id, "customer_id": customer_id, "customer_code": customer_code}
 
     def case_queries(connection, row):
         if not row.get("legacy_application_id"):
@@ -750,7 +854,7 @@ def create_application_stage_router(actor_dependency):
         readiness_documents = [{**dict(item), "category": item.get("document_code")} for item in documents]
         application_readiness = evaluate_application_rules(configuration,
             product_fields=row.get("payload") or {}, sections=saved_sections, documents=readiness_documents, queries=queries, photos=psr_rows)
-        return {**row, "product_configuration": configuration, "queries": queries, "application_clocks": clocks,
+        return {**row, **linked_customer(row, include_profile=True), "product_configuration": configuration, "queries": queries, "application_clocks": clocks,
             "branch_name": branch_master.get("name") if branch_master else None,
             "product_name": product_master.get("product_name"),
             "fee_breakup": fee_breakup,
@@ -834,6 +938,14 @@ def create_application_stage_router(actor_dependency):
             row = lock_case(connection, case_id)
             existing = connection.execute(select(sections).where(sections.c.case_id == case_id,
                 sections.c.section_code == code).with_for_update()).mappings().one_or_none()
+            if code == "borrower" and existing and (row.get("payload") or {}).get("customer_onboarding_submitted"):
+                previous_payload = existing["payload"] or {}
+                identity_fields = ("full_name", "mobile", "email", "pan", "date_of_birth")
+                if any(key in payload and payload[key] != previous_payload.get(key) for key in identity_fields):
+                    raise HTTPException(422, {"message": "Submitted customer identity is read-only. Request an authorised correction.",
+                        "field_errors": [{"field": key, "message": "Submitted customer identity is locked"}
+                            for key in identity_fields if key in payload and payload[key] != previous_payload.get(key)]})
+                payload = {**previous_payload, **payload}
             values = {"payload": payload, "completion_status": completion_status,
                       "updated_by": user, "updated_at": now()}
             if existing:

@@ -57,3 +57,12 @@ Reported means the scenario is recorded but has not been reproduced on a seeded 
 | A19 | High | Employee directory does not show which branch a staff member belongs to or why a branch assignment is unavailable. | Branch and employee filters; explicit access status with branch/role/effective-date reasons; branch-scoped active BM reporting selector. |
 | A20 | High | Editing an employee profile deletes additional branch assignments; branch transfers lack independent approval. | Profile changes retain existing mappings and reject direct role/branch substitution. Sales-role transfers require a reason and distinct administrator approval; original branch cases and team memberships must be resolved first. Other role transfers and future-dated scheduling are not implemented. |
 | A21 | Medium | Employee Access and Allocation show numeric branch/user identifiers and unclear queue status. | Named selectors, permission labels, assignment and transfer audit, distinct queue tabs and counts, names and responsive filters. Global stage-to-team mapping behavior remains unchanged. |
+
+## Phase 2 customer registration
+
+| ID | Severity | Reproduction | Resolution |
+|---|---|---|---|
+| A22 | High | Convert an unconverted lead with incomplete personal/address information. It immediately creates a customer ID using mobile alone. | Conversion validates the submitted profile; drafts cannot create customer IDs. Customer identity matches require PAN, mobile, DOB and name; conflicting matches are blocked. A unique lead and PAN constraint protects retries and concurrent creation. |
+| A23 | Medium | Lead data and borrower address are shown as flat fields, with no distinct onboarding completion or retained personal profile. | Grouped lead fields; personal and address sections with conditional spouse/sub-occupation, age and income derivation, PIN lookup and same-address copy. Customer ID and registered profile are displayed after submission; existing borrower readiness is retained. |
+
+| A24 | High | Legacy `APP-DEMO-005` references `LAP/STANDARD`, for which no active, effective approved product exists; case detail and history returned 500. | The case GET exposes a read-only summary and actionable configuration message, history is independent of live product resolution, and policy-dependent legacy actions return 409. No automatic product migration or approval. |
