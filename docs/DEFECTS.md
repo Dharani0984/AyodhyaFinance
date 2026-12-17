@@ -70,3 +70,9 @@ Reported means the scenario is recorded but has not been reproduced on a seeded 
 | A25 | High | A document is approved globally but cannot be selected for a Personal / Employee Loan case. The master does not identify mapped products, and an approved product cannot be revised from the UI. | Product/version filter, effective assignment and upload status, edit via new product draft, mandatory-category mapping checks, duplicate rejection, maker-checker approval and refresh of the existing application. |
 
 | A26 | High | Adding or replacing a document assignment unnecessarily creates a new product terms version and requires republishing charges. | Independent variant-level mapping revisions with maker-checker, mandatory and effective document validation, and active/pending/history views; approved legacy mappings are preserved until first independent approval. |
+
+## Allocation pending-change JSON serialization
+
+| ID | Severity | Reproduction | Status |
+|---|---|---|---|
+| AL-JSON | High | Edit an existing allocation team member with an effective_from SQL date; submit change to maker-checker. Audit pending-change insertion raises TypeError (date is not JSON serializable). | Fixed at the audit repository JSON boundary. Full pytest passed; real MySQL organisation-access regression passed including maker/checker separation. Existing Windows data and Hyderabad case assignment remain unverified. |

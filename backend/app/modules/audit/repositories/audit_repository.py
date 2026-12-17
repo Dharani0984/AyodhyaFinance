@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 from uuid import uuid4
 
 from sqlalchemy import and_, func, select
+from fastapi.encoders import jsonable_encoder
 
 from app.shared.db import database, table
 
@@ -24,7 +25,10 @@ def create_pending_change(module, entity, entity_id, operation, maker_id, maker_
     target = table("audit", "pending_changes")
     values = dict(request_id=str(uuid4()), module=module, entity=entity, entity_id=str(entity_id) if entity_id is not None else None,
         operation=operation, maker_id=maker_id, maker_name=maker_name, maker_role=maker_role, branch_id=branch_id,
-        old_value=old_value, new_value=new_value, request_data=request_data, approval_url=approval_url,
+        # Database snapshots include date, datetime and Decimal values. Encode
+        # only JSON columns, preserving the typed relational fields.
+        old_value=jsonable_encoder(old_value), new_value=jsonable_encoder(new_value),
+        request_data=jsonable_encoder(request_data), approval_url=approval_url,
         status="PENDING", reason=reason, created_at=datetime.now(timezone.utc).replace(tzinfo=None))
     with database("audit").begin() as connection:
         result = connection.execute(target.insert().values(**values))

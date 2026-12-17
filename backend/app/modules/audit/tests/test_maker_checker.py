@@ -1,3 +1,6 @@
+from datetime import date, datetime
+from decimal import Decimal
+
 import pytest
 from sqlalchemy import BigInteger, Column, DateTime, Integer, JSON, MetaData, String, Table, create_engine, select
 
@@ -39,3 +42,23 @@ def test_distinct_checker_can_approve_once(monkeypatch):
     assert decided["status"] == "APPROVED"
     with pytest.raises(ValueError, match="already been decided"):
         repo.decide_pending_change(created["id"], 12, "ADMIN", False, "duplicate")
+
+def test_allocation_change_serializes_nested_database_snapshot(monkeypatch):
+    _store(monkeypatch)
+    day = date(2026, 12, 17)
+    before = {"effective_from": day, "last_assignment_at": datetime(2026, 12, 17, 10, 30),
+              "capacity_cap": 20, "weight": Decimal("1.25"), "effective_to": None}
+    new = {"effective_from": day, "capacity_cap": 25}
+    created = repo.create_pending_change("identity_org", "allocation_master", 3, "UPSERT", 10,
+        "Maker", "ADMIN", None, before, new,
+        {"resource": "team_member", "id": 3, "values": new}, "/allocation-masters/team_member", "Change capacity")
+    saved = repo.get_pending_change(created["id"])
+    assert saved["old_value"] == {"effective_from": "2026-12-17", "last_assignment_at": "2026-12-17T10:30:00",
+                                  "capacity_cap": 20, "weight": 1.25, "effective_to": None}
+    assert saved["new_value"]["effective_from"] == "2026-12-17"
+    assert saved["request_data"]["values"] == {"effective_from": "2026-12-17", "capacity_cap": 25}
+    assert saved["status"] == "PENDING"
+    assert before["effective_from"] == day
+    with pytest.raises(PermissionError):
+        repo.decide_pending_change(created["id"], 10, "ADMIN", True, None)
+    assert repo.decide_pending_change(created["id"], 11, "ADMIN", True, "Reviewed")["status"] == "APPROVED"

@@ -34,6 +34,23 @@ test('organisation branch staff, approved transfer and allocation filters use re
     const decide=(api,id)=>api.post('/api/audit/pending-changes/'+id+'/decision',{data:{approved:true,reason:'Test approved'}});
     expect((await decide(request,grantId)).status()).toBe(409);
     expect((await decide(check,grantId)).ok()).toBeTruthy();
+    // Editing a persisted allocation member carries SQL DATE/DATETIME fields
+    // in the old snapshot; it must queue rather than fail JSON serialization.
+    const mastersUrl='/api/org/allocation-masters';
+    const masters=async()=>{const response=await request.get(mastersUrl);expect(response.ok(),await response.text()).toBeTruthy();return response.json();};
+    const member=(await masters()).members.find(x=>x.employee_code==='PREOPS002');
+    expect(member).toBeTruthy();
+    const memberPayload=Object.fromEntries(['id','team_id','user_id','level','scope_type','scope_id','capacity_cap','availability','effective_from','effective_to','leave_from','leave_to','status'].map(k=>[k,member[k]]));
+    const memberEdit=await request.post(mastersUrl+'/team_member',{data:{...memberPayload,capacity_cap:member.capacity_cap+1}});
+    expect(memberEdit.ok(),await memberEdit.text()).toBeTruthy();
+    const memberChange=await memberEdit.json();
+    expect(memberChange.old_value.effective_from).toBe(member.effective_from);
+    expect((await masters()).members.find(x=>x.id===member.id).capacity_cap).toBe(member.capacity_cap);
+    expect((await decide(request,memberChange.id)).status()).toBe(409);
+    const memberApproved=await decide(check,memberChange.id);
+    expect(memberApproved.ok(),await memberApproved.text()).toBeTruthy();
+    expect((await masters()).members.find(x=>x.id===member.id).capacity_cap).toBe(member.capacity_cap+1);
+
     const updated=await request.put('/api/org/employees/'+employee.id,{data:{...employee.payload,name:'Transfer Practice BM',password:null}});
     expect(updated.ok(),await updated.text()).toBeTruthy();
     // Direct profile updates cannot change branch roles.
