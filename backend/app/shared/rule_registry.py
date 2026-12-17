@@ -260,7 +260,7 @@ def evaluate_application_rules(configuration, product_fields=None, sections=None
             "ready": bool(rules) and all(rule["done"] for rule in rules), "error": error}
 
 
-def application_document_requirements(checklist, readiness, documents):
+def application_document_requirements(checklist, readiness, documents, configuration=None):
     """Project approved catalogue entries and the exact Sales document rules.
 
     A pending review is not a missing upload. Match legacy codes using the
@@ -275,12 +275,20 @@ def application_document_requirements(checklist, readiness, documents):
                 specification.get("document_type") or raw_code, "upload_code": raw_code,
                 "mandatory": False, "rules": [], "allowed_formats": specification.get("allowed_formats") or [],
                 "max_size_mb": specification.get("max_size_mb")})
+    for specification in configuration or []:
+        raw_code = specification.get("document_code") or specification.get("code")
+        code = normalize_document_code(raw_code)
+        if code:
+            by_code.setdefault(code, {"code": code, "label": specification.get("name") or raw_code,
+                "upload_code": None, "mandatory": False, "rules": [], "allowed_formats": [],
+                "max_size_mb": None, "configuration_reason": specification.get("configuration_reason")})
     for rule in (readiness or {}).get("items", []):
         if not rule.get("document_code"):
             continue
         code = normalize_document_code(rule["document_code"])
         item = by_code.setdefault(code, {"code": code, "label": rule["label"],
-            "upload_code": None, "mandatory": False, "rules": [], "allowed_formats": [], "max_size_mb": None})
+            "upload_code": None, "mandatory": False, "rules": [], "allowed_formats": [], "max_size_mb": None,
+            "configuration_reason": "Not mapped to the active approved product version"})
         item["mandatory"] = True
         item["rules"].append({"rule_code": rule["rule_code"], "done": rule["done"]})
     for item in by_code.values():

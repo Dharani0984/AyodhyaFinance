@@ -5,6 +5,7 @@ import re
 
 from sqlalchemy import select
 from app.shared.db import database, table
+from app.shared.rule_registry import normalize_document_code
 
 
 def prepare():
@@ -31,10 +32,10 @@ def prepare():
         config.update(policy_limits_pending=False, workflow_requirements_pending_business_approval=False)
         product["id"] = db.execute(products.insert().values(**product)).inserted_primary_key[0]
         for category in config["required_documents"]:
-            doc_id = db.execute(docs.insert().values(document_type=category.upper(), version=101,
-                name=category, mandatory=True, applicant_type="BORROWER", allowed_formats=["pdf","png"],
-                max_size_mb=5, status="APPROVED", effective_from=date.today(), created_at=stamp,
-                approved_at=stamp)).inserted_primary_key[0]
+            doc_id = db.scalar(select(docs.c.id).where(
+                docs.c.document_type == normalize_document_code(category).upper(), docs.c.version == 1))
+            if doc_id is None:
+                raise RuntimeError(f"Missing seeded checklist version for {category}")
             db.execute(links.insert().values(product_version_id=product["id"],
                 document_version_id=doc_id, created_at=stamp))
         db.execute(table("masters", "working_hours").insert().values(scope="BRANCH", branch_id=5,

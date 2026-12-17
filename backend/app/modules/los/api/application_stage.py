@@ -20,7 +20,7 @@ from app.modules.identity_org.public import (
 from app.modules.product_policy.public import (
     ProductUnavailable,
     calculate_fee_breakup, get_application_product,
-    get_document_checklist, list_application_products,
+    list_application_products,
 )
 from app.modules.masters.public import get_reason_code, list_reason_codes, get_city_by_pincode, add_working_hours
 from app.modules.audit.public import make_event, publish_event
@@ -61,8 +61,9 @@ def create_application_stage_router(actor_dependency):
                         mandatory.append(section)
         if mandatory:
             configuration["application_stage"] = {**app, "mandatory_sections": mandatory}
-        for item in product.get("document_checklist") or []:
-            if item.get("mandatory"):
+        for item in product.get("document_configuration", product.get("document_checklist")) or []:
+            if item.get("mandatory") and (item.get("upload_available", True) or
+                    item.get("configuration_reason") == "Upload formats or size limit not configured"):
                 code = item.get("document_code") or item.get("code")
                 if code and code.lower() not in {doc.lower() for doc in required_documents}:
                     required_documents.append(code)
@@ -756,7 +757,7 @@ def create_application_stage_router(actor_dependency):
             "workflow_stages": workflow_stages,
             "document_checklist": product_master.get("document_checklist") or [],
             "document_requirements": application_document_requirements(product_master.get("document_checklist"),
-                application_readiness, readiness_documents),
+                application_readiness, readiness_documents, product_master.get("document_configuration")),
             "application_readiness": application_readiness,
             "sections": [dict(x) for x in sections_rows],
             "documents": [{k:v for k,v in x.items() if k != "storage_key"} for x in documents],
@@ -904,7 +905,8 @@ def create_application_stage_router(actor_dependency):
         row = get_case(case_id, user, write=True)
         if row["sales_locked"]:
             raise HTTPException(423, "Application stage is locked after Sales Submission")
-        checklist = get_document_checklist(row["product_code"], row["sub_product_code"])
+        product_master = get_application_product(row["product_code"], row["sub_product_code"])
+        checklist = product_master["document_checklist"]
         specification = next((item for item in checklist if item.get("document_code") == document_code
             or item.get("code") == document_code), None)
         if not specification:
@@ -924,7 +926,6 @@ def create_application_stage_router(actor_dependency):
         storage_key = put_private_object(f"application/{case_id}/{uuid.uuid4().hex}_{safe_filename}", content,
                                          file.content_type or "application/octet-stream")
         stamp = now()
-        product_master = get_application_product(row["product_code"], row["sub_product_code"])
         with database("los").begin() as connection:
             row = lock_case(connection, case_id)
             result = connection.execute(docs.insert().values(case_id=case_id, document_code=document_code,

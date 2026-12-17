@@ -3,7 +3,7 @@ import React from 'react';
 export default function ApplicationDocumentChecklist({requirements, onChoose, locked}) {
   if (!Array.isArray(requirements) || !requirements.length) return <section className="application-document-checklist" aria-label="Document checklist">
     <h3>Document checklist</h3>
-    <p role="status">No document checklist is available. Ask the product administrator to check the approved product configuration.</p>
+    <p className="document-checklist-count" role="status">No document checklist is available. Ask the product administrator to check the approved product configuration.</p>
   </section>;
   const mandatory = requirements.filter(item=>item.mandatory);
   const missing = mandatory.filter(item=>!item.uploaded);
@@ -15,7 +15,7 @@ export default function ApplicationDocumentChecklist({requirements, onChoose, lo
       const review=item.review_status==='VERIFIED'?'Verified':item.review_status==='PENDING'?'Pending Pre-Ops verification':item.review_status==='REJECTED'?'Rejected':'—';
       return <tr key={item.code}><td>{item.label}<small>{item.allowed_formats?.join(', ')}{item.max_size_mb?' · max '+item.max_size_mb+' MB':''}</small></td>
         <td><span className={item.uploaded?'tab-complete':'tab-pending'}>{status}</span></td><td>{review}</td>
-        <td>{!uploadReady?<small>Ask the product administrator to configure this document and its upload limits.</small>:!item.uploaded?<button type="button" disabled={locked} onClick={()=>onChoose(item.upload_code)}>Select document</button>:null}{locked&&!item.uploaded&&uploadReady&&<small>Upload unavailable while the case is read-only or saving.</small>}</td></tr>;
+        <td>{!uploadReady?<small>{item.configuration_reason||"Upload format or size limit needs configuration"}</small>:!item.uploaded?<button type="button" disabled={locked} onClick={()=>onChoose(item.upload_code)}>Select document</button>:null}{locked&&!item.uploaded&&uploadReady&&<small>Upload unavailable while the case is read-only or saving.</small>}</td></tr>;
     });
   }
   return <section className="application-document-checklist" aria-label="Document checklist">

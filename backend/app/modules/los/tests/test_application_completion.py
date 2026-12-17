@@ -54,3 +54,16 @@ def test_document_checklist_projects_sales_rules_and_review_status_separately():
     readiness = evaluate_application_rules(config, documents=documents)
     result = application_document_requirements(checklist, readiness, documents)
     assert readiness["ready"] and all(item["uploaded"] for item in result if item["mandatory"])
+
+
+def test_document_checklist_explains_pending_mapped_versions_without_authorizing_upload():
+    from app.shared.rule_registry import application_document_requirements
+    configuration = {"required_documents": ["aadhaar_kyc", "pan", "borrower_photo"]}
+    approved = [{"document_code": "AADHAAR", "name": "Aadhaar", "allowed_formats": ["pdf"], "max_size_mb": 10}]
+    mapped = [{"document_code": "PAN", "name": "PAN", "configuration_reason": "Awaiting document master approval"}]
+    readiness = evaluate_application_rules(configuration)
+    result = {item["code"]: item for item in application_document_requirements(approved, readiness, [], mapped)}
+    assert result["aadhaar"]["upload_code"] == "AADHAAR"
+    assert result["pan"]["mandatory"] and result["pan"]["upload_code"] is None
+    assert result["pan"]["configuration_reason"] == "Awaiting document master approval"
+    assert result["photograph"]["configuration_reason"] == "Not mapped to the active approved product version"

@@ -252,6 +252,7 @@ def get_application_product(product_code, sub_product_code, as_of_date=None):
         ).order_by(legacy_products.c.version.desc())).first()
     if legacy and legacy[1]:
         configuration.update(dict(legacy[1]))
+    catalog = get_document_catalog(product["product_code"], product["sub_product_code"], day, version=product["version"])
     return {
         "id": product["id"], "product_code": product["product_code"],
         "sub_product_code": product["sub_product_code"], "version": product["version"],
@@ -261,7 +262,8 @@ def get_application_product(product_code, sub_product_code, as_of_date=None):
         "amount_min": product.get("amount_min"), "amount_max": product.get("amount_max"),
         "tenure_min": product.get("tenure_min"), "tenure_max": product.get("tenure_max"),
         "configuration": configuration,
-        "document_checklist": get_document_checklist(product_code, sub_product_code, day),
+        "document_checklist": [item for item in catalog if item["upload_available"]],
+        "document_configuration": catalog,
         "policies": {key: (row.get("policy_value") if isinstance(row.get("policy_value"), dict)
                            else {"value": row.get("policy_value")}) for key, row in policies.items()},
         "policy_versions": {key: row.get("version") for key, row in policies.items()},
@@ -269,35 +271,60 @@ def get_application_product(product_code, sub_product_code, as_of_date=None):
     }
 
 
-def get_document_checklist(product_code, sub_product_code, as_of_date=None):
-    """Resolve approved, effective document checklist mappings through product_policy."""
+def get_document_catalog(product_code, sub_product_code, as_of_date=None, *, version=None):
+    """Return mapped document versions with availability; never authorize a draft."""
     from datetime import date
+    from decimal import Decimal, InvalidOperation
     day = date.fromisoformat(as_of_date) if isinstance(as_of_date, str) else as_of_date or date.today()
     products = table("los", "product_versions")
     mappings = table("los", "product_document_mappings")
     documents = table("los", "document_checklist_versions")
     query = select(products.c.id).where(products.c.product_code == product_code,
         products.c.sub_product_code == sub_product_code, products.c.approval_status == "APPROVED",
+        products.c.is_active.is_(True), products.c.published_at.is_not(None),
         products.c.effective_from <= day,
-        (products.c.effective_to.is_(None) | (products.c.effective_to >= day))).order_by(products.c.version.desc())
+        (products.c.effective_to.is_(None) | (products.c.effective_to >= day)))
+    if version is not None:
+        query = query.where(products.c.version == version)
     with database("los").connect() as connection:
-        product_id = connection.scalar(query)
+        product_id = connection.scalar(query.order_by(products.c.version.desc()).limit(1))
         if product_id is None:
-            raise LookupError("No effective approved product version for its document checklist")
+            return []
         rows = connection.execute(select(
             documents.c.document_type, documents.c.name, documents.c.mandatory,
             documents.c.applicant_type, documents.c.allowed_formats,
             documents.c.max_size_mb, mappings.c.needs_review,
-            documents.c.version, documents.c.status,
+            documents.c.version, documents.c.status, documents.c.effective_from, documents.c.effective_to,
         ).select_from(mappings.join(documents, documents.c.id == mappings.c.document_version_id))
-         .where(mappings.c.product_version_id == product_id, documents.c.status == "APPROVED",
-            documents.c.effective_from <= day,
-            (documents.c.effective_to.is_(None) | (documents.c.effective_to >= day)))
-         .order_by(documents.c.document_type)).mappings().all()
-    return [{"document_code": row["document_type"], "code": row["document_type"],
-             "name": row["name"], "mandatory": row["mandatory"], "applicant_type": row["applicant_type"],
-             "allowed_formats": row["allowed_formats"], "max_size_mb": row["max_size_mb"],
-             "needs_review": row["needs_review"], "version": row["version"]} for row in rows]
+         .where(mappings.c.product_version_id == product_id)
+         .order_by(documents.c.document_type, documents.c.version.desc())).mappings().all()
+    result = []
+    for row in rows:
+        status = row["status"]
+        if status == "DRAFT_PENDING_APPROVAL":
+            reason = "Awaiting document master approval"
+        elif status != "APPROVED":
+            reason = "Document master is " + str(status).lower().replace("_", " ")
+        elif row["effective_from"] > day or (row["effective_to"] and row["effective_to"] < day):
+            reason = "Outside document effective dates"
+        else:
+            try:
+                configured = bool(row["allowed_formats"]) and Decimal(str(row["max_size_mb"])) > 0
+            except (InvalidOperation, ValueError):
+                configured = False
+            reason = None if configured else "Upload formats or size limit not configured"
+        result.append({"document_code": row["document_type"], "code": row["document_type"],
+            "name": row["name"], "mandatory": row["mandatory"], "applicant_type": row["applicant_type"],
+            "allowed_formats": row["allowed_formats"], "max_size_mb": row["max_size_mb"],
+            "needs_review": row["needs_review"], "version": row["version"], "status": status,
+            "upload_available": reason is None, "configuration_reason": reason})
+    return result
+
+
+def get_document_checklist(product_code, sub_product_code, as_of_date=None):
+    """Only effective, approved, configured mapped documents may be uploaded."""
+    return [item for item in get_document_catalog(product_code, sub_product_code, as_of_date)
+            if item["upload_available"]]
 
 
 def create_router(actor_dependency):

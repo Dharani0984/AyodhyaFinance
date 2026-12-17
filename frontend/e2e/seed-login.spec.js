@@ -72,7 +72,35 @@ test('isolated MySQL seed permits Hyderabad BM login and shows the assigned lead
   expect((await request.post(queryUrl+'/reopen')).ok()).toBeTruthy();
   expect((await page.request.post(queryUrl+'/respond',{data:{response_text:'Checked again'}})).ok()).toBeTruthy();
   expect((await request.post(queryUrl+'/clear')).ok()).toBeTruthy();
+  // Reproduce a real seeded catalogue with only Aadhaar approved.
+  const checker=await request.post('/api/login',{data:{identifier:'POLICYAPPROVER01',password:process.env.DEMO_EMPLOYEE_PASSWORD}});
+  expect(checker.ok()).toBeTruthy();
+  const catalog=await request.get('/api/masters/documents');
+  expect(catalog.ok()).toBeTruthy();
+  const mandatoryCodes=['AADHAAR','PAN','ADDRESS_PROOF','PHOTOGRAPH','SALARY_SLIPS','BANK_STATEMENT','EMPLOYMENT_ID'];
+  const mapped=(await catalog.json()).items.filter(item=>mandatoryCodes.includes(item.document_type)&&item.version===1);
+  expect(mapped).toHaveLength(7);
+  const approve=async item=>request.post('/api/masters/documents/'+item.id+'/approve',{data:{remarks:'Isolated document catalogue regression review'}});
+  expect((await approve(mapped.find(item=>item.document_type==='AADHAAR'))).ok()).toBeTruthy();
   await nav.getByRole('button',{name:/Documents/}).click();
+  await page.getByRole('button',{name:'Refresh checklist'}).click();
+  const select=page.locator('select[name="document_code"]');
+  await expect(select.locator('option[value="AADHAAR"]')).toHaveCount(1);
+  await expect(select.locator('option:disabled')).toHaveCount(6);
+  await expect(page.getByText(/6 mandatory document types need configuration review/)).toBeVisible();
+  // A forged upload and an unauthorized BM checker action still fail.
+  const pan=mapped.find(item=>item.document_type==='PAN');
+  expect((await page.request.post('/api/masters/documents/'+pan.id+'/approve',{data:{remarks:'Should be denied'}})).status()).toBe(403);
+  expect((await page.request.post(intakeUrl+'/documents',{multipart:{document_code:'PAN',file:{name:'fake.pdf',mimeType:'application/pdf',buffer:Buffer.from('%PDF-1.4 synthetic')}}})).status()).toBe(422);
+  await page.screenshot({path:test.info().outputPath('partial-approval.png')});
+  for(const item of mapped.filter(item=>item.document_type!=='AADHAAR')){
+    const response=await approve(item);
+    expect(response.status(),await response.text()).toBe(200);
+  }
+  await page.getByRole('button',{name:'Refresh checklist'}).click();
+  await expect(select.locator('option:disabled')).toHaveCount(0);
+  await expect(select.locator('option')).toHaveCount(8);
+  expect((await request.post('/api/login',{data:{identifier:'SUPER01',password:process.env.DEMO_EMPLOYEE_PASSWORD}})).ok()).toBeTruthy();
   const checklist=page.getByRole('region',{name:'Document checklist'});
   await expect(checklist.getByText(/Missing:/)).toBeVisible();
   const workflow=page.getByRole('navigation',{name:'Case workflow stages'});
@@ -93,11 +121,17 @@ test('isolated MySQL seed permits Hyderabad BM login and shows the assigned lead
       previousBottom=rect.y+rect.height;
       expect(await stage.evaluate(el=>getComputedStyle(el).backgroundColor)).not.toBe('rgba(0, 0, 0, 0)');
     }
+    for(const label of await nav.locator('button > span').all()){
+      expect(await label.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBeTruthy();
+    }
+    const checkbox=await page.locator('[name="password_protected"]').boundingBox();
+    expect(checkbox.width).toBeLessThanOrEqual(20);
+    await expect(page.locator('select[name="document_code"]')).toBeInViewport();
     await page.screenshot({path:test.info().outputPath('document-checklist-'+width+'.png')});
   }
   await expect(page.getByRole('navigation',{name:'Application sections'})).toHaveCount(1);
   const upload=page.locator('input[name="file"]');
-  const codes=await page.locator('select[name="document_code"] option').evaluateAll(nodes=>nodes.map(n=>n.value).filter(Boolean));
+  const codes=await page.locator('select[name="document_code"] option').evaluateAll(nodes=>nodes.filter(n=>!n.disabled).map(n=>n.value).filter(Boolean));
   expect(codes.length).toBeGreaterThan(0);
   for(const code of codes){
     await page.locator('[name="document_code"]').selectOption(code);
