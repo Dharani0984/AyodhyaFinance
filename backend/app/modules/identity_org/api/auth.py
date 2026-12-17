@@ -21,7 +21,8 @@ def session_payload(user_id):
         user = connection.execute(select(users.c.id, users.c.employee_code, users.c.full_name).where(users.c.id == user_id)).mappings().one()
     access = identify(user_id)
     from app.modules.identity_org.services.application_context import accessible_branches
-    branch_ids = sorted(row["id"] for row in accessible_branches(user_id))
+    branch_options = accessible_branches(user_id)
+    branch_ids = sorted(row["id"] for row in branch_options)
     branch_access_rows = [row for row in access if row["branch_id"] in branch_ids]
     teams, members = table("identity", "allocation_teams"), table("identity", "team_members")
     today = datetime.now(ZoneInfo("Asia/Kolkata")).date()
@@ -41,7 +42,7 @@ def session_payload(user_id):
         "can_approve_policy": any(row["code"] in {"SUPER_ADMIN", "ADMIN", "POLICY_APPROVER"} for row in access),
         "stage_roles": [[row["branch_id"], row["code"]] for row in branch_access_rows],
         "review_roles": [[row["branch_id"], row["code"]] for row in branch_access_rows if row["code"] in {"CREDIT", "PRESANCTION", "SANCTION"}],
-        "branches": branch_ids, "access_admin": any(row["code"] in {"SUPER_ADMIN", "ADMIN"} for row in access),
+        "branches": branch_ids, "branch_options": branch_options, "access_admin": any(row["code"] in {"SUPER_ADMIN", "ADMIN"} for row in access),
         "entry_branches": sorted({row["branch_id"] for row in branch_access_rows if row["code"] in {"SM", "BM"}}),
         "preops_branches": sorted({row["branch_id"] for row in branch_access_rows if row["code"] == "PREOPS"}),
         "allocation_manager": is_allocation_manager,

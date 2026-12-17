@@ -757,3 +757,20 @@ button,input,select{border-radius:6px}
 .application-documents-panel .application-document-checklist td button{padding:4px 8px;min-height:28px;font-size:11px}
 .application-documents-panel .application-document-checklist td small{font-size:11px}
 @media(max-width:800px){.application-document-upload{grid-template-columns:1fr}.application-document-upload .document-upload-options,.application-document-upload .document-upload-button{grid-column:1;grid-row:auto;justify-self:start}.app-shell .application-detail-content>.application-section-strip{grid-template-columns:repeat(auto-fit,minmax(100px,1fr))}}
+
+/* Organisation directory and allocation filters use available content width. */
+.org-grid{grid-template-columns:minmax(0,1fr);min-width:0}
+.org-directory-filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px}
+.org-directory-filters label{display:grid;gap:5px;font-size:12px;font-weight:600}
+.org-directory-filters select,.org-directory-filters input{width:100%;min-width:0;padding:9px;border:1px solid #d9e0ea;border-radius:7px;background:white}
+.org-list,.org-form,.org-table-wrap{min-width:0}
+.org-access-ok{color:#197044;font-weight:650}
+.org-access-warning{color:#a15b11;font-weight:650}
+.org-permission-list input[type=checkbox]{width:18px;height:18px;flex:none}
+.org-permission-list small{display:block;color:#64748b;font-weight:400}
+.allocation-filter-grid{grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}
+.allocation-tabs{flex-wrap:wrap}
+.allocation-tab-count{margin-left:7px;font-size:11px;font-weight:700;padding:2px 6px;border-radius:10px;background:#e7edf7;color:#43536c}
+.allocation-case-main{min-width:0;overflow-wrap:anywhere}
+.allocation-case-row{grid-template-columns:24px minmax(0,1fr) minmax(0,1.35fr)}
+@media(max-width:1100px){.allocation-case-row{grid-template-columns:24px minmax(0,1fr)}}

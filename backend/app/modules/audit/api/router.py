@@ -65,6 +65,10 @@ def create_router(actor_dependency):
         authorize(user, checker_roles)
         if not data.approved and not (data.reason or "").strip():
             raise HTTPException(422, "A rejection reason is required")
+        from app.modules.audit.repositories.audit_repository import get_pending_change
+        change = get_pending_change(change_id)
+        if change and change["module"] == "identity_org" and not has_role(user, {"SUPER_ADMIN", "ADMIN"}):
+            raise HTTPException(403, "An administrator must decide organisation and access changes")
         try:
             checker_roles_for_user = sorted({row["code"] for row in identify(user)})
             result = apply_pending_change(change_id, user, data.approved, data.reason,

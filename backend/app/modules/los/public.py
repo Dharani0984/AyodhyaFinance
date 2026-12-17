@@ -229,4 +229,25 @@ def load_document_context(application_id, user_id):
 
 __all__ = ["downstream_nominee", "create_application_stage_router", "create_credit_workflow_router", "create_allocation_router",
            "create_post_sanction_router", "handle_branch_changed_v1", "load_document_context",
-           "get_loan_number", "subscribe_loan_number_consumer"]
+           "get_loan_number", "subscribe_loan_number_consumer", "open_branch_employee_cases"]
+
+
+def open_branch_employee_cases(employee_id: int, branch_id: int):
+    """Read original-branch work that must be reassigned before removing sales access."""
+    from sqlalchemy import or_, select
+    from app.shared.db import database, table
+    cases, summary, assignments, intake = (table("los", key) for key in
+        ("application_details", "los_summary", "allocation_assignments", "application_stage_cases"))
+    terminal = ("Completed", "Rejected", "Cancelled", "Declined", "Disbursed")
+    open_assignment = select(assignments.c.id).where(assignments.c.application_id == cases.c.id,
+        assignments.c.status == "OPEN", assignments.c.assigned_user_id == employee_id).exists()
+    with database("los").connect() as connection:
+        numbers = connection.execute(select(cases.c.application_number).select_from(
+            cases.join(summary, summary.c.application_id == cases.c.id)).where(
+                cases.c.branch_id == branch_id, summary.c.status.notin_(terminal),
+                or_(summary.c.assignee_user_id == employee_id, open_assignment,
+                    (summary.c.stage == "Application") & (cases.c.sourced_by_user_id == employee_id)))).scalars().all()
+        leads = connection.execute(select(intake.c.lead_number).where(
+            intake.c.branch_id == branch_id, intake.c.sourcing_employee_id == employee_id,
+            intake.c.deleted_at.is_(None), intake.c.status.notin_(terminal), intake.c.application_number.is_(None))).scalars().all()
+    return sorted(set(numbers + leads))

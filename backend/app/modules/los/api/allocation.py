@@ -127,7 +127,7 @@ def create_allocation_router(actor_dependency):
         latest = select(previous.c.id).where(previous.c.application_id == cases.c.id,
             previous.c.stage_code == summary.c.stage,
             previous.c.status.in_(("OPEN", "UNASSIGNED"))).correlate(cases, summary).order_by(previous.c.id.desc()).limit(1).scalar_subquery()
-        query = select(cases.c.id.label("application_id"), cases.c.application_number,cases.c.sourced_by_user_id,
+        query = select(cases.c.id.label("application_id"), cases.c.application_number,cases.c.sourced_by_user_id,cases.c.customer_id,
             summary.c.stage, summary.c.status.label("case_status"), cases.c.branch_id,
             summary.c.stage_entered_at, requirements.c.requested_amount, products.c.product_code,
             products.c.sub_product_code, assignments.c.id.label("assignment_id"), assignments.c.team_id,
@@ -154,7 +154,8 @@ def create_allocation_router(actor_dependency):
                     if int(stage_mappings[name]["team_id"]) == team_id]))))
         if stage: query = query.where(summary.c.stage == stage)
         if branch_id: query = query.where(cases.c.branch_id == branch_id)
-        if user_filter: query = query.where(assignments.c.assigned_user_id == user_filter)
+        if user_filter: query = query.where(or_(assignments.c.assigned_user_id == user_filter,
+            (summary.c.stage == "Application") & assignments.c.assigned_user_id.is_(None) & (cases.c.sourced_by_user_id == user_filter)))
         if search: query = query.where(cases.c.application_number.ilike(f"%{search.strip()}%"))
         with database("los").connect() as connection:
             rows = connection.execute(query.order_by(summary.c.stage, cases.c.application_number)).mappings().all()
@@ -167,7 +168,11 @@ def create_allocation_router(actor_dependency):
                 .select_from(cases.join(summary,summary.c.application_id==cases.c.id))
                 .where(summary.c.stage=="Application",~sales_assigned).group_by(cases.c.sourced_by_user_id)).all()
             alerts_table = table("los", "allocation_alerts")
-            alert_query=select(alerts_table).where(alerts_table.c.resolved_at.is_(None))
+            alert_query=select(alerts_table, cases.c.application_number, cases.c.branch_id).select_from(
+                alerts_table.join(cases, cases.c.id == alerts_table.c.application_id)).where(alerts_table.c.resolved_at.is_(None))
+            if branch_id: alert_query=alert_query.where(cases.c.branch_id == branch_id)
+            if team_id: alert_query=alert_query.where(alerts_table.c.team_id == team_id)
+            if stage: alert_query=alert_query.where(alerts_table.c.stage_code == stage)
             if allowed_teams is not None: alert_query=alert_query.where(alerts_table.c.team_id.in_(allowed_teams))
             alert_rows = connection.execute(alert_query.order_by(alerts_table.c.created_at.desc())).mappings().all()
         if allowed_teams is None:
@@ -189,7 +194,21 @@ def create_allocation_router(actor_dependency):
             if allowed_teams is not None: member_query = member_query.where(members.c.team_id.in_(allowed_teams))
             member_rows = connection.execute(member_query).mappings().all()
             branches = table("identity", "branches")
-            branch_region = {int(row.id): row.region for row in connection.execute(select(branches.c.id, branches.c.region)).all()}
+            branch_rows = connection.execute(select(branches.c.id, branches.c.region, branches.c.name, branches.c.branch_code)).mappings().all()
+            branch_index = {int(row["id"]): dict(row) for row in branch_rows}
+            branch_region = {key: row["region"] for key, row in branch_index.items()}
+        customer_ids = {row["customer_id"] for row in rows if row["customer_id"] is not None}
+        customer_names = {}
+        if customer_ids:
+            customers = table("customer", "customers")
+            with database("customer").connect() as connection:
+                customer_names = dict(connection.execute(select(customers.c.id, customers.c.full_name)
+                    .where(customers.c.id.in_(customer_ids))).all())
+        from app.modules.identity_org.public import accessible_branches
+        branch_options = accessible_branches(user_id)
+        option_ids = {item["id"] for item in branch_options}
+        branch_options += [branch_index[key] for key in sorted({int(row["branch_id"]) for row in rows} - option_ids)
+                           if key in branch_index]
         team_index = {int(row["id"]): dict(row) for row in team_rows}
         members_by_team = {}
         for row in member_rows: members_by_team.setdefault(int(row["team_id"]), []).append(dict(row))
@@ -200,6 +219,8 @@ def create_allocation_router(actor_dependency):
         assigned_cases = []
         for raw in rows:
             row = dict(raw)
+            row["branch_name"] = branch_index.get(int(row["branch_id"]), {}).get("name")
+            row["customer_name"] = customer_names.get(row.pop("customer_id"))
             if row["stage"] not in stage_mappings:
                 stage_mappings[row["stage"]] = allocation_stage_team(row["stage"])
             mapping = stage_mappings[row["stage"]]
@@ -236,7 +257,8 @@ def create_allocation_router(actor_dependency):
             "open_cases": workload.get(int(row["user_id"]), 0), "tat_breaches": breach_counts.get(int(row["user_id"]), 0),
             "capacity": row["capacity_cap"], "availability": availability_label(row)} for row in member_rows]
         return {"cases": assigned_cases, "workload": workload_out, "teams": list(team_index.values()),
-            "alerts": [dict(row) for row in alert_rows], "can_manage": True,
+            "alerts": [{**dict(row), "branch_name": branch_index.get(int(row["branch_id"]), {}).get("name")} for row in alert_rows],
+            "branches": sorted(branch_options, key=lambda item: item["name"]), "can_manage": True,
             "is_super_admin": "SUPER_ADMIN" in role_codes(user_id)}
 
     def eligible_candidates(row, user_id, members_by_team, workload, branch_region=None):

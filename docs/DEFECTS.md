@@ -49,3 +49,11 @@ Reported means the scenario is recorded but has not been reproduced on a seeded 
 | A17 | Medium | The long document checklist pushes the upload form below the fold and checkbox inputs occupy oversized cells. | Upload form precedes checklist, compact section strip and checkbox layout, optional file preview and separate upload history. File type and size follow the selected approved document. |
 
 | A18 | High | A manager opens Allocation on separate MySQL Identity and LOS databases: `/api/los/allocation/queue` returns 503 with MySQL 1146 (`identity_allocation_teams` looked up in LOS). | The LOS queue query selects only LOS-owned tables and aliases the correlated latest assignment. Team and effective stage/TAT configuration are obtained from Identity independently; team authorization stays in place. Regression opens the live Allocation screen for seeded managers and checks API access, filters, unique case IDs, and denial for non-managers. |
+
+## Phase 2 organisation and allocation follow-up
+
+| ID | Severity | Reproduction | Resolution |
+|---|---|---|---|
+| A19 | High | Employee directory does not show which branch a staff member belongs to or why a branch assignment is unavailable. | Branch and employee filters; explicit access status with branch/role/effective-date reasons; branch-scoped active BM reporting selector. |
+| A20 | High | Editing an employee profile deletes additional branch assignments; branch transfers lack independent approval. | Profile changes retain existing mappings and reject direct role/branch substitution. Sales-role transfers require a reason and distinct administrator approval; original branch cases and team memberships must be resolved first. Other role transfers and future-dated scheduling are not implemented. |
+| A21 | Medium | Employee Access and Allocation show numeric branch/user identifiers and unclear queue status. | Named selectors, permission labels, assignment and transfer audit, distinct queue tabs and counts, names and responsive filters. Global stage-to-team mapping behavior remains unchanged. |

@@ -1,67 +1,86 @@
 import React, {useEffect, useState} from 'react';
 
-export default function EmployeeAccess({branch, request}) {
+export default function EmployeeAccess({branch, branches=[], onBranchChange, request}) {
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
   const [saving, setSaving] = useState(false);
+  const [transfer, setTransfer] = useState(null);
+  const [destination, setDestination] = useState(null);
   const route = '/branches/' + branch + '/employee-access';
 
   useEffect(() => {
     let active = true;
-    setData(null);
-    setError('');
-    request(route).then(value => {if (active) setData(value);})
+    setData(null); setError(''); setTransfer(null); setNotice('');
+    if(branch) request(route).then(value => {if (active) setData(value);})
       .catch(failure => {if (active) setError(failure.message);});
     return () => {active = false;};
-  }, [route, request]);
+  }, [route, request, branch]);
+
+  useEffect(()=>{
+    let active=true; setDestination(null);
+    if(transfer?.to_branch_id)request('/branches/'+transfer.to_branch_id+'/employee-access').then(value=>{if(active)setDestination(value);}).catch(e=>{if(active)setError(e.message);});
+    return ()=>{active=false;};
+  },[transfer?.to_branch_id,request]);
 
   async function update(employee_id, role_id, grant) {
-    setSaving(true);
-    setError('');
+    setSaving(true); setError(''); setNotice('');
     try {
-      await request(route, {employee_id, role_id, grant});
+      const result=await request(route, {employee_id, role_id, grant});
+      setNotice(result.changed===false?'No change needed.':'Request submitted for approval. Existing access remains until a different administrator approves.');
       setData(await request(route));
-    } catch (failure) {
-      setError(failure.message);
-    } finally {
-      setSaving(false);
-    }
+    } catch (failure) {setError(failure.message);}
+    finally {setSaving(false);}
   }
 
-  const staff = new Map(data?.employees.map(employee => [employee.id, employee.employee_code]));
-  const roles = new Map(data?.roles.map(role => [role.id, role.code]));
-
-  return <>
-    <div className="page-heading"><div><span className="breadcrumb">Branch {branch}</span><h1>Employee access</h1></div></div>
-    {error && <p className="alert" role="alert">{error}</p>}
-    {!data ? !error && <p>Loading employee access…</p> : <>
-      <form className="panel entry" onSubmit={event => {
+  async function submitTransfer(e){
+    e.preventDefault(); setSaving(true); setError(''); setNotice('');
+    try{
+      await request('/branches/'+branch+'/employee-transfer',{...transfer,to_branch_id:Number(transfer.to_branch_id),reporting_to_user_id:transfer.reporting_to_user_id?Number(transfer.reporting_to_user_id):null});
+      setTransfer(null); setNotice('Transfer submitted for approval. The original branch assignment remains active until approval.');
+    }catch(e){setError(e.message);}finally{setSaving(false);}
+  }
+  const staff = new Map(data?.employees.map(employee => [employee.id, employee]));
+  const roles = new Map(data?.roles.map(role => [role.id, role]));
+  const staffLabel=id=>staff.get(id)?staff.get(id).full_name+' · '+staff.get(id).employee_code:'Employee '+id;
+  const managers=(destination?.assignments||[]).filter(a=>destination.roles.some(r=>r.id===a.role_id&&r.code==='BM'))
+    .map(a=>destination.employees.find(e=>e.id===a.user_id)).filter(e=>e?.status==='active');
+  return <section className="org-masters-page">
+    <div className="page-heading"><div><h1>Branch staff & access</h1><p>View staff, request branch roles or transfer Sales staff. Changes require a separate checker.</p></div></div>
+    <section className="panel org-form"><label className="org-select">Staff branch<select value={branch||''} onChange={e=>onBranchChange?.(Number(e.target.value))}><option value="">Choose a branch</option>{branches.map(b=><option key={b.id} value={b.id}>{b.name} · {b.branch_code}</option>)}</select></label></section>
+    {error && <p className="alert" role="alert">{error}</p>}{notice&&<p className="org-alert success" role="status">{notice}</p>}
+    {!data ? !error && <p>{branch?'Loading employee access…':'Choose a branch to view staff.'}</p> : <>
+      <section className="panel register">
+        <div className="register-head"><h2>Branch assignments ({data.assignments.length})</h2></div>
+        <div className="table-scroll"><table>
+          <thead><tr><th>Employee</th><th>Role</th><th>Account status</th><th>Action</th></tr></thead>
+          <tbody>{data.assignments.map(item => <tr key={item.user_id + ':' + item.role_id}><td>{staffLabel(item.user_id)}</td><td>{roles.get(item.role_id)?.display_name||roles.get(item.role_id)?.code||'Inactive role'}</td><td>{staff.get(item.user_id)?.status}</td><td>{roles.get(item.role_id)?.code!=='SUPER_ADMIN' && <><button className="secondary" disabled={saving} onClick={() => update(item.user_id, item.role_id, false)}>Request revoke</button>{['SM','BM'].includes(roles.get(item.role_id)?.code)&&<button className="secondary" disabled={saving} onClick={()=>{setError('');setTransfer({employee_id:item.user_id,role_id:item.role_id,to_branch_id:'',reporting_to_user_id:'',reason:''});}}>Transfer</button>}</>}</td></tr>)}</tbody>
+        </table></div>{!data.assignments.length&&<p>No branch roles are assigned.</p>}
+      </section>
+      {transfer&&<form className="panel org-form" onSubmit={submitTransfer}><h2>Transfer {staffLabel(transfer.employee_id)}</h2><p>From {branches.find(b=>b.id===branch)?.name||branch}. Reassign open cases and update source team memberships before requesting a transfer. Existing applications stay in their original branch.</p><div className="form-grid">
+        <label>Destination branch<select required value={transfer.to_branch_id} onChange={e=>setTransfer({...transfer,to_branch_id:e.target.value,reporting_to_user_id:''})}><option value="">Choose destination branch</option>{branches.filter(b=>b.id!==branch).map(b=><option key={b.id} value={b.id}>{b.name}</option>)}</select></label>
+        {roles.get(transfer.role_id)?.code==='SM'&&<label>Destination reporting manager<select required value={transfer.reporting_to_user_id} onChange={e=>setTransfer({...transfer,reporting_to_user_id:e.target.value})}><option value="">Choose Branch Manager</option>{managers.map(m=><option key={m.id} value={m.id}>{m.full_name} · {m.employee_code}</option>)}</select>{transfer.to_branch_id&&destination&&!managers.length&&<small>No active BM at destination.</small>}</label>}
+        <label className="field-wide">Transfer reason<textarea required minLength={5} value={transfer.reason} onChange={e=>setTransfer({...transfer,reason:e.target.value})}/></label></div><p>Effective when approved by a different administrator.</p><div className="button-row"><button className="accent" disabled={saving}>Submit transfer for approval</button><button type="button" className="secondary" onClick={()=>setTransfer(null)}>Cancel</button></div></form>}
+      <form className="panel org-form" onSubmit={event => {
         event.preventDefault();
         const fields = new FormData(event.currentTarget);
         update(Number(fields.get('employee')), Number(fields.get('role')), true);
       }}>
-        <h2>Assign a branch role</h2>
+        <h2>Grant an additional branch role</h2><p>This does not remove the employee's existing assignments.</p>
         <div className="form-grid access-fields">
-          <label>Employee<select required name="employee"><option value="">Select employee</option>{data.employees.map(employee => <option value={employee.id} key={employee.id}>{employee.employee_code}</option>)}</select></label>
-          <label>Role<select required name="role"><option value="">Select role</option>{data.roles.filter(role => role.code !== 'SUPER_ADMIN').map(role => <option value={role.id} key={role.id}>{role.code}</option>)}</select></label>
-          <button className="accent" disabled={saving}>Grant access</button>
+          <label>Employee<select required name="employee"><option value="">Select employee</option>{data.employees.filter(e=>e.status==='active').map(employee => <option value={employee.id} key={employee.id}>{employee.full_name} · {employee.employee_code}</option>)}</select></label>
+          <label>Role<select required name="role"><option value="">Select role</option>{data.roles.filter(role => role.code !== 'SUPER_ADMIN').map(role => <option value={role.id} key={role.id}>{role.display_name||role.code}</option>)}</select></label>
+          <button className="accent" disabled={saving}>Request access</button>
         </div>
       </form>
       <section className="panel register">
-        <div className="register-head"><h2>Branch assignments</h2></div>
-        <div className="table-scroll"><table>
-          <thead><tr><th>Employee</th><th>Role</th><th>Action</th></tr></thead>
-          <tbody>{data.assignments.map(item => <tr key={item.user_id + ':' + item.role_id}><td>{staff.get(item.user_id)}</td><td><span className="status-pill">{roles.get(item.role_id)}</span></td><td>{roles.get(item.role_id) !== 'SUPER_ADMIN' && <button disabled={saving} onClick={() => update(item.user_id, item.role_id, false)}>Revoke access</button>}</td></tr>)}</tbody>
-        </table></div>
-      </section>
-      <section className="panel register">
         <div className="register-head"><h2>Access audit log</h2></div>
         <div className="table-scroll"><table>
-          <thead><tr><th>Time (UTC)</th><th>Employee</th><th>Role</th><th>Changed by</th><th>Action</th></tr></thead>
-          <tbody>{data.audit.map(item => <tr key={item.id}><td>{item.created_at.replace('T', ' ')}</td><td>{staff.get(item.employee_id)}</td><td>{roles.get(item.role_id)}</td><td>{staff.get(item.actor_id)}</td><td>{item.action}</td></tr>)}</tbody>
+          <thead><tr><th>Time (UTC)</th><th>Employee</th><th>Role</th><th>Changed by</th><th>Action / reason</th></tr></thead>
+          <tbody>{data.audit.map(item => <tr key={item.id}><td>{item.created_at.replace('T', ' ')}</td><td>{staffLabel(item.employee_id)}</td><td>{roles.get(item.role_id)?.code||item.role_code||'—'}</td><td>{staffLabel(item.actor_id)}</td><td>{item.action}{item.destination_branch_id&&<small>To {branches.find(b=>b.id===item.destination_branch_id)?.name||'Destination branch'}</small>}{item.reason&&<small>{item.reason}</small>}</td></tr>)}</tbody>
         </table></div>
         {!data.audit.length && <p className="empty">No access changes recorded.</p>}
       </section>
     </>}
-  </>;
+  </section>;
 }

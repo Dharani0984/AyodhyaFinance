@@ -32,10 +32,13 @@ def create_org_router(database, table, actor_dependency, identify, password_hash
         codes = role_codes(user_id)
         if "SUPER_ADMIN" in codes:
             return True
-        roles, assignments, matrix = (table("identity", name) for name in ("roles", "user_branch_roles", "role_permission"))
+        roles, assignments, matrix, branches = (table("identity", name) for name in
+            ("roles", "user_branch_roles", "role_permission", "branches"))
+        from app.modules.identity_org.services.identity_service import effective_branch_conditions
         query = select(matrix.c.is_allowed).select_from(
             assignments.join(roles, roles.c.id == assignments.c.role_id).join(matrix, matrix.c.role_id == roles.c.id)
-        ).where(assignments.c.user_id == user_id, roles.c.status == "active",
+            .join(branches, branches.c.id == assignments.c.branch_id)
+        ).where(assignments.c.user_id == user_id, roles.c.status == "active", *effective_branch_conditions(branches),
                 matrix.c.permission_code == permission, matrix.c.is_allowed.is_(True))
         with database("identity").connect() as connection:
             return bool(connection.scalar(query))
@@ -96,18 +99,22 @@ def create_org_router(database, table, actor_dependency, identify, password_hash
         return row
 
     @router.get("/branches")
-    def list_branches(user: int = Depends(actor_dependency)):
+    def list_branches(user: int = Depends(actor_dependency), include_inactive: bool = False):
         require_permission(user, "org.branch.read")
         branches, assignments = table("identity", "branches"), table("identity", "user_branch_roles")
-        query = select(branches).where(branches.c.deleted_at.is_(None), branches.c.status == "active").order_by(branches.c.name)
+        query = select(branches).where(branches.c.deleted_at.is_(None)).order_by(branches.c.name)
         if "SUPER_ADMIN" not in role_codes(user) and not has_permission(user, "org.branch.manage"):
             query = query.join(assignments, assignments.c.branch_id == branches.c.id).where(assignments.c.user_id == user).distinct()
         with database("identity").connect() as connection:
             rows = connection.execute(query).mappings().all()
         today_value = today()
-        rows = [row for row in rows if (row["effective_from"] is None or row["effective_from"] <= today_value)
-                and (row["effective_to"] is None or row["effective_to"] >= today_value)]
-        return {"items": [branch_payload(row) for row in rows]}
+        def effective(row):
+            return (row["status"] == "active" and
+                    (row["effective_from"] is None or row["effective_from"] <= today_value) and
+                    (row["effective_to"] is None or row["effective_to"] >= today_value))
+        include_all = include_inactive and has_permission(user, "org.branch.manage")
+        return {"items": [{**branch_payload(row), "is_effective": effective(row)}
+                          for row in rows if effective(row) or include_all]}
 
     class BranchInput(BaseModel):
         branch_code: str = Field(min_length=2, max_length=32, pattern="^[A-Z0-9_-]+$")
@@ -180,7 +187,7 @@ def create_org_router(database, table, actor_dependency, identify, password_hash
                        users.c.mobile).select_from(
             assignments.join(users, assignments.c.user_id == users.c.id).join(roles, assignments.c.role_id == roles.c.id)
         ).where(assignments.c.branch_id == branch_id, users.c.status == "active", roles.c.status == "active",
-                roles.c.code.in_(("SM", "BM")), or_(users.c.exit_date.is_(None), users.c.exit_date >= today()))
+                roles.c.code.in_(("SM", "BM")), or_(users.c.exit_date.is_(None), users.c.exit_date > today()))
         with database("identity").connect() as connection:
             rows = connection.execute(query.order_by(roles.c.code, users.c.full_name)).mappings().all()
         return {"branch_id": branch_id, "items": [dict(row) for row in rows]}
@@ -306,14 +313,14 @@ def create_org_router(database, table, actor_dependency, identify, password_hash
             .join(roles, roles.c.id == assignments.c.role_id)).where(
             users.c.employee_code == reporting_code.upper(), users.c.status == "active",
             assignments.c.branch_id == branch_id, roles.c.code == "BM", roles.c.status == "active",
-            or_(users.c.exit_date.is_(None), users.c.exit_date >= today()))
+            or_(users.c.exit_date.is_(None), users.c.exit_date > today()))
         manager_id = connection.scalar(query)
         if manager_id is None:
             raise HTTPException(422, "Reporting employee must be an active BM assigned to the same branch")
         return manager_id
 
     def employee_payload(row):
-        return {key: row[key] for key in row.keys()}
+        return {key: row[key] for key in row.keys() if key != "password_hash"}
 
     @router.get("/employees")
     def list_employees(user: int = Depends(actor_dependency), branch_id: int | None = None):
@@ -324,7 +331,10 @@ def create_org_router(database, table, actor_dependency, identify, password_hash
         query = select(users.c.id, users.c.employee_code.label("emp_code"), users.c.full_name.label("name"),
             users.c.mobile, users.c.email, users.c.status, users.c.joining_date, users.c.exit_date,
             manager.c.employee_code.label("reporting_to"), roles.c.code.label("role"), roles.c.display_name.label("role_name"),
-            branches.c.id.label("branch_id"), branches.c.branch_code, branches.c.name.label("branch_name"))\
+            branches.c.id.label("branch_id"), branches.c.branch_code, branches.c.name.label("branch_name"),
+            branches.c.status.label("branch_status"), branches.c.effective_from.label("branch_effective_from"),
+            branches.c.effective_to.label("branch_effective_to"), branches.c.deleted_at.label("branch_deleted_at"),
+            roles.c.status.label("role_status"))\
             .select_from(users.outerjoin(assignments, assignments.c.user_id == users.c.id)
                 .outerjoin(roles, roles.c.id == assignments.c.role_id)
                 .outerjoin(branches, branches.c.id == assignments.c.branch_id)
@@ -348,7 +358,16 @@ def create_org_router(database, table, actor_dependency, identify, password_hash
                     teams.c.effective_from <= today_value,
                     or_(teams.c.effective_to.is_(None), teams.c.effective_to >= today_value))).mappings().all()
         member_by_user = {item["user_id"]: dict(item) for item in member_rows}
-        return {"items": [{**employee_payload(row), **member_by_user.get(row["id"], {
+        def access_reason(row):
+            if row["status"] != "active": return "Employee inactive"
+            if row["exit_date"] and row["exit_date"] <= today_value: return "Employee exit date passed"
+            if not row["branch_id"]: return "No branch role assigned"
+            if row["role_status"] != "active": return "Role inactive"
+            if row["branch_deleted_at"] or row["branch_status"] != "active": return "Branch inactive"
+            if row["branch_effective_from"] and row["branch_effective_from"] > today_value: return "Branch not yet effective"
+            if row["branch_effective_to"] and row["branch_effective_to"] < today_value: return "Branch expired"
+            return None
+        return {"items": [{**employee_payload(row), "access_reason": access_reason(row), **member_by_user.get(row["id"], {
             "team_code": None, "team_name": None, "level": None, "scope_type": None,
             "scope_id": None, "capacity_cap": None, "availability": None,
             "leave_from": None, "leave_to": None})} for row in rows]}
@@ -369,7 +388,8 @@ def create_org_router(database, table, actor_dependency, identify, password_hash
             staff = connection.execute(select(users.c.id, users.c.employee_code, users.c.full_name, users.c.email,
                 users.c.status).where(users.c.status == "active").order_by(users.c.employee_code)).mappings().all()
         return {"teams": [dict(row) for row in team_rows], "members": [dict(row) for row in member_rows],
-                "stage_maps": [dict(row) for row in map_rows], "employees": [dict(row) for row in staff]}
+                "stage_maps": [dict(row) for row in map_rows], "employees": [dict(row) for row in staff],
+                "branches": list_branches(user)["items"]}
 
     @router.post("/allocation-masters/{resource}")
     def request_allocation_master_change(resource: str, payload: dict, user: int = Depends(actor_dependency)):
@@ -434,6 +454,11 @@ def create_org_router(database, table, actor_dependency, identify, password_hash
             current = connection.execute(select(target).where(target.c.id == record_id)).mappings().one_or_none() if record_id else None
             if record_id and current is None:
                 raise HTTPException(404, "Allocation master record not found")
+            if resource in {"team", "team_member"}:
+                if values["scope_type"] == "GLOBAL":
+                    values["scope_id"] = None
+                elif values["scope_type"] == "BRANCH" and not active_branch(values["scope_id"], connection):
+                    raise HTTPException(422, "Choose an active branch for this scope")
             if resource == "team_member":
                 teams_table, users_table = table("identity", "allocation_teams"), table("identity", "users")
                 if not connection.scalar(select(teams_table.c.id).where(teams_table.c.id == values["team_id"])):
@@ -495,6 +520,8 @@ def create_org_router(database, table, actor_dependency, identify, password_hash
                 raise HTTPException(404, "Employee not found")
             role, _ = employee_role_and_branch(connection, data.role, data.branch_id)
             manager_id = reporting_manager(connection, data.reporting_to, data.branch_id, data.role)
+            if manager_id == employee_id:
+                raise HTTPException(422, "Employee cannot report to themselves")
             values = {"employee_code": data.emp_code.upper(), "full_name": data.name.strip(), "mobile": data.mobile,
                 "email": str(data.email).lower(), "status": data.status, "joining_date": data.joining_date,
                 "exit_date": data.exit_date, "reporting_to_user_id": manager_id}
@@ -506,8 +533,13 @@ def create_org_router(database, table, actor_dependency, identify, password_hash
                 if "unique" in str(exc).lower() or "duplicate" in str(exc).lower():
                     raise HTTPException(409, "Employee code, mobile or email already exists") from exc
                 raise
-            connection.execute(assignments.delete().where(assignments.c.user_id == employee_id))
-            connection.execute(assignments.insert().values(user_id=employee_id, branch_id=data.branch_id, role_id=role["id"]))
+            # Profile edits must never replace all of an employee's branch access.
+            # Changes to branch roles are separately approved in Employee Access.
+            existing = connection.execute(select(assignments.c.user_id).where(
+                assignments.c.user_id == employee_id, assignments.c.branch_id == data.branch_id,
+                assignments.c.role_id == role["id"])).first()
+            if not existing:
+                raise HTTPException(409, "Use Employee access to request a branch or role change before editing this profile")
             row = connection.execute(select(users).where(users.c.id == employee_id)).mappings().one()
         audit_change(user, "employee", employee_id, "UPDATE", data.branch_id, None,
             {"emp_code": data.emp_code.upper(), "name": data.name.strip(), "role": data.role, "branch_id": data.branch_id, "status": row["status"]})
@@ -727,16 +759,48 @@ def create_employee_access_router(database, table, actor_dependency, branch_acce
             "users", "roles", "user_branch_roles"
         ))
         with database("identity").connect() as connection:
-            employees = connection.execute(select(users.c.id, users.c.employee_code, users.c.status)
+            employees = connection.execute(select(users.c.id, users.c.employee_code, users.c.full_name, users.c.status)
                 .order_by(users.c.employee_code)).mappings().all()
-            role_options = connection.execute(select(roles.c.id, roles.c.code).order_by(roles.c.code)).mappings().all()
+            role_options = connection.execute(select(roles.c.id, roles.c.code, roles.c.display_name).where(roles.c.status == "active").order_by(roles.c.code)).mappings().all()
             mappings = connection.execute(select(assignments).where(assignments.c.branch_id == branch)).mappings().all()
         changes, _ = list_events({"branch_id": branch, "module": "identity_org", "entity": "employee_access"}, 1, 50)
+        transfers, _ = list_events({"branch_id": branch, "module": "identity_org", "entity": "employee_transfer"}, 1, 50)
         changes = [{"id": item["id"], "created_at": item["occurred_at"],
-            "employee_id": (item.get("new_value") or {}).get("employee_id"),
+            "employee_id": (item.get("new_value") or {}).get("employee_id") or (int(item["entity_id"]) if str(item.get("entity_id", "")).isdigit() else None),
             "role_id": (item.get("new_value") or {}).get("role_id"),
-            "actor_id": item.get("actor_id"), "action": item["action"]} for item in changes]
+            "role_code": (item.get("new_value") or {}).get("role"),
+            "destination_branch_id": (item.get("new_value") or {}).get("branch_id") if item["entity"] == "employee_transfer" else None,
+            "actor_id": item.get("actor_id"), "action": item["action"], "reason": item.get("reason")}
+            for item in sorted(changes + transfers, key=lambda row: row["occurred_at"], reverse=True)[:50]]
         return {"employees": employees, "roles": role_options, "assignments": mappings, "audit": changes}
+
+    class TransferInput(BaseModel):
+        employee_id: int = Field(gt=0)
+        role_id: int = Field(gt=0)
+        to_branch_id: int = Field(gt=0)
+        reporting_to_user_id: int | None = None
+        reason: str = Field(min_length=5, max_length=500)
+
+    @router.post("/api/branches/{branch}/employee-transfer")
+    def transfer_employee(branch: int, data: TransferInput, user: int = Depends(actor_dependency)):
+        # Super Admin can repair access even when the source branch has expired.
+        if not any(row["code"] == "SUPER_ADMIN" for row in identify(user)):
+            raise HTTPException(403, "Only Super Admin can request a branch transfer")
+        if data.employee_id == user:
+            raise HTTPException(403, "Your own branch assignment cannot be transferred")
+        from app.modules.identity_org.services.branch_transfer import validate_transfer
+        payload = {**data.model_dump(), "from_branch_id": branch}
+        try:
+            with database("identity").begin() as connection:
+                old, new, manager_id = validate_transfer(connection, payload)
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        name, maker_role = maker_context(user)
+        return request_change(module="identity_org", entity="employee_transfer", entity_id=data.employee_id,
+            operation="TRANSFER", maker_id=user, maker_name=name, maker_role=maker_role,
+            branch_id=branch, request_data=payload, old_value=old,
+            new_value={**new, "reporting_to_user_id": manager_id, "effective": "ON_APPROVAL"},
+            approval_url=f"/api/branches/{branch}/employee-transfer", reason=data.reason)
 
     @router.post("/api/branches/{branch}/employee-access")
     def change_employee_access(branch: int, data: RoleAssignment, user: int = Depends(actor_dependency)):
@@ -760,7 +824,7 @@ def create_employee_access_router(database, table, actor_dependency, branch_acce
             operation="GRANT" if data.grant else "REVOKE", maker_id=user, maker_name=name, maker_role=maker_role,
             branch_id=branch, request_data={"employee_id": data.employee_id, "role_id": data.role_id,
                 "branch_id": branch, "grant": data.grant},
-            old_value={"assigned": bool(exists)}, new_value={"assigned": data.grant, "role": role},
+            old_value={"assigned": bool(exists)}, new_value={"assigned": data.grant, "role": role, "role_id": data.role_id, "employee_id": data.employee_id},
             approval_url=f"/api/branches/{branch}/employee-access", reason="Employee access change")
 
     return router

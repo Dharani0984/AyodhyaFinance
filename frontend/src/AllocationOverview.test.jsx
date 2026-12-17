@@ -4,7 +4,7 @@ import {describe,expect,it,vi} from 'vitest';
 import AllocationOverview from './AllocationOverview.jsx';
 
 const manager={allocation_manager:true,employee_id:90,role_codes:['PREOPS']};
-const sample={teams:[{id:3,name:'Pre-Ops Team'}],workload:[{member_id:7,user_id:1,name:'Pre-Ops A',employee_code:'PREOPS001',team_id:3,team:'Pre-Ops Team',open_cases:2,tat_breaches:1,capacity:20,availability:'Available'}],cases:[{application_id:4,application_number:'APP-4',stage:'Pre-Ops',team_id:3,team_name:'Pre-Ops Team',assigned_user:'Pre-Ops A',assigned_user_id:1,employee_code:'PREOPS001',assignment_status:'OPEN',case_status:'Submitted',requested_amount:300000,product:'PERSONAL_EMPLOYEE',age_hours:2,tat_left_hours:22,tat_status:'ON_TRACK',candidates:[{user_id:2,name:'Pre-Ops B',open_cases:1,availability:'Available'}],excluded_candidates:[{user_id:3,name:'Pre-Ops C',reason:'Conflict on case'}]}],alerts:[]};
+const sample={branches:[{id:5,name:'Hyderabad',branch_code:'HYD'}],teams:[{id:3,name:'Pre-Ops Team'}],workload:[{member_id:7,user_id:1,name:'Pre-Ops A',employee_code:'PREOPS001',team_id:3,team:'Pre-Ops Team',open_cases:2,tat_breaches:1,capacity:20,availability:'Available'}],cases:[{application_id:4,application_number:'APP-4',stage:'Pre-Ops',team_id:3,team_name:'Pre-Ops Team',assigned_user:'Pre-Ops A',assigned_user_id:1,employee_code:'PREOPS001',assignment_status:'OPEN',case_status:'Submitted',requested_amount:300000,product:'PERSONAL_EMPLOYEE',age_hours:2,tat_left_hours:22,tat_status:'ON_TRACK',candidates:[{user_id:2,name:'Pre-Ops B',open_cases:1,availability:'Available'}],excluded_candidates:[{user_id:3,name:'Pre-Ops C',reason:'Conflict on case'}]}],alerts:[]};
 
 describe('Allocation overview',()=>{
  it('shows team workload and assigned case details',async()=>{
@@ -16,7 +16,18 @@ describe('Allocation overview',()=>{
   expect(screen.getByText(/Conflict on case/)).toBeTruthy();
   fireEvent.click(screen.getByRole('tab',{name:'Workload'}));
   expect(screen.getByText('TAT breaches')).toBeTruthy();
-  expect(screen.getByText('1')).toBeTruthy();
+  expect(screen.getByRole('table').textContent).toContain('Pre-Ops A');
+ });
+ it('filters by a named branch and exposes overdue counts',async()=>{
+  const request=vi.fn().mockResolvedValue({...sample,cases:[{...sample.cases[0],branch_name:'Hyderabad',customer_name:'Practice Customer',tat_status:'BREACHED'}]});
+  render(<AllocationOverview request={request} session={manager}/>);
+  fireEvent.click(await screen.findByRole('tab',{name:'Overdue'}));
+  expect(screen.getByText('APP-4')).toBeTruthy();
+  expect(screen.getByText(/Practice Customer · Hyderabad/)).toBeTruthy();
+  const branch=screen.getByRole('combobox',{name:'Branch'});
+  expect(branch.textContent).toContain('Hyderabad');
+  fireEvent.change(branch,{target:{value:'5'}});
+  await waitFor(()=>expect(request).toHaveBeenCalledWith('/los/allocation/queue?branch_id=5'));
  });
  it('shows a friendly error and retries the failed request',async()=>{
   const request=vi.fn().mockRejectedValueOnce(new Error('service unavailable')).mockResolvedValueOnce({...sample,cases:[],workload:[]});

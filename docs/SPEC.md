@@ -233,3 +233,11 @@ Keep the four original response samples outside git. Prepare redacted fixtures d
 - <https://docs.easebuzz.in/docs/8-autocollect-recurring-payment/saphngwn0uf04-debit-request-retrieve-e-nach-upi-2-0-si>
 - <https://docs.easebuzz.in/docs/8-autocollect-recurring-payment/426w7nkqcqoai-sandbox-testing-credentials>
 - <https://docs.easebuzz.in/docs/payment-gateway/j7zy0xpyl26ts-easy-collect-ap-is>
+
+### Phase 2 — organisation and branch access
+
+- The signed-in session returns approved, effective branch IDs and display names. The employee directory filters by branch, employee/role, and reports missing assignments, inactive roles, inactive or out-of-date branches, and inactive employees.
+- Employee profile edits preserve existing branch-role rows. Branch access grants/revocations are distinct maker-checker requests. A Sales employee transfer moves only the selected SM/BM role after an independent administrator approves; the destination must be effective, and an SM must have an active destination BM. The original application branch is immutable. Open original-branch cases, source-branch team memberships and BM direct reports must be dealt with explicitly before transfer; no silent reallocation or deletion is allowed.
+- Transfer requests are effective on approval, not a scheduled future transfer. The audit shows source, destination, actor, reason and decision time.
+- Team branch scope and queue filters use branch names with stored IDs as values. Existing numeric region codes remain supported; a textual-region catalogue is not yet represented by stable numeric region IDs.
+- Allocation displays queue totals by All, Assigned, Unassigned and Overdue plus workload; the case branch/customer names and alert application numbers come from their owning schemas. Organisation permissions govern organisation APIs, not the entire LOS stage/action registry.

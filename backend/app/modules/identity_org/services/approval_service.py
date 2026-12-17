@@ -23,6 +23,20 @@ def apply_identity_change(change, checker_id, reason):
                     connection.execute(assignments.insert().values(**values))
             else:
                 connection.execute(assignments.delete().filter_by(**values))
+        elif change["entity"] == "employee_transfer":
+            from app.modules.identity_org.services.identity_service import has_role
+            from app.modules.identity_org.services.branch_transfer import validate_transfer
+            if not has_role(checker_id, {"SUPER_ADMIN", "ADMIN"}):
+                raise PermissionError("Only an administrator can approve employee transfers")
+            if checker_id == data["employee_id"]:
+                raise PermissionError("Employees cannot approve their own transfer")
+            old, new, manager_id = validate_transfer(connection, data)
+            assignments, users = table("identity", "user_branch_roles"), table("identity", "users")
+            if not connection.execute(select(assignments).filter_by(**new)).first():
+                connection.execute(assignments.insert().values(**new))
+            connection.execute(assignments.delete().filter_by(**old))
+            connection.execute(users.update().where(users.c.id == data["employee_id"]).values(
+                reporting_to_user_id=manager_id))
         elif change["entity"] == "role_permissions":
             roles, matrix = table("identity", "roles"), table("identity", "role_permission")
             role = connection.execute(select(roles).where(roles.c.id == data["role_id"])).mappings().one_or_none()
