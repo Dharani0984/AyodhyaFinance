@@ -250,3 +250,10 @@ Keep the four original response samples outside git. Prepare redacted fixtures d
 - This is data capture, not KYC verification. Photo, signature, identity evidence, bank information and verification still follow the approved Application and Pre-Ops rules. OTP provider integration, referral customer lookup, identity correction workflow, admin-editable demographic picklists and a district master are not introduced in this increment.
 
 Legacy case visibility: where an active, effective approved product configuration cannot be resolved, authorised case summary and history remain readable with an explicit configuration blocker. Do not permit legacy case mutations or policy evaluation based on missing or stale configuration. Product replacement and approval remain governed by maker-checker.
+
+### Product document mapping (Application, Phase 2)
+
+- A document-master approval and a product-version approval are separate. Application upload options use only exact document versions mapped to the currently effective approved product/sub-product. They are not inferred from similarly named products or the latest globally approved document.
+- Masters > Products > Documents lists mapped product names, variants, version, and whether each assignment is effective and upload-enabled. Filter by product/version and mapped/unmapped status. Open that exact product's mapping to see mandatory categories and selected versions. Existing approved versions are read-only; a maker creates a product draft, corrects the mappings, and saves. The existing effective product remains unchanged until a different checker publishes the revision.
+- The server rejects duplicate canonical document categories, invalid document versions, missing mandatory mappings, unapproved document versions, and missing upload limits or ineffective document dates when publishing. Existing product charge approval requirements remain in force. No automatic policy approval or data migration is performed.
+- Existing Application cases can refresh the checklist after approval; uploaded documents are retained and their review status is separate from upload completeness.

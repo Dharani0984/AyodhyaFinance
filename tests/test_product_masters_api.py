@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, datetime
 
 from alembic import command
 from alembic.config import Config
@@ -101,4 +101,58 @@ def test_effective_policy_uses_product_override_then_global(tmp_path, monkeypatc
     assert result.status_code==200 and result.json()["policies"]["foir_max_pct"]==55
     result=client.get("/api/policies/effective/BNPL",headers={"X-Test-User":"3"})
     assert result.status_code==200 and result.json()["policies"]["foir_max_pct"]==40
+    for engine in engines.values(): engine.dispose()
+
+
+def test_document_approval_does_not_replace_product_mapping_until_checker_publishes(tmp_path, monkeypatch):
+    from app.modules.product_policy import public
+    from app.shared.rule_registry import application_document_requirements, evaluate_application_rules
+    client, engines, table = master_client(tmp_path, monkeypatch)
+    monkeypatch.setattr(public, "database", lambda service: engines[service])
+    monkeypatch.setattr(public, "table", table)
+    maker, checker = {"X-Test-User": "2"}, {"X-Test-User": "3"}
+    products = client.get("/api/masters/products", headers=maker).json()["items"]
+    product = next(row for row in products if row["product_code"] == "PERSONAL_EMPLOYEE" and row["sub_product_code"] == "STANDARD")
+    product_id = product["id"]
+    mappings = client.get(f"/api/masters/products/{product_id}/mappings", headers=maker).json()
+    selected = mappings["documents"]
+    assert {item["document_type"] for item in selected} >= {"AADHAAR", "PAN", "ADDRESS_PROOF", "PHOTOGRAPH", "SALARY_SLIPS", "BANK_STATEMENT", "EMPLOYMENT_ID"}
+    # Simulate the legacy partial catalogue: approved product, only Aadhaar mapped.
+    with engines["los"].begin() as conn:
+        p = table("los", "product_versions")
+        d = table("los", "document_checklist_versions")
+        m = table("los", "product_document_mappings")
+        c = table("los", "charge_versions")
+        conn.execute(p.update().where(p.c.id == product_id).values(approval_status="APPROVED", published_at=datetime.now()))
+        conn.execute(d.update().where(d.c.id.in_([item["document_version_id"] for item in selected])).values(status="APPROVED"))
+        conn.execute(c.update().where(c.c.id.in_([item["charge_version_id"] for item in mappings["charges"]])).values(status="APPROVED"))
+        aadhaar = next(item for item in selected if item["document_type"] == "AADHAAR")
+        conn.execute(m.delete().where(m.c.product_version_id == product_id, m.c.document_version_id != aadhaar["document_version_id"]))
+    def available():
+        return public.get_document_checklist("PERSONAL_EMPLOYEE", "STANDARD")
+    assert [row["document_code"] for row in available()] == ["AADHAAR"]
+    docs = client.get("/api/masters/documents", headers=maker).json()["items"]
+    pan = next(item for item in docs if item["document_type"] == "PAN")
+    assert not any(link["product_version_id"] == product_id for link in pan["mapped_products"])
+    assert client.put(f"/api/masters/products/{product_id}/documents", json={"items": selected}, headers=maker).status_code == 409
+    body = {**product, "change_reason": "Correct mandatory product document mapping"}
+    revised = client.put(f"/api/masters/products/{product_id}", json=body, headers=maker)
+    assert revised.status_code == 200, revised.text
+    draft_id = revised.json()["id"]
+    assert client.post(f"/api/masters/products/{draft_id}/approve", json={"remarks": "Missing docs"}, headers=checker).status_code == 409
+    payload = {"items": [{"document_version_id": item["document_version_id"], "needs_review": item["needs_review"]} for item in selected]}
+    assert client.put(f"/api/masters/products/{draft_id}/documents", json=payload, headers=checker).status_code == 403
+    assert client.put(f"/api/masters/products/{draft_id}/documents", json={"items": payload["items"] + payload["items"][:1]}, headers=maker).status_code == 422
+    assert client.put(f"/api/masters/products/{draft_id}/documents", json=payload, headers=maker).status_code == 200
+    assert [row["document_code"] for row in available()] == ["AADHAAR"]
+    assert client.post(f"/api/masters/products/{draft_id}/approve", json={"remarks": "Self approval"}, headers=maker).status_code == 403
+    approved = client.post(f"/api/masters/products/{draft_id}/approve", json={"remarks": "Verified all mandatory mappings"}, headers=checker)
+    assert approved.status_code == 200, approved.text
+    catalog = available()
+    assert {row["document_code"] for row in catalog} == {item["document_type"] for item in selected}
+    config = product["configuration"]
+    requirements = application_document_requirements(catalog, evaluate_application_rules(config), [])
+    assert all(item["upload_code"] for item in requirements if item["mandatory"])
+    pan = next(item for item in client.get("/api/masters/documents", headers=maker).json()["items"] if item["document_type"] == "PAN")
+    assert any(link["product_version_id"] == draft_id and link["effective"] for link in pan["mapped_products"])
     for engine in engines.values(): engine.dispose()

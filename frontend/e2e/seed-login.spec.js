@@ -118,6 +118,45 @@ test('isolated MySQL seed permits Hyderabad BM login and shows the assigned lead
   await page.getByRole('button',{name:'Refresh checklist'}).click();
   await expect(select.locator('option:disabled')).toHaveCount(0);
   await expect(select.locator('option')).toHaveCount(8);
+  // An approved new document version is not automatically selected by an existing product.
+  const linkedPAN=(await (await request.get('/api/masters/documents')).json()).items.find(item=>item.id===pan.id);
+  const link=linkedPAN.mapped_products.find(item=>item.product_code==='PERSONAL_EMPLOYEE'&&item.sub_product_code==='STANDARD'&&item.effective);
+  expect(link).toBeTruthy();
+  const activeProduct=(await (await request.get('/api/masters/products')).json()).items.find(item=>item.id===link.product_version_id);
+  expect((await request.post('/api/login',{data:{identifier:'POLICYMAKER01',password:process.env.DEMO_EMPLOYEE_PASSWORD}})).ok()).toBeTruthy();
+  const newPANResponse=await request.put('/api/masters/documents/'+pan.id,{data:{...pan,max_size_mb:6,change_reason:'Update PAN upload size for mapping regression'}});
+  expect(newPANResponse.status(),await newPANResponse.text()).toBe(200);
+  const newPAN=await newPANResponse.json();
+  const revision=await request.put('/api/masters/products/'+activeProduct.id,{data:{...activeProduct,change_reason:'Revise product document mapping for regression'}});
+  expect(revision.status(),await revision.text()).toBe(200);
+  const revisedProduct=await revision.json();
+  const mappingState=await (await request.get('/api/masters/products/'+revisedProduct.id+'/mappings')).json();
+  const revisedMappings=mappingState.documents;
+  // The development-only legacy seed may have no applicable charge. Configure
+  // the seeded processing fee rather than weakening the product publication gate.
+  let chargeIds=mappingState.charges.filter(item=>item.is_applicable).map(item=>item.charge_version_id);
+  if(!chargeIds.length){
+    const charges=(await (await request.get('/api/masters/charges')).json()).items;
+    chargeIds=[charges.find(row=>row.charge_code==='PROCESSING_FEE').id];
+    const chargeMapping=await request.put('/api/masters/products/'+revisedProduct.id+'/charges',{data:{items:chargeIds.map(charge_version_id=>({charge_version_id,is_applicable:true}))}});
+    expect(chargeMapping.status(),await chargeMapping.text()).toBe(200);
+  }
+  const saveMapping=await request.put('/api/masters/products/'+revisedProduct.id+'/documents',{data:{items:revisedMappings.map(item=>({document_version_id:item.document_version_id===pan.id?newPAN.id:item.document_version_id,needs_review:item.needs_review}))}});
+  expect(saveMapping.status(),await saveMapping.text()).toBe(200);
+  expect((await request.post('/api/login',{data:{identifier:'POLICYAPPROVER01',password:process.env.DEMO_EMPLOYEE_PASSWORD}})).ok()).toBeTruthy();
+  expect((await request.post('/api/masters/documents/'+newPAN.id+'/approve',{data:{remarks:'Verify new PAN version'}})).ok()).toBeTruthy();
+  const feeRows=(await (await request.get('/api/masters/charges')).json()).items;
+  for(const fee of feeRows.filter(row=>chargeIds.includes(row.id)&&row.status==='DRAFT_PENDING_APPROVAL')){
+    const feeApproval=await request.post('/api/masters/charges/'+fee.id+'/approve',{data:{remarks:'Review isolated test catalogue fee'}});
+    expect(feeApproval.status(),await feeApproval.text()).toBe(200);
+  }
+  const panLimit=async()=>Number((await (await page.request.get(intakeUrl)).json()).document_requirements.find(item=>item.code==='pan').max_size_mb);
+  expect(await panLimit()).toBe(Number(pan.max_size_mb));
+  const publish=await request.post('/api/masters/products/'+revisedProduct.id+'/approve',{data:{remarks:'Verify revised product mapping'}});
+  expect(publish.status(),await publish.text()).toBe(200);
+  await page.getByRole('button',{name:'Refresh checklist'}).click();
+  expect(await panLimit()).toBe(6);
+  await expect(select.locator('option:disabled')).toHaveCount(0);
   expect((await request.post('/api/login',{data:{identifier:'SUPER01',password:process.env.DEMO_EMPLOYEE_PASSWORD}})).ok()).toBeTruthy();
   const checklist=page.getByRole('region',{name:'Document checklist'});
   await expect(checklist.getByText(/Missing:/)).toBeVisible();
