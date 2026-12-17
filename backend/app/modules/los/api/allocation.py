@@ -119,30 +119,30 @@ def create_allocation_router(actor_dependency):
         assignments, summary, cases = (table("los", name) for name in
             ("allocation_assignments", "los_summary", "application_details"))
         requirements, products = table("los", "loan_requirement"), table("los", "product_versions")
-        teams, members, users, maps = (table("identity", name) for name in
-            ("allocation_teams", "team_members", "users", "stage_team_map"))
-        latest = select(assignments.c.id).where(assignments.c.application_id == cases.c.id,
-            assignments.c.stage_code == summary.c.stage,
-            assignments.c.status.in_(("OPEN", "UNASSIGNED"))).correlate(cases, summary).order_by(assignments.c.id.desc()).limit(1).scalar_subquery()
+        teams, members, users = (table("identity", name) for name in
+            ("allocation_teams", "team_members", "users"))
+        # LOS and Identity are separate databases. Only LOS-owned tables may
+        # appear in this query; enrich the rows from Identity after reading LOS.
+        previous = assignments.alias("latest_stage_assignment")
+        latest = select(previous.c.id).where(previous.c.application_id == cases.c.id,
+            previous.c.stage_code == summary.c.stage,
+            previous.c.status.in_(("OPEN", "UNASSIGNED"))).correlate(cases, summary).order_by(previous.c.id.desc()).limit(1).scalar_subquery()
         query = select(cases.c.id.label("application_id"), cases.c.application_number,cases.c.sourced_by_user_id,
             summary.c.stage, summary.c.status.label("case_status"), cases.c.branch_id,
             summary.c.stage_entered_at, requirements.c.requested_amount, products.c.product_code,
             products.c.sub_product_code, assignments.c.id.label("assignment_id"), assignments.c.team_id,
             assignments.c.assigned_user_id, assignments.c.assigned_at,
-            assignments.c.status.label("assignment_status"), teams.c.name.label("team_name"),
-            teams.c.manager_user_id, maps.c.tat_hours).select_from(
+            assignments.c.status.label("assignment_status")).select_from(
                 cases.join(summary, summary.c.application_id == cases.c.id)
                 .join(requirements, requirements.c.application_id == cases.c.id)
                 .join(products, products.c.id == requirements.c.product_version_id)
-                .outerjoin(assignments, assignments.c.id == latest)
-                .outerjoin(teams, teams.c.id == assignments.c.team_id)
-                .outerjoin(maps, maps.c.stage_code == summary.c.stage))
+                .outerjoin(assignments, (assignments.c.application_id == cases.c.id)
+                    & (assignments.c.stage_code == summary.c.stage) & (assignments.c.id == latest)))
         query=query.where(summary.c.status.notin_(("Completed","Rejected","Cancelled","Declined","Disbursed")))
-        allowed_stages = []
-        for name in ("Application", "Pre-Ops", "Credit", "Pre-Sanction", "Sanction", "Post-Ops", "Disbursal", "QC"):
-            mapping = allocation_stage_team(name)
-            if mapping and (allowed_teams is None or int(mapping["team_id"]) in allowed_teams):
-                allowed_stages.append(name)
+        stage_mappings = {name: allocation_stage_team(name) for name in
+            ("Application", "Pre-Ops", "Credit", "Pre-Sanction", "Sanction", "Post-Ops", "Disbursal", "QC")}
+        allowed_stages = [name for name, mapping in stage_mappings.items()
+            if mapping and (allowed_teams is None or int(mapping["team_id"]) in allowed_teams)]
         if allowed_teams is not None:
             query = query.where(or_(assignments.c.team_id.in_(allowed_teams),
                 (assignments.c.team_id.is_(None) & summary.c.stage.in_(allowed_stages))))
@@ -151,7 +151,7 @@ def create_allocation_router(actor_dependency):
                 raise HTTPException(403, "That team is outside your allocation scope")
             query = query.where(or_(assignments.c.team_id == team_id,
                 (assignments.c.team_id.is_(None) & summary.c.stage.in_([name for name in allowed_stages
-                    if allocation_stage_team(name) and int(allocation_stage_team(name)["team_id"]) == team_id]))))
+                    if int(stage_mappings[name]["team_id"]) == team_id]))))
         if stage: query = query.where(summary.c.stage == stage)
         if branch_id: query = query.where(cases.c.branch_id == branch_id)
         if user_filter: query = query.where(assignments.c.assigned_user_id == user_filter)
@@ -170,7 +170,6 @@ def create_allocation_router(actor_dependency):
             alert_query=select(alerts_table).where(alerts_table.c.resolved_at.is_(None))
             if allowed_teams is not None: alert_query=alert_query.where(alerts_table.c.team_id.in_(allowed_teams))
             alert_rows = connection.execute(alert_query.order_by(alerts_table.c.created_at.desc())).mappings().all()
-        user_ids = {int(row["assigned_user_id"]) for row in rows if row["assigned_user_id"]}
         if allowed_teams is None:
             team_query = select(teams.c.id, teams.c.team_code, teams.c.name, teams.c.manager_user_id).where(teams.c.status=="ACTIVE")
         else:
@@ -201,12 +200,15 @@ def create_allocation_router(actor_dependency):
         assigned_cases = []
         for raw in rows:
             row = dict(raw)
-            mapping = allocation_stage_team(row["stage"])
+            if row["stage"] not in stage_mappings:
+                stage_mappings[row["stage"]] = allocation_stage_team(row["stage"])
+            mapping = stage_mappings[row["stage"]]
             if row.get("team_id") is None and mapping:
                 row["team_id"] = mapping["team_id"]
-                row["team_name"] = mapping.get("team_name")
-                row["manager_user_id"] = mapping.get("manager_user_id")
-                row["tat_hours"] = mapping.get("tat_hours")
+            team = team_index.get(int(row["team_id"] or 0), {})
+            row["team_name"] = team.get("name")
+            row["manager_user_id"] = team.get("manager_user_id")
+            row["tat_hours"] = mapping.get("tat_hours") if mapping else None
             if row.get("assigned_user_id") is None and row["stage"] == "Application" and row.get("sourced_by_user_id"):
                 row["assigned_user_id"] = row["sourced_by_user_id"]
                 row["assignment_status"] = "OPEN"

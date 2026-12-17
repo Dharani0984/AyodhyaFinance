@@ -282,6 +282,40 @@ for(const [identifier,expected] of Object.entries(menus)){
       expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
       await page.screenshot({path:testInfo.outputPath(identifier+'-'+width+'.png')});
     }
+    // Navigation alone cannot prove the queue loads: use the real
+    // separate Identity and LOS MySQL schemas for every manager role.
+    if(expected.includes('Allocation')){
+      const loaded=page.waitForResponse(r=>r.url().endsWith('/api/los/allocation/queue')&&r.request().method()==='GET');
+      await nav.getByRole('button',{name:'Allocation',exact:true}).click();
+      const response=await loaded;
+      expect(response.status(),await response.text()).toBe(200);
+      const queue=await response.json();
+      await expect(page.getByRole('heading',{name:'Allocation',exact:true})).toBeVisible();
+      await expect(page.getByRole('heading',{name:'Unassigned cases',exact:true})).toBeVisible();
+      expect(queue.can_manage).toBe(true);
+      const ids=queue.cases.map(row=>row.application_id);
+      expect(new Set(ids).size).toBe(ids.length);
+      const teamIds=queue.teams.map(team=>team.id);
+      expect(teamIds.length).toBeGreaterThan(0);
+      for(const row of queue.cases.filter(item=>teamIds.includes(item.team_id))){
+        expect(row.team_name).toBe(queue.teams.find(team=>team.id===row.team_id).name);
+        expect(Number.isFinite(row.tat_left_hours)).toBe(true);
+      }
+      if(identifier==='SUPER01'){
+        expect(queue.cases.length).toBeGreaterThan(0);
+        expect(queue.cases.some(row=>row.assignment_id&&row.team_name)).toBeTruthy();
+        expect(queue.cases.some(row=>row.application_number==='APP-PREOPS-KYC-DEMO-001')).toBeTruthy();
+      }else{
+        expect(queue.cases.every(row=>teamIds.includes(row.team_id))).toBeTruthy();
+        const denied=await page.request.get('/api/los/allocation/queue?team_id=99999999');
+        expect(denied.status()).toBe(403);
+      }
+      const filtered=await page.request.get('/api/los/allocation/overview?team_id='+teamIds[0]);
+      expect(filtered.status(),await filtered.text()).toBe(200);
+      expect((await filtered.json()).cases.every(row=>row.team_id===teamIds[0])).toBeTruthy();
+    }else if(identifier==='SM001'){
+      expect((await page.request.get('/api/los/allocation/queue')).status()).toBe(403);
+    }
     await nav.getByRole('button',{name:'Collapse navigation'}).click();
     await expect(nav.getByRole('button',{name:'Expand navigation'})).toBeVisible();
     expect(await page.pageErrors()).toEqual([]);
