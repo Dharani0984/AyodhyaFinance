@@ -127,33 +127,20 @@ test('isolated MySQL seed permits Hyderabad BM login and shows the assigned lead
   const newPANResponse=await request.put('/api/masters/documents/'+pan.id,{data:{...pan,max_size_mb:6,change_reason:'Update PAN upload size for mapping regression'}});
   expect(newPANResponse.status(),await newPANResponse.text()).toBe(200);
   const newPAN=await newPANResponse.json();
-  const revision=await request.put('/api/masters/products/'+activeProduct.id,{data:{...activeProduct,change_reason:'Revise product document mapping for regression'}});
-  expect(revision.status(),await revision.text()).toBe(200);
-  const revisedProduct=await revision.json();
-  const mappingState=await (await request.get('/api/masters/products/'+revisedProduct.id+'/mappings')).json();
-  const revisedMappings=mappingState.documents;
-  // The development-only legacy seed may have no applicable charge. Configure
-  // the seeded processing fee rather than weakening the product publication gate.
-  let chargeIds=mappingState.charges.filter(item=>item.is_applicable).map(item=>item.charge_version_id);
-  if(!chargeIds.length){
-    const charges=(await (await request.get('/api/masters/charges')).json()).items;
-    chargeIds=[charges.find(row=>row.charge_code==='PROCESSING_FEE').id];
-    const chargeMapping=await request.put('/api/masters/products/'+revisedProduct.id+'/charges',{data:{items:chargeIds.map(charge_version_id=>({charge_version_id,is_applicable:true}))}});
-    expect(chargeMapping.status(),await chargeMapping.text()).toBe(200);
-  }
-  const saveMapping=await request.put('/api/masters/products/'+revisedProduct.id+'/documents',{data:{items:revisedMappings.map(item=>({document_version_id:item.document_version_id===pan.id?newPAN.id:item.document_version_id,needs_review:item.needs_review}))}});
-  expect(saveMapping.status(),await saveMapping.text()).toBe(200);
+  const mappingUrl='/api/masters/document-mappings/PERSONAL_EMPLOYEE/STANDARD';
+  const mappingState=await (await request.get(mappingUrl)).json();
+  const saveMapping=await request.post(mappingUrl,{data:{product_version_id:activeProduct.id,expected_active_id:mappingState.active_revision?.id??null,expected_pending_id:mappingState.pending_revision?.id??null,change_reason:'Revise PAN mapping without changing terms',items:mappingState.active_items.map(item=>({...item,document_version_id:item.document_version_id===pan.id?newPAN.id:item.document_version_id}))}});
+  expect(saveMapping.status(),await saveMapping.text()).toBe(201);
+  const pending=await saveMapping.json();
   expect((await request.post('/api/login',{data:{identifier:'POLICYAPPROVER01',password:process.env.DEMO_EMPLOYEE_PASSWORD}})).ok()).toBeTruthy();
   expect((await request.post('/api/masters/documents/'+newPAN.id+'/approve',{data:{remarks:'Verify new PAN version'}})).ok()).toBeTruthy();
-  const feeRows=(await (await request.get('/api/masters/charges')).json()).items;
-  for(const fee of feeRows.filter(row=>chargeIds.includes(row.id)&&row.status==='DRAFT_PENDING_APPROVAL')){
-    const feeApproval=await request.post('/api/masters/charges/'+fee.id+'/approve',{data:{remarks:'Review isolated test catalogue fee'}});
-    expect(feeApproval.status(),await feeApproval.text()).toBe(200);
-  }
   const panLimit=async()=>Number((await (await page.request.get(intakeUrl)).json()).document_requirements.find(item=>item.code==='pan').max_size_mb);
   expect(await panLimit()).toBe(Number(pan.max_size_mb));
-  const publish=await request.post('/api/masters/products/'+revisedProduct.id+'/approve',{data:{remarks:'Verify revised product mapping'}});
+  const publish=await request.post(mappingUrl+'/'+pending.id+'/approve',{data:{remarks:'Verify independent mapping'}});
   expect(publish.status(),await publish.text()).toBe(200);
+  const unchanged=(await (await request.get('/api/masters/products')).json()).items.find(item=>item.id===activeProduct.id);
+  expect(unchanged).toEqual(activeProduct);
+  expect((await (await request.get(mappingUrl)).json()).product_version_id).toBe(activeProduct.id);
   await page.getByRole('button',{name:'Refresh checklist'}).click();
   expect(await panLimit()).toBe(6);
   await expect(select.locator('option:disabled')).toHaveCount(0);

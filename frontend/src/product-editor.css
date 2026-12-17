@@ -26,3 +26,12 @@
 .document-product-links small{color:#64748b;font-size:11px}
 .master-editor-modal .catalog-mappings>.field-wide{grid-column:1/-1;margin:0}
 @media(max-width:800px){.document-mapping-action{align-items:flex-start;flex-direction:column}}
+
+.independent-document-mapping { display:grid; gap:16px; }
+.independent-document-mapping .table-scroll { overflow:auto; max-height:560px; }
+.independent-document-mapping table { width:100%; min-width:680px; }
+.independent-document-mapping th { position:sticky; top:0; background:#f1f5f9; z-index:1; }
+.independent-document-mapping td small { display:block; color:#64748b; }
+.independent-document-mapping input[type=checkbox] { width:18px; height:18px; }
+.independent-document-mapping details { border:1px solid #e2e8f0; border-radius:8px; padding:12px; }
+.independent-document-mapping summary { cursor:pointer; font-weight:600; }

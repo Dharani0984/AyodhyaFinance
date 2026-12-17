@@ -671,10 +671,17 @@ def update_product_version(version_id: int, data: ProductConfigurationUpdate, us
 def publish_product_version(version_id: int, user: Actor):
     require_master_role(user, {"SUPER_ADMIN", "POLICY_APPROVER"})
     products = table("los", "product_versions")
+    with database("los").connect() as connection:
+        source = connection.execute(select(products.c.product_code, products.c.sub_product_code).where(products.c.id == version_id)).first()
+    if source is None:
+        raise HTTPException(404, "Unpublished product draft not found")
     with database("los").begin() as connection:
+        connection.execute(select(products.c.id).where(products.c.product_code == source[0],
+            products.c.sub_product_code == source[1]).order_by(products.c.version).limit(1).with_for_update()).first()
         product = connection.execute(select(products).where(
-            products.c.id == version_id, products.c.published_at.is_(None)
-        )).mappings().one_or_none()
+            products.c.id == version_id, products.c.published_at.is_(None),
+            products.c.approval_status == "DRAFT_PENDING_APPROVAL", products.c.is_active.is_(True)
+        ).with_for_update()).mappings().one_or_none()
         if product is None:
             raise HTTPException(404, "Unpublished product draft not found")
         if product["created_by"] is not None and product["created_by"] == user:
@@ -683,13 +690,12 @@ def publish_product_version(version_id: int, user: Actor):
         if any(product[key] is None for key in ("category", "rate_min_pa", "rate_max_pa", "amount_min", "amount_max", "repayment_type")):
             raise HTTPException(422, "Complete the product master before approval")
         charge_map, charges = table("los", "product_charge_mappings"), table("los", "charge_versions")
-        document_map, documents = table("los", "product_document_mappings"), table("los", "document_checklist_versions")
+        from app.shared.product_document_mapping import mapped_document_rows
         mapped_charges = connection.execute(select(charges.c.name, charges.c.status).select_from(
             charge_map.join(charges, charges.c.id == charge_map.c.charge_version_id)
         ).where(charge_map.c.product_version_id == version_id, charge_map.c.is_applicable.is_(True))).mappings().all()
-        mapped_documents = connection.execute(select(documents.c.name, documents.c.status).select_from(
-            document_map.join(documents, documents.c.id == document_map.c.document_version_id)
-        ).where(document_map.c.product_version_id == version_id)).mappings().all()
+        mapped_documents = mapped_document_rows(connection, lambda name: table("los", name), product,
+            max(date.today(), product["effective_from"]))
         if not mapped_charges:
             raise HTTPException(409, "Select at least one applicable charge for this product")
         pending_charges = [item["name"] for item in mapped_charges if item["status"] != "APPROVED"]
@@ -700,6 +706,16 @@ def publish_product_version(version_id: int, user: Actor):
         pending_documents = [item["name"] for item in mapped_documents if item["status"] != "APPROVED"]
         if pending_documents:
             raise HTTPException(409, "Approve these selected document checklist items first: " + ", ".join(pending_documents))
+        from app.shared.rule_registry import normalize_document_code
+        day = max(date.today(), product["effective_from"])
+        if any(item["effective_from"] > day or (item["effective_to"] and item["effective_to"] < day)
+               or not item["allowed_formats"] or not item["max_size_mb"] or item["max_size_mb"] <= 0 for item in mapped_documents):
+            raise HTTPException(409, "Correct document effective dates or upload limits before publishing")
+        required = {normalize_document_code(code) for code in (product["configuration"] or {}).get("required_documents") or []}
+        mapped = {normalize_document_code(item["document_type"]) for item in mapped_documents
+                  if item["mandatory"] or not item.get("mapping_revision")}
+        if required - mapped or len({normalize_document_code(item["document_type"]) for item in mapped_documents}) != len(mapped_documents):
+            raise HTTPException(409, "Map every mandatory document and only one version per category before publishing")
         stamp = datetime.now(timezone.utc).replace(tzinfo=None)
         configuration = dict(product["configuration"] or {})
         configuration["policy_limits_pending"] = False

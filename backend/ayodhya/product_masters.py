@@ -10,6 +10,7 @@ import uuid
 from app.modules.audit.public import make_event, publish_event
 from app.modules.product_policy.public import publish_snapshot
 from app.shared.rule_registry import normalize_document_code
+from app.shared.product_document_mapping import mapped_document_rows, mapping_revision
 
 
 DRAFT = "DRAFT_PENDING_APPROVAL"
@@ -126,16 +127,15 @@ def create_product_master_router(database, table, actor_dependency, identify):
 
     def product_mappings(connection, product_id):
         charge_map, charge = read_table("product_charge_mappings"), read_table("charge_versions")
-        doc_map, doc = read_table("product_document_mappings"), read_table("document_checklist_versions")
+        products = read_table("product_versions")
+        product = connection.execute(select(products).where(products.c.id == product_id)).mappings().one()
         charges = connection.execute(select(charge_map.c.charge_version_id, charge_map.c.is_applicable,
             charge.c.charge_code, charge.c.name, charge.c.version, charge.c.status).select_from(
                 charge_map.join(charge, charge.c.id == charge_map.c.charge_version_id)
             ).where(charge_map.c.product_version_id == product_id).order_by(charge.c.charge_code)).mappings().all()
-        docs = connection.execute(select(doc_map.c.document_version_id, doc_map.c.needs_review,
-            doc.c.document_type, doc.c.name, doc.c.version, doc.c.status, doc.c.mandatory).select_from(
-                doc_map.join(doc, doc.c.id == doc_map.c.document_version_id)
-            ).where(doc_map.c.product_version_id == product_id).order_by(doc.c.document_type)).mappings().all()
-        return {"charges": [dict(x) for x in charges], "documents": [dict(x) for x in docs]}
+        docs = mapped_document_rows(connection, read_table, product, date.today())
+        return {"charges": [dict(x) for x in charges], "documents": docs,
+            "independent_mapping": mapping_revision(connection, read_table, product["product_code"], product["sub_product_code"], date.today()) is not None}
 
     def effective_product_ids(rows, day):
         effective_ids = {}
@@ -222,10 +222,13 @@ def create_product_master_router(database, table, actor_dependency, identify):
     def approve_product(version_id: int, data: DecisionInput, user: int = Depends(actor_dependency)):
         require_role(user, CHECKERS)
         products = read_table("product_versions")
+        with database("los").connect() as connection:
+            source = connection.execute(select(products.c.product_code, products.c.sub_product_code).where(products.c.id == version_id)).first()
+        if source is None:
+            raise HTTPException(404, "Product version not found")
         with database("los").begin() as connection:
-            row = connection.execute(select(products).where(products.c.id == version_id).with_for_update()).mappings().one_or_none()
-            if row is None:
-                raise HTTPException(404, "Product version not found")
+            lock_variant(connection, source[0], source[1])
+            row = connection.execute(select(products).where(products.c.id == version_id).with_for_update()).mappings().one()
             if row["approval_status"] != DRAFT or not row["is_active"]:
                 raise HTTPException(409, "Only pending product versions can be approved")
             if row["created_by"] is not None and row["created_by"] == user:
@@ -238,15 +241,10 @@ def create_product_master_router(database, table, actor_dependency, identify):
                 if row["tenure_type"] != "FLEXIBLE":
                     raise HTTPException(422, "Enter at least one tenure bound or select a non-standard tenure type")
             charge_map, charges = read_table("product_charge_mappings"), read_table("charge_versions")
-            document_map, documents = read_table("product_document_mappings"), read_table("document_checklist_versions")
             applicable_charges = connection.execute(select(charges.c.charge_code, charges.c.name, charges.c.status).select_from(
                 charge_map.join(charges, charges.c.id == charge_map.c.charge_version_id)
             ).where(charge_map.c.product_version_id == version_id, charge_map.c.is_applicable.is_(True))).mappings().all()
-            mapped_documents = connection.execute(select(documents.c.name, documents.c.status, documents.c.document_type,
-                documents.c.effective_from, documents.c.effective_to, documents.c.allowed_formats,
-                documents.c.max_size_mb).select_from(
-                document_map.join(documents, documents.c.id == document_map.c.document_version_id)
-            ).where(document_map.c.product_version_id == version_id)).mappings().all()
+            mapped_documents = mapped_document_rows(connection, read_table, row, max(date.today(), row["effective_from"]))
             if not applicable_charges:
                 raise HTTPException(409, "Select at least one applicable charge for this product")
             pending_charges = [item["name"] for item in applicable_charges if item["status"] != APPROVED]
@@ -271,6 +269,9 @@ def create_product_master_router(database, table, actor_dependency, identify):
             missing = sorted({normalize_document_code(code) for code in configuration.get("required_documents") or []} - mapped_codes)
             if missing:
                 raise HTTPException(409, "Map all mandatory product documents before publishing: " + ", ".join(missing))
+            required_codes = {normalize_document_code(code) for code in configuration.get("required_documents") or []}
+            if any(item.get("mapping_revision") and not item["mandatory"] and normalize_document_code(item["document_type"]) in required_codes for item in mapped_documents):
+                raise HTTPException(409, "Update independent document mapping to mark product-required documents mandatory")
             configuration["policy_limits_pending"] = False
             configuration["workflow_requirements_pending_business_approval"] = False
             stamp = now()
@@ -327,6 +328,8 @@ def create_product_master_router(database, table, actor_dependency, identify):
             product = connection.execute(select(products).where(products.c.id == version_id).with_for_update()).mappings().one_or_none()
             if product is None: raise HTTPException(404, "Product version not found")
             if product["approval_status"] != DRAFT or not product["is_active"]: raise HTTPException(409, "Only a product draft can be edited")
+            if mapping_revision(connection, read_table, product["product_code"], product["sub_product_code"], date.today()):
+                raise HTTPException(409, "Use Product Document Mapping to edit this variant's independently approved checklist")
             selected_codes = set()
             for item in data.items:
                 document_id = item.get("document_version_id")
@@ -345,6 +348,147 @@ def create_product_master_router(database, table, actor_dependency, identify):
                     needs_review=bool(item.get("needs_review", False)), created_at=now()))
         audit_master(user, "product_document_mapping", version_id, "UPDATE", new_value={"items": data.items})
         return {"product_version_id": version_id, "items": data.items}
+
+    class MappingItem(BaseModel):
+        document_version_id: int = Field(gt=0)
+        mandatory: bool = True
+        needs_review: bool = False
+
+    class MappingRevisionInput(BaseModel):
+        items: list[MappingItem] = Field(min_length=1, max_length=300)
+        product_version_id: int = Field(gt=0)
+        expected_pending_id: int | None = None
+        expected_active_id: int | None = None
+        change_reason: str = Field(min_length=5, max_length=500)
+
+    def lock_variant(connection, code, subcode):
+        products = read_table("product_versions")
+        connection.execute(select(products.c.id).where(products.c.product_code == code,
+            products.c.sub_product_code == subcode).order_by(products.c.version).limit(1).with_for_update()).first()
+
+    def current_product(connection, code, subcode, lock=False):
+        products = read_table("product_versions")
+        scope = select(products).where(products.c.product_code == code, products.c.sub_product_code == subcode)
+        if lock:
+            # Lock a stable variant row, not the latest version or latest mapping.
+            lock_variant(connection, code, subcode)
+        day = date.today()
+        query = scope.where(products.c.approval_status == APPROVED, products.c.is_active.is_(True),
+            products.c.published_at.is_not(None), products.c.effective_from <= day,
+            (products.c.effective_to.is_(None) | (products.c.effective_to >= day)))
+        result = connection.execute(query.order_by(products.c.version.desc()).limit(1).with_for_update() if lock
+            else query.order_by(products.c.version.desc()).limit(1)).mappings().one_or_none()
+        if not result:
+            raise HTTPException(409, "Approve an effective product version before configuring its independent document mapping")
+        return result
+
+    def required_variant_codes(connection, product):
+        products = read_table("product_versions")
+        configs = connection.execute(select(products.c.configuration).where(
+            products.c.product_code == product["product_code"], products.c.sub_product_code == product["sub_product_code"],
+            products.c.approval_status == APPROVED, products.c.is_active.is_(True), products.c.published_at.is_not(None),
+            (products.c.effective_to.is_(None) | (products.c.effective_to >= date.today())))).scalars()
+        return {normalize_document_code(code) for config in configs for code in (config or {}).get("required_documents") or []}
+
+    def validate_mapping_items(connection, product, items, approving=False):
+        documents = read_table("document_checklist_versions")
+        by_id = {row["id"]: row for row in connection.execute(select(documents).where(
+            documents.c.id.in_([item["document_version_id"] for item in items]))).mappings()}
+        codes = set()
+        required = required_variant_codes(connection, product)
+        for item in items:
+            doc = by_id.get(item["document_version_id"])
+            if not doc:
+                raise HTTPException(422, "Each mapping must reference an existing document version")
+            code = normalize_document_code(doc["document_type"])
+            if code in codes:
+                raise HTTPException(422, f'Select only one version of {doc["name"]}')
+            codes.add(code)
+            if code in required and not item["mandatory"]:
+                raise HTTPException(422, f'{doc["name"]} is mandatory under approved product policy')
+            if doc["status"] not in ({APPROVED} if approving else {APPROVED, DRAFT}):
+                raise HTTPException(409, f'Approve document master {doc["name"]} before publishing the mapping')
+            if approving and (doc["effective_from"] > date.today() or
+                (doc["effective_to"] and doc["effective_to"] < date.today()) or
+                not doc["allowed_formats"] or not doc["max_size_mb"] or doc["max_size_mb"] <= 0):
+                raise HTTPException(409, f'Correct effective dates or upload limits for {doc["name"]}')
+        missing = sorted(required - codes)
+        if missing:
+            raise HTTPException(422, "Map all mandatory product documents: " + ", ".join(missing))
+
+    def independent_mapping_state(connection, product):
+        revisions = read_table("product_document_mapping_revisions")
+        code, subcode = product["product_code"], product["sub_product_code"]
+        active = mapping_revision(connection, read_table, code, subcode, date.today())
+        pending = mapping_revision(connection, read_table, code, subcode, status=DRAFT)
+        rows = mapped_document_rows(connection, read_table, product, date.today())
+        items = [{"document_version_id": row["document_version_id"], "mandatory": bool(row["mandatory"]),
+                  "needs_review": bool(row["needs_review"])} for row in rows]
+        history = connection.execute(select(revisions).where(revisions.c.product_code == code,
+            revisions.c.sub_product_code == subcode).order_by(revisions.c.revision.desc())).mappings().all()
+        return {"product_version_id": product["id"], "product_version": product["version"],
+            "required_codes": sorted(required_variant_codes(connection, product)), "active_items": items,
+            "active_revision": row_dict(active) if active else None, "pending_revision": row_dict(pending) if pending else None,
+            "history": [row_dict(row) for row in history]}
+
+    @router.get("/document-mappings/{product_code}/{sub_product_code}")
+    def independent_mapping(product_code: str, sub_product_code: str, user: int = Depends(actor_dependency)):
+        require_role(user, MAKERS | CHECKERS)
+        with database("los").connect() as connection:
+            return independent_mapping_state(connection, current_product(connection, product_code, sub_product_code))
+
+    @router.post("/document-mappings/{product_code}/{sub_product_code}", status_code=201)
+    def submit_mapping(product_code: str, sub_product_code: str, data: MappingRevisionInput, user: int = Depends(actor_dependency)):
+        require_role(user, MAKERS)
+        revisions = read_table("product_document_mapping_revisions")
+        with database("los").begin() as connection:
+            product = current_product(connection, product_code, sub_product_code, lock=True)
+            state = independent_mapping_state(connection, product)
+            active, pending = state["active_revision"], state["pending_revision"]
+            if (product["id"] != data.product_version_id or (active or {}).get("id") != data.expected_active_id
+                    or (pending or {}).get("id") != data.expected_pending_id):
+                raise HTTPException(409, "Mapping changed. Reload the product document mapping and review again")
+            if pending and pending["maker_id"] != user:
+                raise HTTPException(409, "Another maker has a pending revision. Ask the checker to decide it first")
+            items = [item.model_dump() for item in data.items]
+            validate_mapping_items(connection, product, items)
+            version = connection.scalar(select(func.max(revisions.c.revision)).where(
+                revisions.c.product_code == product_code, revisions.c.sub_product_code == sub_product_code)) or 0
+            if pending:
+                connection.execute(revisions.update().where(revisions.c.id == pending["id"]).values(
+                    status=SUPERSEDED, decided_at=now(), decision_reason="Replaced by maker revision"))
+            result = connection.execute(revisions.insert().values(product_code=product_code, sub_product_code=sub_product_code,
+                revision=version + 1, source_product_version_id=product["id"], status=DRAFT, items=items,
+                previous_items=state["active_items"], maker_id=user, change_reason=data.change_reason, created_at=now()))
+            saved = row_dict(connection.execute(select(revisions).where(revisions.c.id == result.inserted_primary_key[0])).mappings().one())
+        audit_master(user, "document_mapping_revision", saved["id"], "SUBMIT", new_value=saved)
+        return saved
+
+    @router.post("/document-mappings/{product_code}/{sub_product_code}/{revision_id}/{decision}")
+    def decide_mapping(product_code: str, sub_product_code: str, revision_id: int, decision: str,
+                       data: DecisionInput, user: int = Depends(actor_dependency)):
+        require_role(user, CHECKERS)
+        if decision not in {"approve", "reject"} or not data.remarks.strip():
+            raise HTTPException(422, "Choose approve or reject and enter remarks")
+        revisions = read_table("product_document_mapping_revisions")
+        with database("los").begin() as connection:
+            product = current_product(connection, product_code, sub_product_code, lock=True)
+            row = connection.execute(select(revisions).where(revisions.c.id == revision_id,
+                revisions.c.product_code == product_code, revisions.c.sub_product_code == sub_product_code).with_for_update()).mappings().one_or_none()
+            if not row or row["status"] != DRAFT:
+                raise HTTPException(409, "Only pending mapping revisions can be decided")
+            if row["maker_id"] == user:
+                raise HTTPException(409, "Maker and checker must be different employees")
+            if decision == "approve":
+                if row["source_product_version_id"] != product["id"]:
+                    raise HTTPException(409, "Product version changed. Reject this revision and submit a fresh mapping")
+                validate_mapping_items(connection, product, row["items"], approving=True)
+            connection.execute(revisions.update().where(revisions.c.id == revision_id).values(
+                status=APPROVED if decision == "approve" else REJECTED, checker_id=user, decided_at=now(),
+                effective_from=date.today() if decision == "approve" else None, decision_reason=data.remarks))
+            saved = row_dict(connection.execute(select(revisions).where(revisions.c.id == revision_id)).mappings().one())
+        audit_master(user, "document_mapping_revision", revision_id, decision.upper(), old_value={"status": DRAFT}, new_value=saved)
+        return saved
 
     def decide_version(table_name, version_id, remarks, user, approve):
         target = read_table(table_name)
@@ -503,6 +647,21 @@ def create_product_master_router(database, table, actor_dependency, identify):
                 products.c.product_code, products.c.sub_product_code, products.c.product_name,
                 products.c.version, products.c.approval_status, products.c.is_active).select_from(
                 mappings.join(products, products.c.id == mappings.c.product_version_id))).mappings().all()
+            independent_ids = set()
+            independent_links = []
+            for product in product_rows:
+                if product["id"] not in effective_ids:
+                    continue
+                revision = mapping_revision(connection, read_table, product["product_code"], product["sub_product_code"], day)
+                if revision:
+                    independent_ids.add(product["id"])
+                    independent_links.extend({"document_version_id": item["document_version_id"],
+                        "product_version_id": product["id"], "product_code": product["product_code"],
+                        "sub_product_code": product["sub_product_code"], "product_name": product["product_name"],
+                        "version": product["version"], "approval_status": product["approval_status"],
+                        "is_active": product["is_active"], "mapping_revision": revision["revision"],
+                        "mandatory": item["mandatory"]} for item in revision["items"])
+            links = [link for link in links if link["product_version_id"] not in independent_ids] + independent_links
         by_document = {}
         documents_by_id = {row["id"]: row for row in rows}
         for link in links:

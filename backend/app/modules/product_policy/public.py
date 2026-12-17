@@ -5,6 +5,7 @@ from decimal import Decimal
 from sqlalchemy import select
 
 from app.shared.db import database, table
+from app.shared.product_document_mapping import mapped_document_rows
 from app.shared.events.bus import event_bus
 from .services.policy_engine import ProductUnavailable
 from app.shared.events.contracts import (
@@ -253,6 +254,13 @@ def get_application_product(product_code, sub_product_code, as_of_date=None):
     if legacy and legacy[1]:
         configuration.update(dict(legacy[1]))
     catalog = get_document_catalog(product["product_code"], product["sub_product_code"], day, version=product["version"])
+    # Independent mandatory assignments are part of both Sales and Pre-Ops readiness,
+    # even if a mapped document master later becomes unavailable.
+    if any(item.get("mapping_revision") is not None for item in catalog):
+        from app.shared.rule_registry import normalize_document_code
+        required = {normalize_document_code(code) for code in configuration.get("required_documents") or []}
+        required.update(normalize_document_code(item["document_code"]) for item in catalog if item["mandatory"])
+        configuration["required_documents"] = sorted(required)
     return {
         "id": product["id"], "product_code": product["product_code"],
         "sub_product_code": product["sub_product_code"], "version": product["version"],
@@ -277,9 +285,7 @@ def get_document_catalog(product_code, sub_product_code, as_of_date=None, *, ver
     from decimal import Decimal, InvalidOperation
     day = date.fromisoformat(as_of_date) if isinstance(as_of_date, str) else as_of_date or date.today()
     products = table("los", "product_versions")
-    mappings = table("los", "product_document_mappings")
-    documents = table("los", "document_checklist_versions")
-    query = select(products.c.id).where(products.c.product_code == product_code,
+    query = select(products).where(products.c.product_code == product_code,
         products.c.sub_product_code == sub_product_code, products.c.approval_status == "APPROVED",
         products.c.is_active.is_(True), products.c.published_at.is_not(None),
         products.c.effective_from <= day,
@@ -287,19 +293,12 @@ def get_document_catalog(product_code, sub_product_code, as_of_date=None, *, ver
     if version is not None:
         query = query.where(products.c.version == version)
     with database("los").connect() as connection:
-        product_id = connection.scalar(query.order_by(products.c.version.desc()).limit(1))
-        if product_id is None:
+        product = connection.execute(query.order_by(products.c.version.desc()).limit(1)).mappings().one_or_none()
+        if product is None:
             return []
-        rows = connection.execute(select(
-            documents.c.document_type, documents.c.name, documents.c.mandatory,
-            documents.c.applicant_type, documents.c.allowed_formats,
-            documents.c.max_size_mb, mappings.c.needs_review,
-            documents.c.version, documents.c.status, documents.c.effective_from, documents.c.effective_to,
-        ).select_from(mappings.join(documents, documents.c.id == mappings.c.document_version_id))
-         .where(mappings.c.product_version_id == product_id)
-         .order_by(documents.c.document_type, documents.c.version.desc())).mappings().all()
+        rows = mapped_document_rows(connection, lambda name: table("los", name), product, day)
     result = []
-    for row in rows:
+    for row in sorted(rows, key=lambda item: item["document_type"]):
         status = row["status"]
         if status == "DRAFT_PENDING_APPROVAL":
             reason = "Awaiting document master approval"
@@ -317,6 +316,7 @@ def get_document_catalog(product_code, sub_product_code, as_of_date=None, *, ver
             "name": row["name"], "mandatory": row["mandatory"], "applicant_type": row["applicant_type"],
             "allowed_formats": row["allowed_formats"], "max_size_mb": row["max_size_mb"],
             "needs_review": row["needs_review"], "version": row["version"], "status": status,
+            "mapping_revision": row["mapping_revision"],
             "upload_available": reason is None, "configuration_reason": reason})
     return result
 

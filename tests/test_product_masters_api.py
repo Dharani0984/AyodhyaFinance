@@ -155,4 +155,45 @@ def test_document_approval_does_not_replace_product_mapping_until_checker_publis
     assert all(item["upload_code"] for item in requirements if item["mandatory"])
     pan = next(item for item in client.get("/api/masters/documents", headers=maker).json()["items"] if item["document_type"] == "PAN")
     assert any(link["product_version_id"] == draft_id and link["effective"] for link in pan["mapped_products"])
+    # Independent revisions must not create another loan terms version.
+    url = "/api/masters/document-mappings/PERSONAL_EMPLOYEE/STANDARD"
+    original_products = client.get("/api/masters/products", headers=maker).json()["items"]
+    state = client.get(url, headers=maker).json()
+    assert state["product_version_id"] == draft_id
+    assert state["active_revision"] is None
+    original_items = state["active_items"]
+    admin = {"X-Test-User": "4"}
+    new_doc = client.put(f"/api/masters/documents/{pan['id']}", json={**pan, "max_size_mb": 6,
+        "change_reason": "Update PAN limit independently"}, headers=maker)
+    assert new_doc.status_code == 200, new_doc.text
+    replacement = new_doc.json()
+    items = [{**item, "document_version_id": replacement["id"] if item["document_version_id"] == pan["id"]
+              else item["document_version_id"]} for item in original_items]
+    payload = {"product_version_id": draft_id, "expected_active_id": None, "expected_pending_id": None,
+               "change_reason": "Independent checklist update", "items": items}
+    assert client.post(url, json=payload, headers=checker).status_code == 403
+    assert client.post(url, json={**payload, "items": items[:1]}, headers=maker).status_code == 422
+    assert client.post(url, json={**payload, "items": items + items[:1]}, headers=maker).status_code == 422
+    assert client.post(url, json={**payload, "items": [{**i, "mandatory": False} for i in items]}, headers=maker).status_code == 422
+    pending = client.post(url, json=payload, headers=admin)
+    assert pending.status_code == 201, pending.text
+    revision_id = pending.json()["id"]
+    assert client.post(url, json=payload, headers=admin).status_code == 409
+    assert client.post(f"{url}/{revision_id}/approve", json={"remarks": "Self approval"}, headers=admin).status_code == 409
+    assert client.post(f"{url}/{revision_id}/approve", json={"remarks": "Master not approved"}, headers=checker).status_code == 409
+    assert next(d for d in available() if d["document_code"] == "PAN")["max_size_mb"] == pan["max_size_mb"]
+    assert client.post(f"/api/masters/documents/{replacement['id']}/approve", json={"remarks": "Checked new limit"}, headers=checker).status_code == 200
+    approved = client.post(f"{url}/{revision_id}/approve", json={"remarks": "Checked mapping"}, headers=checker)
+    assert approved.status_code == 200, approved.text
+    assert next(d for d in available() if d["document_code"] == "PAN")["max_size_mb"] == 6
+    assert client.get("/api/masters/products", headers=maker).json()["items"] == original_products
+    state = client.get(url, headers=maker).json()
+    assert state["active_revision"]["id"] == revision_id
+    assert state["pending_revision"] is None
+    pending = client.post(url, json={**payload, "expected_active_id": revision_id, "items": original_items}, headers=maker)
+    assert pending.status_code == 201, pending.text
+    rejected = client.post(f"{url}/{pending.json()['id']}/reject", json={"remarks": "Keep approved limit"}, headers=checker)
+    assert rejected.status_code == 200
+    assert next(d for d in available() if d["document_code"] == "PAN")["max_size_mb"] == 6
+    assert client.get(url, headers=maker).json()["history"][0]["status"] == "REJECTED"
     for engine in engines.values(): engine.dispose()
