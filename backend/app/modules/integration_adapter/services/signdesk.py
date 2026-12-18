@@ -1,6 +1,7 @@
 """SignDesk v2 create APIs; safe environment selection and explicit pending states."""
 import base64
 import json
+import math
 import os
 import re
 from decimal import Decimal, ROUND_CEILING
@@ -41,30 +42,153 @@ def _credentials(target, service):
             os.getenv(prefix + "REQUEST_URL", "").strip())
 
 
-def signdesk_configuration():
+UAT_JSON_FIELDS = {
+    "COMPANY_JSON": "Approved legal name and first-party address (street_address, city, two-letter state code).",
+    "KFS_CATEGORIES_JSON": "Approved state/product mapping to positive integer vendor article codes.",
+    "SIGNATURE_POSITIONS_JSON": "SANCTION_ORDER and KFS last-page rectangles with numeric x1, y1, x2, y2.",
+}
+
+
+def _nonempty_string(value):
+    return isinstance(value, str) and bool(value.strip())
+
+
+def _valid_company(value):
+    if not isinstance(value, dict) or set(value) != {"name", "address"}:
+        return False
+    name, address = value["name"], value["address"]
+    if not _nonempty_string(name) or not re.fullmatch(r"[A-Za-z0-9\s]+", name):
+        return False
+    if not isinstance(address, dict) or not {"street_address", "city", "state"} <= address.keys():
+        return False
+    if not address.keys() <= {"street_address", "city", "state", "locality", "pincode", "country"}:
+        return False
+    if not all(_nonempty_string(v) for v in address.values()):
+        return False
+    return (3 <= len(address["street_address"]) <= 200
+            and bool(re.fullmatch(r"[A-Za-z0-9,.:/\s-]+", address["street_address"]))
+            and len(address["city"]) <= 30
+            and bool(re.fullmatch(r"[A-Za-z0-9]+[A-Za-z0-9 ]*", address["city"]))
+            and address["state"] in STAMP_STATES
+            and ("locality" not in address or bool(re.fullmatch(r"[A-Za-z0-9,.:/\s-]+", address["locality"])))
+            and ("pincode" not in address or bool(re.fullmatch(r"[0-9]{6}", address["pincode"])))
+            and ("country" not in address or address["country"] in {"India", "india"}))
+
+
+def _valid_categories(value):
+    return (isinstance(value, dict) and bool(value)
+            and all(state in STAMP_STATES and isinstance(products, dict) and bool(products)
+                    and all(_nonempty_string(product) and product == product.strip().upper()
+                            and type(category) is int and category > 0
+                            for product, category in products.items())
+                    for state, products in value.items()))
+
+
+def _valid_rectangle(coords):
+    return (isinstance(coords, dict) and set(coords) == {"x1", "y1", "x2", "y2"}
+            and all(type(v) is int or (type(v) is float and math.isfinite(v)) for v in coords.values())
+            and 0 <= coords["x1"] < coords["x2"] and 0 <= coords["y1"] < coords["y2"])
+
+
+def _valid_positions(value):
+    return (isinstance(value, dict) and set(value) == {"SANCTION_ORDER", "KFS"}
+            and all(_valid_rectangle(coords) for coords in value.values()))
+
+
+def _unique_json_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("Duplicate JSON key")
+        result[key] = value
+    return result
+
+
+def _uat_json_configuration():
+    """Return validated private values plus public, value-free diagnostics."""
+    validators = {"COMPANY_JSON": _valid_company, "KFS_CATEGORIES_JSON": _valid_categories,
+                  "SIGNATURE_POSITIONS_JSON": _valid_positions}
+    values, checks = {}, []
+    for field, validator in validators.items():
+        name = "SIGNDESK_UAT_" + field
+        raw = os.getenv(name, "").strip()
+        status = "MISSING"
+        if raw:
+            try:
+                value = json.loads(raw, object_pairs_hook=_unique_json_object)
+                if not validator(value):
+                    raise ValueError("Invalid schema")
+            except (ValueError, TypeError, RecursionError):
+                status = "INVALID"
+            else:
+                status = "CONFIGURED"
+                values[field] = value
+        checks.append({"name": name, "status": status, "detail": UAT_JSON_FIELDS[field]})
+    return values, checks
+
+
+def signdesk_uat_inputs(product_code, state_code):
+    """Private validated request inputs; never return these in case diagnostics."""
+    values, checks = _uat_json_configuration()
+    if any(check["status"] != "CONFIGURED" for check in checks):
+        raise ValueError("SignDesk UAT JSON configuration is incomplete")
+    category = values["KFS_CATEGORIES_JSON"].get(state_code, {}).get(product_code)
+    if category is None:
+        raise ValueError("No approved KFS vendor category configured for this state and product")
+    return values["COMPANY_JSON"], category, values["SIGNATURE_POSITIONS_JSON"]
+
+
+def signdesk_configuration(product_code=None):
     target = _provider_environment()
     if not target:
-        return {"environment": "UNKNOWN", "mode": "DISABLED", "ready": False,
-                "start_ready": False, "message": "Invalid SignDesk environment selection."}
+        return {"environment": "UNKNOWN", "app_environment": _environment() or "UNKNOWN",
+                "mode": "DISABLED", "ready": False, "start_ready": False,
+                "credentials_configured": False, "endpoints_configured": False,
+                "configuration_checks": [{"name": "ENVIRONMENT / SIGNDESK_ENVIRONMENT",
+                  "status": "INVALID", "detail": "Select LOCAL or UAT app environment for UAT provider; production isolation is mandatory."}],
+                "message": "Invalid SignDesk environment selection."}
     prefix = f"SIGNDESK_{target}_"
     mode = os.getenv(prefix + "MODE", "DISABLED").strip().upper()
     credentials = all(all(_credentials(target, service)[:2]) for service in UAT_URLS)
     endpoints = target == "UAT" and all(_credentials(target, service)[2] == url for service, url in UAT_URLS.items())
     ready = mode == "MOCK" and target != "PRODUCTION"
-    start_ready = mode == "SIGNDESK" and target == "UAT" and credentials and endpoints
+    checks, states = [], []
+    start_ready = False
+    if target == "UAT" and mode == "SIGNDESK":
+        for service, expected_url in UAT_URLS.items():
+            app_id, api_key, url = _credentials(target, service)
+            for field, value in (("APPLICATION_ID", app_id), ("REST_API_KEY", api_key)):
+                checks.append({"name": f"{prefix}{service}_{field}",
+                               "status": "CONFIGURED" if value else "MISSING",
+                               "detail": "Service-specific UAT credential; presence only, not authentication."})
+            checks.append({"name": f"{prefix}{service}_REQUEST_URL",
+                           "status": "CONFIGURED" if url == expected_url else "INVALID" if url else "MISSING",
+                           "detail": f"Expected documented UAT endpoint: {expected_url}"})
+        values, json_checks = _uat_json_configuration()
+        checks.extend(json_checks)
+        states = sorted(state for state, products in values.get("KFS_CATEGORIES_JSON", {}).items()
+                        if product_code is None or product_code in products)
+        if product_code is not None and not states and "KFS_CATEGORIES_JSON" in values:
+            checks.append({"name": "KFS category for current product", "status": "MISSING",
+                           "detail": "Configure a vendor-approved state/category mapping for this case product."})
+        start_ready = bool(states) and all(check["status"] == "CONFIGURED" for check in checks)
     if ready:
         message = "Test simulation only. No customer request or legally valid stamp/signature is created."
     elif start_ready:
-        message = "UAT create APIs configured. Signed PDF retrieval is not enabled; acceptance remains pending."
+        message = "UAT configuration validated locally. Select an approved state; signed PDF retrieval is not enabled."
+    elif target == "UAT" and mode == "SIGNDESK":
+        message = "SignDesk UAT configuration incomplete. Resolve the missing or invalid requirements below before starting."
+    elif target == "PRODUCTION":
+        message = "Production transport is disabled."
     elif mode == "SIGNDESK":
-        message = "Configure separate UAT eStamp/eSign credentials and documented request URLs. Production transport is disabled."
-    elif mode == "MOCK":
-        message = "Mock signing is prohibited in production."
+        message = "SignDesk creation is supported only in UAT."
     else:
         message = f"Configure {prefix}MODE in backend .env."
-    return {"environment": target, "mode": mode if mode in {"MOCK", "SIGNDESK"} else "DISABLED",
+    return {"environment": target, "app_environment": _environment(),
+            "mode": mode if mode in {"MOCK", "SIGNDESK"} else "DISABLED",
             "ready": ready, "start_ready": start_ready, "credentials_configured": credentials,
-            "endpoints_configured": endpoints, "message": message}
+            "endpoints_configured": endpoints, "configuration_checks": checks,
+            "configured_execution_states": states, "message": message}
 
 
 class _NoRedirect(HTTPRedirectHandler):
@@ -117,7 +241,7 @@ def stamp_payload(reference, content, customer, state_code, amount, category, sa
     amount = int(amount.to_integral_value(rounding=ROUND_CEILING))
     if amount > 9_999_999_999:
         raise ValueError("Approved stamp state, amount and vendor document category are required")
-    if not customer.get("full_name") or not company.get("name") or not all(company.get("address", {}).get(k) for k in ("street_address", "city", "state")):
+    if not customer.get("full_name") or not _valid_company(company):
         raise ValueError("Borrower name and configured first party address are required")
     return {"reference_id": reference, "first_party_name": company["name"],
             "second_party_name": customer["full_name"], "stamp_state": state_code,
@@ -137,7 +261,7 @@ def sign_payload(reference, sources, customer, position):
         encoded = _pdf(content)
         page = PdfReader(BytesIO(content)).pages[-1]
         coords = position.get(key, {})
-        if set(coords) != {"x1", "y1", "x2", "y2"} or not all(type(v) in (int, float) for v in coords.values()) or not (
+        if not _valid_rectangle(coords) or not (
             0 <= coords["x1"] < coords["x2"] <= float(page.mediabox.width)
             and 0 <= coords["y1"] < coords["y2"] <= float(page.mediabox.height)):
             raise ValueError(f"Configure valid last-page signature coordinates for {key}")

@@ -1,4 +1,5 @@
 import base64
+import json
 from decimal import Decimal
 from io import BytesIO
 
@@ -16,7 +17,8 @@ def pdf():
     return out.getvalue()
 
 
-def test_local_app_can_select_uat_without_production_fallback(monkeypatch):
+@pytest.fixture
+def uat_env(monkeypatch):
     monkeypatch.setenv("ENVIRONMENT", "local")
     monkeypatch.setenv("SIGNDESK_ENVIRONMENT", "UAT")
     monkeypatch.setenv("SIGNDESK_UAT_MODE", "SIGNDESK")
@@ -24,6 +26,20 @@ def test_local_app_can_select_uat_without_production_fallback(monkeypatch):
         monkeypatch.setenv(f"SIGNDESK_UAT_{service}_APPLICATION_ID", service+"-id")
         monkeypatch.setenv(f"SIGNDESK_UAT_{service}_REST_API_KEY", service+"-key")
         monkeypatch.setenv(f"SIGNDESK_UAT_{service}_REQUEST_URL", url)
+    # Synthetic test data only, not Ayodhya's vendor article codes or real coordinates.
+    values = {
+        "COMPANY_JSON": {"name": "Test Company", "address": {
+            "street_address": "Test Street", "city": "Test City", "state": "TS"}},
+        "KFS_CATEGORIES_JSON": {"TS": {"PERSONAL_EMPLOYEE": 987654}, "AP": {"OTHER": 987655}},
+        "SIGNATURE_POSITIONS_JSON": {key: {"x1": 10, "y1": 20, "x2": 30, "y2": 40}
+                                     for key in ("SANCTION_ORDER", "KFS")},
+    }
+    for key, value in values.items():
+        monkeypatch.setenv("SIGNDESK_UAT_"+key, json.dumps(value))
+    return values
+
+
+def test_local_app_can_select_uat_without_production_fallback(monkeypatch, uat_env):
     assert sd.signdesk_configuration()["start_ready"]
     assert not sd.signdesk_configuration()["ready"]
     assert sd._credentials("UAT", "ESTAMP") != sd._credentials("UAT", "ESIGN")
@@ -65,15 +81,7 @@ def test_sign_request_two_distinct_pdfs_and_no_false_success(monkeypatch, pdf):
         sd.signdesk_sign(request)
 
 
-def test_http_uses_service_specific_headers_and_documented_url(monkeypatch):
-    import json
-    monkeypatch.setenv("ENVIRONMENT", "local")
-    monkeypatch.setenv("SIGNDESK_ENVIRONMENT", "UAT")
-    monkeypatch.setenv("SIGNDESK_UAT_MODE", "SIGNDESK")
-    for service, url in sd.UAT_URLS.items():
-        monkeypatch.setenv(f"SIGNDESK_UAT_{service}_APPLICATION_ID", service+"-id")
-        monkeypatch.setenv(f"SIGNDESK_UAT_{service}_REST_API_KEY", service+"-key")
-        monkeypatch.setenv(f"SIGNDESK_UAT_{service}_REQUEST_URL", url)
+def test_http_uses_service_specific_headers_and_documented_url(monkeypatch, uat_env):
     calls = []
     class Response:
         def __enter__(self):
@@ -122,3 +130,92 @@ def test_invalid_and_encrypted_pdfs_rejected(pdf):
     for content in (b"%PDF-1.4\ncorrupt", encrypted.getvalue()):
         with pytest.raises(ValueError, match="PDF must be readable"):
             sd._pdf(content)
+
+
+def test_missing_three_json_configs_block_start_without_leaking_values(monkeypatch, uat_env):
+    for name in sd.UAT_JSON_FIELDS:
+        monkeypatch.delenv("SIGNDESK_UAT_" + name)
+    result = sd.signdesk_configuration("PERSONAL_EMPLOYEE")
+    assert result["credentials_configured"] and result["endpoints_configured"]
+    assert not result["start_ready"]
+    assert {row["name"] for row in result["configuration_checks"] if row["status"] == "MISSING"} == {
+        "SIGNDESK_UAT_" + key for key in sd.UAT_JSON_FIELDS}
+    assert "ESIGN-key" not in str(result) and "Test Street" not in str(result)
+    with pytest.raises(ValueError, match="not configured"):
+        sd._post("ESTAMP", {})
+
+
+@pytest.mark.parametrize("field,value", [
+    ("COMPANY_JSON", '"private-invalid-value"'),
+    ("COMPANY_JSON", '{"name":"Test","address":[]}'),
+    ("COMPANY_JSON", '{"name":"Test","address":{"street_address":"Street","city":"City","state":"Telangana"}}'),
+    ("KFS_CATEGORIES_JSON", '{"TS":{"PERSONAL_EMPLOYEE":true}}'),
+    ("KFS_CATEGORIES_JSON", '{"TS":{"PERSONAL_EMPLOYEE":"12"}}'),
+    ("KFS_CATEGORIES_JSON", '{"TS":{"PERSONAL_EMPLOYEE":0}}'),
+    ("KFS_CATEGORIES_JSON", '{"TS":{"PERSONAL_EMPLOYEE":1},"TS":{"PERSONAL_EMPLOYEE":2}}'),
+    ("KFS_CATEGORIES_JSON", '{"ZZ":{"PERSONAL_EMPLOYEE":1}}'),
+    ("SIGNATURE_POSITIONS_JSON", '{}'),
+    ("SIGNATURE_POSITIONS_JSON", '{"SANCTION_ORDER":{"x1":0,"y1":0,"x2":NaN,"y2":1},"KFS":{"x1":0,"y1":0,"x2":1,"y2":1}}'),
+    ("SIGNATURE_POSITIONS_JSON", '{"SANCTION_ORDER":{"x1":2,"y1":0,"x2":1,"y2":1},"KFS":{"x1":0,"y1":0,"x2":1,"y2":1}}'),
+])
+def test_invalid_json_configuration_is_reported_safely(monkeypatch, uat_env, field, value):
+    monkeypatch.setenv("SIGNDESK_UAT_"+field, value)
+    status = sd.signdesk_configuration("PERSONAL_EMPLOYEE")
+    assert not status["start_ready"]
+    assert any(row["name"] == "SIGNDESK_UAT_"+field and row["status"] == "INVALID"
+               for row in status["configuration_checks"])
+    assert "private-invalid-value" not in str(status)
+
+
+def test_exact_url_mismatch_and_missing_credential_are_distinguished(monkeypatch, uat_env):
+    monkeypatch.setenv("SIGNDESK_UAT_ESIGN_REQUEST_URL", "https://unapproved.example/secret")
+    monkeypatch.delenv("SIGNDESK_UAT_ESTAMP_REST_API_KEY")
+    status = sd.signdesk_configuration()
+    checks = {row["name"]: row["status"] for row in status["configuration_checks"]}
+    assert checks["SIGNDESK_UAT_ESIGN_REQUEST_URL"] == "INVALID"
+    assert checks["SIGNDESK_UAT_ESTAMP_REST_API_KEY"] == "MISSING"
+    assert not status["start_ready"]
+    assert "unapproved.example" not in str(status)
+
+
+def test_state_mapping_is_scoped_to_the_current_product(uat_env):
+    status = sd.signdesk_configuration("PERSONAL_EMPLOYEE")
+    assert status["start_ready"] and status["configured_execution_states"] == ["TS"]
+    assert "987654" not in str(status)
+    company, category, positions = sd.signdesk_uat_inputs("PERSONAL_EMPLOYEE", "TS")
+    assert company == uat_env["COMPANY_JSON"]
+    assert category == uat_env["KFS_CATEGORIES_JSON"]["TS"]["PERSONAL_EMPLOYEE"]
+    assert positions == uat_env["SIGNATURE_POSITIONS_JSON"]
+    with pytest.raises(ValueError, match="No approved KFS"):
+        sd.signdesk_uat_inputs("PERSONAL_EMPLOYEE", "AP")
+    assert not sd.signdesk_configuration("UNMAPPED")["start_ready"]
+
+
+def test_production_cannot_use_uat_or_production_transport(monkeypatch, uat_env):
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    assert sd.signdesk_configuration()["environment"] == "UNKNOWN"
+    monkeypatch.setenv("SIGNDESK_ENVIRONMENT", "PRODUCTION")
+    monkeypatch.setenv("SIGNDESK_PRODUCTION_MODE", "SIGNDESK")
+    assert not sd.signdesk_configuration()["start_ready"]
+    with pytest.raises(ValueError, match="not configured"):
+        sd._post("ESIGN", {})
+
+
+def test_cli_reports_overrides_without_values(tmp_path, monkeypatch, capsys, uat_env):
+    import sys
+    from scripts import check_signdesk_config as cli
+
+    backend = tmp_path / "backend"
+    backend.mkdir()
+    (backend / ".env").write_text("SIGNDESK_UAT_ESIGN_REST_API_KEY=file-only-secret\n"
+                                  "SIGNDESK_UAT_ESIGN_REQUEST_URL=https://unapproved.example/secret\n")
+    monkeypatch.setattr(cli, "__file__", str(tmp_path / "scripts" / "check_signdesk_config.py"))
+    monkeypatch.setattr(sys, "argv", ["check_signdesk_config", "--product", "PERSONAL_EMPLOYEE"])
+    # The actual process takes precedence over a conflicting .env value.
+    assert cli.main() == 0
+    raw = capsys.readouterr().out
+    result = json.loads(raw)
+    assert set(result["process_overrides"]) == {
+        "SIGNDESK_UAT_ESIGN_REST_API_KEY", "SIGNDESK_UAT_ESIGN_REQUEST_URL"}
+    assert result["configuration"]["start_ready"]
+    assert not any(secret in raw for secret in ("file-only-secret", "unapproved.example", "ESIGN-key", "Test Street", "987654"))

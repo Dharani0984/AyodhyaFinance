@@ -13,7 +13,7 @@ import os
 import time
 import re
 from threading import Lock
-from .services.signdesk import signdesk_configuration, stamp_payload, sign_payload, signdesk_stamp, signdesk_sign
+from .services.signdesk import signdesk_configuration, signdesk_uat_inputs, stamp_payload, sign_payload, signdesk_stamp, signdesk_sign
 
 
 _payout_lock = Lock()
@@ -401,7 +401,7 @@ __all__ = ["analyze_bank_statement", "analyze_bureau", "check_cersai", "create_e
            "create_pack_signing_session", "register_enach_mandate", "request_estamp", "send_sign_link",
            "submit_credit_life", "submit_payout", "verify_aadhaar", "verify_bank_account", "verify_pan",
            "pull_credit_bureau", "check_negative_list", "set_mock_outcome", "get_mock_outcomes",
-           "selected_mock_outcome", "provider_configuration", "reset_circuit_breakers", "signdesk_configuration", "stamp_payload", "sign_payload", "signdesk_stamp", "signdesk_sign"]
+           "selected_mock_outcome", "provider_configuration", "reset_circuit_breakers", "signdesk_configuration", "signdesk_uat_inputs", "stamp_payload", "sign_payload", "signdesk_stamp", "signdesk_sign"]
 
 
 # Decorate the public provider boundary so all integrations—old and new—emit a

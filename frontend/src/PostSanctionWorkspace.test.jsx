@@ -82,7 +82,7 @@ describe('Sanction workflow',()=>{
     const access={'los.sanction.submit':true,'los.sanction.approve':true,
       'los.sanction.single_approval':true,'los.sanction.acceptance':true};
     const request=workspace({...issued,flow,sanction_access:access,sanction_documents_reviewed:true,
-      sanction_execution_configuration:{environment:'UAT',mode:'SIGNDESK',start_ready:true}},'Customer Acceptance');
+      sanction_execution_configuration:{environment:'UAT',mode:'SIGNDESK',start_ready:true,configured_execution_states:['TS']}},'Customer Acceptance');
     const start=await screen.findByRole('button',{name:'Start UAT e-Stamp and e-Sign'});
     expect(screen.queryByText('Read-only view')).toBeNull();
     fireEvent.change(screen.getByLabelText('Execution state (two-letter stamp code)'),{target:{value:'TS'}});
@@ -115,10 +115,31 @@ describe('Sanction workflow',()=>{
     expect(screen.getByRole('button',{name:'Record acceptance and lock KFS fees'}).disabled).toBe(true);
     expect(screen.getAllByRole('link',{name:'View reviewed PDF'})).toHaveLength(2);
   });
-  it('starts UAT only after state and confirmation, without recording acceptance',async()=>{
-    const request=workspace({...issued,sanction_documents_reviewed:true,sanction_execution_configuration:{environment:'UAT',mode:'SIGNDESK',ready:false,start_ready:true,message:'UAT configured'}},'Customer Acceptance');
+  it('shows incomplete configuration and a disabled UAT action rather than hiding it',async()=>{
+    const request=workspace({...issued,sanction_documents_reviewed:true,sanction_execution_configuration:{
+      environment:'UAT',mode:'SIGNDESK',ready:false,start_ready:false,configured_execution_states:[],
+      configuration_checks:[
+        {name:'SIGNDESK_UAT_ESIGN_REQUEST_URL',status:'INVALID',detail:'Expected documented UAT endpoint'},
+        {name:'SIGNDESK_UAT_COMPANY_JSON',status:'MISSING',detail:'Approved first party address'},
+        {name:'SIGNDESK_UAT_KFS_CATEGORIES_JSON',status:'MISSING',detail:'Approved vendor article codes'},
+        {name:'SIGNDESK_UAT_SIGNATURE_POSITIONS_JSON',status:'MISSING',detail:'Last-page coordinates'}
+      ]}},'Customer Acceptance');
     const start=await screen.findByRole('button',{name:'Start UAT e-Stamp and e-Sign'});
     expect(start.disabled).toBe(true);
+    expect(screen.getByRole('list',{name:'SignDesk configuration checks'})).toBeTruthy();
+    expect(screen.getByText('SIGNDESK_UAT_ESIGN_REQUEST_URL')).toBeTruthy();
+    expect(screen.getByText('SIGNDESK_UAT_COMPANY_JSON')).toBeTruthy();
+    expect(screen.getByLabelText('Execution state (two-letter stamp code)').disabled).toBe(true);
+    fireEvent.click(start);
+    expect(request.mock.calls.some(call=>call[2]==='POST')).toBe(false);
+    fireEvent.click(screen.getByRole('button',{name:'Refresh configuration'}));
+    await waitFor(()=>expect(request.mock.calls.filter(call=>call[0]==='/los/post-sanction/cases/13').length).toBeGreaterThan(1));
+  });
+  it('starts UAT only after state and confirmation, without recording acceptance',async()=>{
+    const request=workspace({...issued,sanction_documents_reviewed:true,sanction_execution_configuration:{environment:'UAT',mode:'SIGNDESK',ready:false,start_ready:true,configured_execution_states:['TS'],message:'UAT configured'}},'Customer Acceptance');
+    const start=await screen.findByRole('button',{name:'Start UAT e-Stamp and e-Sign'});
+    expect(start.disabled).toBe(true);
+    expect(screen.queryByRole('option',{name:'AP'})).toBeNull();
     fireEvent.change(screen.getByLabelText('Execution state (two-letter stamp code)'),{target:{value:'TS'}});
     fireEvent.click(screen.getByRole('checkbox',{name:/I confirm the execution state/}));
     expect(start.disabled).toBe(false);

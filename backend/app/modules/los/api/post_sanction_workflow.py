@@ -14,7 +14,7 @@ from app.modules.identity_org.public import (branch_access, branch_employees_by_
     branch_snapshot, employee_snapshot, role_codes, sanction_permissions)
 from app.modules.integration_adapter.public import (
     create_esign_request, register_enach_mandate, submit_payout, verify_bank_account,
-    request_estamp, signdesk_configuration, stamp_payload, sign_payload, signdesk_stamp, signdesk_sign,
+    request_estamp, signdesk_configuration, signdesk_uat_inputs, stamp_payload, sign_payload, signdesk_stamp, signdesk_sign,
 )
 from app.modules.documents.public import approved_kfs_stamp_amount
 from app.modules.los.services.document_storage import put_private_object, get_private_object
@@ -477,7 +477,7 @@ def create_post_sanction_router(actor_dependency):
             "flow": record["flow"], "settings": record["settings"], "roles": sorted(record["roles"]),
             "state": state, "issued_sanction_documents": issued_sanction_documents(state),
             "sanction_documents_reviewed": sanction_documents_reviewed(state),
-            "sanction_execution_configuration": signdesk_configuration(), "conditions": [dict(row) for row in condition_rows],
+            "sanction_execution_configuration": signdesk_configuration(record["product_code"]), "conditions": [dict(row) for row in condition_rows],
             "approvals": [dict(row) for row in approval_rows],
             "documents": [dict(row) for row in document_rows],
             "templates": {key: list_workflow_templates(key, record["product_code"])
@@ -714,9 +714,15 @@ def create_post_sanction_router(actor_dependency):
         record = case_record(application_id, user)
         guard(record, user, "Customer Acceptance")
         require_sanction_permission(record, user, "acceptance", "Customer Acceptance")
-        config = signdesk_configuration()
-        if not config["start_ready"] or not data.confirm_uat:
-            raise HTTPException(409, "Configure SignDesk UAT and explicitly confirm sandbox execution")
+        config = signdesk_configuration(record["product_code"])
+        if not config["start_ready"]:
+            blockers = [check["name"] + " (" + check["status"] + ")"
+                        for check in config["configuration_checks"] if check["status"] != "CONFIGURED"]
+            raise HTTPException(409, "SignDesk UAT not ready: " + (", ".join(blockers) or config["message"]))
+        if not data.confirm_uat:
+            raise HTTPException(409, "Explicitly confirm sandbox execution with test customer data")
+        if data.execution_state not in config["configured_execution_states"]:
+            raise HTTPException(422, "No approved KFS vendor category configured for this state and product")
         state = read_state(application_id) or {}
         sanction = state.get("sanction") or {}
         if not sanction or sanction.get("customer_acceptance") or date.today() > date.fromisoformat(sanction["valid_until"]):
@@ -736,10 +742,7 @@ def create_post_sanction_router(actor_dependency):
                     content, _ = get_private_object(row["storage_key"])
                     verify_source(content, doc["sha256"])
                     sources[doc["category"]] = content
-            company = json.loads(os.getenv("SIGNDESK_UAT_COMPANY_JSON") or "{}")
-            categories = json.loads(os.getenv("SIGNDESK_UAT_KFS_CATEGORIES_JSON") or "{}")
-            position = json.loads(os.getenv("SIGNDESK_UAT_SIGNATURE_POSITIONS_JSON") or "{}")
-            category = int(categories[data.execution_state][record["product_code"]])
+            company, category, position = signdesk_uat_inputs(record["product_code"], data.execution_state)
             amount = approved_kfs_stamp_amount(data.execution_state, sanction["amount"])
             borrower = record["customer_details"]
             reference = "AYO-" + hashlib.sha256(f"{application_id}:{sanction['approved_at']}".encode()).hexdigest()[:32]

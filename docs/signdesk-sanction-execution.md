@@ -21,15 +21,68 @@ SIGNDESK_UAT_SIGNATURE_POSITIONS_JSON=
 Populate each service's respective API credentials privately. Do not share or
 commit actual secrets. Production transport remains disabled.
 
-Configuration JSON structure (replace examples with approved data):
-- COMPANY_JSON: object with name and address object (street_address, city, state).
-- KFS_CATEGORIES_JSON: object keyed by two-letter execution state, then product
-  code, containing the approved vendor document category integer.
-- SIGNATURE_POSITIONS_JSON: object with SANCTION_ORDER and KFS keys, each mapping
-  to x1, y1, x2, y2 numeric coordinates on the final page. Verify positions on
-  both customer-language PDFs with the provider. No arbitrary defaults.
-- Configure effective approved KFS stamp duty rule in existing stamp duty master
-  for the execution state. It supplies the duty amount, not sample curl data.
+## Exact configuration schema and safe diagnostics
+
+The configuration names below are LOS environment variables, not raw vendor
+request fields. The structures are derived from **Request Stamp Paper API v2**,
+sections 4.1, 4.4.1 and 4.4.3, and **Create Sign Request API v2**, sections
+4.1, 4.3 and 4.4. The provider's example article codes and coordinates are
+illustrative and must not be copied as Ayodhya-approved values.
+
+Copy the following **incomplete templates** into the existing backend/.env only
+after replacing the empty strings/nulls with approved values. They deliberately
+fail readiness validation until completed. Preserve existing URLs and secrets
+if correct, and never commit them.
+
+```dotenv
+SIGNDESK_UAT_COMPANY_JSON='{"name":"Ayodhya Business Finance Private Limited","address":{"street_address":"","city":"","state":""}}'
+SIGNDESK_UAT_KFS_CATEGORIES_JSON='{"TS":{"PERSONAL_EMPLOYEE":null}}'
+SIGNDESK_UAT_SIGNATURE_POSITIONS_JSON='{"SANCTION_ORDER":{"x1":null,"y1":null,"x2":null,"y2":null},"KFS":{"x1":null,"y1":null,"x2":null,"y2":null}}'
+```
+
+- COMPANY_JSON: `name` is the verified legal lender name. `address` requires
+  `street_address` (3–200 characters), `city` (max 30 characters), `state`
+  (provider-supported two-letter state code, not the full name); optional
+  `locality`, `pincode` (six-digit string) and `country` (India). Use the
+  provider's permitted address character set. Confirm the first party details
+  with the company's authorized owner; this address is not the stamp execution state.
+- KFS_CATEGORIES_JSON: replace the example state key TS with the actual approved
+  execution state(s). Under each state, use the exact LOS product code (for
+  Personal/Employee Loan: PERSONAL_EMPLOYEE) and the **positive integer** article
+  code assigned by SignDesk to Ayodhya for KFS in that state. No quoted numbers,
+  booleans, nulls or unapproved fallback codes are accepted.
+- SIGNATURE_POSITIONS_JSON: both keys are required, with numeric nonnegative
+  x1, y1, x2, y2 and x1 < x2, y1 < y2. Coordinates must also fit within each
+  final PDF page; the service checks the original documents before stamping and
+  the returned stamped KFS before signing. Verify actual PDF placements in both
+  languages with the vendor (including the stamped PDF), not sample rectangles.
+- Configure an effective **approved KFS stamp duty rule** in the existing stamp
+  duty master for the same execution state. It supplies the duty amount, not
+  sample curl data.
+
+From the repository root on Windows, with the Python environment activated:
+
+```powershell
+python -m scripts.check_signdesk_config --product PERSONAL_EMPLOYEE
+```
+
+The command makes no DB or network calls. It reports each required variable as
+CONFIGURED, MISSING or INVALID without returning supplied credential, address,
+category or coordinate values. For endpoint mismatches it shows only the known
+expected UAT URL. It also lists variable *names* whose existing shell values
+override backend/.env (as they do at backend startup). Resolve any conflicting
+process settings in the actual backend terminal; do not overwrite secrets or
+change production isolation. Restart the backend to load .env changes. Refresh
+the case or click **Refresh configuration** to inspect the running API's effective
+status; a CLI in a different terminal cannot attest to another process's values.
+
+**CONFIGURED is local schema/presence validation, not provider authentication or
+approval of vendor values.** Start UAT remains disabled until both sets of
+credentials, exact documented URLs, all three JSON schemas, and an applicable
+state/product mapping are configured. A missing mapping for a particular
+product cannot fall back to another product or state. The approved stamp duty,
+reviewed documents, borrower contact and PDF coordinates are checked again
+before the provider call. No production transport is enabled.
 
 Use Sanction > Customer Acceptance after reviewing the issued documents. Select
 language and execution state; explicitly confirm sandbox execution with test data.
