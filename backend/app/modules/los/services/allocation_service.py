@@ -55,7 +55,8 @@ def _conflicts(application_id: int, stage_code: str) -> set[int]:
 
 
 def sync_credit_owner(connection, application_id, owner_id, now, *, actor_id=None,
-                      allocation_type="AUTO", reason="Global stage-entry allocation", workload=None):
+                      allocation_type="AUTO", reason="Global stage-entry allocation", workload=None,
+                      branch_id=None, tat_hours=None):
     """Persist the Credit workspace owner and append assignment history in one transaction.
 
     The global allocation transaction holds the summary row lock before calling this.
@@ -64,12 +65,20 @@ def sync_credit_owner(connection, application_id, owner_id, now, *, actor_id=Non
     state, assignments = (table("los", name) for name in ("credit_workflow_state", "credit_assignments"))
     current = connection.execute(select(state).where(
         state.c.application_id == application_id).with_for_update()).mappings().one_or_none()
+    tat_values = {}
+    if owner_id is not None and branch_id is not None and tat_hours is not None and not (current and current.get("tat_due_at")):
+        from app.modules.masters.public import add_working_hours
+        try:
+            started = (current or {}).get("tat_started_at") or now
+            tat_values = {"tat_started_at": started, "tat_due_at": add_working_hours(started, float(tat_hours), branch_id)}
+        except (RuntimeError, ValueError, TypeError):
+            logger.warning("Credit TAT cannot start: configure working hours and stage TAT for branch=%s", branch_id)
     if current is None:
         connection.execute(state.insert().values(application_id=application_id,
-            assigned_analyst_id=owner_id, priority="NORMAL", step_state={}, updated_at=now))
-    elif current["assigned_analyst_id"] != owner_id:
+            assigned_analyst_id=owner_id, priority="NORMAL", step_state={}, updated_at=now, **tat_values))
+    elif current["assigned_analyst_id"] != owner_id or tat_values:
         connection.execute(state.update().where(state.c.application_id == application_id).values(
-            assigned_analyst_id=owner_id, updated_at=now))
+            assigned_analyst_id=owner_id, updated_at=now, **tat_values))
     active = connection.execute(select(assignments).where(
         assignments.c.application_id == application_id, assignments.c.released_at.is_(None)
     ).order_by(assignments.c.id.desc())).mappings().all()
@@ -209,7 +218,8 @@ def allocate_stage_entry(application_id: int, stage_code: str, source_stage: str
                 assignee_user_id=person["user_id"]))
             if stage_code == "Credit":
                 sync_credit_owner(connection, application_id, person["user_id"], now,
-                    workload={"weighted_open_cases": person.get("weighted_open_cases", 0), "branch_id": branch_id})
+                    workload={"weighted_open_cases": person.get("weighted_open_cases", 0), "branch_id": branch_id},
+                    branch_id=branch_id, tat_hours=team_map.get("tat_hours"))
 
     selection = reserve_allocation_member(team_map, branch_id, conflicts, workload_loader,
         reservation_writer=write_reservation, preferred_user_id=previous_owner if prefer_previous_owner else None)

@@ -446,3 +446,52 @@ def test_existing_valid_global_credit_assignment_repairs_missing_workspace_owner
     assert allocation_service.reconcile_missing_credit_owners() == 1
     assert allocation_service.reconcile_missing_credit_owners() == 0
     assert client.get("/api/los/credit/cases/8").status_code == 200
+
+def test_deviation_manager_route_and_current_cam_blockers(monkeypatch, tmp_path):
+    client, tables, _, _, engine = _test_api(monkeypatch, database_path=tmp_path/"deviation-review.sqlite")
+    summary = tables[("los", "los_summary")]
+    appraisals = tables[("los", "credit_appraisals")]
+    deviations = tables[("los", "credit_deviations")]
+    with engine.begin() as conn:
+        conn.execute(summary.update().values(sub_stage="Deviations", status="Pending Review"))
+        conn.execute(appraisals.insert().values(id=1, application_id=8, version=1, status="SUBMITTED", created_by=9))
+        conn.execute(appraisals.insert().values(id=2, application_id=8, version=2, status="SUBMITTED", created_by=9,
+            eligibility={"rules":[{"rule_code":"EMPLOYER_TENURE_MIN","passed":False}]},
+            recommendation={"amount":"300000","tenure_months":24,"annual_rate_pct":"24"}))
+        conn.execute(deviations.insert().values(id=1, application_id=8, appraisal_id=1, rule_code="FOIR",
+            approver_role="CREDIT_MANAGER", status="REJECTED", maker_id=9))
+        conn.execute(deviations.insert().values(id=2, application_id=8, appraisal_id=2,
+            rule_code="EMPLOYER_TENURE_MIN", approver_role="CREDIT_MANAGER", status="PENDING", maker_id=9))
+    url="/api/los/credit/cases/8/deviations"
+    payload={"decision":"APPROVE","comment":"Evidence checked"}
+    assert client.post(url+"/2/decision",json=payload).status_code==403
+    assert client.post(url+"/complete",json={}).status_code==409
+    monkeypatch.setattr(cam_api,"role_codes",lambda _, branch_id=None: {"CREDIT_MANAGER"} if branch_id is None else {"CREDIT_ANALYST"})
+    assert client.post(url+"/2/decision",json=payload).status_code==403
+    monkeypatch.setattr(cam_api,"role_codes",lambda *_: {"CREDIT_MANAGER"})
+    assert client.post(url+"/1/decision",json=payload).status_code==404
+    result=client.post(url+"/2/decision",json=payload)
+    assert result.status_code==200,result.text
+    assert result.json()["next_step"]=="Recommendation"
+    with engine.connect() as conn:
+        assert conn.execute(summary.select()).mappings().one()["sub_stage"]=="Recommendation"
+        assert conn.execute(deviations.select().where(deviations.c.id==1)).mappings().one()["status"]=="REJECTED"
+        assert conn.execute(deviations.select().where(deviations.c.id==2)).mappings().one()["status"]=="APPROVED"
+    monkeypatch.setattr(cam_api,"role_codes",lambda *_: {"CREDIT_ANALYST"})
+    result=client.post("/api/los/credit/cases/8/recommendation",json={"decision":"APPROVE","remarks":"All deviations approved"})
+    assert result.status_code==200,result.text
+    with engine.connect() as conn:
+        assert conn.execute(summary.select()).mappings().one()["sub_stage"]=="Credit Approval"
+        chain=conn.execute(tables[("los","credit_approval_chain")].select()).mappings().one()
+        assert chain["role_code"]=="CREDIT_MANAGER" and chain["status"]=="PENDING"
+
+
+def test_legacy_deviation_review_can_complete_without_blockers(monkeypatch,tmp_path):
+    client,tables,_,_,engine=_test_api(monkeypatch,database_path=tmp_path/"deviation-complete.sqlite")
+    with engine.begin() as conn:
+        conn.execute(tables[("los","los_summary")].update().values(sub_stage="Deviation Review",status="Pending Review"))
+        conn.execute(tables[("los","credit_appraisals")].insert().values(application_id=8,version=1,status="SUBMITTED",
+            created_by=7,eligibility={"rules":[{"rule_code":"EMPLOYER_TENURE_MIN","passed":True}]}))
+    result=client.post("/api/los/credit/cases/8/deviations/complete",json={})
+    assert result.status_code==200,result.text
+    assert result.json()["next_step"]=="Recommendation"

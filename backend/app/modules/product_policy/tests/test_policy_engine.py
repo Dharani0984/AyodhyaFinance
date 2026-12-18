@@ -168,3 +168,11 @@ def test_sanction_fee_lock_and_exact_net_payout():
     assert validate_net_payout(accepted, "97640.00") == Decimal("97640.00")
     with pytest.raises(ValueError, match="net disbursal"):
         validate_net_payout(accepted, "100000.00")
+
+def test_two_month_tenure_and_yes_employment_are_not_policy_passes(monkeypatch):
+    _values(monkeypatch)
+    result = engine.evaluate_eligibility({"requested_amount":100000,"tenure_months":24,
+        "employment_type":"YES","months_with_current_employer":2})
+    rules = {row["rule_code"]:row for row in result["rules"]}
+    assert not rules["EMPLOYMENT_TYPE"]["passed"]
+    assert not rules["EMPLOYER_TENURE_MIN"]["passed"]

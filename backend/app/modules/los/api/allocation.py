@@ -396,7 +396,8 @@ def create_allocation_router(actor_dependency):
                     if current["stage"] == "Credit":
                         from app.modules.los.services.allocation_service import sync_credit_owner
                         sync_credit_owner(connection, application_id, chosen, now, actor_id=user,
-                            allocation_type="MANUAL", reason=data.reason or "Manual assignment")
+                            allocation_type="MANUAL", reason=data.reason or "Manual assignment",
+                            branch_id=current["branch_id"], tat_hours=current.get("tat_hours"))
                 emit_action(user,current,"CASE_REASSIGNED" if old_owner else "CASE_ASSIGNED",data.reason,old_owner,chosen)
             if data.mode == "AUTO": emit_action(user,current,"CASE_AUTO_ASSIGNED","Auto assignment requested",old_owner,chosen)
             return {"status":"ASSIGNED" if chosen else "UNASSIGNED","assigned_user_id":chosen}

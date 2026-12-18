@@ -1,5 +1,5 @@
 """Credit and Pre-Sanction workspace endpoints for configured LOS products."""
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation
 import json
 import hashlib
@@ -86,7 +86,7 @@ def create_credit_workflow_router(actor_dependency):
         return datetime.now(timezone.utc).replace(tzinfo=None)
 
     def roles_for(user_id, branch_id):
-        return role_codes(user_id, branch_id) | role_codes(user_id)
+        return role_codes(user_id, branch_id) | (role_codes(user_id) & {"ADMIN", "SUPER_ADMIN"})
 
     def authorize(user_id, branch_id, allowed=None, write=False):
         roles = roles_for(user_id, branch_id)
@@ -151,7 +151,8 @@ def create_credit_workflow_router(actor_dependency):
                     return
             routed = connection.scalar(select(deviations.c.id).where(
                 deviations.c.application_id == record["id"],
-                deviations.c.approver_role.in_(routed_roles), deviations.c.status == "PENDING").limit(1))
+                deviations.c.appraisal_id == latest_appraisal_id(record["id"]), deviations.c.approver_role.in_(routed_roles),
+                or_(deviations.c.status == "PENDING", deviations.c.checker_id == user_id)).limit(1))
             if not routed and record["stage"] == "Credit" and record["sub_stage"] == "Credit Approval":
                 recommendation = connection.execute(select(decisions.c.id).where(
                     decisions.c.application_id == record["id"],
@@ -166,7 +167,7 @@ def create_credit_workflow_router(actor_dependency):
                 current_authority = authority_for_amount(matrix, recommended_amount) if matrix else None
                 routed = recommendation and current_authority and current_authority.get("role") in routed_roles
         if not routed:
-            raise HTTPException(404, "No Credit case is routed to this approver")
+            raise HTTPException(404, "No pending deviation or credit approval is routed to your role for this case. Ask the assigned analyst to check the current approval authority.")
 
     def credit_config(record):
         # Credit enablement is owned by the maker-checker controlled workflow
@@ -239,7 +240,7 @@ def create_credit_workflow_router(actor_dependency):
     def required_approval(record, connection, amount):
         matrix = approved_approval_matrix(record)
         rows = connection.execute(select(deviations.c.approver_role).where(
-            deviations.c.application_id == record["id"]).distinct()).scalars().all()
+            deviations.c.application_id == record["id"], deviations.c.appraisal_id == latest_appraisal_id(record["id"])).distinct()).scalars().all()
         result = credit_approval_chain(matrix, amount, rows)
         if result["error"]:
             raise HTTPException(409, result["error"])
@@ -275,7 +276,7 @@ def create_credit_workflow_router(actor_dependency):
     def stage_guard(record, stage, step=None):
         if record["stage"] != stage:
             raise HTTPException(409, f"Application must be at {stage}")
-        if step and record["sub_stage"] != step:
+        if step and record["sub_stage"] != step and not (step == "Deviations" and record["sub_stage"] == "Deviation Review"):
             raise HTTPException(409, f"Application must be at {step}")
         if record["status"] in {"Rejected", "Cancelled", "Completed", "Declined"}:
             raise HTTPException(409, "This application is no longer actionable")
@@ -311,7 +312,28 @@ def create_credit_workflow_router(actor_dependency):
     def read_sections(application_id):
         with database("los").connect() as connection:
             rows = connection.execute(select(sections).where(sections.c.application_id == application_id)).mappings().all()
-        return {row["section_code"]: dict(row.get("payload") or {}) for row in rows}
+        result = {row["section_code"]: dict(row.get("payload") or {}) for row in rows}
+        # Application stores the occupation and employer category separately.
+        # Legacy records may only have the category; never prefer it over the actual occupation.
+        for key in ("employment_income", "financial"):
+            if key not in result:
+                continue
+            financial = result[key]
+            if not financial.get("employment_type"):
+                fallback = str(financial.get("employer_type") or "").strip()
+                if fallback.upper() not in {"YES", "NO", "TRUE", "FALSE", "1", "0"}:
+                    financial["employment_type"] = fallback
+            if financial.get("employment_months") in (None, "") and financial.get("employment_since"):
+                try:
+                    started = date.fromisoformat(str(financial["employment_since"])[:10])
+                    today = now().date()
+                    financial["employment_months"] = max(0, (today.year - started.year) * 12 +
+                        today.month - started.month - (today.day < started.day)) if started <= today else None
+                except ValueError:
+                    pass
+            if financial.get("existing_emis") in (None, "") and financial.get("monthly_obligations") not in (None, ""):
+                financial["existing_emis"] = financial["monthly_obligations"]
+        return result
 
     def notify(user_id, event_name, language="English", variables=None):
         for selected_language in (language, "Telugu") if language == "English" else (language,):
@@ -327,6 +349,24 @@ def create_credit_workflow_router(actor_dependency):
         values = {"application_id": application_id, "priority": "NORMAL", "step_state": {}, "updated_at": now()}
         connection.execute(state.insert().values(**values))
         return values
+
+    def latest_appraisal_id(application_id):
+        return select(appraisals.c.id).where(appraisals.c.application_id == application_id).order_by(
+            appraisals.c.version.desc()).limit(1).scalar_subquery()
+
+    def current_deviation_rows(connection, application_id):
+        return connection.execute(select(deviations).where(
+            deviations.c.application_id == application_id,
+            deviations.c.appraisal_id == latest_appraisal_id(application_id))).mappings().all()
+
+    def deviation_review_blockers(connection, application_id, appraisal):
+        rows = current_deviation_rows(connection, application_id)
+        blockers = [row["rule_code"] for row in rows if row["status"] != "APPROVED"]
+        approved = {row["rule_code"] for row in rows if row["status"] == "APPROVED"}
+        for rule in ((appraisal or {}).get("eligibility") or {}).get("rules", []):
+            if not rule.get("passed") and rule["rule_code"] not in approved:
+                blockers.append(rule["rule_code"])
+        return sorted(set(blockers))
 
     def latest_appraisal(connection, application_id):
         row = connection.execute(select(appraisals).where(appraisals.c.application_id == application_id)
@@ -602,6 +642,16 @@ def create_credit_workflow_router(actor_dependency):
             person = employee_brief(user, branch_id, user)
             for row in result:
                 row["assigned_analyst_name"] = (person or {}).get("full_name") or "Credit Analyst"
+        if not roles.intersection(manager_roles | analyst_roles):
+            scoped = []
+            for row in result:
+                try:
+                    ensure_routed_case_access(user, case_record(row["id"], user))
+                    scoped.append(row)
+                except HTTPException as exc:
+                    if exc.status_code not in {403, 404, 409}:
+                        raise
+            result = scoped
         return {"items": result}
 
     @router.get("/cases/{application_id}")
@@ -657,7 +707,20 @@ def create_credit_workflow_router(actor_dependency):
                                   for person in analyst_candidates]
         bureau_source = sections_data.get("bureau", {}).get("summary") or sections_data.get("bureau", {})
         deviation_matrix = policy_value(record, config.get("deviation_matrix_policy_key", "credit_deviation_approval_matrix"))
-        case_deviations, deviation_types = credit_case_deviation_data(case_deviation_rows, deviation_matrix)
+        case_deviations, deviation_types = credit_case_deviation_data(
+            [row for row in case_deviation_rows if latest and row["appraisal_id"] == latest["id"]], deviation_matrix)
+        recorded_codes = {item["rule_code"] for item in case_deviations}
+        unrecorded_failures = [rule for rule in ((latest or {}).get("eligibility") or {}).get("rules", [])
+            if not rule.get("passed") and rule["rule_code"] not in recorded_codes]
+        for deviation in case_deviations:
+            deviation["can_decide"] = (record["stage"] == "Credit" and record["sub_stage"] in {"Deviations", "Deviation Review"}
+                and deviation["status"] == "PENDING" and deviation["maker_id"] != user
+                and deviation["approver_role"] in record["roles"])
+            if deviation["status"] == "PENDING":
+                people = branch_employees_by_roles(user, record["branch_id"], [deviation["approver_role"]])
+                deviation["eligible_approvers"] = [{"id": p["id"], "name": p["full_name"]}
+                    for p in people if p["id"] != deviation["maker_id"]]
+
         deviation_types_source = "APPROVED"
         environment = os.getenv("ENVIRONMENT", "development").strip().lower()
         if environment in {"dev", "development", "test", "testing"}:
@@ -686,7 +749,7 @@ def create_credit_workflow_router(actor_dependency):
         declared_cam = {"monthly_salary": declared_financial.get("net_salary") or declared_financial.get("monthly_salary"),
             "other_income": declared_financial.get("other_income", 0),
             "declared_obligations": declared_financial.get("existing_emis", declared_financial.get("existing_obligations", 0)),
-            "employment_type": declared_financial.get("employer_type") or declared_financial.get("employment_type"),
+            "employment_type": declared_financial.get("employment_type"),
             "months_with_current_employer": declared_financial.get("employment_months")}
         cam_readiness = evaluate_cam_readiness(
             dict(appraisal_draft_row["payload"] or {}) if appraisal_draft_row else {},
@@ -703,6 +766,18 @@ def create_credit_workflow_router(actor_dependency):
             item["approver_name"] = (principal or {}).get("full_name") or row["role_code"].replace("_", " ").title()
             approval_chain_data.append(item)
         active_approval = next((item for item in approval_chain_data if item["status"] == "PENDING"), None)
+        tat_due = state_info["tat_due_at"] if state_info else None
+        tat_setup_message = None
+        if not tat_due and state_info and state_info["assigned_analyst_id"] and record["stage"] == "Credit":
+            hours = policy_value(record, "tat_credit_hours")
+            if hours is not None and record["stage_entered_at"]:
+                try:
+                    tat_due = add_working_hours(record["stage_entered_at"], Decimal(str(hours)), record["branch_id"])
+                except (RuntimeError, ValueError, TypeError, InvalidOperation):
+                    tat_setup_message = "Configure working hours and the approved Credit TAT policy"
+            else:
+                tat_setup_message = "Approved Credit TAT policy is not configured"
+
         return {"application_id": application_id, "application_number": record["application_number"],
             "branch_id": record["branch_id"], "stage": record["stage"], "step": record["sub_stage"],
             "status": record["status"], "stage_entered_at": record["stage_entered_at"],
@@ -714,14 +789,16 @@ def create_credit_workflow_router(actor_dependency):
             "assigned_analyst_id": state_info["assigned_analyst_id"] if state_info else None,
             "assigned_analyst_name": (assigned_analyst or {}).get("full_name"),
             "priority": state_info["priority"] if state_info else "NORMAL",
-            "tat_due_at": state_info["tat_due_at"] if state_info else None,
-            "tat_breached": bool(state_info and state_info["tat_due_at"] and now() > state_info["tat_due_at"]),
+            "tat_due_at": tat_due, "tat_setup_message": tat_setup_message,
+            "tat_breached": bool(tat_due and now() > tat_due),
             "decision_locked_at": state_info["decision_locked_at"].isoformat() if state_info and state_info["decision_locked_at"] else None,
             "final_approval_role": final_authority.get("role") if final_authority else None,
             "step_state": (state_info["step_state"] or {}) if state_info else {},
             "sections": sections_data, "bureau_summary": analyze_bureau(bureau_source, "MOCK"),
             "appraisals": safe_appraisals,
             "deviations": case_deviations,
+            "unrecorded_deviation_rules": unrecorded_failures,
+            "deviation_history": [dict(row) for row in case_deviation_rows if not latest or row["appraisal_id"] != latest["id"]],
             "conditions": [dict(row) for row in condition_rows],
             "assignments": [dict(row) for row in assignment_rows],
             "loan_number": dict(loan_number_row) if loan_number_row else None,
@@ -731,7 +808,7 @@ def create_credit_workflow_router(actor_dependency):
             "current_approval_banner": ({"role": active_approval["role_code"].replace("_", " ").title(),
                 "name": active_approval["approver_name"],
                 "since": active_approval["started_at"].isoformat() if active_approval["started_at"] else None,
-                "tat_due_at": state_info["tat_due_at"].isoformat() if state_info and state_info["tat_due_at"] else None}
+                "tat_due_at": tat_due.isoformat() if tat_due else None}
                 if active_approval else None),
             "recommendation": dict(recommendation_row) if recommendation_row else None,
             "final_approval": dict(final_approval_row) if final_approval_row else None,
@@ -831,7 +908,7 @@ def create_credit_workflow_router(actor_dependency):
         declared = {"monthly_salary": financial.get("net_salary") or financial.get("monthly_salary"),
             "other_income": financial.get("other_income", 0),
             "declared_obligations": financial.get("existing_emis", financial.get("existing_obligations", 0)),
-            "employment_type": financial.get("employer_type") or financial.get("employment_type"),
+            "employment_type": financial.get("employment_type"),
             "months_with_current_employer": financial.get("employment_months")}
         return {"application_id": application_id, "payload": draft["payload"],
             "completed_tabs": draft["completed_tabs"], "cam_version": draft["cam_version"],
@@ -858,7 +935,7 @@ def create_credit_workflow_router(actor_dependency):
             "monthly_salary": financial.get("net_salary") or financial.get("monthly_salary"),
             "other_income": financial.get("other_income", 0),
             "declared_obligations": financial.get("existing_emis", financial.get("existing_obligations", 0)),
-            "employment_type": financial.get("employer_type") or financial.get("employment_type"),
+            "employment_type": financial.get("employment_type"),
             "months_with_current_employer": financial.get("employment_months"),
         }
         try:
@@ -1053,7 +1130,7 @@ def create_credit_workflow_router(actor_dependency):
             "monthly_salary": financial.get("net_salary") or financial.get("monthly_salary"),
             "other_income": financial.get("other_income", 0),
             "declared_obligations": financial.get("existing_emis", financial.get("existing_obligations", 0)),
-            "employment_type": financial.get("employer_type") or financial.get("employment_type"),
+            "employment_type": financial.get("employment_type"),
             "months_with_current_employer": financial.get("employment_months"),
         }
         readiness = evaluate_cam_readiness(draft_payload, saved_draft["completed_tabs"], declared=declared)
@@ -1416,8 +1493,10 @@ def create_credit_workflow_router(actor_dependency):
         audit(user, record, "CREDIT_APPRAISAL_SAVED", new_value={"appraisal_version": version,
             "eligibility": eligibility, "maximum_eligible_amount": str(max_eligible)}, request=request)
         for entry in pending_deviations:
-            notify(user, "CREDIT_DEVIATION_ROUTED", variables={"application_number": record["application_number"],
-                "rule_code": entry[0].get("rule_code"), "approver_role": entry[3]["role"]})
+            for approver in branch_employees_by_roles(user, record["branch_id"], [entry[3]["role"]]):
+                if approver["id"] != user:
+                    notify(approver["id"], "CREDIT_DEVIATION_ROUTED", variables={"application_number": record["application_number"],
+                        "rule_code": entry[0].get("rule_code"), "approver_role": entry[3]["role"]})
         return {"appraisal_id": appraisal_id, "version": version, "eligibility": eligibility,
                 "maximum_eligible_amount": str(max_eligible), "deviation_count": len(pending_deviations),
                 "next_step": next_step,
@@ -1486,17 +1565,22 @@ def create_credit_workflow_router(actor_dependency):
     @router.post("/cases/{application_id}/deviations/{deviation_id}/decision")
     def decide_deviation(application_id: int, deviation_id: int, data: ReviewDecisionInput,
                          request: Request, user: int = Depends(actor_dependency)):
-        record = case_record(application_id, user, {"CREDIT", "REGIONAL_CREDIT", "CHIEF_CREDIT_OFFICER"}, write=True)
+        record = case_record(application_id, user, write=True)
         stage_guard(record, "Credit", "Deviations")
         with database("los").begin() as connection:
+            locked = connection.execute(select(summary.c.stage, summary.c.sub_stage, summary.c.status).where(
+                summary.c.application_id == application_id).with_for_update()).mappings().one()
+            stage_guard(locked, "Credit", "Deviations")
+            appraisal = latest_appraisal(connection, application_id)
             deviation = connection.execute(select(deviations).where(deviations.c.id == deviation_id,
                 deviations.c.application_id == application_id).with_for_update()).mappings().one_or_none()
-            if not deviation:
-                raise HTTPException(404, "Deviation not found")
+            if not deviation or not appraisal or deviation["appraisal_id"] != appraisal["id"]:
+                raise HTTPException(404, "Deviation is not part of the current CAM version")
             if deviation["maker_id"] == user:
                 raise HTTPException(403, "Deviation maker and checker must be different employees")
-            if not record["roles"].intersection({deviation["approver_role"], "ADMIN", "SUPER_ADMIN"}):
-                raise HTTPException(403, "This deviation is routed to another approval role")
+            if deviation["approver_role"] not in record["roles"] or deviation["approver_role"] in {"ADMIN", "SUPER_ADMIN"}:
+                raise HTTPException(403, f"This deviation requires {deviation['approver_role']} approval for this branch")
+            branch_access(user, record["branch_id"], {deviation["approver_role"]})
             if deviation["status"] != "PENDING":
                 raise HTTPException(409, "Deviation has already been decided")
             reason = get_reason_code(data.reason_code, "DEVIATION", "Credit") if data.decision == "REJECT" else None
@@ -1505,26 +1589,48 @@ def create_credit_workflow_router(actor_dependency):
             new_status = {"APPROVE": "APPROVED", "REJECT": "REJECTED", "SEND_BACK": "SENT_BACK"}[data.decision]
             connection.execute(deviations.update().where(deviations.c.id == deviation_id).values(
                 status=new_status, checker_id=user, checker_comment=data.comment, updated_at=now()))
-            pending_count = connection.scalar(select(__import__("sqlalchemy").func.count()).select_from(deviations).where(
-                deviations.c.application_id == application_id, deviations.c.status == "PENDING"))
-            rejected_count = connection.scalar(select(__import__("sqlalchemy").func.count()).select_from(deviations).where(
-                deviations.c.application_id == application_id, deviations.c.status.in_(["REJECTED", "SENT_BACK"])))
-            current_state = state_row(connection, application_id)
-            step_state = dict(current_state.get("step_state") or {})
-            if not pending_count and not rejected_count:
-                step_state["Deviations"] = "Completed"
-                step_state["Recommendation"] = "In Progress"
-                next_step = "Recommendation"
-            else:
-                next_step = "Deviations"
-            connection.execute(state.update().where(state.c.application_id == application_id).values(
-                step_state=step_state, updated_at=now()))
-            history_row(connection, user, record, "DEVIATION_" + data.decision,
-                to_step=next_step, status="Pending Review", remarks=data.comment,
-                details={"deviation_id": deviation_id, "decision": data.decision})
+            next_step = advance_deviation_review(connection, record, user, appraisal,
+                "DEVIATION_" + data.decision, data.comment, {"deviation_id": deviation_id, "decision": data.decision})
         audit(user, record, "DEVIATION_" + data.decision, old_value={"status": deviation["status"]},
             new_value={"status": new_status, "deviation_id": deviation_id}, reason=data.comment, request=request)
         return {"id": deviation_id, "status": new_status, "next_step": next_step}
+
+    def advance_deviation_review(connection, record, user, appraisal, action, remarks, details=None, *, require_ready=False):
+        application_id = record["id"]
+        blockers = deviation_review_blockers(connection, application_id, appraisal)
+        if require_ready and blockers:
+            raise HTTPException(409, "Deviation approval or CAM correction is still required: " + ", ".join(blockers))
+        current_state = state_row(connection, application_id)
+        step_state = dict(current_state.get("step_state") or {})
+        next_step = "Deviations"
+        if not blockers:
+            step_state["Deviations"] = "Completed"
+            step_state["Recommendation"] = "In Progress"
+            next_step = "Recommendation"
+        connection.execute(state.update().where(state.c.application_id == application_id).values(
+            step_state=step_state, updated_at=now()))
+        history_row(connection, user, record, action, to_step=next_step, status="Pending Review",
+            remarks=remarks, details=details)
+        return next_step
+
+    @router.post("/cases/{application_id}/deviations/complete")
+    def complete_deviation_review(application_id: int, request: Request, user: int = Depends(actor_dependency)):
+        record = case_record(application_id, user, {"CREDIT", "CREDIT_ANALYST", "CREDIT_MANAGER"}, write=True)
+        stage_guard(record, "Credit", "Deviations")
+        with database("los").begin() as connection:
+            locked = connection.execute(select(summary.c.stage, summary.c.sub_stage, summary.c.status).where(
+                summary.c.application_id == application_id).with_for_update()).mappings().one()
+            stage_guard(locked, "Credit", "Deviations")
+            appraisal = latest_appraisal(connection, application_id)
+            current = state_row(connection, application_id)
+            if current.get("assigned_analyst_id") != user:
+                raise HTTPException(403, "Only the assigned Credit Analyst can complete deviation review")
+            if not appraisal or appraisal.get("status") != "SUBMITTED":
+                raise HTTPException(409, "Complete CAM first")
+            next_step = advance_deviation_review(connection, record, user, appraisal, "DEVIATION_REVIEW_COMPLETED",
+                "Deviation review completed", require_ready=True)
+        audit(user, record, "DEVIATION_REVIEW_COMPLETED", new_value={"next_step": next_step}, request=request)
+        return {"status": "COMPLETED", "next_step": next_step}
 
     @router.post("/cases/{application_id}/recommendation")
     def submit_recommendation(application_id: int, data: RecommendationInput, request: Request,
@@ -1534,14 +1640,11 @@ def create_credit_workflow_router(actor_dependency):
         with database("los").connect() as connection:
             appraisal = latest_appraisal(connection, application_id)
             state_info = connection.execute(select(state).where(state.c.application_id == application_id)).mappings().one_or_none()
-            pending = connection.scalar(select(__import__("sqlalchemy").func.count()).select_from(deviations).where(
-                deviations.c.application_id == application_id, deviations.c.status == "PENDING"))
-            bad = connection.scalar(select(__import__("sqlalchemy").func.count()).select_from(deviations).where(
-                deviations.c.application_id == application_id, deviations.c.status.in_(["REJECTED", "SENT_BACK"])))
+            blockers = deviation_review_blockers(connection, application_id, appraisal)
         if not appraisal or not state_info or state_info["assigned_analyst_id"] != user:
             raise HTTPException(409, "An appraisal by the allocated analyst is required")
-        if pending or bad:
-            raise HTTPException(409, "All deviations must be approved before recommendation")
+        if blockers:
+            raise HTTPException(409, "All deviations must be approved before recommendation: " + ", ".join(blockers))
         if data.decision == "REJECT":
             reason = get_reason_code(data.reason_code, "CREDIT_REJECTION", "Credit")
             if not reason:
@@ -1608,7 +1711,7 @@ def create_credit_workflow_router(actor_dependency):
     @router.post("/cases/{application_id}/recommendation/{decision_id}/decision")
     def decide_recommendation(application_id: int, decision_id: int, data: ReviewDecisionInput,
                               request: Request, user: int = Depends(actor_dependency)):
-        record = case_record(application_id, user, {"CREDIT", "REGIONAL_CREDIT", "CHIEF_CREDIT_OFFICER"}, write=True)
+        record = case_record(application_id, user, {"CREDIT", "CREDIT_MANAGER", "REGIONAL_CREDIT", "CHIEF_CREDIT_OFFICER"}, write=True)
         with database("los").begin() as connection:
             decision = connection.execute(select(decisions).where(decisions.c.id == decision_id,
                 decisions.c.application_id == application_id, decisions.c.decision_type == "RECOMMENDATION")
@@ -1797,8 +1900,7 @@ def create_credit_workflow_router(actor_dependency):
                 decisions.c.status == "APPROVED").order_by(decisions.c.version.desc()).limit(1)).mappings().one_or_none()
             assigned_state = connection.execute(select(state).where(state.c.application_id == application_id)).mappings().one_or_none()
             latest_credit = latest_appraisal(connection, application_id)
-            pending = connection.scalar(select(__import__("sqlalchemy").func.count()).select_from(deviations).where(
-                deviations.c.application_id == application_id, deviations.c.status == "PENDING"))
+            blockers = deviation_review_blockers(connection, application_id, latest_credit)
             chain_rows = connection.execute(select(approval_chain).where(
                 approval_chain.c.application_id == application_id).order_by(
                 approval_chain.c.chain_version.desc(), approval_chain.c.level_order)).mappings().all()
@@ -1815,8 +1917,8 @@ def create_credit_workflow_router(actor_dependency):
             raise HTTPException(409, "Credit appraisal must include an approved amount, rate and tenure")
         if not credit_approver_is_independent(user, latest_credit["created_by"], approved_rec["maker_id"]):
             raise HTTPException(403, "The CAM preparer and recommendation maker cannot approve this case")
-        if pending:
-            raise HTTPException(409, "Resolve all deviations before final approval")
+        if blockers:
+            raise HTTPException(409, "Resolve all deviations before final approval: " + ", ".join(blockers))
         if assigned_state and assigned_state["decision_locked_at"]:
             raise HTTPException(409, "Credit decision is already locked")
         with database("los").connect() as connection:
@@ -2025,7 +2127,7 @@ def create_credit_workflow_router(actor_dependency):
 
     @router.get("/approval-inbox")
     def approval_inbox(user: int = Depends(actor_dependency)):
-        roles = roles_for(user, 1)
+        roles = role_codes(user)
         if not roles.intersection({"CREDIT_MANAGER", "REGIONAL_CREDIT", "CHIEF_CREDIT_OFFICER", "ADMIN", "SUPER_ADMIN"}):
             raise HTTPException(403, "Credit Approval inbox access denied")
         with database("los").connect() as connection:
@@ -2034,7 +2136,7 @@ def create_credit_workflow_router(actor_dependency):
             rows = connection.execute(query).mappings().all()
             result = []
             for row in rows:
-                if row["role_code"] in roles or active_delegation(connection, {"branch_id": row["branch_id"],
+                if row["role_code"] in roles_for(user, row["branch_id"]) or active_delegation(connection, {"branch_id": row["branch_id"],
                     "product_code": row["product_code"]}, row["role_code"], user, now()):
                     try:
                         branch_access(user, row["branch_id"])

@@ -144,3 +144,37 @@ describe('CreditWorkspace loading errors',()=>{
     expect(onNavigateStep).toHaveBeenCalledWith('Recommendation');
   });
 });
+
+it('shows pending approval to the analyst without a bypass button',async()=>{
+  const request=vi.fn(async path=>path.endsWith('/cases/1')?{...caseDetails,step:'Deviations',
+    assigned_analyst_id:7,roles:['CREDIT_ANALYST'],appraisals:[{id:1,version:1}],
+    deviations:[{id:4,rule_code:'EMPLOYER_TENURE_MIN',status:'PENDING',maker_id:7,approver_role:'CREDIT_MANAGER',
+      actual_value:2,policy_value:6,can_decide:false,eligible_approvers:[{id:8,name:'Credit Manager Two'}]}]}:{});
+  render(<CreditWorkspace request={request} applicationId={1} stage="Credit" step="Deviations" session={{employee_id:7,role_codes:['CREDIT_ANALYST']}}/>);
+  expect(await screen.findByText('PENDING')).toBeTruthy();
+  expect(screen.getByText(/Credit Manager Two/)).toBeTruthy();
+  expect(screen.queryByRole('button',{name:'Approve'})).toBeNull();
+  expect(screen.queryByRole('button',{name:'Complete & Continue'})).toBeNull();
+});
+
+it('allows the routed manager to approve with remarks and navigates after final deviation',async()=>{
+  const navigate=vi.fn();
+  const data={...caseDetails,step:'Deviations',roles:['CREDIT_MANAGER'],appraisals:[{id:1,version:1}],
+    deviations:[{id:4,rule_code:'FOIR',status:'PENDING',maker_id:7,approver_role:'CREDIT_MANAGER',can_decide:true}]};
+  const request=vi.fn(async(path,payload)=>path.endsWith('/decision')?{status:'APPROVED',next_step:'Recommendation'}:path.endsWith('/cases/1')?data:{});
+  render(<CreditWorkspace request={request} applicationId={1} stage="Credit" step="Deviations" session={{employee_id:8,role_codes:['CREDIT_MANAGER']}} onNavigateStep={navigate}/>);
+  fireEvent.change(await screen.findByLabelText('Remarks for FOIR'),{target:{value:'Evidence checked'}});
+  fireEvent.click(screen.getByRole('button',{name:'Approve'}));
+  await waitFor(()=>expect(request).toHaveBeenCalledWith('/los/credit/cases/1/deviations/4/decision',{decision:'APPROVE',comment:'Evidence checked',reason_code:null},'POST'));
+  await waitFor(()=>expect(navigate).toHaveBeenCalledWith('Recommendation'));
+});
+
+it('offers a safe completion action for a current deviation stage with no pending deviations',async()=>{
+  const navigate=vi.fn();
+  const request=vi.fn(async(path)=>path.endsWith('/complete')?{status:'COMPLETED',next_step:'Recommendation'}:
+    path.endsWith('/cases/1')?{...caseDetails,step:'Deviations',assigned_analyst_id:7,roles:['CREDIT_ANALYST'],appraisals:[{version:1}]}:{});
+  render(<CreditWorkspace request={request} applicationId={1} stage="Credit" step="Deviations" session={{employee_id:7,role_codes:['CREDIT_ANALYST']}} onNavigateStep={navigate}/>);
+  fireEvent.click(await screen.findByRole('button',{name:'Complete & Continue'}));
+  await waitFor(()=>expect(request).toHaveBeenCalledWith('/los/credit/cases/1/deviations/complete',{},'POST'));
+  await waitFor(()=>expect(navigate).toHaveBeenCalledWith('Recommendation'));
+});

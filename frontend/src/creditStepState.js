@@ -13,12 +13,12 @@ export function creditStepState(step,data={}) {
   const persisted=names.map(name=>data.step_state?.[name]).find(Boolean);
   const current=names.includes(data.step);
   const hasCam=Boolean(data.appraisals?.length);
-  const pending=(data.deviations||[]).some(item=>item.status==='PENDING');
+  const pending=(data.deviations||[]).some(item=>['PENDING','REJECTED','SENT_BACK'].includes(item.status))||Boolean(data.unrecorded_deviation_rules?.length);
   const recommendation=data.recommendation?.decision==='APPROVE';
-  if(DONE.has(persisted))return {state:'Done',message:'This step is complete and read-only.',target:null};
-  if(persisted==='Skipped')return {state:'Skipped',message:'This step was skipped by the approved workflow.',target:null};
-  if(step==='Deviations'&&hasCam&&!(data.deviations||[]).length)return {state:'Skipped',message:'No policy deviations were found.',target:null};
-  if(step==='Deviations'&&hasCam&&!pending&&(data.deviations||[]).length)
+  if(DONE.has(persisted)&&!(step==='Deviations'&&current))return {state:'Done',message:'This step is complete and read-only.',target:null};
+  if(persisted==='Skipped'&&!(step==='Deviations'&&current))return {state:'Skipped',message:'This step was skipped by the approved workflow.',target:null};
+  if(step==='Deviations'&&!current&&hasCam&&!(data.deviations||[]).length)return {state:'Skipped',message:'No policy deviations were found.',target:null};
+  if(step==='Deviations'&&!current&&hasCam&&!pending&&(data.deviations||[]).length)
     return {state:'Done',message:'All deviations have been reviewed. This step is read-only.',target:null};
   if(step==='CAM (Credit Appraisal Memo)'&&!current&&!DONE.has(data.step_state?.['Credit Allocation']))
     return {state:'Not ready',message:'Complete Credit Allocation first.',target:'Credit Allocation'};
