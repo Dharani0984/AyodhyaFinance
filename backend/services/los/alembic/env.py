@@ -49,6 +49,10 @@ else:
     engine = create_engine(url, poolclass=pool.NullPool)
     with engine.connect() as connection:
         ensure_version_table_capacity(connection)
+        # Reflection of an existing version table autobegins a transaction.
+        # Finish that metadata transaction before Alembic takes ownership;
+        # otherwise DML and revision updates can be rolled back on close.
+        connection.commit()
         context.configure(connection=connection)
         with context.begin_transaction():
             context.run_migrations()

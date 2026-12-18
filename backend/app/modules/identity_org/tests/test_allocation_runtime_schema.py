@@ -59,7 +59,7 @@ def test_allocation_maintenance_reads_branch_from_application_details(monkeypatc
 
 
 def test_branch_choices_match_effective_branch_access(monkeypatch):
-    from datetime import date, timedelta
+    from datetime import timedelta
     from zoneinfo import ZoneInfo
     from datetime import datetime
     import pytest
