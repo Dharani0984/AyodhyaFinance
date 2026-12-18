@@ -92,6 +92,17 @@ describe('Sanction workflow',()=>{
     expect(screen.getByRole('button',{name:'Record acceptance and lock KFS fees'}).disabled).toBe(true);
     expect(screen.getAllByRole('link',{name:'View reviewed PDF'})).toHaveLength(2);
   });
+  it('starts UAT only after state and confirmation, without recording acceptance',async()=>{
+    const request=workspace({...issued,sanction_documents_reviewed:true,sanction_execution_configuration:{environment:'UAT',mode:'SIGNDESK',ready:false,start_ready:true,message:'UAT configured'}},'Customer Acceptance');
+    const start=await screen.findByRole('button',{name:'Start UAT e-Stamp and e-Sign'});
+    expect(start.disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText('Execution state (two-letter stamp code)'),{target:{value:'TS'}});
+    fireEvent.click(screen.getByRole('checkbox',{name:/I confirm the execution state/}));
+    expect(start.disabled).toBe(false);
+    fireEvent.click(start);
+    await waitFor(()=>expect(request).toHaveBeenCalledWith('/los/post-sanction/cases/13/sanction/signdesk/start',{document_language:'English',execution_state:'TS',confirm_uat:true},'POST'));
+    expect(screen.getByRole('button',{name:'Record acceptance and lock KFS fees'}).disabled).toBe(true);
+  });
   it('requires explicit mock confirmation and executes only the selected language pair',async()=>{
     const request=workspace({...issued,sanction_documents_reviewed:true,sanction_execution_configuration:{environment:'LOCAL',mode:'MOCK',ready:true,message:'Test only'}},'Customer Acceptance');
     const action=await screen.findByRole('button',{name:'Simulate e-stamp and e-sign for both PDFs'});

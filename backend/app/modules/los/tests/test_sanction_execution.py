@@ -61,8 +61,9 @@ def test_environment_isolation_and_production_guard(monkeypatch):
     monkeypatch.setenv("ENVIRONMENT", "local")
     monkeypatch.setenv("SIGNDESK_LOCAL_MODE", "MOCK")
     monkeypatch.setenv("SIGNDESK_UAT_MODE", "SIGNDESK")
-    monkeypatch.setenv("SIGNDESK_UAT_APPLICATION_ID", "test-app-id")
-    monkeypatch.setenv("SIGNDESK_UAT_REST_API_KEY", "test-secret")
+    for service in ("ESIGN", "ESTAMP"):
+        monkeypatch.setenv(f"SIGNDESK_UAT_{service}_APPLICATION_ID", "test-app-id")
+        monkeypatch.setenv(f"SIGNDESK_UAT_{service}_REST_API_KEY", "test-secret")
     assert signdesk_configuration()["ready"]
     assert not signdesk_configuration()["credentials_configured"]
     monkeypatch.setenv("ENVIRONMENT", "UAT")

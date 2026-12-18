@@ -1,46 +1,52 @@
-# Sanction document execution (SignDesk / Melento)
+# SignDesk / Melento sanction execution — UAT creation
 
-After verification, choose the customer document language. The execution workflow
-uses only the current reviewed Sanction Order and KFS, preserving source IDs and
-SHA-256 hashes. The current proposed sequence is a stamp page on KFS, followed
-by e-sign on both documents. Confirm the product/state stamping policy before
-making real purchases; no actual duty amount is inferred from a sample curl.
-
-## Local test
-
-In backend/.env set:
+Use a local database with the UAT provider by adding these to backend/.env
+(existing database settings must remain unchanged):
 
 ```dotenv
 ENVIRONMENT=local
-SIGNDESK_LOCAL_MODE=MOCK
+SIGNDESK_ENVIRONMENT=UAT
+SIGNDESK_UAT_MODE=SIGNDESK
+SIGNDESK_UAT_ESIGN_APPLICATION_ID=
+SIGNDESK_UAT_ESIGN_REST_API_KEY=
+SIGNDESK_UAT_ESIGN_REQUEST_URL=https://in-sign.staging-signdesk.com/api/signRequest
+SIGNDESK_UAT_ESTAMP_APPLICATION_ID=
+SIGNDESK_UAT_ESTAMP_REST_API_KEY=
+SIGNDESK_UAT_ESTAMP_REQUEST_URL=https://in-stamp.staging-signdesk.com/api/v2/estamp/requestStampPaper
+SIGNDESK_UAT_COMPANY_JSON=
+SIGNDESK_UAT_KFS_CATEGORIES_JSON=
+SIGNDESK_UAT_SIGNATURE_POSITIONS_JSON=
 ```
 
-Restart the backend. Open Sanction > Customer Acceptance. Choose English or
-Telugu, acknowledge the test-only mode, and simulate execution. On success,
-two separate test PDFs are stored and linked to the acceptance record; KFS has a
-clearly labelled mock stamp page. Both PDFs contain a mock-sign watermark.
-Original reviewed PDFs are preserved. Mock execution is blocked in production.
+Populate each service's respective API credentials privately. Do not share or
+commit actual secrets. Production transport remains disabled.
 
-## Vendor onboarding (not yet live)
+Configuration JSON structure (replace examples with approved data):
+- COMPANY_JSON: object with name and address object (street_address, city, state).
+- KFS_CATEGORIES_JSON: object keyed by two-letter execution state, then product
+  code, containing the approved vendor document category integer.
+- SIGNATURE_POSITIONS_JSON: object with SANCTION_ORDER and KFS keys, each mapping
+  to x1, y1, x2, y2 numeric coordinates on the final page. Verify positions on
+  both customer-language PDFs with the provider. No arbitrary defaults.
+- Configure effective approved KFS stamp duty rule in existing stamp duty master
+  for the execution state. It supplies the duty amount, not sample curl data.
 
-The sample uses x-parse-application-id and x-parse-rest-api-key headers but does
-not provide a verified complete eSign request/response or stamp retrieval
-contract. One sample contains a placeholder URL and the supplied sandbox
-signRequest sample contains stamping fields rather than signer details.
-No credentials are committed. Rotate any previously shared credentials.
+Use Sanction > Customer Acceptance after reviewing the issued documents. Select
+language and execution state; explicitly confirm sandbox execution with test data.
+The service checks fee lock and original PDF hashes, requests KFS stamp paper,
+saves the returned stamped PDF, then creates a single signing docket containing
+both PDFs and a borrower electronic-signature request for each. It requests
+invitation dispatch to the saved borrower contact. State and reference IDs are
+persisted before external requests. If the vendor acknowledges a pending stamp,
+reuse that same reference and unchanged payload to check progress. Ambiguous
+errors require dashboard reconciliation; signing requests are not blindly retried.
 
-Set environment to local, uat or production and configure ONLY the corresponding
-SIGNDESK_LOCAL_, SIGNDESK_UAT_ or SIGNDESK_PRODUCTION_ prefix in backend/.env.
-No cross-environment fallback. Configuration keys are in backend/.env.example.
-SIGNDESK mode deliberately blocks execution rather than simulating or sending
-unverified requests. To implement the real transport, obtain the vendor's:
+The supplied creation contracts do not define signed-document status/download
+request and response schemas or webhook authentication. Signing is intentionally
+left SIGNING_PENDING; customer acceptance and Post-Ops transition blocked until
+verified signed-artifact retrieval can be implemented. No provider live calls
+were made in automated tests. Do not use real customer data in sandbox.
 
-- eStamp create, status and stamped-PDF download request/response contracts,
-  state and document-category mappings, approved duty rules and idempotency.
-- eSign signer initiation (including signature placement on both PDFs),
-  signer consent, status, signed-PDF download and verified callback contract.
-- UAT credentials privately through backend environment variables, configured
-  production URLs separately, and valid sandbox test data.
-
-An actual eSign acceptance must be gated on verified signed artifacts from the
-provider. No live provider call was made while implementing this test workflow.
+For local MOCK, remove SIGNDESK_ENVIRONMENT override and set
+SIGNDESK_LOCAL_MODE=MOCK. Original reviewed docs remain intact; mock PDFs are
+visibly marked and cannot be produced in production.

@@ -6,7 +6,7 @@ import uuid
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 
@@ -14,8 +14,9 @@ from app.modules.identity_org.public import (branch_access, branch_employees_by_
     branch_snapshot, employee_snapshot, role_codes, sanction_permissions)
 from app.modules.integration_adapter.public import (
     create_esign_request, register_enach_mandate, submit_payout, verify_bank_account,
-    request_estamp, signdesk_configuration,
+    request_estamp, signdesk_configuration, stamp_payload, sign_payload, signdesk_stamp, signdesk_sign,
 )
+from app.modules.documents.public import approved_kfs_stamp_amount
 from app.modules.los.services.document_storage import put_private_object, get_private_object
 from app.modules.los.services.sanction_execution import execution_pair, verify_source, mock_stamp_pdf, mock_sign_pdf
 from app.modules.los.services.credit_rules import super_admin_decision_denied
@@ -68,6 +69,11 @@ def create_post_sanction_router(actor_dependency):
         signed_copy_document_id: int | None = None
         document_language: str | None = Field(default=None, pattern="^(English|Telugu)$")
         confirm_mock: bool = False
+
+    class SignDeskStartInput(BaseModel):
+        document_language: str = Field(pattern="^(English|Telugu)$")
+        execution_state: str = Field(pattern="^[A-Z]{2}$")
+        confirm_uat: bool = False
 
     class ChecklistInput(BaseModel):
         checks: dict[str, bool]
@@ -702,6 +708,119 @@ def create_post_sanction_router(actor_dependency):
         notify_step(user, record, "Sanction Decision")
         return {"status": "REAPPROVAL_REQUIRED", "stage": "Sanction", "step": "Sanction Decision"}
 
+    @router.post("/cases/{application_id}/sanction/signdesk/start")
+    def start_signdesk(application_id: int, data: SignDeskStartInput, request: Request,
+                       user: int = Depends(actor_dependency)):
+        record = case_record(application_id, user)
+        guard(record, user, "Customer Acceptance")
+        require_sanction_permission(record, user, "acceptance", "Customer Acceptance")
+        config = signdesk_configuration()
+        if not config["start_ready"] or not data.confirm_uat:
+            raise HTTPException(409, "Configure SignDesk UAT and explicitly confirm sandbox execution")
+        state = read_state(application_id) or {}
+        sanction = state.get("sanction") or {}
+        if not sanction or sanction.get("customer_acceptance") or date.today() > date.fromisoformat(sanction["valid_until"]):
+            raise HTTPException(409, "An active unaccepted sanction is required")
+        try:
+            pair = execution_pair(state, data.document_language)
+            require_locked_fee_match(state.get("fee_breakup"), calculate_fee_breakup(
+                fee_input(record, sanction["amount"], sanction["tenure_months"], sanction["annual_interest_rate"])))
+            sources = {}
+            docs = table("los", "application_documents")
+            with database("los").connect() as connection:
+                for doc in pair:
+                    row = connection.execute(select(docs).where(docs.c.id == doc["id"],
+                        docs.c.application_id == application_id)).mappings().one_or_none()
+                    if not row or row["review_status"] != "VERIFIED" or row["sha256"] != doc["sha256"]:
+                        raise ValueError("Reviewed document unavailable")
+                    content, _ = get_private_object(row["storage_key"])
+                    verify_source(content, doc["sha256"])
+                    sources[doc["category"]] = content
+            company = json.loads(os.getenv("SIGNDESK_UAT_COMPANY_JSON") or "{}")
+            categories = json.loads(os.getenv("SIGNDESK_UAT_KFS_CATEGORIES_JSON") or "{}")
+            position = json.loads(os.getenv("SIGNDESK_UAT_SIGNATURE_POSITIONS_JSON") or "{}")
+            category = int(categories[data.execution_state][record["product_code"]])
+            amount = approved_kfs_stamp_amount(data.execution_state, sanction["amount"])
+            borrower = record["customer_details"]
+            reference = "AYO-" + hashlib.sha256(f"{application_id}:{sanction['approved_at']}".encode()).hexdigest()[:32]
+            stamp = stamp_payload(reference+"-STAMP", sources["KFS"], borrower, data.execution_state,
+                                  amount, category, sanction["amount"], company)
+            # Validate signer metadata and original page coordinates before purchasing a stamp.
+            sign_payload(reference+"-SIGN", sources, borrower, position)
+            payload_hash = hashlib.sha256(json.dumps(stamp, sort_keys=True).encode()).hexdigest()
+        except (ValueError, KeyError, TypeError, OSError, ArithmeticError):
+            raise HTTPException(422, "Check approved KFS stamp duty, state/product vendor category, company details, borrower email/mobile, signature coordinates and reviewed PDFs") from None
+
+        def checkpoint(expected, updated):
+            with database("los").begin() as connection:
+                current = ensure_state(connection, record, user)
+                current_sanction = dict(current.get("sanction") or {})
+                if current_sanction.get("customer_acceptance") or current_sanction.get("signdesk_execution") != expected:
+                    raise HTTPException(409, "Execution changed; reload before continuing")
+                if {k:v for k,v in current_sanction.items() if k != "signdesk_execution"} != {k:v for k,v in sanction.items() if k != "signdesk_execution"}:
+                    raise HTTPException(409, "Sanction changed; reconcile with SignDesk")
+                current_sanction["signdesk_execution"] = updated
+                connection.execute(state_table().update().where(state_table().c.application_id == application_id)
+                    .values(sanction=current_sanction, updated_by=user, updated_at=now()))
+
+        existing = sanction.get("signdesk_execution")
+        if existing:
+            if existing.get("status") != "STAMP_PENDING" or existing.get("payload_hash") != payload_hash:
+                raise HTTPException(409, "Existing SignDesk request must be reconciled; duplicate request blocked")
+        progress = {"provider": "SIGNDESK", "environment": "UAT", "status": "STAMP_SUBMITTING",
+                    "reference": reference, "stamp_reference": stamp["reference_id"], "language": data.document_language,
+                    "execution_state": data.execution_state, "payload_hash": payload_hash,
+                    "stamp_amount": str(amount), "source_document_ids": [d["id"] for d in pair]}
+        checkpoint(existing, progress)
+        try:
+            result = signdesk_stamp(stamp)
+        except (ValueError, RuntimeError):
+            updated = dict(progress, status="STAMP_RECONCILE")
+            checkpoint(progress, updated)
+            raise HTTPException(409, "Stamp request not confirmed. Reconcile the reference in SignDesk; do not create another request.") from None
+        if result["status"] == "STAMP_PENDING":
+            updated = dict(progress, status="STAMP_PENDING", provider_code=result["code"])
+            checkpoint(progress, updated)
+            return {"status": "STAMP_PENDING"}
+        try:
+            stamped = result.pop("pdf")
+            key = put_private_object(f"application/{application_id}/signdesk/{reference}-stamped-kfs.pdf", stamped, "application/pdf")
+            sources["KFS"] = stamped
+            sign = sign_payload(reference+"-SIGN", sources, borrower, position)
+        except (ValueError, OSError, RuntimeError):
+            checkpoint(progress, dict(progress, status="STAMP_RECONCILE"))
+            raise HTTPException(409, "Stamp issued but local processing failed; reconcile before signing") from None
+        pending = dict(progress, status="SIGN_SUBMITTING", stamp_transaction_id=result["transaction_id"],
+                       stamp_paper_number=result["stamp_paper_number"], stamped_storage_key=key,
+                       stamped_sha256=hashlib.sha256(stamped).hexdigest(), sign_reference=sign["reference_id"])
+        checkpoint(progress, pending)
+        try:
+            signed = signdesk_sign(sign)
+        except (ValueError, RuntimeError):
+            checkpoint(pending, dict(pending, status="SIGN_RECONCILE"))
+            raise HTTPException(409, "Signing request not confirmed. Reconcile the reference in SignDesk; no duplicate request was sent.") from None
+        updated = dict(pending, status="SIGNING_PENDING", docket_id=signed["docket_id"], signers=signed["signers"])
+        checkpoint(pending, updated)
+        audit_action(user, record, "SIGNDESK_UAT_REQUESTED", request, new={"reference": reference,
+            "status": "SIGNING_PENDING", "docket_id": signed["docket_id"]})
+        return {"status": "SIGNING_PENDING", "docket_id": signed["docket_id"]}
+
+    @router.get("/cases/{application_id}/sanction/signdesk/stamped-kfs")
+    def download_signdesk_stamped_kfs(application_id: int, user: int = Depends(actor_dependency)):
+        record = case_record(application_id, user)
+        require_sanction_permission(record, user, "acceptance", "Customer Acceptance")
+        execution = ((read_state(application_id) or {}).get("sanction") or {}).get("signdesk_execution") or {}
+        if not execution.get("stamped_storage_key"):
+            raise HTTPException(404, "Stamped KFS not yet available")
+        try:
+            content, _ = get_private_object(execution["stamped_storage_key"])
+            verify_source(content, execution["stamped_sha256"])
+        except Exception:
+            raise HTTPException(409, "Stored stamped PDF failed integrity checks") from None
+        return Response(content, media_type="application/pdf",
+                        headers={"Content-Disposition": "attachment; filename=uat-stamped-kfs.pdf",
+                                 "Cache-Control": "no-store"})
+
     @router.post("/cases/{application_id}/acceptance")
     def customer_acceptance(application_id: int, data: AcceptanceInput, request: Request,
                             user: int = Depends(actor_dependency)):
@@ -711,6 +830,8 @@ def create_post_sanction_router(actor_dependency):
         state = read_state(application_id)
         sanction = (state or {}).get("sanction") or {}
         if not sanction: raise HTTPException(409, "Approved sanction order is required")
+        if sanction.get("signdesk_execution"):
+            raise HTTPException(409, "SignDesk request is pending verification; acceptance is blocked until signed PDFs are verified")
         if not sanction_documents_reviewed(state):
             raise HTTPException(409, "Review and verify the issued Sanction Order and KFS before customer acceptance")
         if date.today() > date.fromisoformat(sanction["valid_until"]):
