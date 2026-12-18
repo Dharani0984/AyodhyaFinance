@@ -7,7 +7,7 @@ async function openAdmin(page){
     if(path.endsWith('/workflow-master'))data={configuration:{stages:[]},menu_catalog:[],revision:1,can_edit:true};
     if(path.endsWith('/project-checklist'))data={items:[],can_edit:true};
     if(path.endsWith('/source-users'))data={items:[]};
-    if(path.endsWith('/login'))data={employee_id:1,employee_code:'ADMIN01',full_name:'Admin User',role_codes:['SUPER_ADMIN'],permissions:['*'],branches:[1],access_admin:true,policy_admin:true,can_check_approvals:true,can_edit_policy:true,can_approve_policy:true};
+    if(path.endsWith('/login')||path.endsWith('/session'))data={employee_id:1,employee_code:'ADMIN01',full_name:'Admin User',role_codes:['SUPER_ADMIN'],permissions:['*'],branches:[1],access_admin:true,policy_admin:true,can_check_approvals:true,can_edit_policy:true,can_approve_policy:true};
     await route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(data)});
   });
   await page.addInitScript(()=>localStorage.setItem('employee',JSON.stringify({employee_id:1,employee_code:'ADMIN01',full_name:'Admin User',role_codes:['SUPER_ADMIN'],permissions:['*'],branches:[1],access_admin:true,policy_admin:true,can_check_approvals:true,can_edit_policy:true,can_approve_policy:true})));

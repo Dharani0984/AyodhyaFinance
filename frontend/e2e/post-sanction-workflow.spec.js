@@ -20,7 +20,8 @@ test('Sanction case opens its configured maker-checker workspace',async({page})=
   await page.route('**/api/**',async route=>{
     const path=new URL(route.request().url()).pathname;
     let body={};
-    if(path==='/api/workflow-master')body={configuration:{stages,products:{PERSONAL_EMPLOYEE:{...flow,tabs:['Summary','Borrower','Financial','Bureau','Bank Summary','Deviation','Query','Fees','TAT','Timeline']}}},menu_catalog:[],revision:3};
+    if(path==='/api/session') body=session;
+    else if(path==='/api/workflow-master')body={configuration:{stages,products:{PERSONAL_EMPLOYEE:{...flow,tabs:['Summary','Borrower','Financial','Bureau','Bank Summary','Deviation','Query','Fees','TAT','Timeline']}}},menu_catalog:[],revision:3};
     else if(path==='/api/branches/1/cases/APP-DEMO-003')body=record;
     else if(path==='/api/branches/1/cases/APP-DEMO-003/history'||path==='/api/branches/1/cases/APP-DEMO-003/sections'||path==='/api/branches/1/cases/APP-DEMO-003/documents'||path==='/api/branches/1/cases/APP-DEMO-003/queries')body=[];
     else if(path==='/api/los/post-sanction/cases/3')body={application_id:3,application_number:record.application_number,stage:record.stage,sub_stage:record.sub_stage,status:record.status,flow,settings:flow.post_sanction_workflow,roles:['SANCTION'],state:{step_state:{'Sanction Decision':'Pending'},documents:[],conditions:[],approvals:[]},conditions:[],documents:[],templates:{}};

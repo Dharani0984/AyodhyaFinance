@@ -90,3 +90,5 @@ Reported means the scenario is recorded but has not been reproduced on a seeded 
 |---|---|---|---|
 | MASTER-DATE | High | Save Cities, Pincodes or Reason Codes with blank effective dates. MySQL strict mode rejects empty string (1292). | Shared reference-master create/update validation converts optional blanks to NULL, rejects invalid or required missing dates and validates merged date ranges before SQL. The form sends null for blank dates. Live MySQL/API and browser regression passed. |
 | MASTER-GET | Unverified | Reported cases and workflow-master GET 500 in browser console without a corresponding traceback. | Both endpoints returned 200 for all seeded branches in the isolated MySQL regression. Existing Windows data not accessed; a separate server traceback is required if reproduced. |
+
+| AUTH-RESTORE | Medium | Reload with cached employee profile after cookie expiry; protected branch cases and workflow endpoints return 401 concurrently. | Validate cached session using the server session endpoint before mounting protected workspaces; clear stale cache and show sign-in notice on 401. Existing authorization and expiry remain unchanged. |

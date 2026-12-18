@@ -24,7 +24,8 @@ test('submitted Personal/Employee case completes Pre-Ops through real screens an
   await page.addInitScript(value=>localStorage.setItem('employee',JSON.stringify(value)),session);
   await page.route('**/api/**',async route=>{
     const url=new URL(route.request().url());const path=url.pathname;const method=route.request().method();let body={};
-    if(path==='/api/workflow-master') body={configuration:{stages,products:{PERSONAL_EMPLOYEE:{stages,tabs:['Summary','Borrower','Query','Documents']}}},revision:1};
+    if(path==='/api/session') body=session;
+    else if(path==='/api/workflow-master') body={configuration:{stages,products:{PERSONAL_EMPLOYEE:{stages,tabs:['Summary','Borrower','Query','Documents']}}},revision:1};
     else if(path==='/api/branches/1/cases/APP-PREOPS-073') body=record;
     else if(path.endsWith('/history')||path.endsWith('/sections')) body=[];
     else if(path.endsWith('/documents')&&method==='GET') body=[doc];

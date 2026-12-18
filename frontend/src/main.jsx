@@ -508,7 +508,11 @@ function replaceBranchRoute(branch, preserveCase=false) {
 }
 
 function App() {
-  const [session, setSession] = useState(readEmployeeSession);
+  // Cached profile is only a hint to restore a server-authenticated session.
+  // Do not mount protected workspaces using stale roles or branch IDs.
+  const [session, setSession] = useState(null);
+  const [restoringSession,setRestoringSession]=useState(()=>Boolean(readEmployeeSession()));
+  const [authNotice,setAuthNotice]=useState('');
   const [sidebarCollapsed,setSidebarCollapsed]=useState(()=>{
     const user=readEmployeeSession()?.employee_code||'guest';
     const initialQuery=new URLSearchParams(location.search); const initialCase=Boolean(initialQuery.get('application_lead')||initialQuery.get('case')||initialQuery.get('application'));
@@ -696,7 +700,36 @@ function App() {
     setOptions(null); setCases([]); setApplicationLeads([]); setDetail(null); setError('');setReadinessResult(null);setReadinessError('');
     load();
   }, [session, branch, page]);
-  useEffect(()=>{const expire=()=>{localStorage.removeItem('employee');setSession(null);setBranch(undefined);setPage('dashboard');setError('Your session expired. Sign in again.');};window.addEventListener('ayodhya-session-expired',expire);return()=>window.removeEventListener('ayodhya-session-expired',expire);},[]);
+  useEffect(()=>{
+    const expire=()=>{
+      localStorage.removeItem('employee');
+      setSession(null);setBranch(undefined);setPage('dashboard');setRibbonContext(null);
+      setAuthNotice('Your session expired or is no longer valid. Please sign in again.');
+    };
+    window.addEventListener('ayodhya-session-expired',expire);
+    return()=>window.removeEventListener('ayodhya-session-expired',expire);
+  },[]);
+  useEffect(()=>{
+    if(!restoringSession)return;
+    let active=true;
+    request('/session').then(fresh=>{
+      if(!active)return;
+      if(!Array.isArray(fresh.branches)||!fresh.employee_id)throw new Error('Invalid session response.');
+      const params=new URLSearchParams(location.search);
+      const next=workspaceBranch(fresh,params.get('branch'));
+      const validLink=Boolean(next&&Number(params.get('branch'))===Number(next));
+      localStorage.setItem('employee',JSON.stringify(fresh));
+      replaceBranchRoute(next,validLink);
+      setBranch(next);
+      setPage(validLink&&params.has('application_lead')?'application_stage':'dashboard');
+      setSession(fresh);
+    }).catch(failure=>{
+      if(!active)return;
+      localStorage.removeItem('employee');
+      if(failure.status!==401)setAuthNotice('Unable to restore your session. Please sign in again.');
+    }).finally(()=>{if(active)setRestoringSession(false);});
+    return()=>{active=false;};
+  },[restoringSession]);
   useEffect(()=>{
     if(!session||!detail?.id||detail.product_configuration_unavailable)return;
     let active=true;
@@ -777,7 +810,7 @@ function App() {
   useEffect(() => {inspectStage('');setViewedSubstage('');setDetailTab('');setPsrSubTab('business');setCustomSubTab('');setSelectedCustomMenu('');}, [number]);
 
   async function signIn(event) {
-    event.preventDefault(); setError(''); setBusy(true);
+    event.preventDefault(); setAuthNotice(''); setError(''); setBusy(true);
     try {
       const data = await request('/login', Object.fromEntries(new FormData(event.currentTarget)));
       localStorage.setItem('employee', JSON.stringify(data));
@@ -1308,12 +1341,13 @@ function App() {
       <h1>Employee workspace</h1>
     </div>
     <section className="login-content">
-      <form className="login-form" onSubmit={signIn}>
+      {restoringSession?<div className="login-form" role="status">Checking your session…</div>:<form className="login-form" onSubmit={signIn}>
         <h2>Employee sign in</h2>
+        {authNotice&&<p role="alert">{authNotice}</p>}
         <label>Mobile number, email or employee code<input name="identifier" required autoComplete="username" placeholder="Enter your sign-in ID" /></label>
         <label>Password<input name="password" type="password" required autoComplete="current-password" placeholder="Enter your password" /></label>
         <button className="accent" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
-      </form>
+      </form>}
     </section>
   </main>;
 

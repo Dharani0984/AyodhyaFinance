@@ -26,7 +26,8 @@ test('Credit Analyst dashboard lists only assigned cases without Application-sta
     const path = url.pathname;
     requested.push(path);
     let body = {};
-    if (path === '/api/workflow-master') body = {configuration: {stages, products: {
+    if(path==='/api/session') body=session;
+    else if(path==='/api/workflow-master') body = {configuration: {stages, products: {
       PERSONAL_EMPLOYEE: {stages, tabs: ['Borrower', 'Bureau']},
     }}, menu_catalog: [], revision: 1};
     else if (path === '/api/los/credit/queue') body = {items: [
