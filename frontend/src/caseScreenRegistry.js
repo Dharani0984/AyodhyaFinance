@@ -23,7 +23,7 @@ export function resolveCaseScreen(screenKey) {
 }
 
 export function defaultCaseDetailScreen(stage, firstConfiguredScreen) {
-  return String(stage || '').toLowerCase() === 'credit'
+  return ['pre-ops','credit','pre-sanction','sanction','post-ops','qc','disbursal'].includes(String(stage || '').toLowerCase())
     ? CASE_SCREEN_REGISTRY.Stage
     : resolveCaseScreen(firstConfiguredScreen);
 }

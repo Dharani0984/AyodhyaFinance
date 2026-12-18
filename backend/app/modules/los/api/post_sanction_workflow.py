@@ -432,7 +432,17 @@ def create_post_sanction_router(actor_dependency):
                 documents.c.uploaded_at).where(documents.c.application_id == application_id).order_by(documents.c.id)).mappings().all()
             approval_rows = connection.execute(select(approval_table()).where(
                 approval_table().c.application_id == application_id).order_by(approval_table().c.created_at.desc())).mappings().all()
+        credit_terms, credit_terms_error = None, None
+        try:
+            _, credit_terms = approved_credit(record)
+        except HTTPException as exc:
+            if exc.status_code != 409:
+                raise
+            credit_terms_error = exc.detail
         return {"application_id": application_id, "application_number": record["application_number"],
+            "branch_id": record["branch_id"], "actor_id": user,
+            "product_code": record["product_code"], "product_name": record["product_name"],
+            "approved_credit_terms": credit_terms, "approved_credit_error": credit_terms_error,
             "stage": record["stage"], "sub_stage": record["sub_stage"], "status": record["status"],
             "loan_number": get_loan_number(application_id),
             "flow": record["flow"], "settings": record["settings"], "roles": sorted(record["roles"]),

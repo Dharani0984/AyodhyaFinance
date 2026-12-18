@@ -9,7 +9,10 @@ describe('case workflow screen registry',()=>{
   });
   it('keeps Query registered as a case tab',()=>expect(CASE_SCREEN_REGISTRY.Query).toBe('Query'));
   it('opens the Credit workspace when a Credit case is opened',()=>{
-    expect(defaultCaseDetailScreen('Credit','Borrower')).toBe('Stage');
+    for (const stage of ['Pre-Ops','Credit','Pre-Sanction','Sanction','Post-Ops','QC','Disbursal']) {
+      expect(defaultCaseDetailScreen(stage,'Deviation')).toBe('Stage');
+      expect(defaultCaseDetailScreen(stage)).toBe('Stage');
+    }
     expect(defaultCaseDetailScreen('Application','Borrower')).toBe('Borrower');
   });
 });

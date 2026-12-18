@@ -995,6 +995,7 @@ function App() {
   useEffect(()=>{
     if(!number||!detail)return;
     if(['Documents','Evidence','History','Query','Stage','PSR'].includes(detailTab))return;
+    if(!detailTab && defaultCaseDetailScreen(viewedStage)==='Stage'){setDetailTab('Stage');return;}
     if(!visibleStageMenus.length){
       if(viewedStage!=='Application' && (!detailTab||detailTab==='Borrower'))setDetailTab('Stage');
       return;
@@ -1434,8 +1435,9 @@ function App() {
           : viewedStage==='Pre-Ops'
             ? <PreOpsWorkspace request={request} base={base} number={number} branch={branch} detail={detail} sections={sections} step={activeSubstage} session={session} onUpdated={load}/>
           : ['Sanction','Post-Ops','QC','Disbursal'].includes(viewedStage)
-            ? <PostSanctionWorkspace request={request} applicationId={detail.id} stage={viewedStage}
-                step={activeSubstage} session={session} onUpdated={load} />
+            ? <PostSanctionWorkspace key={detail.id} request={request} applicationId={detail.id} stage={viewedStage}
+                step={activeSubstage} session={session} onUpdated={load}
+                onNavigateStep={nextStep=>{setViewedSubstage(nextStep);inspectStage(viewedStage);setDetailTab('Stage');}} />
           : <><section className="panel workflow">
           <div className="section-title"><div><span className="eyebrow">{stageLabels[viewedStage]||viewedStage}</span><h2>{activeSubstage}</h2></div><span className="status-pill">{isCurrentSubstage ? detail.status : viewedStage===detail.stage?'Not reached':stageHistory.length + ' updates'}</span></div>
           {!isCurrentSubstage && <p className="muted-copy">{viewedStage!==detail.stage&&stageHistory.length ? 'Movement recorded for this stage.' : 'No activity recorded for this sub-stage yet.'}</p>}
