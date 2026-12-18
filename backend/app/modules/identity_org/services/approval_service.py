@@ -6,6 +6,53 @@ from sqlalchemy import select
 from app.shared.db import database, table
 
 
+def validate_team_branch_grant(connection, employee_id, role_id):
+    """Only extend an employee's existing operational role, never introduce a higher role."""
+    from app.modules.identity_org.services.allocation_rules import STAGE_BRANCH_ROLES
+    roles, links = table("identity", "roles"), table("identity", "user_branch_roles")
+    operational = set().union(*STAGE_BRANCH_ROLES.values()) - {"BM", "SM"}
+    code = connection.scalar(select(roles.c.code).select_from(
+        roles.join(links, links.c.role_id == roles.c.id)).where(
+        links.c.user_id == employee_id, roles.c.id == role_id, roles.c.status == "active").limit(1))
+    if code not in operational:
+        raise ValueError("Select an existing active operational role held by this employee")
+    return code
+
+
+def apply_team_branch_grant(connection, change, checker_id, values, branch_ids):
+    grant = (change["request_data"] or {}).get("grant_branch_role_id")
+    if grant is None:
+        return
+    from app.modules.identity_org.services.identity_service import has_role
+    from app.modules.identity_org.services.allocation_rules import scope_matches
+    if (not has_role(change["maker_id"], {"SUPER_ADMIN"}) or
+        not has_role(checker_id, {"SUPER_ADMIN", "ADMIN"}) or checker_id == change["maker_id"] or
+        values["user_id"] in {checker_id, change["maker_id"]} or values["scope_type"] != "BRANCH"):
+        raise PermissionError("Additional branch role access requires independent administrator approval")
+    if (values["status"] != "ACTIVE" or values["effective_from"] > date.today() or
+        (values.get("effective_to") and values["effective_to"] < date.today())):
+        raise ValueError("Branch role access can only be granted with an effective active membership")
+    validate_team_branch_grant(connection, values["user_id"], grant)
+    branches, teams, links = (table("identity", name) for name in ("branches","allocation_teams","user_branch_roles"))
+    team = connection.execute(select(teams).where(teams.c.id == values["team_id"])).mappings().one()
+    users = table("identity", "users")
+    employee = connection.execute(select(users).where(users.c.id == values["user_id"])).mappings().one()
+    if (team["status"] != "ACTIVE" or team["effective_from"] > date.today() or
+        (team["effective_to"] and team["effective_to"] < date.today()) or employee["status"] != "active" or
+        (employee["exit_date"] and employee["exit_date"] <= date.today())):
+        raise ValueError("An active effective team and employee are required")
+    for branch_id in branch_ids:
+        branch = connection.execute(select(branches).where(branches.c.id == branch_id)).mappings().one_or_none()
+        if (not branch or branch["status"] != "active" or branch["deleted_at"] or
+            not scope_matches(team["scope_type"], team["scope_id"], branch_id, branch["region"]) or
+            (branch["effective_from"] and branch["effective_from"] > date.today()) or
+            (branch["effective_to"] and branch["effective_to"] < date.today())):
+            raise ValueError("Grant only effective branches within the approved team scope")
+        link = {"user_id": values["user_id"], "role_id": grant, "branch_id": branch_id}
+        if not connection.execute(select(links).filter_by(**link)).first():
+            connection.execute(links.insert().values(**link))
+
+
 def apply_identity_change(change, checker_id, reason):
     data = change["request_data"] or {}
     now = datetime.now(timezone.utc).replace(tzinfo=None)
@@ -119,5 +166,7 @@ def apply_identity_change(change, checker_id, reason):
             else:
                 values["created_by"] = change["maker_id"]
                 connection.execute(target.insert().values(**values))
+            if resource == "team_member":
+                apply_team_branch_grant(connection, change, checker_id, values, branch_ids or [values.get("scope_id")])
         else:
             raise ValueError(f"Unsupported identity approval entity: {change['entity']}")

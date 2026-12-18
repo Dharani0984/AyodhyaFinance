@@ -331,7 +331,7 @@ def create_org_router(database, table, actor_dependency, identify, password_hash
         query = select(users.c.id, users.c.employee_code.label("emp_code"), users.c.full_name.label("name"),
             users.c.mobile, users.c.email, users.c.status, users.c.joining_date, users.c.exit_date,
             manager.c.employee_code.label("reporting_to"), roles.c.code.label("role"), roles.c.display_name.label("role_name"),
-            branches.c.id.label("branch_id"), branches.c.branch_code, branches.c.name.label("branch_name"),
+            branches.c.id.label("branch_id"), branches.c.branch_code, branches.c.name.label("branch_name"), branches.c.region.label("branch_region"),
             branches.c.status.label("branch_status"), branches.c.effective_from.label("branch_effective_from"),
             branches.c.effective_to.label("branch_effective_to"), branches.c.deleted_at.label("branch_deleted_at"),
             roles.c.status.label("role_status"))\
@@ -350,14 +350,19 @@ def create_org_router(database, table, actor_dependency, identify, password_hash
             today_value = today()
             member_rows = connection.execute(select(members.c.user_id, members.c.level, members.c.scope_type,
                 members.c.scope_id, members.c.capacity_cap, members.c.availability, members.c.leave_from,
-                members.c.leave_to, teams.c.team_code, teams.c.name.label("team_name")).select_from(
+                members.c.leave_to, teams.c.team_code, teams.c.name.label("team_name"), teams.c.scope_type.label("team_scope_type"), teams.c.scope_id.label("team_scope_id")).select_from(
                     members.join(teams, teams.c.id == members.c.team_id)).where(
                     members.c.status == "ACTIVE", teams.c.status == "ACTIVE",
                     members.c.effective_from <= today_value,
                     or_(members.c.effective_to.is_(None), members.c.effective_to >= today_value),
                     teams.c.effective_from <= today_value,
                     or_(teams.c.effective_to.is_(None), teams.c.effective_to >= today_value))).mappings().all()
-        member_by_user = {item["user_id"]: dict(item) for item in member_rows}
+        from app.modules.identity_org.services.allocation_rules import scope_matches
+        def memberships_for(row):
+            region = row["branch_region"]
+            return [dict(item) for item in member_rows if item["user_id"] == row["id"]
+                and scope_matches(item["scope_type"], item["scope_id"], row["branch_id"], region)
+                and scope_matches(item["team_scope_type"], item["team_scope_id"], row["branch_id"], region)]
         def access_reason(row):
             if row["status"] != "active": return "Employee inactive"
             if row["exit_date"] and row["exit_date"] <= today_value: return "Employee exit date passed"
@@ -367,7 +372,7 @@ def create_org_router(database, table, actor_dependency, identify, password_hash
             if row["branch_effective_from"] and row["branch_effective_from"] > today_value: return "Branch not yet effective"
             if row["branch_effective_to"] and row["branch_effective_to"] < today_value: return "Branch expired"
             return None
-        return {"items": [{**employee_payload(row), "access_reason": access_reason(row), **member_by_user.get(row["id"], {
+        return {"items": [{**employee_payload(row), "access_reason": access_reason(row), "team_memberships": memberships_for(row), **(next(iter(memberships_for(row)), None) or {
             "team_code": None, "team_name": None, "level": None, "scope_type": None,
             "scope_id": None, "capacity_cap": None, "availability": None,
             "leave_from": None, "leave_to": None})} for row in rows]}
@@ -379,17 +384,24 @@ def create_org_router(database, table, actor_dependency, identify, password_hash
             ("allocation_teams", "team_members", "stage_team_map", "users"))
         with database("identity").connect() as connection:
             team_rows = connection.execute(select(teams).order_by(teams.c.team_code, teams.c.id)).mappings().all()
-            member_rows = connection.execute(select(members, users.c.employee_code, users.c.full_name, users.c.email)
-                .select_from(members.join(users, users.c.id == members.c.user_id))
+            member_rows = connection.execute(select(members, users.c.employee_code, users.c.full_name, users.c.email, teams.c.team_code, teams.c.name.label("team_name"))
+                .select_from(members.join(users, users.c.id == members.c.user_id).join(teams, teams.c.id == members.c.team_id))
                 .order_by(users.c.employee_code, members.c.id)).mappings().all()
             map_rows = connection.execute(select(maps, teams.c.team_code, teams.c.name.label("team_name"))
                 .select_from(maps.join(teams, teams.c.id == maps.c.team_id))
                 .order_by(maps.c.stage_code, maps.c.id)).mappings().all()
             staff = connection.execute(select(users.c.id, users.c.employee_code, users.c.full_name, users.c.email,
                 users.c.status).where(users.c.status == "active").order_by(users.c.employee_code)).mappings().all()
-        return {"teams": [dict(row) for row in team_rows], "members": [dict(row) for row in member_rows],
-                "stage_maps": [dict(row) for row in map_rows], "employees": [dict(row) for row in staff],
-                "branches": list_branches(user)["items"]}
+            assignments, roles = table("identity", "user_branch_roles"), table("identity", "roles")
+            access_rows = connection.execute(select(assignments.c.user_id, assignments.c.branch_id, roles.c.id.label("role_id"),
+                roles.c.code.label("role_code")).select_from(assignments.join(roles, roles.c.id == assignments.c.role_id))
+                .where(roles.c.status == "active")).mappings().all()
+        access_by_user = {}
+        for row in access_rows:
+            access_by_user.setdefault(row["user_id"], []).append(dict(row))
+        return {"teams": [dict(row) for row in team_rows], "members": [{**dict(row), "branch_roles": access_by_user.get(row["user_id"], [])} for row in member_rows],
+                "stage_maps": [dict(row) for row in map_rows], "employees": [{**dict(row), "branch_roles": access_by_user.get(row["id"], [])} for row in staff],
+                "branches": list_branches(user)["items"], "can_grant_branch_role": "SUPER_ADMIN" in role_codes(user)}
 
     @router.post("/allocation-masters/{resource}")
     def request_allocation_master_change(resource: str, payload: dict, user: int = Depends(actor_dependency)):
@@ -420,6 +432,17 @@ def create_org_router(database, table, actor_dependency, identify, password_hash
             raise HTTPException(422, f"Complete required field(s): {', '.join(missing)}")
         values = dict(payload)
         values.pop("branch_ids", None)
+        grant_role_id = values.pop("grant_branch_role_id", None)
+        if grant_role_id is not None:
+            if resource != "team_member" or values.get("scope_type") != "BRANCH" or "SUPER_ADMIN" not in role_codes(user):
+                raise HTTPException(403, "Only Super Admin can request additional branch role access for a branch-scoped membership")
+            if values.get("user_id") == user:
+                raise HTTPException(403, "You cannot grant yourself access")
+            try:
+                grant_role_id = int(grant_role_id)
+            except (TypeError, ValueError):
+                raise HTTPException(422, "Choose an existing operational role")
+
         record_id = values.pop("id", None)
         effective_fields = ("effective_from", "effective_to", "leave_from", "leave_to")
         try:
@@ -481,12 +504,18 @@ def create_org_router(database, table, actor_dependency, identify, password_hash
                     raise HTTPException(422, "Choose an existing team")
                 if not connection.scalar(select(users_table.c.id).where(users_table.c.id == values["user_id"])):
                     raise HTTPException(422, "Choose an existing employee")
-                if branch_ids is not None:
+                if values["scope_type"] == "BRANCH":
                     from app.modules.identity_org.services.allocation_rules import scope_matches
-                    for branch_id in branch_ids:
+                    for branch_id in (branch_ids or [values["scope_id"]]):
                         branch = active_branch(branch_id, connection)
                         if not branch or not scope_matches(chosen_team["scope_type"], chosen_team["scope_id"], branch_id, branch["region"]):
                             raise HTTPException(422, "Selected branches must be active and within the team's scope")
+                if grant_role_id is not None:
+                    from app.modules.identity_org.services.approval_service import validate_team_branch_grant
+                    try:
+                        validate_team_branch_grant(connection, values["user_id"], grant_role_id)
+                    except ValueError as exc:
+                        raise HTTPException(422, str(exc)) from exc
             if resource == "stage_map":
                 team_table = table("identity", "allocation_teams")
                 if not connection.scalar(select(team_table.c.id).where(team_table.c.id == values["team_id"])):
@@ -494,8 +523,8 @@ def create_org_router(database, table, actor_dependency, identify, password_hash
         name, role = maker_context(user)
         result = request_change(module="identity_org", entity="allocation_master", entity_id=record_id,
             operation="UPSERT", maker_id=user, maker_name=name, maker_role=role,
-            request_data={"resource": resource, "id": record_id, "values": values, **({"branch_ids": branch_ids} if branch_ids is not None else {})},
-            old_value=dict(current) if current else None, new_value={"resource": resource, **values, **({"branch_ids": branch_ids} if branch_ids is not None else {})},
+            request_data={"resource": resource, "id": record_id, "values": values, **({"branch_ids": branch_ids} if branch_ids is not None else {}), **({"grant_branch_role_id": grant_role_id} if grant_role_id is not None else {})},
+            old_value=dict(current) if current else None, new_value={"resource": resource, **values, **({"branch_ids": branch_ids} if branch_ids is not None else {}), **({"grant_branch_role_id": grant_role_id, "grant_branch_access": True} if grant_role_id is not None else {})},
             approval_url=f"/api/org/allocation-masters/{resource}", reason=f"{resource.replace('_', ' ').title()} master change")
         return {"status": "PENDING_APPROVAL", **result}
 

@@ -294,7 +294,13 @@ def create_allocation_router(actor_dependency):
         try:
             seen = set()
             for member in members_by_team.get(int(team_id), []):
-                if not stage_role_matches(row["stage"], staff_access.get((member["user_id"], row["branch_id"]), set())) or (levels and member["level"] not in levels):
+                if not scope_matches(member["scope_type"], member["scope_id"], row["branch_id"], branch_region):
+                    continue
+                if not stage_role_matches(row["stage"], staff_access.get((member["user_id"], row["branch_id"]), set())):
+                    conflicts.append({"user_id": member["user_id"], "name": member["full_name"], "reason": "Missing approved branch role for this stage."})
+                    continue
+                if levels and member["level"] not in levels:
+                    conflicts.append({"user_id": member["user_id"], "name": member["full_name"], "reason": "Team level is not eligible under the stage map."})
                     continue
                 if member["user_id"] in seen:
                     continue
@@ -307,6 +313,8 @@ def create_allocation_router(actor_dependency):
                     eligible.append({"user_id": member["user_id"], "name": member["full_name"],
                         "employee_code": member["employee_code"], "open_cases": open_count,
                         "availability": member_availability(member), "last_assignment_at": member.get("last_assignment_at")})
+                else:
+                    conflicts.append({"user_id": member["user_id"], "name": member["full_name"], "reason": why})
         except Exception:
             logger.exception("Could not build allocation candidates application_id=%s actor_id=%s", row.get("application_id"), user_id)
             raise
@@ -349,7 +357,7 @@ def create_allocation_router(actor_dependency):
                 if not effective or effective["team_id"] != current["team_id"]:
                     raise HTTPException(409, "The configured stage team has changed. Ask an administrator to review the existing assignment.")
                 from app.modules.los.services.allocation_service import allocate_stage_entry
-                result = allocate_stage_entry(application_id, current["stage"], current["stage"], current["branch_id"], prefer_previous_owner=False)
+                result = allocate_stage_entry(application_id, current["stage"], current["stage"], current["branch_id"], event_key_override=f"{application_id}:{current['stage']}:manual:{uuid.uuid4().hex}", prefer_previous_owner=False)
                 chosen = result.get("assigned_user_id")
             else:
                 if data.user_id is None: raise HTTPException(422, "Choose a team member")

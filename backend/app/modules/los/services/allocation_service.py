@@ -199,7 +199,7 @@ def allocate_stage_entry(application_id: int, stage_code: str, source_stage: str
                     assignment.c.stage_code == source_stage, assignment.c.status == "OPEN").values(
                     status="CLOSED", released_at=now))
             connection.execute(assignment.update().where(assignment.c.application_id == application_id,
-                assignment.c.stage_code == stage_code, assignment.c.status == "OPEN").values(
+                assignment.c.stage_code == stage_code, assignment.c.status.in_(("OPEN", "UNASSIGNED"))).values(
                 status="CLOSED", released_at=now))
             connection.execute(assignment.insert().values(application_id=application_id, stage_code=stage_code,
                 team_id=team_map["team_id"], assigned_user_id=person["user_id"], assigned_at=now,
@@ -228,7 +228,7 @@ def allocate_stage_entry(application_id: int, stage_code: str, source_stage: str
                     assignment.c.stage_code == source_stage, assignment.c.status == "OPEN").values(
                     status="CLOSED", released_at=now))
             connection.execute(assignment.update().where(assignment.c.application_id == application_id,
-                assignment.c.stage_code == stage_code, assignment.c.status == "OPEN").values(
+                assignment.c.stage_code == stage_code, assignment.c.status.in_(("OPEN", "UNASSIGNED"))).values(
                 status="CLOSED", released_at=now))
             connection.execute(assignment.insert().values(application_id=application_id, stage_code=stage_code,
                 team_id=team_map["team_id"], assigned_user_id=None, assigned_at=now,
