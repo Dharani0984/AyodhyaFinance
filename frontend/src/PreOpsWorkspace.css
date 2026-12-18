@@ -17,3 +17,18 @@
 .workflow-toast--error {
   background: #a32828;
 }
+
+.preops-workspace { display:grid; gap:12px; min-width:0; }
+.preops-review-heading { display:flex; align-items:center; justify-content:space-between; gap:10px; }
+.preops-review-heading h3 { margin:0; font-size:15px; }
+.preops-review-tabs { display:flex; flex-wrap:wrap; gap:6px; margin:12px 0; }
+.preops-review-tabs button { background:#fff; color:#334155; border:1px solid #d6dfeb; min-height:32px; padding:6px 11px; font-size:12px; }
+.preops-review-tabs button[aria-selected=true] { color:#2049bc; background:#edf3ff; border-color:#315fe8; }
+.preops-review-fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr)); gap:12px 18px; margin:12px 0; }
+.preops-review-fields dt { color:#64748b; font-size:12px; }
+.preops-review-fields dd { margin:3px 0 0; overflow-wrap:anywhere; color:#24344a; }
+.preops-workspace .verification-document-row { flex-wrap:wrap; }
+.preops-workspace .verification-document-preview { min-width:0; }
+.preops-workspace .verification-document-preview > div:first-child { flex-wrap:wrap; overflow-wrap:anywhere; }
+.preops-workspace .verification-tabs button { flex:0 0 auto; min-height:42px; background:#fff; color:#334155; }
+.preops-workspace .verification-tabs button.is-current { background:#edf3ff; color:#2049bc; }

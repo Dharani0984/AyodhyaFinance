@@ -27,7 +27,11 @@ test('submitted Personal/Employee case completes Pre-Ops through real screens an
     if(path==='/api/session') body=session;
     else if(path==='/api/workflow-master') body={configuration:{stages,products:{PERSONAL_EMPLOYEE:{stages,tabs:['Summary','Borrower','Query','Documents']}}},revision:1};
     else if(path==='/api/branches/1/cases/APP-PREOPS-073') body=record;
-    else if(path.endsWith('/history')||path.endsWith('/sections')) body=[];
+    else if(path.endsWith('/history')) body=[];
+    else if(path.endsWith('/sections')) body=[
+      {section_code:'borrower',payload:{full_name:'Test Borrower',pan_number:'ABCDE1234F',date_of_birth:'1993-07-08',current_address:'Test address'}},
+      {section_code:'co_applicants_guarantors',payload:{parties:[{party_id:'P1',party_type:'CO_APPLICANT',full_name:'Test Co-borrower'}]}}
+    ];
     else if(path.endsWith('/documents')&&method==='GET') body=[doc];
     else if(path.endsWith('/queries')&&method==='GET') body=queryRows;
     else if(path.endsWith('/preops/state')) body=state;
@@ -60,6 +64,10 @@ test('submitted Personal/Employee case completes Pre-Ops through real screens an
   if(await stageToggle.getAttribute('aria-expanded')!=='true') await stageToggle.click();
   await page.getByRole('button',{name:'Document Scrutiny'}).click();
   await expect(page.getByRole('heading',{name:'Document Scrutiny'})).toBeVisible();
+  await page.getByRole('button',{name:'Show application details'}).click();
+  await page.getByRole('tab',{name:'Co-applicants & guarantors'}).click();
+  await expect(page.getByText('Test Co-borrower',{exact:true})).toBeVisible();
+  await page.getByRole('button',{name:'Hide application details'}).click();
   await expect(page.getByRole('button',{name:'Save and go to next check'})).toBeDisabled();
   await page.getByRole('button',{name:'Accept',exact:true}).click();
   await page.getByRole('button',{name:'Save and go to next check'}).click();
@@ -70,6 +78,8 @@ test('submitted Personal/Employee case completes Pre-Ops through real screens an
   await page.getByLabel('Customer consent captured').check();
   await page.getByRole('button',{name:'Record consent'}).click();
   await expect(page.getByText(/Consent taken on/)).toBeVisible();
+  await expect(page.getByLabel('PAN',{exact:true})).toHaveValue('ABCDE1234F');
+  await expect(page.getByLabel('Date of birth',{exact:true})).toHaveValue('1993-07-08');
   for (let index=0; index<4; index+=1) {
     await expect(page.getByRole('tab',{selected:true})).toContainText(['PAN','Aadhaar','Address','Bank'][index]);
     await page.getByRole('button',{name:'Verified',exact:true}).click();

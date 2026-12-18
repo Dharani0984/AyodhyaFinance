@@ -54,6 +54,90 @@ def _conflicts(application_id: int, stage_code: str) -> set[int]:
     return excluded
 
 
+def sync_credit_owner(connection, application_id, owner_id, now, *, actor_id=None,
+                      allocation_type="AUTO", reason="Global stage-entry allocation", workload=None):
+    """Persist the Credit workspace owner and append assignment history in one transaction.
+
+    The global allocation transaction holds the summary row lock before calling this.
+    A first Credit assignment must create the workspace state, not silently skip it.
+    """
+    state, assignments = (table("los", name) for name in ("credit_workflow_state", "credit_assignments"))
+    current = connection.execute(select(state).where(
+        state.c.application_id == application_id).with_for_update()).mappings().one_or_none()
+    if current is None:
+        connection.execute(state.insert().values(application_id=application_id,
+            assigned_analyst_id=owner_id, priority="NORMAL", step_state={}, updated_at=now))
+    elif current["assigned_analyst_id"] != owner_id:
+        connection.execute(state.update().where(state.c.application_id == application_id).values(
+            assigned_analyst_id=owner_id, updated_at=now))
+    active = connection.execute(select(assignments).where(
+        assignments.c.application_id == application_id, assignments.c.released_at.is_(None)
+    ).order_by(assignments.c.id.desc())).mappings().all()
+    # Reconciliation is idempotent; do not replace history or duplicate an active assignment.
+    if owner_id is not None and len(active) == 1 and active[0]["analyst_id"] == owner_id:
+        return
+    if active:
+        connection.execute(assignments.update().where(assignments.c.application_id == application_id,
+            assignments.c.released_at.is_(None)).values(released_at=now))
+    if owner_id is not None:
+        connection.execute(assignments.insert().values(application_id=application_id, analyst_id=owner_id,
+            assigned_by=actor_id, allocation_type=allocation_type, reason=reason,
+            workload_snapshot=workload or {}, assigned_at=now))
+
+
+def repair_missing_credit_owner(application_id, expected_owner, team_id):
+    """Repair legacy cases only when current global allocation and summary agree.
+
+    Never infer an analyst from the requesting employee or override a different
+    existing Credit assignment. Conflicting assignments require manager review.
+    """
+    summary, allocation, state = (table("los", name) for name in
+        ("los_summary", "allocation_assignments", "credit_workflow_state"))
+    with database("los").begin() as connection:
+        row = connection.execute(select(summary).where(summary.c.application_id == application_id
+            ).with_for_update()).mappings().one_or_none()
+        if not row or row["stage"] != "Credit" or row["assignee_user_id"] != expected_owner:
+            return False
+        current = connection.execute(select(allocation).where(
+            allocation.c.application_id == application_id, allocation.c.stage_code == "Credit",
+            allocation.c.status.in_(("OPEN", "UNASSIGNED"))
+        ).order_by(allocation.c.id.desc()).limit(1)).mappings().one_or_none()
+        if not current or current["status"] != "OPEN" or current["team_id"] != team_id or current["assigned_user_id"] != expected_owner:
+            return False
+        existing = connection.scalar(select(state.c.assigned_analyst_id).where(state.c.application_id == application_id))
+        if existing is not None:
+            return False
+        sync_credit_owner(connection, application_id, expected_owner,
+            datetime.now(timezone.utc).replace(tzinfo=None), reason="Repair missing Credit workspace owner")
+        return True
+
+
+def reconcile_missing_credit_owners():
+    """Restore missing workspace rows for current, valid, already assigned cases."""
+    summary, allocation, cases, state = (table("los", name) for name in
+        ("los_summary", "allocation_assignments", "application_details", "credit_workflow_state"))
+    with database("los").connect() as connection:
+        rows = connection.execute(select(summary.c.application_id, summary.c.assignee_user_id,
+            cases.c.branch_id, allocation.c.team_id).select_from(
+            summary.join(cases, cases.c.id == summary.c.application_id)
+            .join(allocation, allocation.c.application_id == summary.c.application_id)
+            .outerjoin(state, state.c.application_id == summary.c.application_id)).where(
+            summary.c.stage == "Credit", allocation.c.stage_code == "Credit", allocation.c.status == "OPEN",
+            allocation.c.assigned_user_id == summary.c.assignee_user_id,
+            state.c.assigned_analyst_id.is_(None))).mappings().all()
+    from app.modules.identity_org.public import role_codes
+    repaired = 0
+    for row in rows:
+        mapping = allocation_stage_team("Credit", branch_id=row["branch_id"])
+        if not mapping or mapping["team_id"] != row["team_id"]:
+            continue
+        if not role_codes(row["assignee_user_id"], row["branch_id"]).intersection({"CREDIT", "CREDIT_ANALYST", "CREDIT_MANAGER"}):
+            continue
+        if allocation_member_available(row["team_id"], row["assignee_user_id"], branch_id=row["branch_id"]):
+            repaired += repair_missing_credit_owner(row["application_id"], row["assignee_user_id"], row["team_id"])
+    return repaired
+
+
 def allocate_stage_entry(application_id: int, stage_code: str, source_stage: str | None,
                          branch_id: int, entered_at: datetime | None = None, event_key_override: str | None = None,
                          prefer_previous_owner: bool = True):
@@ -91,8 +175,6 @@ def allocate_stage_entry(application_id: int, stage_code: str, source_stage: str
         # stage change. Process it after commit when the API middleware drains it.
 
     assignment = table("los", "allocation_assignments")
-    credit_state = table("los", "credit_workflow_state")
-    credit_assignments = table("los", "credit_assignments")
     weights = allocation_stage_weights()
     conflicts = _conflicts(application_id, stage_code)
 
@@ -126,25 +208,8 @@ def allocate_stage_entry(application_id: int, stage_code: str, source_stage: str
             connection.execute(los_summary.update().where(los_summary.c.application_id == application_id).values(
                 assignee_user_id=person["user_id"]))
             if stage_code == "Credit":
-                state_row = connection.execute(select(credit_state.c.application_id).where(
-                    credit_state.c.application_id == application_id)).first()
-                if state_row:
-                    connection.execute(credit_state.update().where(credit_state.c.application_id == application_id).values(
-                        assigned_analyst_id=person["user_id"], updated_at=now))
-                # Preserve the earlier allocation history contract for existing Credit APIs.
-                prior_credit = connection.execute(select(credit_assignments.c.id).where(
-                    credit_assignments.c.application_id == application_id
-                ).order_by(credit_assignments.c.id.desc()).limit(1)).scalar_one_or_none()
-                if prior_credit:
-                    connection.execute(credit_assignments.update().where(credit_assignments.c.id == prior_credit).values(
-                        analyst_id=person["user_id"], allocation_type="AUTO", reason="Global stage-entry allocation",
-                        assigned_by=None, assigned_at=now))
-                else:
-                    connection.execute(credit_assignments.insert().values(application_id=application_id,
-                        analyst_id=person["user_id"], assigned_by=None, allocation_type="AUTO",
-                        reason="Global stage-entry allocation", workload_snapshot={
-                            "weighted_open_cases": person.get("weighted_open_cases", 0), "branch_id": branch_id},
-                        assigned_at=now))
+                sync_credit_owner(connection, application_id, person["user_id"], now,
+                    workload={"weighted_open_cases": person.get("weighted_open_cases", 0), "branch_id": branch_id})
 
     selection = reserve_allocation_member(team_map, branch_id, conflicts, workload_loader,
         reservation_writer=write_reservation, preferred_user_id=previous_owner if prefer_previous_owner else None)
@@ -170,6 +235,8 @@ def allocate_stage_entry(application_id: int, stage_code: str, source_stage: str
                 status="UNASSIGNED", assignment_kind="QUEUE", previous_owner_id=previous_owner,
                 remarks="No active team member is eligible or below capacity"))
             connection.execute(los_summary.update().where(los_summary.c.application_id == application_id).values(assignee_user_id=None))
+            if stage_code == "Credit":
+                sync_credit_owner(connection, application_id, None, now)
             alerts = table("los", "allocation_alerts")
             for recipient in sorted(recipients):
                 connection.execute(alerts.insert().values(application_id=application_id, stage_code=stage_code,
@@ -266,7 +333,13 @@ def reconcile_unavailable_assignments():
                         recipient_user_id=mapping["manager_user_id"], alert_type="TAT_BREACH",
                         message="Case is past the stage time limit. Manager review is required.",
                         created_at=datetime.now(timezone.utc).replace(tzinfo=None)))
-        if not mapping or allocation_member_available(row["team_id"], row["assigned_user_id"], branch_id=row["branch_id"]):
+        if not mapping:
+            continue
+        if allocation_member_available(row["team_id"], row["assigned_user_id"], branch_id=row["branch_id"]):
+            if row["stage_code"] == "Credit" and mapping["team_id"] == row["team_id"]:
+                from app.modules.identity_org.public import role_codes
+                if role_codes(row["assigned_user_id"], row["branch_id"]).intersection({"CREDIT", "CREDIT_ANALYST", "CREDIT_MANAGER"}):
+                    repair_missing_credit_owner(row["application_id"], row["assigned_user_id"], row["team_id"])
             continue
         now = datetime.now(timezone.utc).replace(tzinfo=None)
         with database("los").begin() as connection:
@@ -275,6 +348,8 @@ def reconcile_unavailable_assignments():
                 status="CLOSED", released_at=now, remarks="Released because assigned employee is unavailable"))
             connection.execute(summary.update().where(summary.c.application_id == row["application_id"]).values(
                 assignee_user_id=None))
+            if row["stage_code"] == "Credit":
+                sync_credit_owner(connection, row["application_id"], None, now)
         try:
             result = allocate_stage_entry(row["application_id"], row["stage_code"], row["stage_code"],
                 row["branch_id"], entered_at=now)

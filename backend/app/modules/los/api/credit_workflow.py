@@ -135,7 +135,9 @@ def create_credit_workflow_router(actor_dependency):
                     state.c.application_id == record["id"]))
             if can_access_assigned_credit_case(roles, user_id, assigned_analyst_id):
                 return
-            raise HTTPException(403, "This Credit case is assigned to another analyst")
+            if assigned_analyst_id is None:
+                raise HTTPException(403, "This case is not allocated to a Credit Analyst. Ask the Credit Manager to assign it in Allocation.")
+            raise HTTPException(403, "This Credit case is assigned to another analyst. Ask the Credit Manager to review the allocation.")
         routed_roles = roles.intersection({"REGIONAL_CREDIT", "CHIEF_CREDIT_OFFICER"})
         if not routed_roles:
             raise HTTPException(403, "Credit case access denied")
@@ -815,6 +817,7 @@ def create_credit_workflow_router(actor_dependency):
     @router.get("/cases/{application_id}/appraisal/draft")
     def get_appraisal_draft(application_id: int, user: int = Depends(actor_dependency)):
         record = case_record(application_id, user, {"CREDIT", "CREDIT_MANAGER", "CREDIT_ANALYST"})
+        ensure_routed_case_access(user, record)
         if record["stage"] != "Credit":
             raise HTTPException(409, "CAM draft is available while the case is in Credit")
         with database("los").connect() as connection:

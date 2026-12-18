@@ -386,12 +386,9 @@ def create_allocation_router(actor_dependency):
                         app_table=table("los","application_details")
                         connection.execute(app_table.update().where(app_table.c.id==application_id).values(sourced_by_user_id=chosen))
                     if current["stage"] == "Credit":
-                        state = table("los", "credit_workflow_state"); credit_assignments=table("los", "credit_assignments")
-                        if connection.scalar(select(state.c.application_id).where(state.c.application_id==application_id)):
-                            connection.execute(state.update().where(state.c.application_id==application_id).values(assigned_analyst_id=chosen,updated_at=now))
-                        prior=connection.scalar(select(credit_assignments.c.id).where(credit_assignments.c.application_id==application_id).order_by(credit_assignments.c.id.desc()).limit(1))
-                        if prior: connection.execute(credit_assignments.update().where(credit_assignments.c.id==prior).values(analyst_id=chosen,assigned_by=user,allocation_type="MANUAL",reason=data.reason or "Manual assignment",assigned_at=now))
-                        else: connection.execute(credit_assignments.insert().values(application_id=application_id,analyst_id=chosen,assigned_by=user,allocation_type="MANUAL",reason=data.reason or "Manual assignment",workload_snapshot={},assigned_at=now))
+                        from app.modules.los.services.allocation_service import sync_credit_owner
+                        sync_credit_owner(connection, application_id, chosen, now, actor_id=user,
+                            allocation_type="MANUAL", reason=data.reason or "Manual assignment")
                 emit_action(user,current,"CASE_REASSIGNED" if old_owner else "CASE_ASSIGNED",data.reason,old_owner,chosen)
             if data.mode == "AUTO": emit_action(user,current,"CASE_AUTO_ASSIGNED","Auto assignment requested",old_owner,chosen)
             return {"status":"ASSIGNED" if chosen else "UNASSIGNED","assigned_user_id":chosen}

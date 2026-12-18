@@ -1432,7 +1432,7 @@ function App() {
               step={activeSubstage} session={session} onUpdated={load}
               onNavigateStep={nextStep=>{setViewedSubstage(nextStep);inspectStage('Credit');setDetailTab('Stage');}} />
           : viewedStage==='Pre-Ops'
-            ? <PreOpsWorkspace request={request} base={base} number={number} branch={branch} detail={detail} step={activeSubstage} session={session} onUpdated={load}/>
+            ? <PreOpsWorkspace request={request} base={base} number={number} branch={branch} detail={detail} sections={sections} step={activeSubstage} session={session} onUpdated={load}/>
           : ['Sanction','Post-Ops','QC','Disbursal'].includes(viewedStage)
             ? <PostSanctionWorkspace request={request} applicationId={detail.id} stage={viewedStage}
                 step={activeSubstage} session={session} onUpdated={load} />

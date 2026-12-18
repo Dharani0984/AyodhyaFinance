@@ -81,6 +81,12 @@ async def start_allocation_maintenance():
         # Keep the API available for non-credit work, but CAM's approved-policy
         # guard remains fail-closed until the snapshot store is repaired.
         logger.exception("Could not reconcile product policy snapshots at startup")
+    try:
+        from app.modules.los.services.allocation_service import reconcile_missing_credit_owners
+        repaired = await asyncio.to_thread(reconcile_missing_credit_owners)
+        logger.info("Reconciled missing Credit workspace owners: %s", repaired)
+    except Exception:
+        logger.exception("Could not reconcile missing Credit workspace owners at startup")
     if _allocation_maintenance_task is None or _allocation_maintenance_task.done():
         _allocation_maintenance_task = asyncio.create_task(_allocation_maintenance_loop())
 

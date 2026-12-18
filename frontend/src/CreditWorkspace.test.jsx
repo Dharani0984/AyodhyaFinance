@@ -26,6 +26,14 @@ describe('CreditWorkspace loading errors',()=>{
     expect(request).toHaveBeenCalledTimes(3);
   });
 
+  it('explains a denied CAM assignment rather than suggesting a server failure',async()=>{
+    const failure=Object.assign(new Error('This Credit case is assigned to another analyst.'),{status:403});
+    const request=vi.fn().mockRejectedValue(failure);
+    render(<CreditWorkspace request={request} applicationId={13} stage="Credit" step="CAM (Credit Appraisal Memo)" session={{role_codes:['CREDIT_ANALYST']}}/>);
+    expect((await screen.findByRole('alert')).textContent).toContain('assigned to another analyst');
+    expect(screen.queryByText('Credit details could not be loaded. Please retry.')).toBeNull();
+  });
+
   it('keeps allocation screen available when only queue loading fails',async()=>{
     const request=vi.fn().mockResolvedValueOnce(caseDetails)
       .mockRejectedValueOnce(new Error('Something went wrong while processing this request. Please retry.'));

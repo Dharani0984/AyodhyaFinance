@@ -19,7 +19,7 @@ def _test_api(monkeypatch, eligibility_pass=True, database_path=None):
     schemas = {
         ("los", "application_details"): [Column("id", Integer, primary_key=True), Column("branch_id", Integer), Column("application_number", String)],
         ("los", "loan_requirement"): [Column("application_id", Integer), Column("product_version_id", Integer), Column("requested_amount", String), Column("tenure_months", Integer), Column("sub_product_code", String)],
-        ("los", "los_summary"): [Column("application_id", Integer), Column("stage", String), Column("sub_stage", String), Column("status", String), Column("stage_entered_at", DateTime), Column("created_at", DateTime)],
+        ("los", "los_summary"): [Column("application_id", Integer), Column("stage", String), Column("sub_stage", String), Column("status", String), Column("stage_entered_at", DateTime), Column("created_at", DateTime), Column("assignee_user_id", Integer)],
         ("los", "product_versions"): [Column("id", Integer, primary_key=True), Column("product_code", String), Column("sub_product_code", String), Column("product_name", String)],
         ("los", "credit_workflow_state"): [Column("application_id", Integer, primary_key=True), Column("assigned_analyst_id", Integer), Column("step_state", JSON), Column("priority", String), Column("tat_started_at", DateTime), Column("tat_due_at", DateTime), Column("tat_paused_at", DateTime), Column("decision_locked_at", DateTime), Column("tat_breached", Boolean), Column("updated_at", DateTime)],
         ("los", "application_sections"): [Column("id", Integer, primary_key=True), Column("application_id", Integer), Column("section_code", String), Column("payload", JSON)],
@@ -37,7 +37,11 @@ def _test_api(monkeypatch, eligibility_pass=True, database_path=None):
             Column("approved_by", Integer), Column("created_at", DateTime), Column("approved_at", DateTime)],
     }
     schemas[("los", "credit_assignments")] = [Column("id", Integer, primary_key=True), Column("application_id", Integer),
-        Column("analyst_id", Integer), Column("released_at", DateTime)]
+        Column("analyst_id", Integer), Column("released_at", DateTime), Column("assigned_by", Integer),
+        Column("allocation_type", String), Column("reason", String), Column("workload_snapshot", JSON),
+        Column("assigned_at", DateTime)]
+    schemas[("los", "allocation_assignments")] = [Column("id", Integer, primary_key=True), Column("application_id", Integer),
+        Column("stage_code", String), Column("status", String), Column("team_id", Integer), Column("assigned_user_id", Integer)]
     schemas[("los", "credit_conditions")] = [Column("id", Integer, primary_key=True), Column("application_id", Integer)]
     schemas[("los", "loan_numbers")] = [Column("id", Integer, primary_key=True), Column("application_id", Integer)]
     schemas[("los", "loan_number_counters")] = [Column("id", Integer, primary_key=True)]
@@ -390,3 +394,55 @@ def test_assigned_credit_analyst_can_submit_recommendation(monkeypatch, tmp_path
     assert response.status_code == 200, response.text
     assert response.json()["decision"] == "APPROVE"
     assert response.json()["status"] == "APPROVED"
+
+def test_new_credit_owner_created_and_reassignment_revokes_cam_access(monkeypatch, tmp_path):
+    from app.modules.los.services import allocation_service
+    client, tables, _, _, engine = _test_api(monkeypatch, database_path=tmp_path/"owner.sqlite")
+    monkeypatch.setattr(cam_api, "list_workflow_templates", lambda *_args: [])
+    monkeypatch.setattr(allocation_service, "table", lambda service, name: tables[(service,name)])
+    state = tables[("los","credit_workflow_state")]
+    assignments = tables[("los","credit_assignments")]
+    stamp = datetime.now(timezone.utc).replace(tzinfo=None)
+    with engine.begin() as connection:
+        connection.execute(state.delete())
+    assert client.get("/api/los/credit/cases/8").status_code == 403
+    with engine.begin() as connection:
+        allocation_service.sync_credit_owner(connection, 8, 7, stamp)
+        allocation_service.sync_credit_owner(connection, 8, 7, stamp)
+    response = client.get("/api/los/credit/cases/8")
+    assert response.status_code == 200, response.text
+    assert response.json()["assigned_analyst_id"] == 7
+    with engine.begin() as connection:
+        assert len(connection.execute(assignments.select()).all()) == 1
+        allocation_service.sync_credit_owner(connection, 8, 9, stamp, actor_id=5, allocation_type="MANUAL")
+    assert client.get("/api/los/credit/cases/8").status_code == 403
+    assert client.get("/api/los/credit/cases/8/appraisal/draft").status_code == 403
+    with engine.begin() as connection:
+        allocation_service.sync_credit_owner(connection, 8, None, stamp)
+        assert not connection.execute(assignments.select().where(assignments.c.released_at.is_(None))).all()
+    assert client.get("/api/los/credit/cases/8").status_code == 403
+
+def test_existing_valid_global_credit_assignment_repairs_missing_workspace_owner(monkeypatch, tmp_path):
+    from app.modules.los.services import allocation_service
+    from app.modules.identity_org import public as identity_public
+    client, tables, _, _, engine = _test_api(monkeypatch, database_path=tmp_path/"repair.sqlite")
+    monkeypatch.setattr(cam_api, "list_workflow_templates", lambda *_args: [])
+    monkeypatch.setattr(allocation_service, "table", lambda service,name: tables[(service,name)])
+    monkeypatch.setattr(allocation_service, "database", lambda _: engine)
+    monkeypatch.setattr(allocation_service, "allocation_stage_team", lambda *args, **kwargs: {"team_id": 11})
+    monkeypatch.setattr(allocation_service, "allocation_member_available", lambda *args, **kwargs: True)
+    monkeypatch.setattr(identity_public, "role_codes", lambda *args: {"CREDIT_ANALYST"})
+    state, summary, allocation = (tables[("los",name)] for name in
+        ("credit_workflow_state","los_summary","allocation_assignments"))
+    with engine.begin() as connection:
+        connection.execute(state.delete())
+        connection.execute(summary.update().values(assignee_user_id=7))
+        connection.execute(allocation.insert().values(application_id=8, stage_code="Credit",
+            status="OPEN", team_id=11, assigned_user_id=9))
+    assert allocation_service.reconcile_missing_credit_owners() == 0
+    assert client.get("/api/los/credit/cases/8").status_code == 403
+    with engine.begin() as connection:
+        connection.execute(allocation.update().values(assigned_user_id=7))
+    assert allocation_service.reconcile_missing_credit_owners() == 1
+    assert allocation_service.reconcile_missing_credit_owners() == 0
+    assert client.get("/api/los/credit/cases/8").status_code == 200
