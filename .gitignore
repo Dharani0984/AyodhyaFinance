@@ -6,3 +6,26 @@ node_modules/
 dist/
 frontend/test-results/
 frontend/playwright-report/
+
+# Environment secrets
+.env
+.env.*
+!.env.example
+
+# Python virtual environments
+.venv/
+venv/
+
+# Private customer documents
+private-documents/
+**/private-documents/
+
+# Test outputs
+test-results/
+**/test-results/
+playwright-report/
+
+# Local backups
+*.backup
+*.bak
+
