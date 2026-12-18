@@ -60,7 +60,7 @@ def allocate_stage_entry(application_id: int, stage_code: str, source_stage: str
     """Idempotently assign a newly entered case; source Application is intentionally manual."""
     if stage_code not in AUTO_STAGES:
         return {"status": "NOT_APPLICABLE"}
-    team_map = allocation_stage_team(stage_code)
+    team_map = allocation_stage_team(stage_code, branch_id=branch_id)
     if not team_map or not team_map.get("auto_assign"):
         logger.error("No active allocation team map stage=%s application_id=%s", stage_code, application_id)
         return {"status": "UNCONFIGURED"}
@@ -213,7 +213,7 @@ def reconcile_unavailable_assignments():
                 summary.join(cases, cases.c.id == summary.c.application_id)).where(
                 summary.c.stage.in_(AUTO_STAGES))).mappings().all()
     for case in current_cases:
-        if not allocation_stage_team(case["stage"]):
+        if not allocation_stage_team(case["stage"], branch_id=case["branch_id"]):
             continue
         with database("los").connect() as connection:
             exists = connection.scalar(select(assignments.c.id).where(
@@ -222,7 +222,7 @@ def reconcile_unavailable_assignments():
                 assignments.c.status.in_(("OPEN", "UNASSIGNED"))).limit(1))
         if exists:
             continue
-        team_map = allocation_stage_team(case["stage"])
+        team_map = allocation_stage_team(case["stage"], branch_id=case["branch_id"])
         if case["assignee_user_id"] is not None:
             now = datetime.now(timezone.utc).replace(tzinfo=None)
             with database("los").begin() as connection:
@@ -244,7 +244,7 @@ def reconcile_unavailable_assignments():
             )).mappings().all()
     moved = 0
     for row in rows:
-        mapping = allocation_stage_team(row["stage_code"])
+        mapping = allocation_stage_team(row["stage_code"], branch_id=row["branch_id"])
         due = None
         if row["stage_code"] == "Credit":
             credit_state = table("los", "credit_workflow_state")
@@ -266,7 +266,7 @@ def reconcile_unavailable_assignments():
                         recipient_user_id=mapping["manager_user_id"], alert_type="TAT_BREACH",
                         message="Case is past the stage time limit. Manager review is required.",
                         created_at=datetime.now(timezone.utc).replace(tzinfo=None)))
-        if allocation_member_available(row["team_id"], row["assigned_user_id"]):
+        if not mapping or allocation_member_available(row["team_id"], row["assigned_user_id"], branch_id=row["branch_id"]):
             continue
         now = datetime.now(timezone.utc).replace(tzinfo=None)
         with database("los").begin() as connection:

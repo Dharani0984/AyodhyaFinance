@@ -803,3 +803,10 @@ button,input,select{border-radius:6px}
 .customer-profile-summary-grid dt{font-size:11px;color:#64748b}
 .customer-profile-summary-grid dd{margin:3px 0 0;color:#263a56;font-weight:600}
 .customer-help{color:#64748b;font-size:12px;margin:0 0 10px}
+
+/* Multi-branch coverage stays readable in the allocation master form. */
+.allocation-branch-picker{grid-template-columns:1fr;max-height:320px;overflow:auto;padding:4px}
+.allocation-branch-picker fieldset{min-width:0;border:1px solid #dce4ef;border-radius:8px;padding:8px;display:grid;gap:5px}
+.allocation-branch-picker legend{font-size:12px;font-weight:650;color:#45566d;padding:0 5px}
+.allocation-branch-picker label{margin:0}
+.allocation-branch-picker button{justify-self:start}

@@ -61,3 +61,32 @@ def test_concurrent_selection_under_capacity_reservation_lock_has_no_duplicate_c
         results = list(pool.map(reserve, range(20)))
     assert sum(value is not None for value in results) == 3
     assert len(state["assigned"]) == len(set(state["assigned"])) == 3
+
+
+def test_stage_mapping_is_branch_first_then_region_and_global():
+    from app.modules.identity_org.services.allocation_rules import select_stage_mapping
+    rows = [
+        {"team_scope_type": "GLOBAL", "team_scope_id": None, "team_id": 1},
+        {"team_scope_type": "REGION", "team_scope_id": 7, "team_id": 2},
+        {"team_scope_type": "BRANCH", "team_scope_id": 5, "team_id": 3},
+        {"team_scope_type": "BRANCH", "team_scope_id": 6, "team_id": 4},
+    ]
+    assert select_stage_mapping(rows, 5, "7")["team_id"] == 3
+    assert select_stage_mapping(rows, 6, "7")["team_id"] == 4
+    assert select_stage_mapping(rows, 9, "7")["team_id"] == 2
+    assert select_stage_mapping(rows, 9, "8")["team_id"] == 1
+    assert select_stage_mapping(rows[2:], 9, "8") is None
+
+
+def test_missing_region_cannot_match_region_member():
+    candidate = {"user_id": 9, "status": "ACTIVE", "user_status": "active",
+                 "availability": "ACTIVE", "scope_type": "REGION", "scope_id": 1}
+    assert not candidate_is_available(candidate, date(2026, 12, 17), branch_id=5, region=None)
+
+
+def test_allocation_branch_role_matches_stage():
+    from app.modules.identity_org.services.allocation_rules import stage_role_matches
+    assert stage_role_matches("Pre-Ops", {"PREOPS"})
+    assert not stage_role_matches("Pre-Ops", {"BM"})
+    assert stage_role_matches("Credit", {"CREDIT_ANALYST"})
+    assert not stage_role_matches("QC", {"POSTOPS"})

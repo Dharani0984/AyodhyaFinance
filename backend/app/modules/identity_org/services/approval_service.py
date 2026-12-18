@@ -77,7 +77,32 @@ def apply_identity_change(change, checker_id, reason):
                     values[key] = date.fromisoformat(values[key])
             values.update(updated_by=checker_id, updated_at=now)
             record_id = data.get("id")
-            if record_id:
+            branch_ids = data.get("branch_ids")
+            if branch_ids is not None:
+                from app.modules.identity_org.services.allocation_rules import scope_matches
+                if resource != "team_member" or record_id or values.get("scope_type") != "BRANCH":
+                    raise ValueError("Invalid multi-branch membership request")
+                teams, branches, users = (table("identity", key) for key in ("allocation_teams", "branches", "users"))
+                team = connection.execute(select(teams).where(teams.c.id == values["team_id"]).with_for_update()).mappings().one_or_none()
+                employee = connection.execute(select(users).where(users.c.id == values["user_id"])).mappings().one_or_none()
+                if not team or team["status"] != "ACTIVE" or not employee or employee["status"] != "active":
+                    raise ValueError("Team or employee is no longer active")
+                for branch_id in branch_ids:
+                    branch = connection.execute(select(branches).where(branches.c.id == branch_id)).mappings().one_or_none()
+                    if not branch or branch["status"] != "active" or branch["deleted_at"] or (
+                        branch["effective_from"] and branch["effective_from"] > values["effective_from"]) or (
+                        branch["effective_to"] and branch["effective_to"] < values["effective_from"]) or not scope_matches(
+                        team["scope_type"], team["scope_id"], branch_id, branch["region"]):
+                        raise ValueError("Selected branch is no longer effective within the team scope")
+                    existing = connection.execute(select(target.c.id).where(target.c.team_id == values["team_id"],
+                        target.c.user_id == values["user_id"], target.c.scope_type == "BRANCH",
+                        target.c.scope_id == branch_id, target.c.status == "ACTIVE",
+                        (target.c.effective_to.is_(None) | (target.c.effective_to >= values["effective_from"])),
+                        (target.c.effective_from <= values["effective_to"]) if values.get("effective_to") else True)).first()
+                    if existing:
+                        raise ValueError("An overlapping branch membership already exists; edit that membership instead")
+                    connection.execute(target.insert().values(**{**values, "scope_id": branch_id, "created_by": change["maker_id"]}))
+            elif record_id:
                 prior = connection.execute(select(target).where(target.c.id == record_id).with_for_update()).mappings().one_or_none()
                 if not prior:
                     raise ValueError("Allocation master record no longer exists")

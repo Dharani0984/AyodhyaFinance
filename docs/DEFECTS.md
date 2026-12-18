@@ -76,3 +76,17 @@ Reported means the scenario is recorded but has not been reproduced on a seeded 
 | ID | Severity | Reproduction | Status |
 |---|---|---|---|
 | AL-JSON | High | Edit an existing allocation team member with an effective_from SQL date; submit change to maker-checker. Audit pending-change insertion raises TypeError (date is not JSON serializable). | Fixed at the audit repository JSON boundary. Full pytest passed; real MySQL organisation-access regression passed including maker/checker separation. Existing Windows data and Hyderabad case assignment remain unverified. |
+
+## Branch-aware allocation follow-up
+
+| ID | Severity | Reproduction | Status |
+|---|---|---|---|
+| AL-SCOPE | High | Create two branch-specific teams for the same stage and filter the allocation queue by a branch. Previously the latest mapping won regardless of branch and the workload list was unfiltered. | Branch/region/global precedence, branch-scoped team/workload visibility and stage/branch-role candidate checks implemented. Unit tests and isolated MySQL branch filter passed. Live end-to-end case reassignment on existing data remains unverified. |
+| AL-MULTI | High | Add one team employee covering two branches in different regions. | Exact branch multi-select, grouped by region, sends one maker-checker approval with atomic branch membership creation. Duplicate overlap rejects approval. UI unit and isolated MySQL approval regression passed. Branch roles still require their own approved grants. |
+
+## Reference master optional dates
+
+| ID | Severity | Reproduction | Resolution |
+|---|---|---|---|
+| MASTER-DATE | High | Save Cities, Pincodes or Reason Codes with blank effective dates. MySQL strict mode rejects empty string (1292). | Shared reference-master create/update validation converts optional blanks to NULL, rejects invalid or required missing dates and validates merged date ranges before SQL. The form sends null for blank dates. Live MySQL/API and browser regression passed. |
+| MASTER-GET | Unverified | Reported cases and workflow-master GET 500 in browser console without a corresponding traceback. | Both endpoints returned 200 for all seeded branches in the isolated MySQL regression. Existing Windows data not accessed; a separate server traceback is required if reproduced. |

@@ -9,7 +9,7 @@ from sqlalchemy import func, or_, select
 
 from app.shared.db import database, table
 from app.modules.audit.public import make_event, publish_event
-from app.modules.identity_org.public import role_codes, allocation_stage_team
+from app.modules.identity_org.public import role_codes, allocation_stage_team, scope_matches, stage_role_matches
 from app.shared.events.bus import event_bus
 from app.shared.events.contracts import NOTIFICATION_REQUESTED, NOTIFICATION_REQUESTED_VERSION, NotificationRequestedV1
 from app.modules.los.services.allocation_ui_rules import (candidate_is_eligible, member_availability,
@@ -139,19 +139,13 @@ def create_allocation_router(actor_dependency):
                 .outerjoin(assignments, (assignments.c.application_id == cases.c.id)
                     & (assignments.c.stage_code == summary.c.stage) & (assignments.c.id == latest)))
         query=query.where(summary.c.status.notin_(("Completed","Rejected","Cancelled","Declined","Disbursed")))
-        stage_mappings = {name: allocation_stage_team(name) for name in
-            ("Application", "Pre-Ops", "Credit", "Pre-Sanction", "Sanction", "Post-Ops", "Disbursal", "QC")}
-        allowed_stages = [name for name, mapping in stage_mappings.items()
-            if mapping and (allowed_teams is None or int(mapping["team_id"]) in allowed_teams)]
+        stage_mappings = {}
+        if team_id and allowed_teams is not None and team_id not in allowed_teams:
+            raise HTTPException(403, "That team is outside your allocation scope")
+        # Resolve unmapped/unassigned rows with the branch-aware stage map below.
         if allowed_teams is not None:
             query = query.where(or_(assignments.c.team_id.in_(allowed_teams),
-                (assignments.c.team_id.is_(None) & summary.c.stage.in_(allowed_stages))))
-        if team_id:
-            if allowed_teams is not None and team_id not in allowed_teams:
-                raise HTTPException(403, "That team is outside your allocation scope")
-            query = query.where(or_(assignments.c.team_id == team_id,
-                (assignments.c.team_id.is_(None) & summary.c.stage.in_([name for name in allowed_stages
-                    if int(stage_mappings[name]["team_id"]) == team_id]))))
+                assignments.c.team_id.is_(None), assignments.c.assigned_user_id.is_(None)))
         if stage: query = query.where(summary.c.stage == stage)
         if branch_id: query = query.where(cases.c.branch_id == branch_id)
         if user_filter: query = query.where(or_(assignments.c.assigned_user_id == user_filter,
@@ -176,27 +170,36 @@ def create_allocation_router(actor_dependency):
             if allowed_teams is not None: alert_query=alert_query.where(alerts_table.c.team_id.in_(allowed_teams))
             alert_rows = connection.execute(alert_query.order_by(alerts_table.c.created_at.desc())).mappings().all()
         if allowed_teams is None:
-            team_query = select(teams.c.id, teams.c.team_code, teams.c.name, teams.c.manager_user_id).where(teams.c.status=="ACTIVE")
+            team_query = select(teams.c.id, teams.c.team_code, teams.c.name, teams.c.manager_user_id, teams.c.scope_type, teams.c.scope_id).where(teams.c.status=="ACTIVE")
         else:
-            team_query = select(teams.c.id, teams.c.team_code, teams.c.name, teams.c.manager_user_id).where(teams.c.id.in_(allowed_teams),teams.c.status=="ACTIVE")
+            team_query = select(teams.c.id, teams.c.team_code, teams.c.name, teams.c.manager_user_id, teams.c.scope_type, teams.c.scope_id).where(teams.c.id.in_(allowed_teams),teams.c.status=="ACTIVE")
         with database("identity").connect() as connection:
-            team_rows = connection.execute(team_query).mappings().all()
             today=date.today()
+            team_rows = connection.execute(team_query.where(teams.c.effective_from<=today,
+                or_(teams.c.effective_to.is_(None),teams.c.effective_to>=today))).mappings().all()
             member_query = select(members.c.id, members.c.team_id, members.c.user_id, members.c.level, members.c.capacity_cap,
-                members.c.scope_type, members.c.scope_id,
+                members.c.scope_type, members.c.scope_id, users.c.exit_date,
                 members.c.availability, members.c.leave_from, members.c.leave_to, members.c.last_assignment_at, users.c.employee_code,
                 users.c.full_name).select_from(members.join(users, users.c.id == members.c.user_id)
                     .join(teams, teams.c.id==members.c.team_id)).where(
-                    members.c.status == "ACTIVE", users.c.status == "active")
+                    members.c.status == "ACTIVE", users.c.status == "active", or_(users.c.exit_date.is_(None),users.c.exit_date>=today))
             member_query=member_query.where(members.c.effective_from<=today,
                 or_(members.c.effective_to.is_(None),members.c.effective_to>=today),teams.c.status=="ACTIVE",
                 teams.c.effective_from<=today,or_(teams.c.effective_to.is_(None),teams.c.effective_to>=today))
             if allowed_teams is not None: member_query = member_query.where(members.c.team_id.in_(allowed_teams))
             member_rows = connection.execute(member_query).mappings().all()
             branches = table("identity", "branches")
-            branch_rows = connection.execute(select(branches.c.id, branches.c.region, branches.c.name, branches.c.branch_code)).mappings().all()
+            branch_rows = connection.execute(select(branches.c.id, branches.c.region, branches.c.name, branches.c.branch_code, branches.c.status, branches.c.deleted_at, branches.c.effective_from, branches.c.effective_to)).mappings().all()
             branch_index = {int(row["id"]): dict(row) for row in branch_rows}
             branch_region = {key: row["region"] for key, row in branch_index.items()}
+            access, roles = table("identity","user_branch_roles"), table("identity","roles")
+            active_branch_ids = {b["id"] for b in branch_rows if b["status"]=="active" and not b["deleted_at"] and (not b["effective_from"] or b["effective_from"]<=today) and (not b["effective_to"] or b["effective_to"]>=today)}
+            staff_access = {}
+            for employee_id, assigned_branch, role in connection.execute(select(access.c.user_id, access.c.branch_id, roles.c.code)
+                .select_from(access.join(roles, roles.c.id==access.c.role_id))
+                .where(roles.c.status=="active", access.c.branch_id.in_(active_branch_ids))):
+                staff_access.setdefault((employee_id, assigned_branch), set()).add(role)
+
         customer_ids = {row["customer_id"] for row in rows if row["customer_id"] is not None}
         customer_names = {}
         if customer_ids:
@@ -207,8 +210,8 @@ def create_allocation_router(actor_dependency):
         from app.modules.identity_org.public import accessible_branches
         branch_options = accessible_branches(user_id)
         option_ids = {item["id"] for item in branch_options}
-        branch_options += [branch_index[key] for key in sorted({int(row["branch_id"]) for row in rows} - option_ids)
-                           if key in branch_index]
+        branch_options += [{name: branch_index[key][name] for name in ("id","name","branch_code")} for key in sorted({int(row["branch_id"]) for row in rows} - option_ids)
+                           if key in active_branch_ids and (allowed_teams is None or any(row["team_id"] in allowed_teams and row["branch_id"]==key for row in rows))]
         team_index = {int(row["id"]): dict(row) for row in team_rows}
         members_by_team = {}
         for row in member_rows: members_by_team.setdefault(int(row["team_id"]), []).append(dict(row))
@@ -221,12 +224,19 @@ def create_allocation_router(actor_dependency):
             row = dict(raw)
             row["branch_name"] = branch_index.get(int(row["branch_id"]), {}).get("name")
             row["customer_name"] = customer_names.get(row.pop("customer_id"))
-            if row["stage"] not in stage_mappings:
-                stage_mappings[row["stage"]] = allocation_stage_team(row["stage"])
-            mapping = stage_mappings[row["stage"]]
-            if row.get("team_id") is None and mapping:
-                row["team_id"] = mapping["team_id"]
+            key = (row["stage"], row["branch_id"])
+            if key not in stage_mappings:
+                stage_mappings[key] = allocation_stage_team(row["stage"], branch_id=row["branch_id"])
+            mapping = stage_mappings[key]
+            if row.get("team_id") is None or row.get("assignment_status") == "UNASSIGNED":
+                row["team_id"] = mapping["team_id"] if mapping else None
+            if allowed_teams is not None and row["team_id"] not in allowed_teams:
+                continue
+            if team_id and row["team_id"] != team_id:
+                continue
             team = team_index.get(int(row["team_id"] or 0), {})
+            if allowed_teams is not None and (not team or not scope_matches(team["scope_type"], team["scope_id"], row["branch_id"], branch_region.get(row["branch_id"]))):
+                continue
             row["team_name"] = team.get("name")
             row["manager_user_id"] = team.get("manager_user_id")
             row["tat_hours"] = mapping.get("tat_hours") if mapping else None
@@ -244,39 +254,56 @@ def create_allocation_router(actor_dependency):
                 "tat_status": "BREACHED" if tat_left < 0 else "ON_TRACK",
                 "assignment_status": row["assignment_status"] or "UNASSIGNED",
                 "product": " / ".join(x for x in (row.pop("product_code", None), row.pop("sub_product_code", None)) if x)})
+            region = branch_region.get(int(row["branch_id"]))
             row["candidates"], row["excluded_candidates"] = eligible_candidates(row, user_id, members_by_team, workload,
-                branch_region.get(int(row["branch_id"])))
+                region, staff_access, team, mapping)
             assigned_cases.append(row)
         if tat_status: assigned_cases = [row for row in assigned_cases if row["tat_status"] == tat_status.upper()]
         breach_counts = {}
         for item in assigned_cases:
             if item["tat_status"] == "BREACHED" and item["assigned_user_id"]:
                 owner = int(item["assigned_user_id"]); breach_counts[owner] = breach_counts.get(owner, 0) + 1
+        scoped_teams = [t for t in team_index.values() if not branch_id or
+            scope_matches(t["scope_type"], t["scope_id"], branch_id, branch_region.get(branch_id))]
+        scoped_ids = {t["id"] for t in scoped_teams}
+        workload_members = [row for row in member_rows if row["team_id"] in scoped_ids and
+            (not team_id or row["team_id"] == team_id) and
+            (not branch_id or (scope_matches(row["scope_type"], row["scope_id"], branch_id, branch_region.get(branch_id))
+                and (row["user_id"], branch_id) in staff_access))]
+        # Multiple memberships must not multiply the displayed workload/capacity.
+        unique_members = {}
+        for row in workload_members:
+            unique_members.setdefault((row["team_id"], row["user_id"]), row)
         workload_out = [{"member_id": row["id"], "user_id": row["user_id"], "name": row["full_name"], "employee_code": row["employee_code"],
             "team_id": row["team_id"], "team": team_index.get(int(row["team_id"]), {}).get("name"),
             "open_cases": workload.get(int(row["user_id"]), 0), "tat_breaches": breach_counts.get(int(row["user_id"]), 0),
-            "capacity": row["capacity_cap"], "availability": availability_label(row)} for row in member_rows]
-        return {"cases": assigned_cases, "workload": workload_out, "teams": list(team_index.values()),
+            "capacity": row["capacity_cap"], "availability": availability_label(row)} for row in unique_members.values()]
+        return {"cases": assigned_cases, "workload": workload_out, "teams": scoped_teams,
             "alerts": [{**dict(row), "branch_name": branch_index.get(int(row["branch_id"]), {}).get("name")} for row in alert_rows],
             "branches": sorted(branch_options, key=lambda item: item["name"]), "can_manage": True,
             "is_super_admin": "SUPER_ADMIN" in role_codes(user_id)}
 
-    def eligible_candidates(row, user_id, members_by_team, workload, branch_region=None):
+    def eligible_candidates(row, user_id, members_by_team, workload, branch_region, staff_access, team, mapping):
         team_id = row.get("team_id")
-        if team_id is None:
-            mapping = allocation_stage_team(row["stage"])
-            team_id = mapping.get("team_id") if mapping else None
-        if team_id is None: return [], []
+        if team_id is None or not team or not scope_matches(team["scope_type"], team["scope_id"], row["branch_id"], branch_region):
+            return [], []
+        levels = set((mapping.get("conflict_rules") or {}).get("eligible_levels") or []) if mapping and mapping["team_id"] == team_id else set()
         from app.modules.los.services.allocation_service import _conflicts
         excluded = _conflicts(row["application_id"], row["stage"])
         eligible, conflicts = [], []
         try:
+            seen = set()
             for member in members_by_team.get(int(team_id), []):
+                if not stage_role_matches(row["stage"], staff_access.get((member["user_id"], row["branch_id"]), set())) or (levels and member["level"] not in levels):
+                    continue
+                if member["user_id"] in seen:
+                    continue
                 open_count = workload.get(int(member["user_id"]), 0)
                 allowed, why = candidate_is_eligible(member,team_id,row["branch_id"],branch_region,excluded,workload)
                 if int(member["user_id"]) in excluded:
                     conflicts.append({"user_id": member["user_id"], "name": member["full_name"], "reason": conflict_reason(row["stage"])})
                 elif allowed:
+                    seen.add(member["user_id"])
                     eligible.append({"user_id": member["user_id"], "name": member["full_name"],
                         "employee_code": member["employee_code"], "open_cases": open_count,
                         "availability": member_availability(member), "last_assignment_at": member.get("last_assignment_at")})
@@ -318,6 +345,9 @@ def create_allocation_router(actor_dependency):
                     raise HTTPException(422,"Sales assignment is selected at lead creation or manually; Auto-assign is disabled")
                 if old_owner is not None and not (data.reason or "").strip():
                     raise HTTPException(422,"A reason is required before re-running allocation for an assigned case")
+                effective = allocation_stage_team(current["stage"], branch_id=current["branch_id"])
+                if not effective or effective["team_id"] != current["team_id"]:
+                    raise HTTPException(409, "The configured stage team has changed. Ask an administrator to review the existing assignment.")
                 from app.modules.los.services.allocation_service import allocate_stage_entry
                 result = allocate_stage_entry(application_id, current["stage"], current["stage"], current["branch_id"], prefer_previous_owner=False)
                 chosen = result.get("assigned_user_id")
@@ -326,7 +356,7 @@ def create_allocation_router(actor_dependency):
                 if reassignment_reason_required(old_owner,data.user_id,data.reason):
                     raise HTTPException(422, "A reason is required to reassign a case")
                 option = next((item for item in current["candidates"] if item["user_id"] == data.user_id), None)
-                if not option and old_owner != data.user_id: raise HTTPException(422, "Choose an available, conflict-free member of this stage team")
+                if not option: raise HTTPException(422, "Choose an available, conflict-free member of this stage team")
                 chosen = data.user_id
                 assignment = table("los", "allocation_assignments"); summary = table("los", "los_summary")
                 cases = table("los", "application_details")
@@ -403,12 +433,12 @@ def create_allocation_router(actor_dependency):
         try:
             allowed=scope(user); members=table("identity","team_members"); teams=table("identity","allocation_teams")
             if data.leave_to < data.leave_from: raise HTTPException(422,"Leave end date must be on or after the start date")
-            stmt=select(members.c.id,members.c.team_id).select_from(members.join(teams,teams.c.id==members.c.team_id)).where(members.c.id==member_id)
+            stmt=select(members.c.id,members.c.team_id,members.c.user_id).select_from(members.join(teams,teams.c.id==members.c.team_id)).where(members.c.id==member_id)
             if allowed is not None: stmt=stmt.where(members.c.team_id.in_(allowed))
             with database("identity").begin() as connection:
                 row=connection.execute(stmt).first()
                 if not row: raise HTTPException(404,"Team member not found in your team")
-                connection.execute(members.update().where(members.c.id==member_id).values(availability="LEAVE",leave_from=data.leave_from,leave_to=data.leave_to,updated_by=user,updated_at=datetime.now(timezone.utc).replace(tzinfo=None)))
+                connection.execute(members.update().where(members.c.team_id==row.team_id,members.c.user_id==row.user_id,members.c.status=="ACTIVE").values(availability="LEAVE",leave_from=data.leave_from,leave_to=data.leave_to,updated_by=user,updated_at=datetime.now(timezone.utc).replace(tzinfo=None)))
             publish_event(make_event(event_id=str(uuid.uuid4()),actor_id=user,actor_name=f"Employee {user}",actor_role=",".join(sorted(role_codes(user))),occurred_at=datetime.now(timezone.utc).isoformat(),module="identity_org",entity="team_member",entity_id=str(member_id),action="TEAM_MEMBER_LEAVE_RECORDED",new_value={"leave_from":data.leave_from.isoformat(),"leave_to":data.leave_to.isoformat()},reason=data.reason))
             from app.modules.los.services.allocation_service import reconcile_unavailable_assignments
             reconcile_unavailable_assignments()
@@ -502,7 +532,7 @@ def create_allocation_router(actor_dependency):
                 assigned_user=assigned.get("assigned_user_id")
             recipients={assigned_user} if assigned_user else set()
             if not recipients:
-                team_map=allocation_stage_team(values["stage"])
+                team_map=allocation_stage_team(values["stage"], branch_id=current["branch_id"])
                 if team_map and team_map.get("manager_user_id"):
                     recipients.add(int(team_map["manager_user_id"]))
             for recipient in recipients:

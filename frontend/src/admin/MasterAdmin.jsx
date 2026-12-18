@@ -32,6 +32,7 @@ function startValues(schema,row){return Object.fromEntries(schema.fields.map(([k
 function shapePayload(resource,form,schema){
   const values={...form};
   for(const [key,,type] of schema.fields){
+    if(type==='date')values[key]=values[key]?.trim()||null;
     if(type==='number')values[key]=values[key]===''?null:Number(values[key]);
     if(type==='select'&&['state_id','city_id','branch_id','pincode_id'].includes(key))values[key]=values[key]===''?null:Number(values[key]);
     if(type==='multi')values[key]=(values[key]||[]).map(Number);

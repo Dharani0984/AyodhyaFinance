@@ -150,3 +150,34 @@ def test_notification_template_maker_checker_and_versioning(tmp_path, monkeypatc
     assert delivery["status"] == "QUEUED_MOCK" and delivery["rendered_content"] == "Your code is [REDACTED]"
     database.cache_clear()
     table.cache_clear()
+
+
+def test_reference_master_blank_dates_and_partial_ranges(tmp_path, monkeypatch):
+    client, _, _, _ = make_client(tmp_path, monkeypatch)
+    seed()
+    for resource in ("states", "cities", "pincodes", "reason_codes", "vendors", "banks",
+                     "lenders", "branch_serviceability", "holidays", "weekly_offs", "working_hours"):
+        rows = client.get(f"/api/masters/{resource}").json()["items"]
+        if not rows:
+            continue
+        path = f"/api/masters/{resource}/{rows[0]['id']}"
+        saved = client.put(path, json={"effective_from": "", "effective_to": "   "})
+        assert saved.status_code == 200, (resource, saved.text)
+        assert saved.json()["effective_from"] is None and saved.json()["effective_to"] is None
+        assert client.put(path, json={"effective_from": "2026-02-30"}).status_code == 422
+        assert client.put(path, json={"effective_from": 20261217}).status_code == 422
+        assert client.put(path, json={"effective_from": "2026-01-01", "effective_to": "2026-12-31"}).status_code == 200
+        assert client.put(path, json={"effective_to": "2025-12-31"}).status_code == 422
+        assert client.get(path).json()["effective_to"] == "2026-12-31"
+        assert client.put(path, json={"effective_from": None}).status_code == 200
+    state = client.post("/api/masters/states", json={"code": "XX", "name": "Test state",
+                         "effective_from": "", "effective_to": ""})
+    assert state.status_code == 201, state.text
+    assert state.json()["effective_from"] is None
+    for key, value in (("holiday_date", ""), ("holiday_date", "  "), ("holiday_date", None)):
+        assert client.post("/api/masters/holidays", json={"name": "Test holiday", "scope": "NATIONAL", key: value}).status_code == 422
+    holiday = client.post("/api/masters/holidays", json={"name": "Test holiday", "scope": "NATIONAL", "holiday_date": "2026-12-25"})
+    assert holiday.status_code == 201, holiday.text
+    assert client.put(f"/api/masters/holidays/{holiday.json()['id']}", json={"holiday_date": ""}).status_code == 422
+    database.cache_clear()
+    table.cache_clear()

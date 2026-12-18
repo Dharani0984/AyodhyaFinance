@@ -3,6 +3,40 @@ from datetime import date, datetime
 from decimal import Decimal
 
 
+STAGE_BRANCH_ROLES = {
+    "Application": {"SM", "BM"},
+    "Pre-Ops": {"PREOPS"},
+    "Credit": {"CREDIT", "CREDIT_ANALYST", "CREDIT_MANAGER"},
+    "Pre-Sanction": {"PRESANCTION", "CREDIT", "CREDIT_MANAGER", "REGIONAL_CREDIT", "CHIEF_CREDIT_OFFICER"},
+    "Sanction": {"SANCTION"},
+    "Post-Ops": {"POSTOPS"},
+    "Disbursal": {"DISBURSEMENT"},
+    "QC": {"QC"},
+}
+
+
+def stage_role_matches(stage, roles):
+    return bool(set(roles) & STAGE_BRANCH_ROLES.get(stage, set()))
+
+
+def scope_matches(scope_type, scope_id, branch_id, region):
+    if scope_type == "GLOBAL":
+        return True
+    if scope_type == "BRANCH":
+        return branch_id is not None and str(scope_id) == str(branch_id)
+    if scope_type == "REGION":
+        return region is not None and str(scope_id) == str(region)
+    return False
+
+
+def select_stage_mapping(rows, branch_id, region):
+    """Prefer branch, then region, then global; rows arrive newest first."""
+    ranked = {"BRANCH": 3, "REGION": 2, "GLOBAL": 1}
+    eligible = [row for row in rows if scope_matches(row["team_scope_type"],
+        row["team_scope_id"], branch_id, region)]
+    return max(eligible, key=lambda row: ranked[row["team_scope_type"]], default=None)
+
+
 def candidate_is_available(candidate, on_date: date, excluded_user_ids=(), branch_id=None, region=None):
     if candidate.get("availability") == "INACTIVE" or candidate.get("status") != "ACTIVE":
         return False
@@ -18,9 +52,7 @@ def candidate_is_available(candidate, on_date: date, excluded_user_ids=(), branc
         return False
     if candidate.get("availability") == "LEAVE" and not candidate.get("leave_from"):
         return False
-    if candidate.get("scope_type") == "BRANCH" and branch_id is not None and int(candidate.get("scope_id") or 0) != int(branch_id):
-        return False
-    if candidate.get("scope_type") == "REGION" and region is not None and str(candidate.get("scope_id")) != str(region):
+    if branch_id is not None and not scope_matches(candidate.get("scope_type", "GLOBAL"), candidate.get("scope_id"), branch_id, region):
         return False
     if int(candidate.get("user_id") or 0) in {int(user) for user in excluded_user_ids}:
         return False

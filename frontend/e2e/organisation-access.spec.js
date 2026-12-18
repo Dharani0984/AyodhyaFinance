@@ -51,6 +51,54 @@ test('organisation branch staff, approved transfer and allocation filters use re
     expect(memberApproved.ok(),await memberApproved.text()).toBeTruthy();
     expect((await masters()).members.find(x=>x.id===member.id).capacity_cap).toBe(member.capacity_cap+1);
 
+    // Branch-aware team routing and multi-branch membership approval.
+    const preops=roles.find(r=>r.code==='PREOPS');
+    const multi=await create('ORGTESTMULTI','PREOPS',source.id,'9090000573');
+    for(const branch of [hyd,other]){
+      const grant=await request.post('/api/branches/'+branch.id+'/employee-access',{data:{employee_id:multi.id,role_id:preops.id,grant:true}});
+      expect(grant.ok(),await grant.text()).toBeTruthy();
+      expect((await decide(check,(await grant.json()).id)).ok()).toBeTruthy();
+    }
+    const approveMaster=async(resource,data)=>{
+      const response=await request.post(mastersUrl+'/'+resource,{data});
+      expect(response.ok(),await response.text()).toBeTruthy();
+      const pending=await response.json();
+      expect((await decide(request,pending.id)).status()).toBe(409);
+      const approved=await decide(check,pending.id);
+      expect(approved.ok(),await approved.text()).toBeTruthy();
+      return pending;
+    };
+    const effective=member.effective_from;
+    await approveMaster('team',{team_code:'MULTI_SCOPE_TEST',name:'Cross branch practice team',scope_type:'GLOBAL',effective_from:effective,status:'ACTIVE'});
+    const sharedTeam=(await masters()).teams.find(t=>t.team_code==='MULTI_SCOPE_TEST');
+    expect(sharedTeam).toBeTruthy();
+    const bulkMember={team_id:sharedTeam.id,user_id:multi.id,level:'Pre-Ops A',capacity_cap:20,availability:'ACTIVE',scope_type:'BRANCH',branch_ids:[hyd.id,other.id],effective_from:effective,status:'ACTIVE'};
+    const pendingMulti=await request.post(mastersUrl+'/team_member',{data:bulkMember});
+    expect(pendingMulti.ok(),await pendingMulti.text()).toBeTruthy();
+    const multiId=(await pendingMulti.json()).id;
+    expect((await masters()).members.filter(m=>m.team_id===sharedTeam.id)).toHaveLength(0);
+    expect((await decide(request,multiId)).status()).toBe(409);
+    const multiApproval=await decide(check,multiId);
+    expect(multiApproval.ok(),await multiApproval.text()).toBeTruthy();
+    expect((await masters()).members.filter(m=>m.team_id===sharedTeam.id).map(m=>m.scope_id).sort()).toEqual([hyd.id,other.id].sort());
+    await approveMaster('stage_map',{stage_code:'Pre-Ops',team_id:sharedTeam.id,weight:1,tat_hours:24,auto_assign:true,conflict_rules:{eligible_levels:['Pre-Ops A']},effective_from:effective,status:'ACTIVE'});
+    for(const branch of [hyd,other]){
+      const response=await request.get('/api/los/allocation/queue?branch_id='+branch.id);
+      expect(response.ok(),await response.text()).toBeTruthy();
+      const queue=await response.json();
+      expect(queue.teams.some(t=>t.id===sharedTeam.id)).toBeTruthy();
+      expect(queue.workload.filter(m=>m.user_id===multi.id)).toHaveLength(1);
+      expect(queue.workload.every(m=>queue.teams.some(t=>t.id===m.team_id))).toBeTruthy();
+    }
+    const noCoverage=await request.get('/api/los/allocation/queue?branch_id='+source.id);
+    expect(noCoverage.ok(),await noCoverage.text()).toBeTruthy();
+    expect((await noCoverage.json()).workload.some(m=>m.user_id===multi.id)).toBeFalsy();
+    // Duplicate approved branch coverage cannot be inserted.
+    const repeated=await request.post(mastersUrl+'/team_member',{data:bulkMember});
+    expect(repeated.ok()).toBeTruthy();
+    expect((await decide(check,(await repeated.json()).id)).status()).toBe(409);
+    expect((await masters()).members.filter(m=>m.team_id===sharedTeam.id)).toHaveLength(2);
+
     const updated=await request.put('/api/org/employees/'+employee.id,{data:{...employee.payload,name:'Transfer Practice BM',password:null}});
     expect(updated.ok(),await updated.text()).toBeTruthy();
     // Direct profile updates cannot change branch roles.

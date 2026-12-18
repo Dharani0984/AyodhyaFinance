@@ -401,10 +401,25 @@ def create_org_router(database, table, actor_dependency, identify, password_hash
         required = {"team": ("team_code", "name", "scope_type", "effective_from"),
             "team_member": ("team_id", "user_id", "level", "scope_type", "capacity_cap", "availability", "effective_from"),
             "stage_map": ("stage_code", "team_id", "weight", "auto_assign", "conflict_rules", "effective_from")}[resource]
+        # A single approval applies all selected branch memberships atomically.
+        branch_ids = payload.get("branch_ids")
+        if branch_ids is not None:
+            if resource != "team_member" or payload.get("id") or payload.get("scope_type") != "BRANCH":
+                raise HTTPException(422, "Multiple branches are supported when adding branch-scoped team members")
+            if not isinstance(branch_ids, list) or not branch_ids or len(branch_ids) > 200:
+                raise HTTPException(422, "Choose between one and 200 branches")
+            try:
+                branch_ids = sorted({int(value) for value in branch_ids})
+                if min(branch_ids) <= 0:
+                    raise ValueError()
+            except (TypeError, ValueError):
+                raise HTTPException(422, "Choose valid branch IDs")
+            payload = {**payload, "scope_id": branch_ids[0]}
         missing = [key for key in required if payload.get(key) is None or payload.get(key) == ""]
         if missing:
             raise HTTPException(422, f"Complete required field(s): {', '.join(missing)}")
         values = dict(payload)
+        values.pop("branch_ids", None)
         record_id = values.pop("id", None)
         effective_fields = ("effective_from", "effective_to", "leave_from", "leave_to")
         try:
@@ -461,10 +476,17 @@ def create_org_router(database, table, actor_dependency, identify, password_hash
                     raise HTTPException(422, "Choose an active branch for this scope")
             if resource == "team_member":
                 teams_table, users_table = table("identity", "allocation_teams"), table("identity", "users")
-                if not connection.scalar(select(teams_table.c.id).where(teams_table.c.id == values["team_id"])):
+                chosen_team = connection.execute(select(teams_table).where(teams_table.c.id == values["team_id"])).mappings().one_or_none()
+                if not chosen_team:
                     raise HTTPException(422, "Choose an existing team")
                 if not connection.scalar(select(users_table.c.id).where(users_table.c.id == values["user_id"])):
                     raise HTTPException(422, "Choose an existing employee")
+                if branch_ids is not None:
+                    from app.modules.identity_org.services.allocation_rules import scope_matches
+                    for branch_id in branch_ids:
+                        branch = active_branch(branch_id, connection)
+                        if not branch or not scope_matches(chosen_team["scope_type"], chosen_team["scope_id"], branch_id, branch["region"]):
+                            raise HTTPException(422, "Selected branches must be active and within the team's scope")
             if resource == "stage_map":
                 team_table = table("identity", "allocation_teams")
                 if not connection.scalar(select(team_table.c.id).where(team_table.c.id == values["team_id"])):
@@ -472,8 +494,8 @@ def create_org_router(database, table, actor_dependency, identify, password_hash
         name, role = maker_context(user)
         result = request_change(module="identity_org", entity="allocation_master", entity_id=record_id,
             operation="UPSERT", maker_id=user, maker_name=name, maker_role=role,
-            request_data={"resource": resource, "id": record_id, "values": values},
-            old_value=dict(current) if current else None, new_value={"resource": resource, **values},
+            request_data={"resource": resource, "id": record_id, "values": values, **({"branch_ids": branch_ids} if branch_ids is not None else {})},
+            old_value=dict(current) if current else None, new_value={"resource": resource, **values, **({"branch_ids": branch_ids} if branch_ids is not None else {})},
             approval_url=f"/api/org/allocation-masters/{resource}", reason=f"{resource.replace('_', ' ').title()} master change")
         return {"status": "PENDING_APPROVAL", **result}
 

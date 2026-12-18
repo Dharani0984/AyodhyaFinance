@@ -60,6 +60,15 @@ def _encrypter():
         raise HTTPException(503, "MASTER_ENCRYPTION_KEY must be a valid Fernet key") from exc
 
 
+def _validate_date_ranges(values):
+    for start_key, end_key in (("effective_from", "effective_to"),
+                               ("empanelment_from", "empanelment_to"),
+                               ("agreement_from", "agreement_to")):
+        start, end = values.get(start_key), values.get(end_key)
+        if start is not None and end is not None and end < start:
+            raise HTTPException(422, f"{end_key} must be on or after {start_key}")
+
+
 def _coerce(resource, data, partial=False):
     if resource not in RESOURCE_FIELDS:
         raise HTTPException(404, "Master not found")
@@ -73,11 +82,23 @@ def _coerce(resource, data, partial=False):
     values = dict(data)
     for key in DATE_FIELDS.intersection(values):
         value = values[key]
-        if isinstance(value, str) and value:
-            try:
-                values[key] = date.fromisoformat(value)
-            except ValueError as exc:
-                raise HTTPException(422, f"{key} must be an ISO date") from exc
+        if isinstance(value, str):
+            value = value.strip()
+            if value:
+                try:
+                    if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value):
+                        raise ValueError("Expected YYYY-MM-DD")
+                    value = date.fromisoformat(value)
+                except ValueError as exc:
+                    raise HTTPException(422, f"{key} must be an ISO date (YYYY-MM-DD)") from exc
+            else:
+                value = None
+        if value is None:
+            if key in REQUIRED[resource]:
+                raise HTTPException(422, f"{key} is required")
+        elif not isinstance(value, date) or isinstance(value, datetime):
+            raise HTTPException(422, f"{key} must be an ISO date (YYYY-MM-DD)")
+        values[key] = value
     for key in TIME_FIELDS.intersection(values):
         value = values[key]
         if isinstance(value, str):
@@ -85,11 +106,7 @@ def _coerce(resource, data, partial=False):
                 values[key] = time.fromisoformat(value)
             except ValueError as exc:
                 raise HTTPException(422, f"{key} must use HH:MM format") from exc
-    if values.get("effective_from") and values.get("effective_to") and values["effective_to"] < values["effective_from"]:
-        raise HTTPException(422, "effective_to must be on or after effective_from")
-    for start_key, end_key in (("empanelment_from", "empanelment_to"), ("agreement_from", "agreement_to")):
-        if values.get(start_key) and values.get(end_key) and values[end_key] < values[start_key]:
-            raise HTTPException(422, f"{end_key} must be on or after {start_key}")
+    _validate_date_ranges(values)
     for key, allowed in ENUMS.items():
         if key in values:
             values[key] = str(values[key]).upper()
@@ -285,6 +302,8 @@ def update_master(resource, record_id, data, actor_id):
         current = connection.execute(select(target).where(target.c.id == record_id, target.c.deleted_at.is_(None))).mappings().one_or_none()
         if current is None:
             raise HTTPException(404, "Master record not found")
+        # Validate the merged dates, including the unchanged endpoint of a partial update.
+        _validate_date_ranges({**current, **values})
         if resource == "pincodes" and ("pincode" in values or "city_id" in values):
             candidate_pin = values.get("pincode", current["pincode"])
             candidate_city = values.get("city_id", current["city_id"])

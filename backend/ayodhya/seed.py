@@ -407,7 +407,7 @@ def _seed_all():
                 user_id = credit_test_user_ids.get(employee_code) or employees[employee_code][0]
                 exists = db.execute(select(team_members.c.id).where(team_members.c.team_id == team_ids[team_code],
                     team_members.c.user_id == user_id, team_members.c.effective_to.is_(None),
-                    team_members.c.status == "ACTIVE")).scalar_one_or_none()
+                    team_members.c.status == "ACTIVE").limit(1)).scalar_one_or_none()
                 if exists:
                     continue
                 db.execute(team_members.insert().values(team_id=team_ids[team_code], user_id=user_id,
