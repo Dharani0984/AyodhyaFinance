@@ -86,6 +86,23 @@ describe('Sanction workflow',()=>{
     expect(screen.getByRole('button',{name:'Record acceptance and lock KFS fees'}).disabled).toBe(true);
     expect(screen.queryByRole('heading',{name:'Issued Sanction Order and KFS'})).toBeNull();
   });
+  it('blocks live e-sign when vendor contract is not configured',async()=>{
+    workspace({...issued,sanction_documents_reviewed:true,sanction_execution_configuration:{environment:'UAT',mode:'SIGNDESK',ready:false,message:'Vendor contract required'}},'Customer Acceptance');
+    await screen.findByText('Vendor contract required');
+    expect(screen.getByRole('button',{name:'Record acceptance and lock KFS fees'}).disabled).toBe(true);
+    expect(screen.getAllByRole('link',{name:'View reviewed PDF'})).toHaveLength(2);
+  });
+  it('requires explicit mock confirmation and executes only the selected language pair',async()=>{
+    const request=workspace({...issued,sanction_documents_reviewed:true,sanction_execution_configuration:{environment:'LOCAL',mode:'MOCK',ready:true,message:'Test only'}},'Customer Acceptance');
+    const action=await screen.findByRole('button',{name:'Simulate e-stamp and e-sign for both PDFs'});
+    expect(action.disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText('Customer document language'),{target:{value:'Telugu'}});
+    expect(screen.getAllByRole('link',{name:'View reviewed PDF'}).map(link=>link.getAttribute('href'))).toEqual(['/api/branches/5/cases/HYDERABAD-PL-1/documents/52/download','/api/branches/5/cases/HYDERABAD-PL-1/documents/54/download']);
+    fireEvent.click(screen.getByRole('checkbox',{name:/I understand this is a test simulation/}));
+    expect(action.disabled).toBe(false);
+    fireEvent.click(action);
+    await waitFor(()=>expect(request).toHaveBeenCalledWith('/los/post-sanction/cases/13/acceptance',expect.objectContaining({mode:'ESIGN',document_language:'Telugu',confirm_mock:true}),'POST'));
+  });
   it('blocks submission if Credit approval is missing',async()=>{
     workspace({...base,approved_credit_terms:null,approved_credit_error:'Approved Credit Approval is required before sanction'});
     await screen.findByRole('alert');

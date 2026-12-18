@@ -14,8 +14,10 @@ from app.modules.identity_org.public import (branch_access, branch_employees_by_
     branch_snapshot, employee_snapshot, role_codes, sanction_permissions)
 from app.modules.integration_adapter.public import (
     create_esign_request, register_enach_mandate, submit_payout, verify_bank_account,
+    request_estamp, signdesk_configuration,
 )
 from app.modules.los.services.document_storage import put_private_object, get_private_object
+from app.modules.los.services.sanction_execution import execution_pair, verify_source, mock_stamp_pdf, mock_sign_pdf
 from app.modules.los.services.credit_rules import super_admin_decision_denied
 from app.modules.masters.public import (
     add_working_hours, get_reason_code, is_working_day, list_reason_codes, list_workflow_templates,
@@ -64,6 +66,8 @@ def create_post_sanction_router(actor_dependency):
         accepted_at: datetime
         customer_reference: str | None = Field(default=None, max_length=160)
         signed_copy_document_id: int | None = None
+        document_language: str | None = Field(default=None, pattern="^(English|Telugu)$")
+        confirm_mock: bool = False
 
     class ChecklistInput(BaseModel):
         checks: dict[str, bool]
@@ -466,7 +470,8 @@ def create_post_sanction_router(actor_dependency):
             "loan_number": get_loan_number(application_id),
             "flow": record["flow"], "settings": record["settings"], "roles": sorted(record["roles"]),
             "state": state, "issued_sanction_documents": issued_sanction_documents(state),
-            "sanction_documents_reviewed": sanction_documents_reviewed(state), "conditions": [dict(row) for row in condition_rows],
+            "sanction_documents_reviewed": sanction_documents_reviewed(state),
+            "sanction_execution_configuration": signdesk_configuration(), "conditions": [dict(row) for row in condition_rows],
             "approvals": [dict(row) for row in approval_rows],
             "documents": [dict(row) for row in document_rows],
             "templates": {key: list_workflow_templates(key, record["product_code"])
@@ -714,12 +719,54 @@ def create_post_sanction_router(actor_dependency):
         if data.accepted_at.date() > date.today(): raise HTTPException(422, "Acceptance date cannot be in the future")
         acceptance = {"mode": data.mode, "accepted_at": data.accepted_at.isoformat(), "recorded_by": user,
             "customer_reference": data.customer_reference}
+        execution_outputs = []
         if data.mode == "ESIGN":
-            outcome = (record["product_configuration"].get("integration_mock") or {}).get("esign", "success")
-            signed = create_esign_request({"idempotency_key": f"{application_id}:acceptance:{sanction.get('approved_at')}",
-                "document_sha256": (state.get("documents") or [{}])[-1].get("sha256")}, outcome=outcome)
-            if signed["status"] != "SUCCESS": raise HTTPException(409, {"message":"eSign acceptance is not complete","result":signed})
-            acceptance["provider_reference"] = signed["reference"]
+            config = signdesk_configuration()
+            if not config["ready"]:
+                raise HTTPException(409, config["message"])
+            if not data.confirm_mock:
+                raise HTTPException(422, "Explicit confirmation of test-only simulation is required")
+            try:
+                pair = execution_pair(state, data.document_language)
+            except ValueError as exc:
+                raise HTTPException(422, str(exc)) from exc
+            # Read and verify both original, immutable reviewed PDFs before any execution.
+            docs = table("los", "application_documents")
+            sources = []
+            with database("los").connect() as connection:
+                for doc in pair:
+                    row = connection.execute(select(docs).where(docs.c.id == doc["id"],
+                        docs.c.application_id == application_id)).mappings().one_or_none()
+                    if not row or row["sha256"] != doc["sha256"] or row["review_status"] != "VERIFIED":
+                        raise HTTPException(409, "Reviewed source document is not verified")
+                    try:
+                        content, _ = get_private_object(row["storage_key"])
+                        verify_source(content, doc["sha256"])
+                    except Exception:
+                        raise HTTPException(409, "Reviewed source PDF failed integrity checks") from None
+                    sources.append((doc, content))
+            outcomes = record["product_configuration"].get("integration_mock") or {}
+            execution_ref = f"{application_id}:sanction:{sanction.get('approved_at')}:{data.document_language}"
+            try:
+                for doc, content in sources:
+                    stamp_reference = None
+                    if doc["category"] == "KFS":
+                        stamp = request_estamp({"idempotency_key": f"{execution_ref}:{doc['sha256']}:stamp",
+                            "document_type": "KFS"}, outcome=outcomes.get("estamp", "success"))
+                        if stamp["status"] != "SUCCESS":
+                            raise HTTPException(409, "Mock e-stamp did not complete; no acceptance recorded")
+                        stamp_reference = stamp["reference"]
+                        content = mock_stamp_pdf(content, stamp_reference)
+                    signing_hash = hashlib.sha256(content).hexdigest()
+                    signed = create_esign_request({"idempotency_key": f"{execution_ref}:{doc['sha256']}:esign",
+                        "document_sha256": signing_hash}, outcome=outcomes.get("esign", "success"))
+                    if signed["status"] != "SUCCESS":
+                        raise HTTPException(409, "Mock e-sign did not complete for both PDFs; no acceptance recorded")
+                    content = mock_sign_pdf(content, signed["reference"])
+                    execution_outputs.append((doc, content, stamp_reference, signed["reference"], signing_hash))
+            except (ValueError, RuntimeError):
+                raise HTTPException(409, "Test execution failed; check integration configuration") from None
+            acceptance.update(provider="MOCK", simulated=True, document_language=data.document_language)
         elif data.mode == "OTP":
             if not data.customer_reference: raise HTTPException(422, "Enter the approved OTP verification reference")
             acceptance["otp_reference"] = data.customer_reference
@@ -746,11 +793,37 @@ def create_post_sanction_router(actor_dependency):
                 "sanctioned_tenure_months": sanction["tenure_months"], "sanction_fee_breakup": proposed_fee,
                 "sanction_fee_breakup_locked_at": now().isoformat(), "sanction_fee_breakup_kfs_reissue_required": False})
             connection.execute(requirements.update().where(requirements.c.application_id == application_id).values(product_fields=fields))
-            current = ensure_state(connection, record, user); steps = dict(current.get("step_state") or {})
+            current = ensure_state(connection, record, user)
+            current_sanction = current.get("sanction") or {}
+            if current_sanction.get("customer_acceptance"):
+                raise HTTPException(409, "Customer acceptance already recorded")
+            if current_sanction != sanction or not sanction_documents_reviewed(current):
+                raise HTTPException(409, "Sanction or review changed; refresh before acceptance")
+            saved_documents = []
+            if execution_outputs:
+                documents = table("los", "application_documents")
+                for source, content, stamp_reference, sign_reference, signing_hash in execution_outputs:
+                    digest = hashlib.sha256(content).hexdigest()
+                    label = f"{source['category']}_MOCK_SIGNED"
+                    filename = f"{record['application_number']}-{label.lower()}-{digest[:10]}.pdf"
+                    key = put_private_object(f"application/{application_id}/mock-execution/{uuid.uuid4().hex}_{filename}",
+                                             content, "application/pdf")
+                    inserted = connection.execute(documents.insert().values(application_id=application_id,
+                        stage=record["stage"], sub_stage=record["sub_stage"], category=label, file_name=filename,
+                        storage_key=key, mime_type="application/pdf", size_bytes=len(content), sha256=digest,
+                        review_status="PENDING", uploaded_by=user, uploaded_at=now(),
+                        review_remarks="MOCK only - not legally stamped or signed"))
+                    saved_documents.append({"id": inserted.inserted_primary_key[0], "category": label,
+                        "file_name": filename, "sha256": digest, "source_document_id": source["id"],
+                        "source_sha256": source["sha256"], "esign_input_sha256": signing_hash,
+                        "stamp_reference": stamp_reference, "sign_reference": sign_reference, "mode": "MOCK"})
+                acceptance["execution_documents"] = saved_documents
+                acceptance["provider_reference"] = saved_documents[0]["sign_reference"]
+            steps = dict(current.get("step_state") or {})
             steps["Customer Acceptance"] = "Completed"; steps["Agreement Generation"] = "In Progress"
             connection.execute(state_table().update().where(state_table().c.application_id == application_id).values(
                 sanction=dict(sanction, customer_acceptance=acceptance), fee_breakup=proposed_fee,
-                step_state=steps, updated_by=user, updated_at=now()))
+                documents=[*(current.get("documents") or []), *saved_documents], step_state=steps, updated_by=user, updated_at=now()))
             transition(connection, record, user, "Post-Ops", "Agreement Generation", "In Progress", "Customer acceptance recorded")
         audit_action(user, record, "CUSTOMER_ACCEPTANCE_RECORDED", request, new={"acceptance":acceptance,
             "fee_breakup_hash":hashlib.sha256(json.dumps(proposed_fee,sort_keys=True).encode()).hexdigest()}, reason=data.customer_reference)

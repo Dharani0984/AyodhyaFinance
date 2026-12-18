@@ -864,3 +864,8 @@ button,input,select{border-radius:6px}
 .sanction-pdf-preview{border:1px solid #dce5f5;border-radius:10px;padding:12px;margin-bottom:16px;overflow:hidden}
 .sanction-pdf-preview iframe{width:100%;height:clamp(320px,65vh,750px);border:0;background:#f3f6fb}
 .sanction-document-review>.accent{margin-top:12px}
+
+.sanction-execution { display:grid; gap:12px; padding:16px; border:1px solid #dbe4f0; border-radius:12px; background:#f8fafc; }
+.sanction-execution .sanction-document-card { background:#fff; }
+.sanction-execution .section-title { flex-wrap:wrap; gap:8px; }
+.sanction-execution p { margin:0; }
