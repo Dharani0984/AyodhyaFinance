@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 
 from app.modules.identity_org.public import (branch_access, branch_employees_by_roles,
-    branch_snapshot, employee_snapshot, role_codes)
+    branch_snapshot, employee_snapshot, role_codes, sanction_permissions)
 from app.modules.integration_adapter.public import (
     create_esign_request, register_enach_mandate, submit_payout, verify_bank_account,
 )
@@ -34,7 +34,7 @@ from app.shared.events.contracts import (
     NOTIFICATION_REQUESTED_VERSION, NotificationRequestedV1,
 )
 from app.modules.los.services.post_sanction_rules import (
-    lock_issued_sanction_snapshot, require_different_employee, require_locked_fee_match, require_net_payout,
+    lock_issued_sanction_snapshot, require_different_employee, require_locked_fee_match, require_net_payout, sanction_approval_mode,
 )
 from app.modules.los.services.loan_number_service import (
     get_loan_number, void_expired_sanction_number, void_loan_number_for_application,
@@ -46,6 +46,7 @@ def create_post_sanction_router(actor_dependency):
     router = APIRouter(prefix="/api/los/post-sanction", tags=["Sanction, Post-Ops, QC and Disbursal"])
 
     class SanctionInput(BaseModel):
+        single_approval: bool = False
         remarks: str = Field(min_length=2, max_length=1000)
 
     class CheckerInput(BaseModel):
@@ -193,6 +194,18 @@ def create_post_sanction_router(actor_dependency):
         if writable and not roles.intersection({"ADMIN", "SUPER_ADMIN"}):
             branch_access(user_id, record["branch_id"], owners)
         return stage, step
+
+    def sanction_access(record, user_id, step_label="Sanction Decision"):
+        _, step = step_by_label(record, step_label)
+        owner = (step or {}).get("owner_role")
+        owners = {str(owner).upper()} if isinstance(owner, str) else {str(item).upper() for item in (owner or [])}
+        return sanction_permissions(user_id, record["branch_id"], owners)
+
+    def require_sanction_permission(record, user_id, action, step_label="Sanction Decision"):
+        access = sanction_access(record, user_id, step_label)
+        if not access.get("los.sanction." + action, False):
+            raise HTTPException(403, f"Sanction {action} permission required for this branch")
+        return access
 
     def setting(record, key, required=True):
         value = (record["product"].get("policies") or {}).get(key)
@@ -443,6 +456,7 @@ def create_post_sanction_router(actor_dependency):
             "branch_id": record["branch_id"], "actor_id": user,
             "product_code": record["product_code"], "product_name": record["product_name"],
             "approved_credit_terms": credit_terms, "approved_credit_error": credit_terms_error,
+            "sanction_access": sanction_access(record, user, "Customer Acceptance" if record["sub_stage"] == "Customer Acceptance" else "Sanction Decision"),
             "stage": record["stage"], "sub_stage": record["sub_stage"], "status": record["status"],
             "loan_number": get_loan_number(application_id),
             "flow": record["flow"], "settings": record["settings"], "roles": sorted(record["roles"]),
@@ -489,14 +503,17 @@ def create_post_sanction_router(actor_dependency):
             "sanction_reasons": list_reason_codes("SANCTION", "Sanction"),
             "disbursement_reasons": list_reason_codes("DISBURSEMENT_REJECTION", "Disbursal"),
             "bank_verification_reasons": list_reason_codes("BANK_VERIFICATION_OVERRIDE", "Disbursal"),
-            "sanction_validity_days": policy_setting(record, "sanction_validity_policy_key"),
-            "payment_mode_rules": policy_setting(record, "disbursement_payment_mode_policy_key")}
+            "sanction_validity_days": policy_setting(record, "sanction_validity_policy_key", required=False),
+            "payment_mode_rules": policy_setting(record, "disbursement_payment_mode_policy_key", required=False)}
 
     @router.post("/cases/{application_id}/sanction")
     def submit_sanction(application_id: int, data: SanctionInput, request: Request,
                         user: int = Depends(actor_dependency)):
         record = case_record(application_id, user)
         guard(record, user, "Sanction Decision")
+        access = require_sanction_permission(record, user, "submit")
+        if data.single_approval and not access.get("los.sanction.single_approval"):
+            raise HTTPException(403, "Single approval is not granted for this branch")
         _, proposed = approved_credit(record)
         existing_state = read_state(application_id) or {}
         if (existing_state.get("step_state") or {}).get("Sanction Decision") == "Pending Checker":
@@ -507,6 +524,9 @@ def create_post_sanction_router(actor_dependency):
         approvals = approval_table()
         with database("los").begin() as connection:
             state = ensure_state(connection, record, user)
+            # Serialize new requests on this case's state row.
+            if (state.get("step_state") or {}).get("Sanction Decision") in {"Pending Checker", "Completed"}:
+                raise HTTPException(409, "A sanction decision is already pending or completed")
             version = connection.scalar(select(func.max(approvals.c.version)).where(
                 approvals.c.application_id == application_id, approvals.c.approval_type == "SANCTION")) or 0
             result = connection.execute(approvals.insert().values(application_id=application_id,
@@ -516,7 +536,11 @@ def create_post_sanction_router(actor_dependency):
             connection.execute(state_table().update().where(state_table().c.application_id == application_id).values(
                 step_state=steps, updated_by=user, updated_at=now()))
         audit_action(user, record, "SANCTION_DECISION_SUBMITTED", request,
-            new={"approval_id": result.inserted_primary_key[0], "proposed": proposed}, reason=data.remarks)
+            new={"approval_id": result.inserted_primary_key[0], "proposed": proposed,
+                 "approval_mode": "SINGLE_APPROVAL" if data.single_approval else "MAKER_CHECKER"}, reason=data.remarks)
+        if data.single_approval:
+            return decide_sanction(application_id, result.inserted_primary_key[0],
+                CheckerInput(decision="APPROVE", comment=data.remarks), request, user)
         return {"approval_id": result.inserted_primary_key[0], "status": "PENDING_CHECKER", "proposed": proposed}
 
     @router.post("/cases/{application_id}/sanction/{approval_id}/decision")
@@ -524,13 +548,17 @@ def create_post_sanction_router(actor_dependency):
                         user: int = Depends(actor_dependency)):
         record = case_record(application_id, user)
         guard(record, user, "Sanction Decision")
+        access = require_sanction_permission(record, user, "approve")
         approvals = approval_table()
         with database("los").begin() as connection:
             row = connection.execute(select(approvals).where(approvals.c.id == approval_id,
                 approvals.c.application_id == application_id, approvals.c.approval_type == "SANCTION").with_for_update()).mappings().one_or_none()
             if not row or row["status"] != "PENDING": raise HTTPException(409, "Sanction decision is not pending")
-            try: require_different_employee(row["maker_id"], user, "Sanction maker and checker")
-            except ValueError as exc: raise HTTPException(403, str(exc)) from exc
+            try:
+                approval_mode = sanction_approval_mode(row["maker_id"], user, data.decision,
+                    access.get("los.sanction.single_approval", False))
+            except ValueError as exc:
+                raise HTTPException(403, str(exc)) from exc
             if data.decision == "REJECT":
                 if not get_reason_code(data.reason_code, "SANCTION", "Sanction"):
                     raise HTTPException(422, "Select an active Sanction rejection reason")
@@ -549,12 +577,18 @@ def create_post_sanction_router(actor_dependency):
             days = policy_setting(record, "sanction_validity_policy_key")
             if int(days) <= 0: raise HTTPException(409, "Sanction validity policy must be positive")
             proposed = dict(row["proposed"])
+            _, current_credit = approved_credit(record)
+            if proposed != current_credit:
+                raise HTTPException(409, "Final Credit-approved terms changed; return to Credit and prepare a fresh sanction")
+            sanction_amount = setting(record, "sanction_amount_max", required=False)
+            if sanction_amount is not None and Decimal(proposed["amount"]) > Decimal(str(sanction_amount)):
+                raise HTTPException(422, "Approved credit amount exceeds configured sanction authority")
             fee = calculate_fee_breakup(fee_input(record, proposed["amount"], proposed["tenure_months"], proposed["annual_interest_rate"]))
             schedule = calculate_schedule(proposed["amount"], proposed["annual_interest_rate"], proposed["tenure_months"],
                 application=fee_input(record, proposed["amount"], proposed["tenure_months"], proposed["annual_interest_rate"]), actor_id=user)
             expiry = now() + timedelta(days=int(days))
             approved_at = now().isoformat()
-            sanction = proposed | {"approved_by": user, "approved_at": approved_at,
+            sanction = proposed | {"approved_by": user, "approved_at": approved_at, "approval_mode": approval_mode,
                 "valid_until": expiry.date().isoformat(), "conditions": proposed.get("conditions", [])}
             terms = [f"Application: {record['application_number']}", f"Customer: {(record.get('customer_details') or {}).get('full_name') or ''}",
                 f"Amount: {proposed['amount']}", f"Tenure: {proposed['tenure_months']}",
@@ -585,7 +619,8 @@ def create_post_sanction_router(actor_dependency):
                 step_state=steps, updated_by=user, updated_at=now()))
             transition(connection, record, user, "Sanction", "Customer Acceptance", record["status"], data.comment)
         audit_action(user, record, "SANCTION_DECISION_APPROVED", request,
-            old={"status":"PENDING"}, new={"sanction":sanction,"fee_breakup":fee,"documents":[*order_docs,*kfs_docs]}, reason=data.comment)
+            old={"status":"PENDING"}, new={"sanction":sanction,"fee_breakup":fee,"documents":[*order_docs,*kfs_docs],
+                 "approval_mode":approval_mode,"maker_id":row["maker_id"],"approver_id":user}, reason=data.comment)
         notify_step(user, record, "Customer Acceptance")
         return {"status":"APPROVED", "sanction":sanction, "fee_breakup":fee, "documents":[*order_docs,*kfs_docs]}
 
@@ -594,6 +629,7 @@ def create_post_sanction_router(actor_dependency):
                                     user: int = Depends(actor_dependency)):
         record = case_record(application_id, user)
         guard(record, user, "Customer Acceptance")
+        require_sanction_permission(record, user, "acceptance", "Customer Acceptance")
         state = read_state(application_id) or {}
         sanction = state.get("sanction") or {}
         if not sanction.get("valid_until") or date.today() <= date.fromisoformat(sanction["valid_until"]):
@@ -617,6 +653,7 @@ def create_post_sanction_router(actor_dependency):
                             user: int = Depends(actor_dependency)):
         record = case_record(application_id, user)
         guard(record, user, "Customer Acceptance")
+        require_sanction_permission(record, user, "acceptance", "Customer Acceptance")
         state = read_state(application_id)
         sanction = (state or {}).get("sanction") or {}
         if not sanction: raise HTTPException(409, "Approved sanction order is required")

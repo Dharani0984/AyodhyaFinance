@@ -46,6 +46,30 @@ def permission_codes(user_id: int) -> list[str]:
         )).scalars().all()))
 
 
+def sanction_permissions(user_id: int, branch_id: int, owner_roles: set[str]) -> dict[str, bool]:
+    """Resolve approved permissions only from active roles eligible for this branch and step."""
+    from app.modules.identity_org.services.sanction_permissions import (
+        SANCTION_PERMISSIONS, combine_sanction_permissions, effective_sanction_permissions,
+    )
+    assignments = [row for row in identify(user_id, branch_id)
+                   if row["code"] in owner_roles | {"ADMIN"} and row["code"] != "SUPER_ADMIN"]
+    if not assignments:
+        return combine_sanction_permissions([])
+    branches, matrix = table("identity", "branches"), table("identity", "role_permission")
+    with database("identity").connect() as connection:
+        if not connection.scalar(select(branches.c.id).where(
+                branches.c.id == branch_id, *effective_branch_conditions(branches))):
+            return combine_sanction_permissions([])
+        records = connection.execute(select(matrix).where(
+            matrix.c.role_id.in_({row["role_id"] for row in assignments}),
+            matrix.c.permission_code.in_(SANCTION_PERMISSIONS))).mappings().all()
+    configured = {}
+    for row in records:
+        configured.setdefault(row["role_id"], {})[row["permission_code"]] = row["is_allowed"]
+    return combine_sanction_permissions(effective_sanction_permissions(row["code"],
+        configured.get(row["role_id"], {})) for row in assignments)
+
+
 def has_role(user_id: int, allowed: set[str], branch_id: int | None = None) -> bool:
     return bool(role_codes(user_id, branch_id).intersection(allowed))
 

@@ -16,6 +16,7 @@ from app.modules.identity_org.events.branch_events import (
 )
 from app.shared.events.bus import event_bus
 from app.shared.maker_checker import request_change
+from app.modules.identity_org.services.sanction_permissions import SANCTION_PERMISSIONS, effective_sanction_permissions
 from app.modules.audit.public import list_events
 from app.modules.audit.public import make_event, publish_event
 
@@ -208,8 +209,9 @@ def create_org_router(database, table, actor_dependency, identify, password_hash
         by_role = {}
         for row in permission_rows:
             by_role.setdefault(row["role_id"], []).append({"permission_code": row["permission_code"], "is_allowed": row["is_allowed"]})
-        return {"items": [{**dict(row), "permissions": by_role.get(row["id"], [])} for row in role_rows],
-                "permission_codes": ["org.branch.read", "org.branch.manage", "org.employee.read", "org.employee.manage", "org.role.read", "org.role.manage", "org.bulk.manage"]}
+        return {"items": [{**dict(row), "permissions": by_role.get(row["id"], []),
+            "sanction_permissions": effective_sanction_permissions(row["code"], {p["permission_code"]: p["is_allowed"] for p in by_role.get(row["id"], [])})} for row in role_rows],
+                "permission_codes": ["org.branch.read", "org.branch.manage", "org.employee.read", "org.employee.manage", "org.role.read", "org.role.manage", "org.bulk.manage", *SANCTION_PERMISSIONS]}
 
     @router.post("/roles", status_code=201)
     def create_role(data: RoleInput, user: int = Depends(actor_dependency)):
@@ -270,7 +272,7 @@ def create_org_router(database, table, actor_dependency, identify, password_hash
                     raise HTTPException(422, f"Invalid permission code: {code}")
                 current = connection.execute(select(matrix).where(matrix.c.role_id == role_id,
                     matrix.c.permission_code == code)).mappings().one_or_none()
-                old_permissions[code] = bool(current["is_allowed"]) if current else False
+                old_permissions[code] = bool(current["is_allowed"]) if current else effective_sanction_permissions(role["code"], {}).get(code, False)
         name, role = maker_context(user)
         return request_change(module="identity_org", entity="role_permissions", entity_id=role_id,
             operation="UPDATE", maker_id=user, maker_name=name, maker_role=role,

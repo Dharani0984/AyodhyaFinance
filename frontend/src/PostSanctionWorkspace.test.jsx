@@ -66,3 +66,26 @@ describe('Sanction workflow',()=>{
     expect(screen.getByRole('button',{name:'Submit sanction for checker'}).disabled).toBe(true);
   });
 });
+
+describe('Single sanction approval',()=>{
+  const access={'los.sanction.submit':true,'los.sanction.approve':true,'los.sanction.single_approval':true,'los.sanction.acceptance':true};
+  it('can issue sanction in one action using an explicitly granted Single Approval role',async()=>{
+    const request=workspace({...base,sanction_access:access});
+    await screen.findByText('Single Approval');
+    fireEvent.change(screen.getByLabelText('Remarks'),{target:{value:'Reviewed approved terms'}});
+    fireEvent.click(screen.getByRole('button',{name:'Approve & issue sanction'}));
+    await waitFor(()=>expect(request).toHaveBeenCalledWith('/los/post-sanction/cases/13/sanction',{remarks:'Reviewed approved terms',single_approval:true},'POST'));
+  });
+  it('can complete an already pending request after the Single Approval grant',async()=>{
+    const request=workspace({...base,sanction_access:access,approvals:[decision]});
+    await screen.findByText('Pending approval');
+    fireEvent.change(screen.getByLabelText('Decision remarks'),{target:{value:'Reviewed approved terms'}});
+    fireEvent.click(screen.getByRole('button',{name:'Approve sanction'}));
+    await waitFor(()=>expect(request).toHaveBeenCalledWith('/los/post-sanction/cases/13/sanction/19/decision',{decision:'APPROVE',comment:'Reviewed approved terms'},'POST'));
+  });
+  it('does not offer approval if role permission is revoked',async()=>{
+    workspace({...base,sanction_access:{...access,'los.sanction.approve':false,'los.sanction.single_approval':false},approvals:[decision],actor_id:12});
+    await screen.findByText(/does not have approval permission/);
+    expect(screen.queryByRole('button',{name:'Approve sanction'})).toBeNull();
+  });
+});

@@ -34,6 +34,16 @@ def require_different_employee(maker_id, checker_id, label="maker and checker"):
         raise ValueError(f"{label} must be different employees")
 
 
+def sanction_approval_mode(maker_id, approver_id, decision, single_approval_granted):
+    """Same-employee issuance requires an effective grant; rejection still
+    requires independent review. Other approval stages do not use this guard."""
+    if int(maker_id) != int(approver_id):
+        return "MAKER_CHECKER"
+    if decision == "APPROVE" and single_approval_granted:
+        return "SINGLE_APPROVAL"
+    raise ValueError("Sanction maker and checker must be different employees unless Single Approval is granted")
+
+
 def require_locked_fee_match(accepted_breakup, proposed_breakup):
     if not accepted_breakup or not proposed_breakup or not fee_breakups_match(accepted_breakup, proposed_breakup):
         raise ValueError("Fee breakup differs from the customer-accepted sanction KFS")

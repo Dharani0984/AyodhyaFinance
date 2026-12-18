@@ -88,3 +88,13 @@ def test_final_credit_sanction_pack_then_acceptance_sequence_does_not_wait_for_a
     # Acceptance can be recorded afterward; it is not part of the pre-disbursal pack gate.
     sanction["customer_acceptance"] = {"mode": "ESIGN"}
     assert sanction["customer_acceptance"]["mode"] == "ESIGN"
+
+
+def test_single_approval_only_applies_to_authorized_sanction_issuance():
+    from app.modules.los.services.post_sanction_rules import sanction_approval_mode
+    assert sanction_approval_mode(7, 8, "APPROVE", False) == "MAKER_CHECKER"
+    assert sanction_approval_mode(7, 7, "APPROVE", True) == "SINGLE_APPROVAL"
+    with pytest.raises(ValueError, match="different employees"):
+        sanction_approval_mode(7, 7, "APPROVE", False)
+    with pytest.raises(ValueError, match="different employees"):
+        sanction_approval_mode(7, 7, "REJECT", True)
