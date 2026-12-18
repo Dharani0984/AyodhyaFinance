@@ -6,7 +6,7 @@ import uuid
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, UploadFile, File
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 
@@ -14,11 +14,11 @@ from app.modules.identity_org.public import (branch_access, branch_employees_by_
     branch_snapshot, employee_snapshot, role_codes, sanction_permissions)
 from app.modules.integration_adapter.public import (
     create_esign_request, register_enach_mandate, submit_payout, verify_bank_account,
-    request_estamp, signdesk_configuration, signdesk_uat_inputs, stamp_payload, sign_payload, signdesk_stamp, signdesk_sign,
+    request_estamp, signdesk_configuration, signdesk_uat_inputs, stamp_payload, sign_payload, mapped_sign_payload, signdesk_stamp, signdesk_sign,
 )
-from app.modules.documents.public import approved_kfs_stamp_amount
+from app.modules.documents.public import approved_kfs_stamp_amount, render_approved_sanction_documents, PDFRendererUnavailable
 from app.modules.los.services.document_storage import put_private_object, get_private_object
-from app.modules.los.services.sanction_execution import execution_pair, verify_source, mock_stamp_pdf, mock_sign_pdf
+from app.modules.los.services.sanction_execution import execution_pair, verify_source, mock_stamp_pdf, mock_sign_pdf, validate_manual_copies
 from app.modules.los.services.credit_rules import super_admin_decision_denied
 from app.modules.masters.public import (
     add_working_hours, get_reason_code, is_working_day, list_reason_codes, list_workflow_templates,
@@ -66,9 +66,9 @@ def create_post_sanction_router(actor_dependency):
         mode: str = Field(pattern="^(ESIGN|OTP|SIGNED_COPY)$")
         accepted_at: datetime
         customer_reference: str | None = Field(default=None, max_length=160)
-        signed_copy_document_id: int | None = None
         document_language: str | None = Field(default=None, pattern="^(English|Telugu)$")
         confirm_mock: bool = False
+        confirm_manual: bool = False
 
     class SignDeskStartInput(BaseModel):
         document_language: str = Field(pattern="^(English|Telugu)$")
@@ -450,6 +450,10 @@ def create_post_sanction_router(actor_dependency):
     def post_sanction_case(application_id: int, user: int = Depends(actor_dependency)):
         record = case_record(application_id, user)
         state = current_state_or_default(record)
+        execution = (state.get("sanction") or {}).get("signdesk_execution")
+        if execution:
+            state["sanction"] = dict(state["sanction"], signdesk_execution=dict(execution,
+                signers=[{k:v for k,v in signer.items() if k != "invitation_link"} for signer in execution.get("signers", [])]))
         state["tat_breached"] = bool(state.get("tat_due_at") and now() > state["tat_due_at"])
         conditions = table("los", "credit_conditions")
         documents = table("los", "application_documents")
@@ -607,18 +611,9 @@ def create_post_sanction_router(actor_dependency):
             approved_at = now().isoformat()
             sanction = proposed | {"approved_by": user, "approved_at": approved_at, "approval_mode": approval_mode,
                 "valid_until": expiry.date().isoformat(), "conditions": proposed.get("conditions", [])}
-            terms = [f"Application: {record['application_number']}", f"Customer: {(record.get('customer_details') or {}).get('full_name') or ''}",
-                f"Amount: {proposed['amount']}", f"Tenure: {proposed['tenure_months']}",
-                f"Rate: {proposed['annual_interest_rate']}", f"Gross sanctioned: {fee['gross_sanctioned_amount']}",
-                f"Fees: {fee['total_fees']}", f"Net disbursal: {fee['net_disbursal']}", f"APR: {fee.get('apr_pct')}"]
-            terms += [f"Fee {item['name']}: base {item['base']}, GST {item['gst']}, total {item['total']}" for item in fee.get("charges", [])]
-            terms += [f"Condition: {item}" for item in proposed.get("conditions", [])]
-            terms += [f"EMI {line['period']}: {line['payment']}" for line in schedule.get("schedule", [])]
-            order_docs = [render_and_store(record, user, "SANCTION_ORDER", record["settings"].get("sanction_order_template_type", "SANCTION_ORDER"), terms, language)
-                          for language in ("English", "Telugu")]
-            kfs_docs = [render_and_store(record, user, "KFS", record["settings"].get("kfs_template_type", "KFS"), terms, language)
-                        for language in ("English", "Telugu")]
-            sanction["document_ids"] = [doc["id"] for doc in [*order_docs, *kfs_docs]]
+            order_docs, kfs_docs = [], []
+            sanction["document_ids"] = []
+            sanction["document_mode"] = "APPROVED_TEMPLATES"
             sanction["schedule"] = schedule
             connection.execute(approvals.update().where(approvals.c.id == approval_id).values(
                 status="APPROVED", checker_id=user, comment=data.comment, decided_at=now()))
@@ -642,6 +637,102 @@ def create_post_sanction_router(actor_dependency):
                  "approval_mode":approval_mode,"maker_id":row["maker_id"],"approver_id":user}, reason=data.comment)
         notify_step(user, record, "Customer Acceptance")
         return {"status":"APPROVED", "sanction":sanction, "fee_breakup":fee, "documents":[*order_docs,*kfs_docs]}
+
+    @router.post("/cases/{application_id}/sanction/documents/generate")
+    def generate_sanction_documents(application_id: int, data: dict, request: Request,
+                                   user: int = Depends(actor_dependency)):
+        from app.modules.los.public import load_document_context
+        record = case_record(application_id, user)
+        guard(record, user, "Customer Acceptance")
+        require_sanction_permission(record, user, "acceptance", "Customer Acceptance")
+        language = data.get("document_language")
+        if language not in ("English", "Telugu"):
+            raise HTTPException(422, "Select the customer document language")
+        state = read_state(application_id) or {}
+        sanction = state.get("sanction") or {}
+        if (not sanction or sanction.get("customer_acceptance") or sanction.get("signdesk_execution")
+                or sanction.get("manual_signed_documents") or date.today() > date.fromisoformat(sanction["valid_until"])):
+            raise HTTPException(409, "An active sanction without signing activity is required")
+        try:
+            rendered = render_approved_sanction_documents(load_document_context(application_id, user),
+                "EN" if language == "English" else "TE")
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        except PDFRendererUnavailable as exc:
+            raise HTTPException(503, str(exc)) from exc
+        documents = table("los", "application_documents")
+        issued = []
+        with database("los").begin() as connection:
+            current = ensure_state(connection, record, user)
+            if current.get("sanction") != sanction:
+                raise HTTPException(409, "Sanction changed; refresh before issuing documents")
+            for template, content in rendered:
+                digest = hashlib.sha256(content).hexdigest()
+                verify_source(content, digest)
+                filename = f"{record['application_number']}-{template['id']}-{language}.pdf"
+                key = put_private_object(f"application/{application_id}/generated/{uuid.uuid4().hex}_{filename}", content, "application/pdf")
+                category = "KFS" if template["doc_code"] == "ABFPL/PL/LD-02" else "SANCTION_ORDER" if template["doc_code"] == "ABFPL/PL/LD-01" else "SANCTION_TEMPLATE"
+                inserted = connection.execute(documents.insert().values(application_id=application_id,
+                    stage=record["stage"], sub_stage=record["sub_stage"], category=category, file_name=filename,
+                    storage_key=key, mime_type="application/pdf", size_bytes=len(content), sha256=digest,
+                    review_status="VERIFIED", uploaded_by=user, uploaded_at=now(), reviewed_by=user,
+                    reviewed_at=now(), review_remarks="Generated from approved template version"))
+                issued.append({"id": inserted.inserted_primary_key[0], "category": category, "file_name": filename,
+                    "sha256": digest, "doc_code": template["doc_code"], "title": template["title"],
+                    "template_version_id": template["id"], "version": template["version"],
+                    "language": language, "signer_roles": template["signers"]})
+            updated = dict(sanction, document_mode="APPROVED_TEMPLATES", document_language=language,
+                           document_ids=[doc["id"] for doc in issued])
+            updated.pop("document_review", None)
+            steps = dict(current.get("step_state") or {}, **{"Sanction Order + KFS": "Pending Review"})
+            connection.execute(state_table().update().where(state_table().c.application_id == application_id)
+                .values(sanction=updated, documents=[*(current.get("documents") or []), *issued],
+                        step_state=steps, updated_by=user, updated_at=now()))
+        audit_action(user, record, "SANCTION_DOCUMENTS_ISSUED", request, new={"documents": issued})
+        return {"documents": issued}
+
+    @router.post("/cases/{application_id}/sanction/documents/{source_id}/signed-copy")
+    def upload_sanction_signed_copy(application_id: int, source_id: int, request: Request,
+                                   file: UploadFile = File(...), user: int = Depends(actor_dependency)):
+        record = case_record(application_id, user)
+        guard(record, user, "Customer Acceptance")
+        require_sanction_permission(record, user, "acceptance", "Customer Acceptance")
+        content = file.file.read(25 * 1024 * 1024 + 1)
+        if len(content) > 25 * 1024 * 1024:
+            raise HTTPException(413, "Signed PDF must be at most 25 MB")
+        digest = hashlib.sha256(content).hexdigest()
+        try:
+            verify_source(content, digest)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        documents = table("los", "application_documents")
+        with database("los").begin() as connection:
+            current = ensure_state(connection, record, user)
+            sanction = dict(current.get("sanction") or {})
+            if (not sanction or sanction.get("customer_acceptance") or sanction.get("signdesk_execution")
+                    or not sanction_documents_reviewed(current) or date.today() > date.fromisoformat(sanction["valid_until"])):
+                raise HTTPException(409, "Active reviewed sanction without a vendor request is required")
+            source = next((doc for doc in issued_sanction_documents(current) if doc["id"] == source_id), None)
+            if not source or source["sha256"] == digest:
+                raise HTTPException(422, "Upload a signed version of a current reviewed PDF, not the original")
+            copies = dict(sanction.get("manual_signed_documents") or {})
+            if any(key != str(source_id) and item["sha256"] == digest for key, item in copies.items()):
+                raise HTTPException(422, "Each reviewed document requires its own signed PDF")
+            filename = f"{record['application_number']}-signed-{source_id}-{digest[:10]}.pdf"
+            key = put_private_object(f"application/{application_id}/signed/{uuid.uuid4().hex}_{filename}", content, "application/pdf")
+            inserted = connection.execute(documents.insert().values(application_id=application_id,
+                stage=record["stage"], sub_stage=record["sub_stage"], category="SANCTION_SIGNED_COPY",
+                file_name=filename, storage_key=key, mime_type="application/pdf", size_bytes=len(content),
+                sha256=digest, review_status="PENDING", uploaded_by=user, uploaded_at=now()))
+            copy = {"id": inserted.inserted_primary_key[0], "category": "SANCTION_SIGNED_COPY",
+                    "file_name": filename, "sha256": digest, "source_document_id": source_id,
+                    "source_sha256": source["sha256"], "title": source.get("title", source["category"])}
+            copies[str(source_id)] = copy
+            sanction["manual_signed_documents"] = copies
+            connection.execute(state_table().update().where(state_table().c.application_id == application_id)
+                .values(sanction=sanction, updated_by=user, updated_at=now()))
+        audit_action(user, record, "SANCTION_SIGNED_COPY_UPLOADED", request, new=copy)
+        return copy
 
     @router.post("/cases/{application_id}/sanction/documents/review")
     def review_sanction_documents(application_id: int, data: SanctionDocumentReviewInput, request: Request,
@@ -731,6 +822,11 @@ def create_post_sanction_router(actor_dependency):
             pair = execution_pair(state, data.document_language)
             require_locked_fee_match(state.get("fee_breakup"), calculate_fee_breakup(
                 fee_input(record, sanction["amount"], sanction["tenure_months"], sanction["annual_interest_rate"])))
+            if sanction.get("manual_signed_documents"):
+                raise ValueError("Manual signing already started")
+            mapped = sanction.get("document_mode") == "APPROVED_TEMPLATES"
+            from app.modules.los.public import load_document_context
+            people = load_document_context(application_id, user)["signers"] if mapped else []
             sources = {}
             docs = table("los", "application_documents")
             with database("los").connect() as connection:
@@ -741,16 +837,25 @@ def create_post_sanction_router(actor_dependency):
                         raise ValueError("Reviewed document unavailable")
                     content, _ = get_private_object(row["storage_key"])
                     verify_source(content, doc["sha256"])
-                    sources[doc["category"]] = content
+                    sources[f"DOC-{doc['id']}" if mapped else doc["category"]] = content
             company, category, position = signdesk_uat_inputs(record["product_code"], data.execution_state)
-            amount = approved_kfs_stamp_amount(data.execution_state, sanction["amount"])
             borrower = record["customer_details"]
             reference = "AYO-" + hashlib.sha256(f"{application_id}:{sanction['approved_at']}".encode()).hexdigest()[:32]
-            stamp = stamp_payload(reference+"-STAMP", sources["KFS"], borrower, data.execution_state,
-                                  amount, category, sanction["amount"], company)
-            # Validate signer metadata and original page coordinates before purchasing a stamp.
-            sign_payload(reference+"-SIGN", sources, borrower, position)
-            payload_hash = hashlib.sha256(json.dumps(stamp, sort_keys=True).encode()).hexdigest()
+            kfs = [doc for doc in pair if doc["category"] == "KFS"]
+            if len(kfs) > 1:
+                raise ValueError("Multiple KFS sources")
+            kfs_key = (f"DOC-{kfs[0]['id']}" if mapped else "KFS") if kfs else None
+            stamp = None
+            if kfs_key:
+                amount = approved_kfs_stamp_amount(data.execution_state, sanction["amount"])
+                stamp = stamp_payload(reference+"-STAMP", sources[kfs_key], borrower, data.execution_state,
+                                      amount, category, sanction["amount"], company)
+            def build_sign():
+                if mapped:
+                    return mapped_sign_payload(reference+"-SIGN", sources, pair, people, position)
+                return sign_payload(reference+"-SIGN", sources, borrower, position)
+            sign = build_sign()
+            payload_hash = hashlib.sha256(json.dumps({"stamp":stamp,"sign":sign}, sort_keys=True).encode()).hexdigest()
         except (ValueError, KeyError, TypeError, OSError, ArithmeticError):
             raise HTTPException(422, "Check approved KFS stamp duty, state/product vendor category, company details, borrower email/mobile, signature coordinates and reviewed PDFs") from None
 
@@ -770,32 +875,35 @@ def create_post_sanction_router(actor_dependency):
         if existing:
             if existing.get("status") != "STAMP_PENDING" or existing.get("payload_hash") != payload_hash:
                 raise HTTPException(409, "Existing SignDesk request must be reconciled; duplicate request blocked")
-        progress = {"provider": "SIGNDESK", "environment": "UAT", "status": "STAMP_SUBMITTING",
-                    "reference": reference, "stamp_reference": stamp["reference_id"], "language": data.document_language,
+        progress = {"provider": "SIGNDESK", "environment": "UAT", "status": "STAMP_SUBMITTING" if stamp else "SIGN_SUBMITTING",
+                    "reference": reference, "language": data.document_language,
                     "execution_state": data.execution_state, "payload_hash": payload_hash,
-                    "stamp_amount": str(stamp["stamp_amount"]), "source_document_ids": [d["id"] for d in pair]}
+                    "source_document_ids": [d["id"] for d in pair]}
+        if stamp:
+            progress.update(stamp_reference=stamp["reference_id"], stamp_amount=str(stamp["stamp_amount"]))
         checkpoint(existing, progress)
-        try:
-            result = signdesk_stamp(stamp)
-        except (ValueError, RuntimeError):
-            updated = dict(progress, status="STAMP_RECONCILE")
-            checkpoint(progress, updated)
-            raise HTTPException(409, "Stamp request not confirmed. Reconcile the reference in SignDesk; do not create another request.") from None
-        if result["status"] == "STAMP_PENDING":
-            updated = dict(progress, status="STAMP_PENDING", provider_code=result["code"])
-            checkpoint(progress, updated)
-            return {"status": "STAMP_PENDING"}
-        try:
-            stamped = result.pop("pdf")
-            key = put_private_object(f"application/{application_id}/signdesk/{reference}-stamped-kfs.pdf", stamped, "application/pdf")
-            sources["KFS"] = stamped
-            sign = sign_payload(reference+"-SIGN", sources, borrower, position)
-        except Exception:
-            checkpoint(progress, dict(progress, status="STAMP_RECONCILE"))
-            raise HTTPException(409, "Stamp issued but local processing failed; reconcile before signing") from None
-        pending = dict(progress, status="SIGN_SUBMITTING", stamp_transaction_id=result["transaction_id"],
-                       stamp_paper_number=result["stamp_paper_number"], stamped_storage_key=key,
-                       stamped_sha256=hashlib.sha256(stamped).hexdigest(), sign_reference=sign["reference_id"])
+        if stamp:
+            try:
+                result = signdesk_stamp(stamp)
+            except (ValueError, RuntimeError):
+                checkpoint(progress, dict(progress, status="STAMP_RECONCILE"))
+                raise HTTPException(409, "Stamp request not confirmed. Reconcile the reference in SignDesk; do not create another request.") from None
+            if result["status"] == "STAMP_PENDING":
+                checkpoint(progress, dict(progress, status="STAMP_PENDING", provider_code=result["code"]))
+                return {"status": "STAMP_PENDING"}
+            try:
+                stamped = result.pop("pdf")
+                key = put_private_object(f"application/{application_id}/signdesk/{reference}-stamped-kfs.pdf", stamped, "application/pdf")
+                sources[kfs_key] = stamped
+                sign = build_sign()
+            except Exception:
+                checkpoint(progress, dict(progress, status="STAMP_RECONCILE"))
+                raise HTTPException(409, "Stamp issued but local processing failed; reconcile before signing") from None
+            pending = dict(progress, status="SIGN_SUBMITTING", stamp_transaction_id=result["transaction_id"],
+                           stamp_paper_number=result["stamp_paper_number"], stamped_storage_key=key,
+                           stamped_sha256=hashlib.sha256(stamped).hexdigest(), sign_reference=sign["reference_id"])
+        else:
+            pending = dict(progress, sign_reference=sign["reference_id"])
         checkpoint(progress, pending)
         try:
             signed = signdesk_sign(sign)
@@ -807,6 +915,16 @@ def create_post_sanction_router(actor_dependency):
         audit_action(user, record, "SIGNDESK_UAT_REQUESTED", request, new={"reference": reference,
             "status": "SIGNING_PENDING", "docket_id": signed["docket_id"]})
         return {"status": "SIGNING_PENDING", "docket_id": signed["docket_id"]}
+
+    @router.get("/cases/{application_id}/sanction/signdesk/invitations")
+    def signdesk_invitations(application_id: int, response: Response, user: int = Depends(actor_dependency)):
+        record = case_record(application_id, user)
+        guard(record, user, "Customer Acceptance")
+        require_sanction_permission(record, user, "acceptance", "Customer Acceptance")
+        response.headers["Cache-Control"] = "no-store"
+        execution = ((read_state(application_id) or {}).get("sanction") or {}).get("signdesk_execution") or {}
+        return {"status": execution.get("status"), "signers": execution.get("signers", []),
+                "message": "Provider status and signed PDF retrieval require the documented authenticated API; no completion inferred."}
 
     @router.get("/cases/{application_id}/sanction/signdesk/stamped-kfs")
     def download_signdesk_stamped_kfs(application_id: int, user: int = Depends(actor_dependency)):
@@ -845,6 +963,8 @@ def create_post_sanction_router(actor_dependency):
             "customer_reference": data.customer_reference}
         execution_outputs = []
         if data.mode == "ESIGN":
+            if sanction.get("manual_signed_documents"):
+                raise HTTPException(409, "Manual signing already started")
             config = signdesk_configuration()
             if not config["ready"]:
                 raise HTTPException(409, config["message"])
@@ -892,16 +1012,17 @@ def create_post_sanction_router(actor_dependency):
                 raise HTTPException(409, "Test execution failed; check integration configuration") from None
             acceptance.update(provider="MOCK", simulated=True, document_language=data.document_language)
         elif data.mode == "OTP":
-            if not data.customer_reference: raise HTTPException(422, "Enter the approved OTP verification reference")
-            acceptance["otp_reference"] = data.customer_reference
+            raise HTTPException(422, "OTP alone is not signed-document evidence")
         else:
-            if not data.signed_copy_document_id: raise HTTPException(422, "Select a signed-copy upload")
-            docs = table("los", "application_documents")
-            with database("los").connect() as connection:
-                exists = connection.scalar(select(docs.c.id).where(docs.c.id == data.signed_copy_document_id,
-                    docs.c.application_id == application_id, docs.c.review_status == "VERIFIED"))
-            if not exists: raise HTTPException(422, "Signed copy must be uploaded and verified")
-            acceptance["document_id"] = data.signed_copy_document_id
+            if not data.confirm_manual:
+                raise HTTPException(422, "Confirm verification of all required signatures and applicable stamps")
+            try:
+                pair = execution_pair(state, data.document_language)
+                manual_copies = validate_manual_copies(pair, sanction.get("manual_signed_documents") or {})
+            except ValueError as exc:
+                raise HTTPException(422, str(exc)) from exc
+            acceptance.update(document_language=data.document_language, verified_by=user,
+                              verified_at=now().isoformat(), signed_documents=manual_copies)
         proposed_fee = calculate_fee_breakup(fee_input(record, sanction["amount"], sanction["tenure_months"], sanction["annual_interest_rate"]))
         preview = state.get("fee_breakup") or {}
         try:
@@ -924,6 +1045,33 @@ def create_post_sanction_router(actor_dependency):
             if current_sanction != sanction or not sanction_documents_reviewed(current):
                 raise HTTPException(409, "Sanction or review changed; refresh before acceptance")
             saved_documents = []
+            if data.mode == "SIGNED_COPY":
+                documents = table("los", "application_documents")
+                for source in pair:
+                    original = connection.execute(select(documents).where(
+                        documents.c.id == source["id"], documents.c.application_id == application_id).with_for_update()).mappings().one_or_none()
+                    try:
+                        if not original or original["sha256"] != source["sha256"] or original["review_status"] != "VERIFIED":
+                            raise ValueError("Original unavailable")
+                        content, _ = get_private_object(original["storage_key"])
+                        verify_source(content, source["sha256"])
+                    except (ValueError, OSError) as exc:
+                        raise HTTPException(409, "Original reviewed PDF failed integrity verification") from exc
+                for copy in manual_copies:
+                    row = connection.execute(select(documents).where(
+                        documents.c.id == copy["id"], documents.c.application_id == application_id,
+                        documents.c.category == "SANCTION_SIGNED_COPY").with_for_update()).mappings().one_or_none()
+                    try:
+                        if not row or row["sha256"] != copy["sha256"] or row["review_status"] != "PENDING":
+                            raise ValueError("Signed copy unavailable")
+                        content, _ = get_private_object(row["storage_key"])
+                        verify_source(content, copy["sha256"])
+                    except (ValueError, OSError) as exc:
+                        raise HTTPException(409, "Signed copy failed integrity verification") from exc
+                    connection.execute(documents.update().where(documents.c.id == copy["id"]).values(
+                        review_status="VERIFIED", reviewed_by=user, reviewed_at=now(),
+                        review_remarks="Officer verified all required signatures and applicable stamp evidence"))
+                saved_documents.extend(manual_copies)
             if execution_outputs:
                 documents = table("los", "application_documents")
                 for source, content, stamp_reference, sign_reference, signing_hash in execution_outputs:

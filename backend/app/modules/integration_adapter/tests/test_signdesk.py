@@ -219,3 +219,26 @@ def test_cli_reports_overrides_without_values(tmp_path, monkeypatch, capsys, uat
         "SIGNDESK_UAT_ESIGN_REST_API_KEY", "SIGNDESK_UAT_ESIGN_REQUEST_URL"}
     assert result["configuration"]["start_ready"]
     assert not any(secret in raw for secret in ("file-only-secret", "unapproved.example", "ESIGN-key", "Test Street", "987654"))
+
+
+def test_approved_manifest_multi_signer_links_and_document_ids(monkeypatch, pdf):
+    manifest = [{"id":1,"doc_code":"MITC","category":"SANCTION_TEMPLATE",
+                 "signer_roles":["borrower","co_borrower","guarantor"]}]
+    people = [{"role":role,"name":role,"email":f"{role}@example.com","mobile":"9876543210"}
+              for role in manifest[0]["signer_roles"]]
+    positions = {"MITC": {role:{"x1":10,"y1":20+50*i,"x2":30,"y2":40+50*i}
+                          for i,role in enumerate(manifest[0]["signer_roles"])}}
+    payload = sd.mapped_sign_payload("REF",{"DOC-1":pdf},manifest,people,positions)
+    assert len(payload["documents"]) == 1 and len(payload["signers_info"]) == 3
+    rows = [{"signer_ref_id":s["signer_ref_id"],"reference_doc_id":"DOC-1","signer_id":str(i+1),
+             "document_id":"doc1","invitation_link":f"https://example.com/invite/{i}"}
+             for i,s in enumerate(payload["signers_info"])]
+    monkeypatch.setattr(sd,"_post",lambda *args:{"status":"success","reference_id":"REF","docket_id":"D1","signer_info":rows})
+    result = sd.signdesk_sign(payload)
+    assert result["status"] == "SIGNING_PENDING" and len(result["signers"]) == 3
+    assert result["signers"][0]["invitation_link"].startswith("https://")
+    rows[0]["invitation_link"] = "javascript:alert(1)"
+    assert "invitation_link" not in sd.signdesk_sign(payload)["signers"][0]
+    positions["MITC"]["guarantor"] = positions["MITC"]["borrower"]
+    with pytest.raises(ValueError, match="coordinates"):
+        sd.mapped_sign_payload("REF",{"DOC-1":pdf},manifest,people,positions)

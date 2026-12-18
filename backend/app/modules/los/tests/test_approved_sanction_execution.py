@@ -1,0 +1,53 @@
+import pytest
+
+from app.modules.documents.public import select_sanction_templates
+from app.modules.los.services.post_sanction_rules import sanction_document_manifest, sanction_documents_reviewed
+from app.modules.los.services.sanction_execution import execution_pair, validate_manual_copies
+
+
+def template(code, version, **changes):
+    return dict(doc_code=code, version=version, product_code="PERSONAL_EMPLOYEE", stage="PRE_DISBURSAL",
+                approval_status="APPROVED", language="EN", customer_facing=True, include_in_pack=True,
+                signers=["borrower", "co_borrower", "guarantor"], sort_order=version, **changes)
+
+
+def test_approved_versions_and_language_only():
+    rows = [template("ORDER", 1), template("ORDER", 2), template("MITC", 3),
+            dict(template("KFS", 4), approval_status="DRAFT"),
+            dict(template("ORDER", 5), language="TE"),
+            dict(template("ORDER", 9), product_code="*"),
+            dict(template("OTHER", 1), condition_json={"execution_stage":"POST_OPS"})]
+    chosen = select_sanction_templates(rows, {"product_code": "PERSONAL_EMPLOYEE", "co_borrower": {"name":"test"}}, "EN")
+    assert [(row["doc_code"], row["version"]) for row in chosen] == [("ORDER", 2), ("MITC", 3)]
+    assert chosen[0]["signers"] == ["borrower", "co_borrower"]
+
+
+def manifest_state():
+    docs = [dict(id=i, category="SANCTION_TEMPLATE", doc_code=code, template_version_id=i+10,
+                 sha256=f"source-{i}", language="English") for i, code in [(1,"ORDER"),(2,"MITC")]]
+    sanction = dict(approved_at="today", document_mode="APPROVED_TEMPLATES", document_language="English",
+                    document_ids=[1,2], document_review={"documents":{"1":"source-1","2":"source-2"},"reviewed_by":5})
+    return {"sanction":sanction,"documents":docs}
+
+
+def test_two_actual_approved_docs_without_invented_kfs():
+    state = manifest_state()
+    assert sanction_document_manifest(state) == {"1":"source-1","2":"source-2"}
+    assert sanction_documents_reviewed(state)
+    assert [x["doc_code"] for x in execution_pair(state,"English")] == ["ORDER","MITC"]
+    with pytest.raises(ValueError):
+        execution_pair(state,"Telugu")
+    state["sanction"]["document_ids"].append(3)
+    assert not sanction_documents_reviewed(state)
+
+
+def test_manual_requires_each_distinct_signed_artifact_bound_to_current_review():
+    pair = execution_pair(manifest_state(),"English")
+    copies = {"1":{"id":11,"source_sha256":"source-1","sha256":"signed-1"},
+              "2":{"id":12,"source_sha256":"source-2","sha256":"signed-2"}}
+    assert len(validate_manual_copies(pair,copies)) == 2
+    with pytest.raises(ValueError):
+        validate_manual_copies(pair, {"1":copies["1"]})
+    for invalid in ({"sha256":"source-2"},{"sha256":"signed-1"},{"source_sha256":"stale"},{"id":11}):
+        with pytest.raises(ValueError):
+            validate_manual_copies(pair,dict(copies,**{"2":dict(copies["2"],**invalid)}))

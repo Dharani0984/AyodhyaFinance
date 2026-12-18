@@ -51,7 +51,7 @@ SIGNDESK_UAT_SIGNATURE_POSITIONS_JSON='{"SANCTION_ORDER":{"x1":null,"y1":null,"x
   Personal/Employee Loan: PERSONAL_EMPLOYEE) and the **positive integer** article
   code assigned by SignDesk to Ayodhya for KFS in that state. No quoted numbers,
   booleans, nulls or unapproved fallback codes are accepted.
-- SIGNATURE_POSITIONS_JSON: both keys are required, with numeric nonnegative
+- SIGNATURE_POSITIONS_JSON: legacy keys SANCTION_ORDER and KFS or mapped document-code/role keys (see below), with numeric nonnegative
   x1, y1, x2, y2 and x1 < x2, y1 < y2. Coordinates must also fit within each
   final PDF page; the service checks the original documents before stamping and
   the returned stamped KFS before signing. Verify actual PDF placements in both
@@ -87,9 +87,9 @@ before the provider call. No production transport is enabled.
 Use Sanction > Customer Acceptance after reviewing the issued documents. Select
 language and execution state; explicitly confirm sandbox execution with test data.
 The service checks fee lock and original PDF hashes, requests KFS stamp paper,
-saves the returned stamped PDF, then creates a single signing docket containing
-both PDFs and a borrower electronic-signature request for each. It requests
-invitation dispatch to the saved borrower contact. State and reference IDs are
+saves the returned stamped PDF when a KFS is present, then creates a single signing docket containing
+the current issued PDFs and their configured applicable signer requests. It requests
+provider email invitation dispatch to the saved signer contacts. State and reference IDs are
 persisted before external requests. If the vendor acknowledges a pending stamp,
 reuse that same reference and unchanged payload to check progress. Ambiguous
 errors require dashboard reconciliation; signing requests are not blindly retried.
@@ -131,3 +131,40 @@ visibly marked and cannot be produced in production.
 
 Automated tests exercise request construction and simulated provider responses;
 they do not issue stamps, send invitations or validate a real signature.
+
+### Approved-template sanction execution
+
+Sanction approval now freezes financial terms without generating synthetic bilingual
+PDFs. In Sanction Order + KFS, choose the customer's language and Generate approved
+documents. The active manifest consists of the latest approved customer-facing
+PRE_DISBURSAL templates for that product/language, one version per document code,
+with product-specific templates taking precedence over wildcard templates.
+Existing PRE_DISBURSAL templates default to sanction; set the approved template's
+condition_json.execution_stage to POST_OPS for templates intended only for that
+later stage. Old issued files remain stored. Re-issuance is blocked after signing
+activity starts. MITC is not a KFS; only the actual catalog KFS code receives the
+approved KFS stamp treatment.
+
+For a mapped document, SIGNDESK_UAT_SIGNATURE_POSITIONS_JSON also accepts keys
+equal to the exact approved document code, with role keys borrower, co_borrower,
+guarantor or company. Each role value is an independently verified last-page
+rectangle with numeric x1, y1, x2, y2. Example schema (nulls deliberately invalid):
+
+    {"ABFPL/PL/LD-01":{"borrower":{"x1":null,"y1":null,"x2":null,"y2":null},"co_borrower":{"x1":null,"y1":null,"x2":null,"y2":null}}}
+
+Use actual coordinates from the approved PDF and include each configured applicable
+signer; do not use guessed coordinates. Company and KFS category configuration
+remain mandatory readiness prerequisites for UAT transport, even when the particular
+manifest has no KFS. The create response may return individual invitation links;
+an authorized acceptance officer may copy them and share only with the intended
+recipient. Email invitation is requested; SMS and authenticated provider status/download
+are not implemented by these creation contracts. Refresh recorded status does not
+poll the provider. Do not create duplicate requests or mark pending requests accepted.
+
+Manual mode: upload a distinct signed PDF for every issued document; view each
+copy, compare with its reviewed original, verify the required signatures and any
+applicable stamp evidence, then submit the officer's explicit confirmation.
+The backend checks application ownership, current source manifest and file hashes,
+and transitions to Post-Ops atomically with acceptance. This is officer verification,
+not cryptographic signature validation. A pending vendor request must be reconciled
+before manual processing; do not bypass pending vendor execution.

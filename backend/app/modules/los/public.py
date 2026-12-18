@@ -204,7 +204,7 @@ def load_document_context(application_id, user_id):
     source_hashes = {"application": str(record.get("updated_at") or ""), "credit_decision": str(decision["id"] if decision else ""),
         "fee_snapshot": str(fee.get("total_fees", "")), "schedule_apr": str(schedule.get("apr_pct", ""))}
     context = {"case_stage": record.get("stage"), "case_sub_stage": record.get("sub_stage"),
-        "application": {"application_number": record.get("application_number"), **{key: borrower.get(key) for key in ("full_name", "pan", "current_address")}},
+        "application": {"id": application_id, "application_number": record.get("application_number"), **{key: borrower.get(key) for key in ("full_name", "pan", "current_address")}},
         "approved_credit": {"amount": approved_amount, "tenure_months": approved_tenure,
             "annual_interest_rate": approved_rate, "emi": schedule.get("emi")},
         "locked_fee_breakup": fee, "approved_fee_breakup": product_fields.get("sanction_fee_breakup") or fee,
@@ -215,6 +215,7 @@ def load_document_context(application_id, user_id):
         "application_nominee": application_nominee,
         "guarantor_required": bool(product_configuration.get("guarantor_required")),
         "co_borrower_required": bool(product_configuration.get("co_borrower_required")),
+        "co_borrower": dict(co_borrower) if co_borrower else None,
         "guarantor": dict(guarantor) if guarantor else None, "insurance_offered": bool(product_configuration.get("credit_life_offered")),
         "insurance_election": election.get("election") if election else None, "source_hashes": source_hashes,
         "template_values": values, "loan_number": loan_number, "signers": signers,

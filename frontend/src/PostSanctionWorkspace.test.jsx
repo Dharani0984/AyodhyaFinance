@@ -200,3 +200,27 @@ describe('Single sanction approval',()=>{
     expect(screen.queryByRole('button',{name:'Approve sanction'})).toBeNull();
   });
 });
+
+it('shows only approved manifest and requires manual upload verification for each document', async()=>{
+  const docs=[{id:71,category:'SANCTION_ORDER',title:'Sanction Letter',language:'English',sha256:'source1'},
+    {id:72,category:'SANCTION_TEMPLATE',title:'MITC',language:'English',sha256:'source2'}];
+  const copies={71:{id:81,sha256:'signed1'},72:{id:82,sha256:'signed2'}};
+  const record={...base,sub_stage:'Customer Acceptance',issued_sanction_documents:docs,
+    sanction_documents_reviewed:true,state:{sanction:{...terms,valid_until:'2099-01-01',
+      document_mode:'APPROVED_TEMPLATES',document_language:'English',manual_signed_documents:copies}}};
+  const request=workspace(record,'Customer Acceptance');
+  await screen.findByLabelText('Acceptance mode');
+  fireEvent.change(screen.getByLabelText('Acceptance mode'),{target:{value:'SIGNED_COPY'}});
+  expect(screen.getByText('MITC')).toBeTruthy();
+  expect(screen.queryByLabelText('Verified document ID')).toBeNull();
+  const button=screen.getByRole('button',{name:'Verify signed documents & move to Post-Ops'});
+  expect(button.disabled).toBe(true);
+  const checks=screen.getAllByLabelText(/I compared the original/);
+  fireEvent.click(checks[0]);
+  expect(button.disabled).toBe(true);
+  fireEvent.click(checks[1]);
+  expect(button.disabled).toBe(false);
+  fireEvent.click(button);
+  await waitFor(()=>expect(request).toHaveBeenCalledWith('/los/post-sanction/cases/13/acceptance',
+    expect.objectContaining({mode:'SIGNED_COPY',confirm_manual:true,document_language:'English'}),'POST'));
+});

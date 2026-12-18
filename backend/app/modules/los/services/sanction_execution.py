@@ -13,6 +13,11 @@ def execution_pair(state, language):
         raise ValueError("Review the issued PDFs before execution")
     if language not in {"English", "Telugu"}:
         raise ValueError("Select the customer document language")
+    sanction = state.get("sanction") or {}
+    if sanction.get("document_mode") == "APPROVED_TEMPLATES":
+        if language != sanction.get("document_language"):
+            raise ValueError("Select the issued document language")
+        return issued_sanction_documents(state)
     suffix = "TE" if language == "Telugu" else "EN"
     result = []
     for kind in ("SANCTION_ORDER", "KFS"):
@@ -71,3 +76,20 @@ def mock_sign_pdf(content, reference):
     output = BytesIO()
     writer.write(output)
     return output.getvalue()
+
+def validate_manual_copies(pair, copies):
+    """Require a different signed artifact for each current reviewed source."""
+    expected = {str(doc["id"]): doc for doc in pair}
+    if not expected or set(copies) != set(expected):
+        raise ValueError("Upload a signed PDF for every reviewed document")
+    hashes = set()
+    ids = set()
+    for key, source in expected.items():
+        copy = copies[key]
+        if (copy.get("source_sha256") != source["sha256"] or not copy.get("id")
+                or not copy.get("sha256") or copy["sha256"] == source["sha256"]
+                or copy["sha256"] in hashes or copy["id"] in ids):
+            raise ValueError("Signed copies do not match the current reviewed documents")
+        hashes.add(copy["sha256"])
+        ids.add(copy["id"])
+    return list(copies.values())

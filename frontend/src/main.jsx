@@ -117,14 +117,14 @@ function financialFieldErrors(message) {
 async function request(path, payload, method = payload === undefined ? 'GET' : 'POST') {
   const requestId=globalThis.crypto?.randomUUID?.()||`${Date.now()}-${Math.random().toString(16).slice(2)}`;
   const headers={'X-Request-ID':requestId};
-  if (payload !== undefined) headers['Content-Type']='application/json';
+  if (payload !== undefined && !(payload instanceof FormData)) headers['Content-Type']='application/json';
   let response;
   try {
     response = await fetch('/api' + path, {
       method,
       headers,
       credentials:'include',
-      body: payload === undefined ? undefined : JSON.stringify(payload),
+      body: payload === undefined ? undefined : payload instanceof FormData ? payload : JSON.stringify(payload),
     });
   } catch {
     const failure=new Error('Unable to reach the service. Check your connection and retry.');
@@ -1438,7 +1438,7 @@ function App() {
           : ['Sanction','Post-Ops','QC','Disbursal'].includes(viewedStage)
             ? <PostSanctionWorkspace key={detail.id} request={request} applicationId={detail.id} stage={viewedStage}
                 step={activeSubstage} session={session} onUpdated={load}
-                packPanel={detailTab==='Stage'&&((viewedStage==='Sanction'&&activeSubstage==='Sanction Order + KFS')||(viewedStage==='Post-Ops'&&activeSubstage==='Agreement Generation'))&&<DocumentPackPanel documentPacks={documentPacks} insuranceStatus={insuranceStatus} busy={busy} onGenerate={generateDocumentPack} canGenerate={['Sanction','Post-Ops'].includes(detail.stage)&&(session?.role_codes||[]).some(role=>['OPS','POSTOPS','POST_OPS','ADMIN','SUPER_ADMIN'].includes(role)||(detail.stage==='Sanction'&&role==='SANCTION'))} generationUnavailable={viewedStage==='Sanction'&&!(session?.role_codes||[]).some(role=>['SANCTION','OPS','POSTOPS','POST_OPS','ADMIN','SUPER_ADMIN'].includes(role))} readiness={packReadiness} packFailure={packFailure} onNavigate={goToPackReadinessItem} onRefresh={refreshPackReadiness}/>}
+                packPanel={detailTab==='Stage'&&(viewedStage==='Post-Ops'&&activeSubstage==='Agreement Generation')&&<DocumentPackPanel documentPacks={documentPacks} insuranceStatus={insuranceStatus} busy={busy} onGenerate={generateDocumentPack} canGenerate={['Sanction','Post-Ops'].includes(detail.stage)&&(session?.role_codes||[]).some(role=>['OPS','POSTOPS','POST_OPS','ADMIN','SUPER_ADMIN'].includes(role)||(detail.stage==='Sanction'&&role==='SANCTION'))} generationUnavailable={viewedStage==='Sanction'&&!(session?.role_codes||[]).some(role=>['SANCTION','OPS','POSTOPS','POST_OPS','ADMIN','SUPER_ADMIN'].includes(role))} readiness={packReadiness} packFailure={packFailure} onNavigate={goToPackReadinessItem} onRefresh={refreshPackReadiness}/>}
                 onNavigateStep={nextStep=>{setViewedSubstage(nextStep);inspectStage(viewedStage);setDetailTab('Stage');}} />
           : <><section className="panel workflow">
           <div className="section-title"><div><span className="eyebrow">{stageLabels[viewedStage]||viewedStage}</span><h2>{activeSubstage}</h2></div><span className="status-pill">{isCurrentSubstage ? detail.status : viewedStage===detail.stage?'Not reached':stageHistory.length + ' updates'}</span></div>

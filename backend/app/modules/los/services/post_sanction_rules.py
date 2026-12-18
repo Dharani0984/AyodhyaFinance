@@ -82,7 +82,7 @@ def require_net_payout(fee_breakup, payout_amount):
 def issued_sanction_documents(state):
     """Use the issued document IDs, not unrelated uploads or older sanction versions."""
     sanction = state.get("sanction") or {}
-    docs = [doc for doc in state.get("documents") or [] if doc.get("category") in {"SANCTION_ORDER", "KFS"}]
+    docs = [doc for doc in state.get("documents") or [] if doc.get("category") in {"SANCTION_ORDER", "KFS", "SANCTION_TEMPLATE"}]
     ids = sanction.get("document_ids")
     if ids is not None:
         return [doc for doc in docs if doc.get("id") in ids]
@@ -93,7 +93,18 @@ def issued_sanction_documents(state):
 
 def sanction_document_manifest(state):
     docs = issued_sanction_documents(state)
-    if (not (state.get("sanction") or {}).get("approved_at")
+    sanction = state.get("sanction") or {}
+    if sanction.get("document_mode") == "APPROVED_TEMPLATES":
+        ids = sanction.get("document_ids") or []
+        if (not sanction.get("approved_at") or not docs or len(ids) != len(docs)
+                or set(ids) != {doc.get("id") for doc in docs}
+                or len(set(ids)) != len(ids)
+                or len({doc.get("doc_code") for doc in docs}) != len(docs)
+                or any(not doc.get("doc_code") or not doc.get("template_version_id") or not doc.get("sha256")
+                       or doc.get("language") != sanction.get("document_language") for doc in docs)):
+            raise ValueError("Approved sanction document manifest is incomplete")
+        return {str(doc["id"]): doc["sha256"] for doc in docs}
+    if (not sanction.get("approved_at")
         or any(sum(doc["category"] == category for doc in docs) != 2
                for category in ("SANCTION_ORDER", "KFS"))
         or any(not doc.get("id") or not doc.get("sha256") for doc in docs)

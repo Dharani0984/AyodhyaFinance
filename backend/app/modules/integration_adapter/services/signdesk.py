@@ -7,6 +7,7 @@ import re
 from decimal import Decimal, ROUND_CEILING
 from urllib.request import Request, build_opener, HTTPRedirectHandler
 from urllib.error import HTTPError
+from urllib.parse import urlsplit
 
 from io import BytesIO
 from pypdf import PdfReader
@@ -45,7 +46,7 @@ def _credentials(target, service):
 UAT_JSON_FIELDS = {
     "COMPANY_JSON": "Approved legal name and first-party address (street_address, city, two-letter state code).",
     "KFS_CATEGORIES_JSON": "Approved state/product mapping to positive integer vendor article codes.",
-    "SIGNATURE_POSITIONS_JSON": "SANCTION_ORDER and KFS last-page rectangles with numeric x1, y1, x2, y2.",
+    "SIGNATURE_POSITIONS_JSON": "Document code to signer-role rectangles (x1, y1, x2, y2); legacy SANCTION_ORDER/KFS single borrower rectangles accepted.",
 }
 
 
@@ -91,8 +92,11 @@ def _valid_rectangle(coords):
 
 
 def _valid_positions(value):
-    return (isinstance(value, dict) and set(value) == {"SANCTION_ORDER", "KFS"}
-            and all(_valid_rectangle(coords) for coords in value.values()))
+    return (isinstance(value, dict) and bool(value) and all(
+        isinstance(key, str) and bool(key) and (_valid_rectangle(coords) or (
+            isinstance(coords, dict) and bool(coords) and set(coords) <= {"borrower", "co_borrower", "guarantor", "company"}
+            and all(_valid_rectangle(rect) for rect in coords.values())))
+        for key, coords in value.items()))
 
 
 def _unique_json_object(pairs):
@@ -275,6 +279,40 @@ def sign_payload(reference, sources, customer, position):
             "callback_file_content": True}
 
 
+def mapped_sign_payload(reference, sources, manifest, people, positions):
+    """One vendor document per approved source; each configured signer has distinct placement."""
+    documents, signers = [], []
+    people_by_role = {person["role"]: person for person in people}
+    for doc in manifest:
+        key = f"DOC-{doc['id']}"
+        content = sources[key]
+        page = PdfReader(BytesIO(content)).pages[-1]
+        roles = doc.get("signer_roles") or ["borrower"]
+        configured = positions.get(doc["doc_code"], positions.get(doc["category"], {}))
+        documents.append({"reference_doc_id": key, "content_type": "pdf", "content": _pdf(content),
+                          "signature_sequence": "parallel", "document_name": key})
+        prior = []
+        for role in roles:
+            person = people_by_role.get(role, {})
+            name, email, mobile = (str(person.get(field) or "").strip() for field in ("name", "email", "mobile"))
+            coords = configured if role == "borrower" and _valid_rectangle(configured) else configured.get(role, {})
+            if (not name or not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email)
+                    or not re.fullmatch(r"[6-9]\d{9}", mobile) or not _valid_rectangle(coords)
+                    or coords["x2"] > float(page.mediabox.width) or coords["y2"] > float(page.mediabox.height)
+                    or any(coords["x1"] < old["x2"] and coords["x2"] > old["x1"]
+                           and coords["y1"] < old["y2"] and coords["y2"] > old["y1"] for old in prior)):
+                raise ValueError(f"Missing signer details or valid distinct coordinates for {doc['doc_code']} / {role}")
+            prior.append(coords)
+            signers.append({"signer_name": name, "signer_email": email, "signer_mobile": mobile,
+                            "signer_ref_id": f"{key}-{role.upper()}", "document_to_be_signed": key,
+                            "signature_type": "electronic", "page_number": "last",
+                            "signer_position": {"appearance": [coords]}, "trigger_esign_request": True})
+    if not documents or not signers:
+        raise ValueError("No approved signing documents")
+    return {"reference_id": reference, "documents": documents, "signers_info": signers,
+            "callback_file_content": True}
+
+
 def signdesk_stamp(payload):
     response = _post("ESTAMP", payload)
     if response.get("reference_id") != payload["reference_id"]:
@@ -307,7 +345,20 @@ def signdesk_sign(payload):
         raise RuntimeError("Signing response does not cover both documents; reconcile in vendor dashboard")
     if (not all(r.get("signer_id") and r.get("document_id") for r in rows)
             or len({r["signer_id"] for r in rows}) != len(expected)
-            or len({r["document_id"] for r in rows}) != len(expected)):
+            or len({(r["reference_doc_id"], r["document_id"]) for r in rows}) != len({r["reference_doc_id"] for r in rows})
+            or len({r["document_id"] for r in rows}) != len({r["reference_doc_id"] for r in rows})):
         raise RuntimeError("Signing identifiers missing; reconcile in vendor dashboard")
+    signers = []
+    for row in rows:
+        signer = {k: row[k] for k in ("signer_ref_id", "reference_doc_id", "signer_id", "document_id")}
+        link = row.get("invitation_link")
+        if isinstance(link, str) and len(link) <= 4096:
+            try:
+                parsed = urlsplit(link)
+                if parsed.scheme == "https" and parsed.hostname and not parsed.username and not parsed.password:
+                    signer["invitation_link"] = link
+            except ValueError:
+                pass
+        signers.append(signer)
     return {"status": "SIGNING_PENDING", "reference": payload["reference_id"], "docket_id": response["docket_id"],
-            "signers": [{k: r[k] for k in ("signer_ref_id", "reference_doc_id", "signer_id", "document_id")} for r in rows]}
+            "signers": signers}
