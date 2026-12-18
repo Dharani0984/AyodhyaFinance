@@ -13,7 +13,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
@@ -981,6 +981,11 @@ def case_detail(branch: int, number: str, user: Actor, *, allow_unavailable=Fals
         )).mappings().one_or_none()
         state_row = connection.execute(select(credit_state.c.step_state).where(
             credit_state.c.application_id == row["id"])).scalar_one_or_none() if row else None
+        post_sanction_steps = None
+        if row and row.get("stage") in {"Sanction", "Post-Ops", "QC", "Disbursal"}:
+            post_sanction_state = table("los", "post_sanction_workflow_state")
+            post_sanction_steps = connection.execute(select(post_sanction_state).where(
+                post_sanction_state.c.application_id == row["id"])).mappings().one_or_none()
         loan_number_row = connection.execute(select(loan_numbers.c.loan_number, loan_numbers.c.status).where(
             loan_numbers.c.application_id == row["id"])).mappings().one_or_none() if row else None
         preops_state_row = connection.execute(select(preops_state_table).where(
@@ -1046,6 +1051,17 @@ def case_detail(branch: int, number: str, user: Actor, *, allow_unavailable=Fals
         }
     except (HTTPException, KeyError, ValueError):
         product_record = {}
+    from app.modules.los.services.post_sanction_rules import sanction_documents_reviewed
+    post_state = dict(post_sanction_steps or {})
+    post_sanction_steps = dict(post_state.get("step_state") or {})
+    if record.get("stage") == "Sanction" and record.get("sub_stage") == "Customer Acceptance" and not sanction_documents_reviewed(post_state):
+        post_sanction_steps["Sanction Order + KFS"] = "Pending Review"
+    # Only downstream statuses belong to the post-sanction snapshot.
+    post_sanction_steps = {key: value for key, value in post_sanction_steps.items() if key in {
+        "Sanction Decision", "Sanction Order + KFS", "Customer Acceptance", "Agreement Generation",
+        "Agreement Verification", "eSign", "eNACH Mandate", "Pre-disbursement Clearance",
+        "QC Checklist", "Rework", "QC Approval", "Bank Verification", "Disbursement Request",
+        "Disbursement Approval", "Payout (UTR)"}}
     product_fields = record.get("product_fields") or {}
     locked_breakup = product_fields.get("sanction_fee_breakup")
     fee_breakup = locked_breakup
@@ -1069,7 +1085,8 @@ def case_detail(branch: int, number: str, user: Actor, *, allow_unavailable=Fals
         "document_checklist": product_record.get("document_checklist") or [],
         "fee_breakup": fee_breakup,
         "fee_breakup_locked": bool(locked_breakup),
-        "step_state": state_row or {},
+        "step_state": {**(state_row or {}), **{key: value for key, value in (post_sanction_steps or {}).items()
+            if key not in (state_row or {}) or value != "Pending"}},
         "preops_step_state": preops_step_state,
         "return_to_step": ({"from_stage": latest_return["from_stage"], "from_step": latest_return["from_sub_stage"],
             "returned_from_stage": latest_return["to_stage"], "returned_from_step": latest_return["to_sub_stage"],
@@ -1641,10 +1658,19 @@ def download_application_document(branch: int, number: str, document_id: int, us
         raise HTTPException(404, "Document not found")
     root = document_storage_root()
     path = (root / doc["storage_key"]).resolve()
-    if root not in path.parents or not path.is_file():
+    if root in path.parents and path.is_file():
+        return FileResponse(path, media_type=doc["mime_type"], filename=doc["file_name"],
+                            content_disposition_type="inline", headers={"X-Content-Type-Options": "nosniff"})
+    # Generated and application-stage documents use the private object adapter instead.
+    from app.modules.los.services.document_storage import get_private_object
+    from urllib.parse import quote
+    try:
+        content, _ = get_private_object(doc["storage_key"])
+    except (OSError, ValueError):
         raise HTTPException(404, "Stored document is missing")
-    return FileResponse(path, media_type=doc["mime_type"], filename=doc["file_name"],
-                        content_disposition_type="inline", headers={"X-Content-Type-Options": "nosniff"})
+    return Response(content, media_type=doc["mime_type"], headers={
+        "Content-Disposition": "inline; filename*=UTF-8''" + quote(doc["file_name"], safe=""),
+        "X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store"})
 
 
 class DocumentReviewInput(BaseModel):

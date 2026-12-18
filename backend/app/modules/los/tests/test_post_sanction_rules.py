@@ -98,3 +98,24 @@ def test_single_approval_only_applies_to_authorized_sanction_issuance():
         sanction_approval_mode(7, 7, "APPROVE", False)
     with pytest.raises(ValueError, match="different employees"):
         sanction_approval_mode(7, 7, "REJECT", True)
+
+
+def test_sanction_review_is_bound_to_current_issued_manifest():
+    from app.modules.los.services.post_sanction_rules import sanction_document_manifest, sanction_documents_reviewed
+    docs = [{"id": i, "sha256": str(i), "category": "SANCTION_ORDER" if i < 3 else "KFS"} for i in range(1, 5)]
+    state = {"sanction": {"approved_at": "2026-12-18", "document_ids": [1, 2, 3, 4]}, "documents": docs}
+    manifest = sanction_document_manifest(state)
+    assert not sanction_documents_reviewed(state)
+    state["sanction"]["document_review"] = {"reviewed_by": 12, "documents": manifest}
+    assert sanction_documents_reviewed(state)
+    state["documents"][3]["sha256"] = "changed"
+    assert not sanction_documents_reviewed(state)
+    state["documents"].pop()
+    with pytest.raises(ValueError, match="incomplete"):
+        sanction_document_manifest(state)
+
+
+def test_legacy_sanction_review_uses_latest_order_and_kfs_only():
+    from app.modules.los.services.post_sanction_rules import sanction_document_manifest
+    docs = [{"id": i, "sha256": str(i), "category": "SANCTION_ORDER" if i % 4 < 2 else "KFS"} for i in range(8)]
+    assert set(sanction_document_manifest({"sanction": {"approved_at": "2026-12-18"}, "documents": docs})) == {"4", "5", "6", "7"}

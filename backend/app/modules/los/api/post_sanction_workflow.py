@@ -15,7 +15,7 @@ from app.modules.identity_org.public import (branch_access, branch_employees_by_
 from app.modules.integration_adapter.public import (
     create_esign_request, register_enach_mandate, submit_payout, verify_bank_account,
 )
-from app.modules.los.services.document_storage import put_private_object
+from app.modules.los.services.document_storage import put_private_object, get_private_object
 from app.modules.los.services.credit_rules import super_admin_decision_denied
 from app.modules.masters.public import (
     add_working_hours, get_reason_code, is_working_day, list_reason_codes, list_workflow_templates,
@@ -35,6 +35,7 @@ from app.shared.events.contracts import (
 )
 from app.modules.los.services.post_sanction_rules import (
     lock_issued_sanction_snapshot, require_different_employee, require_locked_fee_match, require_net_payout, sanction_approval_mode,
+    issued_sanction_documents, sanction_document_manifest, sanction_documents_reviewed,
 )
 from app.modules.los.services.loan_number_service import (
     get_loan_number, void_expired_sanction_number, void_loan_number_for_application,
@@ -53,6 +54,10 @@ def create_post_sanction_router(actor_dependency):
         decision: str = Field(pattern="^(APPROVE|REJECT)$")
         comment: str = Field(min_length=2, max_length=1000)
         reason_code: str | None = None
+
+    class SanctionDocumentReviewInput(BaseModel):
+        documents: dict[str, str]
+        remarks: str = Field(min_length=2, max_length=1000)
 
     class AcceptanceInput(BaseModel):
         mode: str = Field(pattern="^(ESIGN|OTP|SIGNED_COPY)$")
@@ -460,7 +465,8 @@ def create_post_sanction_router(actor_dependency):
             "stage": record["stage"], "sub_stage": record["sub_stage"], "status": record["status"],
             "loan_number": get_loan_number(application_id),
             "flow": record["flow"], "settings": record["settings"], "roles": sorted(record["roles"]),
-            "state": state, "conditions": [dict(row) for row in condition_rows],
+            "state": state, "issued_sanction_documents": issued_sanction_documents(state),
+            "sanction_documents_reviewed": sanction_documents_reviewed(state), "conditions": [dict(row) for row in condition_rows],
             "approvals": [dict(row) for row in approval_rows],
             "documents": [dict(row) for row in document_rows],
             "templates": {key: list_workflow_templates(key, record["product_code"])
@@ -601,6 +607,8 @@ def create_post_sanction_router(actor_dependency):
                           for language in ("English", "Telugu")]
             kfs_docs = [render_and_store(record, user, "KFS", record["settings"].get("kfs_template_type", "KFS"), terms, language)
                         for language in ("English", "Telugu")]
+            sanction["document_ids"] = [doc["id"] for doc in [*order_docs, *kfs_docs]]
+            sanction["schedule"] = schedule
             connection.execute(approvals.update().where(approvals.c.id == approval_id).values(
                 status="APPROVED", checker_id=user, comment=data.comment, decided_at=now()))
             current = ensure_state(connection, record, user)
@@ -613,7 +621,7 @@ def create_post_sanction_router(actor_dependency):
                 product_fields, sanction, fee, approved_at)
             connection.execute(requirements.update().where(
                 requirements.c.application_id == application_id).values(product_fields=locked_fields))
-            steps = dict(current.get("step_state") or {}); steps.update({"Sanction Decision":"Completed", "Sanction Order + KFS":"Completed", "Customer Acceptance":"In Progress"})
+            steps = dict(current.get("step_state") or {}); steps.update({"Sanction Decision":"Completed", "Sanction Order + KFS":"Pending Review", "Customer Acceptance":"In Progress"})
             connection.execute(state_table().update().where(state_table().c.application_id == application_id).values(
                 sanction=sanction, fee_breakup=fee, documents=[*(current.get("documents") or []), *order_docs, *kfs_docs],
                 step_state=steps, updated_by=user, updated_at=now()))
@@ -623,6 +631,47 @@ def create_post_sanction_router(actor_dependency):
                  "approval_mode":approval_mode,"maker_id":row["maker_id"],"approver_id":user}, reason=data.comment)
         notify_step(user, record, "Customer Acceptance")
         return {"status":"APPROVED", "sanction":sanction, "fee_breakup":fee, "documents":[*order_docs,*kfs_docs]}
+
+    @router.post("/cases/{application_id}/sanction/documents/review")
+    def review_sanction_documents(application_id: int, data: SanctionDocumentReviewInput, request: Request,
+                                  user: int = Depends(actor_dependency)):
+        record = case_record(application_id, user)
+        guard(record, user, "Customer Acceptance")
+        require_sanction_permission(record, user, "acceptance", "Customer Acceptance")
+        with database("los").begin() as connection:
+            current = ensure_state(connection, record, user)
+            sanction = dict(current.get("sanction") or {})
+            if sanction.get("customer_acceptance"):
+                raise HTTPException(409, "Customer acceptance is already recorded")
+            try:
+                manifest = sanction_document_manifest(current)
+            except ValueError as exc:
+                raise HTTPException(409, str(exc)) from exc
+            if manifest != data.documents:
+                raise HTTPException(409, "Document versions changed or review is incomplete; refresh and review the issued PDFs")
+            documents = table("los", "application_documents")
+            rows = connection.execute(select(documents).where(
+                documents.c.application_id == application_id,
+                documents.c.id.in_([int(doc_id) for doc_id in manifest]))).mappings().all()
+            if len(rows) != len(manifest):
+                raise HTTPException(409, "An issued document record is missing")
+            for row in rows:
+                try:
+                    content, _ = get_private_object(row["storage_key"])
+                except (OSError, ValueError) as exc:
+                    raise HTTPException(409, "An issued PDF is unavailable; request authorized re-issuance") from exc
+                if (row["review_status"] == "REJECTED" or row["sha256"] != manifest[str(row["id"])]
+                        or hashlib.sha256(content).hexdigest() != row["sha256"] or not content.startswith(b"%PDF-")):
+                    raise HTTPException(409, "An issued PDF failed integrity checks; request authorized re-issuance")
+            review = {"documents": manifest, "reviewed_by": user, "reviewed_at": now().isoformat(),
+                      "remarks": data.remarks}
+            sanction["document_review"] = review
+            steps = dict(current.get("step_state") or {})
+            steps["Sanction Order + KFS"] = "Completed"
+            connection.execute(state_table().update().where(state_table().c.application_id == application_id).values(
+                sanction=sanction, step_state=steps, updated_by=user, updated_at=now()))
+        audit_action(user, record, "SANCTION_DOCUMENTS_REVIEWED", request, new=review, reason=data.remarks)
+        return {"status": "VERIFIED", "review": review}
 
     @router.post("/cases/{application_id}/sanction/reapproval")
     def request_sanction_reapproval(application_id: int, data: SanctionInput, request: Request,
@@ -657,6 +706,8 @@ def create_post_sanction_router(actor_dependency):
         state = read_state(application_id)
         sanction = (state or {}).get("sanction") or {}
         if not sanction: raise HTTPException(409, "Approved sanction order is required")
+        if not sanction_documents_reviewed(state):
+            raise HTTPException(409, "Review and verify the issued Sanction Order and KFS before customer acceptance")
         if date.today() > date.fromisoformat(sanction["valid_until"]):
             void_expired_sanction_number(application_id)
             raise HTTPException(409, "Sanction has expired; return it for fresh maker-checker re-approval")

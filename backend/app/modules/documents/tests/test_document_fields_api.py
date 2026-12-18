@@ -180,6 +180,17 @@ def test_sanction_pack_generates_after_issue_and_before_customer_acceptance(monk
     assert readiness.status_code == 200, readiness.text
     assert readiness.json()["ready"] is True
     assert readiness.json()["diagnostics"]["application_id"] == 7
+    # Readiness can pass even when native PDF libraries are unavailable.
+    def unavailable_renderer(*args, **kwargs):
+        raise documents_api.PDFRendererUnavailable("PDF renderer unavailable")
+    monkeypatch.setattr(documents_api, "merge_html_templates", unavailable_renderer)
+    failed = sanction_client.post(
+        "/api/documents/applications/7/packs/generate", json={"stage": "PRE_DISBURSAL", "language": "EN"})
+    assert failed.status_code == 503
+    assert failed.json()["detail"]["code"] == "PDF_RENDERER_UNAVAILABLE"
+    with engine.connect() as conn:
+        assert conn.execute(packs.select()).first() is None
+    monkeypatch.setattr(documents_api, "merge_html_templates", fake_render)
     generated = sanction_client.post(
         "/api/documents/applications/7/packs/generate", json={"stage": "PRE_DISBURSAL", "language": "EN"})
     assert generated.status_code == 201, generated.text

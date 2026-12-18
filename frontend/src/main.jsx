@@ -142,7 +142,7 @@ async function request(path, payload, method = payload === undefined ? 'GET' : '
       reference_id:referenceId,request_path:path,exception_summary:'Document pack validation provenance',
       diagnostics:serverDetail.diagnostics}:null);
     const detailMessage=formatApiError(data);
-    const message = response.status >= 500
+    const message = response.status >= 500 && serverDetail.code!=='PDF_RENDERER_UNAVAILABLE'
       ? `Something went wrong while processing this request. Please retry. Reference: ${referenceId}`
       : detailMessage || (data === null
         ? 'Unable to reach the API. Check that FastAPI is running on port 8000.'
@@ -738,7 +738,7 @@ function App() {
       request('/insurance/applications/'+detail.id+'/status').catch(()=>({items:[]})),
     ]).then(([packs,insurance])=>{if(active){setDocumentPacks(packs.items||[]);setInsuranceStatus(insurance.items||[]);}});
     return()=>{active=false;};
-  },[session,detail?.id,detail?.product_configuration_unavailable]);
+  },[session,detail?.id,detail?.stage,detail?.sub_stage,detail?.product_configuration_unavailable]);
   useEffect(()=>{
     if(!session||!detail?.id||detail.product_configuration_unavailable)return;
     const allowed=(session.role_codes||[]).some(role=>['SANCTION','OPS','POSTOPS','POST_OPS','ADMIN','SUPER_ADMIN'].includes(role));
@@ -750,7 +750,7 @@ function App() {
       if(active)setPackReadiness({ready:false,missing_count:0,items:[],error:failure.message});
     });
     return()=>{active=false;};
-  },[session,detail?.id,detail?.product_configuration_unavailable]);
+  },[session,detail?.id,detail?.stage,detail?.sub_stage,detail?.product_configuration_unavailable]);
   async function generateDocumentPack(){
     if(!detail?.id)return;
     setBusy(true);setError('');setPackFailure(null);
@@ -762,7 +762,8 @@ function App() {
       ]);
       setDocumentPacks(packs.items||[]);setPackReadiness(readiness);
     }catch(failure){
-      failure.message='Pack generation is blocked. Complete the missing readiness items below, then refresh readiness.';
+      if(failure.status===422)failure.message='Pack generation is blocked by document validation. Complete the missing items below, then refresh readiness.';
+      else if(failure.responseData?.detail?.code==='PDF_RENDERER_UNAVAILABLE')failure.message=failure.responseData.detail.message;
       setPackFailure(failure);
       try{setPackReadiness(await request('/documents/applications/'+detail.id+'/packs/readiness'));}catch{}
     }
@@ -1177,11 +1178,11 @@ function App() {
       onToggle:()=>openWorkflowStage(stageItem.code),
       children:stepRows.map(step=>{
         const storedStatus=stepStatus(step);
-        const status=storedStatus==='Needs Redo'?'Needs Redo':storedStatus==='Completed'?'Completed':locked?'Pending':
+        const status=storedStatus==='Needs Redo'?'Needs Redo':storedStatus==='Completed'?'Completed':storedStatus==='Pending Review'?'Pending Review':locked?'Pending':
           (current&&step.label===currentCaseSubstage?'In Progress':index<caseStageIndex?'Not verified':'Pending');
         const targetTab=stageItem.code==='Credit'?'Stage':({'Application Entry':'Borrower','Documents Upload':'Documents','PSR Upload':'PSR','Sales Submission':'Stage'})[step.label]||'Stage';
         return {id:`step-${stageItem.code}-${step.code||stepIndex}`,label:step.label,status,locked,
-          active:current&&step.label===activeSubstage,
+          active:current&&step.label===currentCaseSubstage,
           onSelect:()=>{if(locked)return;setViewedSubstage(step.label);inspectStage(stageItem.code);setDetailTab(targetTab);setDocumentStage(stageItem.code);setDocumentSubstage(step.label);}};
       })};
   });
@@ -1392,7 +1393,7 @@ function App() {
           <div className="case-summary-item"><span>Branch</span><strong title={detail.branch_name||detail.branch_name_snapshot||`Branch ${detail.branch_id||branch}`}>{detail.branch_name||detail.branch_name_snapshot||`Branch ${detail.branch_id||branch}`}</strong></div>
           <div className="case-summary-item"><span>SM / BM</span><strong title={detail.sourcing_employee_name_snapshot||detail.sourced_by_name||detail.sourced_by_user_name||'—'}>{detail.sourcing_employee_name_snapshot||detail.sourced_by_name||detail.sourced_by_user_name||'—'}{(detail.sourcing_employee_role_snapshot||detail.sourced_by_role)?` · ${detail.sourcing_employee_role_snapshot||detail.sourced_by_role}`:''}</strong></div>
           <div className="case-summary-item product-summary"><span>Product</span><strong title={`${displayName(summaryProductName)} · ${displayName(detail.sub_product_name||detail.sub_product_code||'Standard')}`}>{displayName(summaryProductName)} · {displayName(detail.sub_product_name||detail.sub_product_code||'Standard')}</strong></div>
-          <div className="case-summary-item"><span>Amount</span><strong title={formatIndianAmount(summaryAmount)}>{formatIndianAmount(summaryAmount)}</strong></div>
+          <div className="case-summary-item"><span>Requested amount</span><strong title={formatIndianAmount(summaryAmount)}>{formatIndianAmount(summaryAmount)}</strong>{detail.product_fields?.sanctioned_amount!=null&&<small>Sanctioned {formatIndianAmount(detail.product_fields.sanctioned_amount)}</small>}</div>
           <div className="case-summary-item"><span>Tenure</span><strong title={`${summaryTenure??'Not recorded'} months`}>{summaryTenure??'Not recorded'} months</strong></div>
           <div className="case-summary-item case-stage-value"><span>Stage / Status</span><strong title={`${stageLabels[effectiveCaseStage]||effectiveCaseStage} · ${detail.status}`}><i className="case-stage-chip">{stageLabels[effectiveCaseStage]||effectiveCaseStage}</i><i className={`case-status-chip status-${String(detail.status||'').toLowerCase().replaceAll(/[^a-z0-9]+/g,'-')}`}>{detail.status}</i></strong></div>
           <details className="case-more-details"><summary aria-label="More application details" title="More details"><SidebarIcon name="nav" size={15}/></summary><div className="case-more-details-popover"><span>Source <strong>{detail.source||'Not recorded'}</strong></span><span>Source name / code <strong>{detail.source_name_code||'—'}</strong></span><span>Created by <strong>{detail.created_by_name||detail.created_by||'—'}</strong></span><span>Created on <strong>{formatDate(detail.created_at)}</strong></span>
@@ -1416,7 +1417,7 @@ function App() {
           <div className="application-detail-content">
           <div className="application-content">
         {detail.return_to_step&&<section className="panel case-return-banner" role="status"><strong>This case was returned for rework.</strong><span>Redo {detail.return_to_step.from_stage}{detail.return_to_step.from_step?` · ${detail.return_to_step.from_step}`:''} before continuing. Later steps are marked “Needs Redo”.</span><span>Reason: {detail.return_to_step.reason}</span></section>}
-        {detail.fee_breakup && (detail.fee_breakup_locked || detailTab==='Financial' || detailTab==='Agreement' || detailTab==='Disbursal' || (detailTab==='Stage' && ['Sanction','Disbursal'].includes(viewedStage))) && <details className="panel fee-breakup-panel" open={detailTab==='Financial' || (detailTab==='Stage' && ['Sanction','Disbursal'].includes(viewedStage))}>
+        {detail.fee_breakup && !(detailTab==='Stage'&&['Sanction','Post-Ops','QC','Disbursal'].includes(viewedStage)) && (detail.fee_breakup_locked || detailTab==='Financial' || detailTab==='Agreement' || detailTab==='Disbursal' || (detailTab==='Stage' && ['Sanction','Disbursal'].includes(viewedStage))) && <details className="panel fee-breakup-panel" open={detailTab==='Financial' || (detailTab==='Stage' && ['Sanction','Disbursal'].includes(viewedStage))}>
           <summary><strong>Fee breakup {detail.fee_breakup_locked?'· Accepted at sanction':'· Current estimate'}</strong><span>Gross {formatIndianAmount(detail.fee_breakup.gross_sanctioned_amount||detail.requested_amount)} · Net disbursal {formatIndianAmount(detail.fee_breakup.net_disbursal)}</span></summary>
           <div className="table-scroll"><table><thead><tr><th>Charge</th><th>Base</th><th>GST</th><th>Total</th></tr></thead><tbody>{(detail.fee_breakup.charges||[]).map((fee,index)=><tr key={`${fee.charge_code}-${index}`}><td>{displayName(fee.name||fee.charge_code)}</td><td>{formatIndianAmount(fee.base)}</td><td>{formatIndianAmount(fee.gst)}</td><td>{formatIndianAmount(fee.total)}</td></tr>)}</tbody><tfoot><tr><th>Total fees</th><td></td><td>{formatIndianAmount((detail.fee_breakup.charges||[]).reduce((sum,item)=>sum+Number(item.gst||0),0))}</td><th>{formatIndianAmount(detail.fee_breakup.total_fees||detail.fee_breakup.total_charges)}</th></tr></tfoot></table></div>
           <p className="muted-copy">EMI and interest are calculated on the sanctioned amount. APR on net disbursal: {detail.fee_breakup.apr_pct==null?'—':`${detail.fee_breakup.apr_pct}%`}</p>
@@ -1427,7 +1428,7 @@ function App() {
             <label>Selected optional charge codes, comma separated<input name="selected_options" placeholder="INSURANCE_PREMIUM"/></label><label>Actual charge amounts as JSON<textarea name="actuals" rows="2" defaultValue="{}"/></label><label>Reason<textarea name="reason" minLength="3" maxLength="500" required/></label><button className="accent" disabled={busy}>Submit for approval</button>
           </form>
         </details>}
-        {detailTab==='Stage'&&['Sanction','Post-Ops'].includes(viewedStage)&&<DocumentPackPanel documentPacks={documentPacks} insuranceStatus={insuranceStatus} busy={busy} onGenerate={generateDocumentPack} canGenerate={viewedStage==='Sanction'&&(session?.role_codes||[]).some(role=>['SANCTION','OPS','POSTOPS','POST_OPS','ADMIN','SUPER_ADMIN'].includes(role))} generationUnavailable={viewedStage==='Sanction'&&!(session?.role_codes||[]).some(role=>['SANCTION','OPS','POSTOPS','POST_OPS','ADMIN','SUPER_ADMIN'].includes(role))} readiness={packReadiness} packFailure={packFailure} onNavigate={goToPackReadinessItem} onRefresh={refreshPackReadiness}/>}
+
         {detailTab === 'Stage' && (['Credit','Pre-Sanction'].includes(viewedStage)
           ? <CreditWorkspace request={request} applicationId={detail.id} stage={viewedStage}
               step={activeSubstage} session={session} onUpdated={load}
@@ -1437,6 +1438,7 @@ function App() {
           : ['Sanction','Post-Ops','QC','Disbursal'].includes(viewedStage)
             ? <PostSanctionWorkspace key={detail.id} request={request} applicationId={detail.id} stage={viewedStage}
                 step={activeSubstage} session={session} onUpdated={load}
+                packPanel={detailTab==='Stage'&&((viewedStage==='Sanction'&&activeSubstage==='Sanction Order + KFS')||(viewedStage==='Post-Ops'&&activeSubstage==='Agreement Generation'))&&<DocumentPackPanel documentPacks={documentPacks} insuranceStatus={insuranceStatus} busy={busy} onGenerate={generateDocumentPack} canGenerate={['Sanction','Post-Ops'].includes(detail.stage)&&(session?.role_codes||[]).some(role=>['OPS','POSTOPS','POST_OPS','ADMIN','SUPER_ADMIN'].includes(role)||(detail.stage==='Sanction'&&role==='SANCTION'))} generationUnavailable={viewedStage==='Sanction'&&!(session?.role_codes||[]).some(role=>['SANCTION','OPS','POSTOPS','POST_OPS','ADMIN','SUPER_ADMIN'].includes(role))} readiness={packReadiness} packFailure={packFailure} onNavigate={goToPackReadinessItem} onRefresh={refreshPackReadiness}/>}
                 onNavigateStep={nextStep=>{setViewedSubstage(nextStep);inspectStage(viewedStage);setDetailTab('Stage');}} />
           : <><section className="panel workflow">
           <div className="section-title"><div><span className="eyebrow">{stageLabels[viewedStage]||viewedStage}</span><h2>{activeSubstage}</h2></div><span className="status-pill">{isCurrentSubstage ? detail.status : viewedStage===detail.stage?'Not reached':stageHistory.length + ' updates'}</span></div>

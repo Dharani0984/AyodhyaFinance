@@ -10,6 +10,10 @@ import json
 import os
 from pathlib import Path
 import re
+import subprocess
+import shutil
+import sys
+import base64
 
 PLACEHOLDER = re.compile(r"{{\s*([a-zA-Z0-9_.-]+)\s*}}")
 
@@ -122,6 +126,51 @@ def validate_document_pack(context: dict, templates: list[dict]) -> list[dict]:
     return failures
 
 
+class PDFRendererUnavailable(RuntimeError):
+    """No supported HTML-to-PDF renderer could start or render the document."""
+
+
+def chromium_pdf(html):
+    # The existing React workspace installs Playwright and Windows already ships Edge.
+    # Pass HTML through stdin and PDF through stdout; never put customer data in command arguments.
+    script = Path(__file__).resolve().parents[5] / "frontend" / "scripts" / "render-document-pdf.mjs"
+    node = shutil.which("node")
+    if not node or not script.is_file():
+        raise PDFRendererUnavailable("PDF renderer unavailable. Install frontend dependencies (npm ci) and Microsoft Edge, or configure WeasyPrint.")
+    try:
+        process = subprocess.run([node, str(script)], input=html.encode("utf-8"),
+                                 capture_output=True, timeout=90, check=False)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise PDFRendererUnavailable("PDF rendering could not start or timed out. Check the installed browser and retry.") from exc
+    if process.returncode or not process.stdout.startswith(b"%PDF-"):
+        raise PDFRendererUnavailable("PDF rendering failed. Ensure Microsoft Edge is installed and run npm ci in frontend, then retry.")
+    return process.stdout
+
+
+def select_pdf_renderer():
+    mode = os.getenv("DOCUMENT_PDF_RENDERER", "auto").lower()
+    if mode == "chromium":
+        return chromium_pdf
+    try:
+        from weasyprint import HTML
+    except (ImportError, OSError) as exc:
+        if mode == "auto" and sys.platform == "win32":
+            return chromium_pdf
+        raise PDFRendererUnavailable("PDF renderer unavailable. Install WeasyPrint native libraries or configure DOCUMENT_PDF_RENDERER=chromium.") from exc
+
+    def render(html):
+        from weasyprint import default_url_fetcher
+        def fetch(url):
+            if url.startswith("data:"):
+                return default_url_fetcher(url)
+            raise ValueError("Remote and local file assets are disabled")
+        try:
+            return HTML(string=html, base_url=None, url_fetcher=fetch).write_pdf()
+        except OSError as exc:
+            raise PDFRendererUnavailable("PDF renderer native dependencies are unavailable.") from exc
+    return render
+
+
 def merge_html_templates(templates: list[dict], template_values: dict, *, font_path: str | None = None,
                          letterhead_html: str = "", pdf_renderer=None) -> dict:
     """Render each HTML template, merge pages and add document bookmarks and a pack footer."""
@@ -129,10 +178,7 @@ def merge_html_templates(templates: list[dict], template_values: dict, *, font_p
         raise ValueError("At least one approved template is required")
     font_path = font_path or os.getenv("DOCUMENT_TELUGU_FONT_PATH")
     if pdf_renderer is None:
-        from weasyprint import HTML
-
-        def pdf_renderer(html):
-            return HTML(string=html, base_url=None, url_fetcher=lambda url: (_ for _ in ()).throw(ValueError("Remote assets are disabled"))).write_pdf()
+        pdf_renderer = select_pdf_renderer()
 
     from pypdf import PdfReader, PdfWriter
     from reportlab.pdfbase import pdfmetrics
@@ -193,7 +239,10 @@ def merge_html_templates(templates: list[dict], template_values: dict, *, font_p
 def _font_css(font_path):
     if not font_path:
         return "@page{size:A4;margin:22mm 16mm 18mm}"
-    safe = Path(font_path).resolve().as_uri()
+    font = Path(font_path)
+    if not font.is_file():
+        raise PDFRendererUnavailable("Configured document font is missing. Check DOCUMENT_TELUGU_FONT_PATH.")
+    safe = "data:font/ttf;base64," + base64.b64encode(font.read_bytes()).decode("ascii")
     return "@font-face{font-family:DocumentTelugu;src:url('" + safe + "')} body{font-family:DocumentTelugu,sans-serif} @page{size:A4;margin:22mm 16mm 18mm}"
 
 

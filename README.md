@@ -1017,3 +1017,17 @@ In development and test, Super Admin can use **View as user** with seeded
 `@seed.invalid` accounts. The API validates the original Super Admin session and a signed
 view cookie, rejects the feature in production, and audits both entry and exit. The app
 shows a persistent “Viewing as …” banner with an Exit action.
+
+### Local Windows document-pack PDF generation
+The HTML pack renderer uses WeasyPrint when its native dependencies are available.
+On Windows, if WeasyPrint cannot load a native DLL (for example
+`libgobject-2.0-0`), the default `auto` renderer uses installed Microsoft Edge
+through the existing frontend Playwright dependency instead. From the repository
+root run `cd frontend; npm ci` once, and ensure Edge and Node.js are installed.
+Restart the backend, then retry the existing case's pre-disbursal pack generation.
+No loan data or approval needs to be recreated. To explicitly select the browser
+renderer, set `DOCUMENT_PDF_RENDERER=chromium` in the backend environment.
+For a custom browser binary, set `DOCUMENT_CHROMIUM_EXECUTABLE` to its absolute
+path. Linux servers default to WeasyPrint; browser mode on Linux requires an
+installed Playwright Chromium browser. Review generated PDFs for correct fonts
+and pagination before customer signing.

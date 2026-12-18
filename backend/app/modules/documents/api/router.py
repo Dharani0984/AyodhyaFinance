@@ -18,7 +18,7 @@ from app.modules.insurance.public import record_customer_esign_consent
 from app.modules.integration_adapter.public import (
     create_pack_signing_session, request_estamp, send_sign_link,
 )
-from app.modules.documents.services.document_service import add_mock_signature_stamps, merge_html_templates, validate_document_pack
+from app.modules.documents.services.document_service import add_mock_signature_stamps, merge_html_templates, validate_document_pack, PDFRendererUnavailable
 from app.modules.documents.services.document_access import can_generate_pack
 from app.modules.documents.services.pack_diagnostics import build_pack_diagnostics
 
@@ -427,8 +427,11 @@ def create_router(actor_dependency, identify, context_loader):
                     template_values=context.get("template_values") or {}, has_custom_values=bool(collected))
             raise HTTPException(422, detail)
         product = context.get("product") or {}
-        rendered = merge_html_templates(templates, context.get("template_values") or {},
-            font_path=product.get("telugu_font_path"), letterhead_html=product.get("letterhead_html", ""))
+        try:
+            rendered = merge_html_templates(templates, context.get("template_values") or {},
+                font_path=product.get("telugu_font_path"), letterhead_html=product.get("letterhead_html", ""))
+        except PDFRendererUnavailable as exc:
+            raise HTTPException(503, {"code": "PDF_RENDERER_UNAVAILABLE", "message": str(exc)}) from exc
         version = _next_pack_version(application_id)
         key = f"application-{application_id}-pack-v{version}-{rendered['sha256'][:12]}.pdf"
         (storage / key).write_bytes(rendered["pdf"])

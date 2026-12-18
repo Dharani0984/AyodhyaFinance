@@ -52,3 +52,35 @@ def require_locked_fee_match(accepted_breakup, proposed_breakup):
 
 def require_net_payout(fee_breakup, payout_amount):
     return validate_net_payout(fee_breakup, payout_amount)
+
+
+def issued_sanction_documents(state):
+    """Use the issued document IDs, not unrelated uploads or older sanction versions."""
+    sanction = state.get("sanction") or {}
+    docs = [doc for doc in state.get("documents") or [] if doc.get("category") in {"SANCTION_ORDER", "KFS"}]
+    ids = sanction.get("document_ids")
+    if ids is not None:
+        return [doc for doc in docs if doc.get("id") in ids]
+    # Existing issued sanctions predate document_ids; the generator appended two PDFs per category.
+    return [doc for category in ("SANCTION_ORDER", "KFS")
+            for doc in [item for item in docs if item["category"] == category][-2:]]
+
+
+def sanction_document_manifest(state):
+    docs = issued_sanction_documents(state)
+    if (not (state.get("sanction") or {}).get("approved_at")
+        or any(sum(doc["category"] == category for doc in docs) != 2
+               for category in ("SANCTION_ORDER", "KFS"))
+        or any(not doc.get("id") or not doc.get("sha256") for doc in docs)
+        or len({doc["id"] for doc in docs}) != 4):
+        raise ValueError("Issued Sanction Order and KFS PDFs are incomplete; request authorized re-issuance")
+    return {str(doc["id"]): doc["sha256"] for doc in docs}
+
+
+def sanction_documents_reviewed(state):
+    try:
+        manifest = sanction_document_manifest(state)
+    except ValueError:
+        return False
+    review = (state.get("sanction") or {}).get("document_review") or {}
+    return bool(review.get("reviewed_by") and review.get("documents") == manifest)

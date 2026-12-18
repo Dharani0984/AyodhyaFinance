@@ -91,3 +91,25 @@ def test_mock_signature_stamps_preserve_valid_pdf_and_hash():
 
 def _one_page_pdf():
     output = BytesIO(); pdf = canvas.Canvas(output); pdf.drawString(30, 750, "source"); pdf.save(); return output.getvalue()
+
+
+def test_windows_missing_native_dll_selects_chromium(monkeypatch):
+    import builtins
+    from app.modules.documents.services import document_service as svc
+    original = builtins.__import__
+    def without_native_pdf(name, *args, **kwargs):
+        if name == "weasyprint":
+            raise OSError("cannot load library libgobject-2.0-0")
+        return original(name, *args, **kwargs)
+    monkeypatch.setattr(builtins, "__import__", without_native_pdf)
+    monkeypatch.setattr(svc.sys, "platform", "win32")
+    monkeypatch.delenv("DOCUMENT_PDF_RENDERER", raising=False)
+    assert svc.select_pdf_renderer() is svc.chromium_pdf
+
+
+def test_chromium_renderer_fails_cleanly_without_browser(monkeypatch):
+    import pytest
+    from app.modules.documents.services import document_service as svc
+    monkeypatch.setattr(svc.shutil, "which", lambda _: None)
+    with pytest.raises(svc.PDFRendererUnavailable, match="PDF renderer unavailable"):
+        svc.chromium_pdf("<html>test</html>")

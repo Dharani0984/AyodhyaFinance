@@ -51,13 +51,40 @@ describe('Sanction workflow',()=>{
     await screen.findByText('Read-only view');
     expect(screen.queryByRole('button',{name:'Approve sanction'})).toBeNull();
   });
-  it('shows generated order and KFS links and the next step',async()=>{
+  const issuedDocs=[
+    {id:51,category:'SANCTION_ORDER',file_name:'order-en.pdf',sha256:'order-en'},
+    {id:52,category:'SANCTION_ORDER',file_name:'order-te.pdf',sha256:'order-te'},
+    {id:53,category:'KFS',file_name:'kfs-en.pdf',sha256:'kfs-en'},
+    {id:54,category:'KFS',file_name:'kfs-te.pdf',sha256:'kfs-te'}];
+  const issued={...base,sub_stage:'Customer Acceptance',issued_sanction_documents:issuedDocs,
+    state:{sanction:{...terms,valid_until:'2099-01-01'},documents:issuedDocs}};
+  it('shows separate PDFs, preview and explicit review before acceptance',async()=>{
+    const request=workspace(issued,'Sanction Order + KFS');
+    await screen.findByRole('heading',{name:'Issued Sanction Order and KFS'});
+    expect(screen.queryByRole('button',{name:'Submit sanction for checker'})).toBeNull();
+    expect(screen.getAllByRole('link',{name:'Download'})[2].getAttribute('href')).toBe('/api/branches/5/cases/HYDERABAD-PL-1/documents/53/download');
+    fireEvent.click(screen.getAllByRole('button',{name:'Preview PDF'})[2]);
+    expect(screen.getByTitle('Preview kfs-en.pdf').getAttribute('src')).toContain('/53/download');
+    const verify=screen.getByRole('button',{name:'Verify Sanction Order & KFS'});
+    expect(verify.disabled).toBe(true);
+    expect(screen.getByRole('button',{name:'Open Customer Acceptance'}).disabled).toBe(true);
+    for(const checkbox of screen.getAllByRole('checkbox'))fireEvent.click(checkbox);
+    fireEvent.change(screen.getByLabelText('Verification remarks'),{target:{value:'All four PDFs checked'}});
+    fireEvent.click(verify);
+    await waitFor(()=>expect(request).toHaveBeenCalledWith('/los/post-sanction/cases/13/sanction/documents/review',
+      {documents:{51:'order-en',52:'order-te',53:'kfs-en',54:'kfs-te'},remarks:'All four PDFs checked'},'POST'));
+  });
+  it('allows navigation after saved verification, without reapproving sanction',async()=>{
     const navigate=vi.fn();
-    workspace({...base,sub_stage:'Customer Acceptance',state:{sanction:{...terms,valid_until:'2027-01-01'},documents:[
-      {id:51,category:'SANCTION_ORDER',file_name:'order.pdf'},{id:52,category:'KFS',file_name:'kfs.pdf'}]}},'Sanction Order + KFS',navigate);
-    expect((await screen.findByRole('link',{name:'kfs.pdf'})).getAttribute('href')).toBe('/api/branches/5/cases/HYDERABAD-PL-1/documents/52/download');
-    fireEvent.click(screen.getByRole('button',{name:'Open Customer Acceptance'}));
+    workspace({...issued,sanction_documents_reviewed:true},'Sanction Order + KFS',navigate);
+    fireEvent.click(await screen.findByRole('button',{name:'Open Customer Acceptance'}));
     expect(navigate).toHaveBeenCalledWith('Customer Acceptance');
+  });
+  it('blocks customer acceptance until document review is saved',async()=>{
+    workspace(issued,'Customer Acceptance');
+    await screen.findByText('Document verification pending');
+    expect(screen.getByRole('button',{name:'Record acceptance and lock KFS fees'}).disabled).toBe(true);
+    expect(screen.queryByRole('heading',{name:'Issued Sanction Order and KFS'})).toBeNull();
   });
   it('blocks submission if Credit approval is missing',async()=>{
     workspace({...base,approved_credit_terms:null,approved_credit_error:'Approved Credit Approval is required before sanction'});
