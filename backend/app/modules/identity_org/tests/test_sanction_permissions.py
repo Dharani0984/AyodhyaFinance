@@ -47,6 +47,9 @@ def test_case_permissions_are_scoped_to_active_branch_and_eligible_role(monkeypa
         2: [{"role_id": 20, "code": "SANCTION"}, {"role_id": 10, "code": "SM"}],
         3: [{"role_id": 10, "code": "SANCTION"}],
     }.get(branch, []))
+    # Legacy OPS ownership blocked the same sanction person's verification.
+    assert not identity_service.sanction_permissions(7, 5, {"OPS"})[SANCTION_ACCEPTANCE]
+    assert identity_service.sanction_permissions(7, 5, {"SANCTION"})[SANCTION_ACCEPTANCE]
     assert identity_service.sanction_permissions(7, 5, {"SANCTION"})[SANCTION_SINGLE]
     assert not identity_service.sanction_permissions(7, 2, {"SANCTION"})[SANCTION_SINGLE]
     assert not identity_service.sanction_permissions(7, 2, {"SANCTION"})[SANCTION_APPROVE]

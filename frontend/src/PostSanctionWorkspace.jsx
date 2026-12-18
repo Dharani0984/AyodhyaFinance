@@ -17,7 +17,13 @@ export default function PostSanctionWorkspace({request,applicationId,stage,step,
   const stepRoles=Array.isArray(stepConfig?.owner_role)?stepConfig.owner_role:[stepConfig?.owner_role].filter(Boolean);
   const ownerRole=stepRoles.some(role=>!['ADMIN','SUPER_ADMIN'].includes(String(role).toUpperCase())&&roleCodes.includes(String(role).toUpperCase()));
   const closed=['Completed','Rejected','Cancelled','Declined'].includes(data?.status);
-  const canAct=!closed&&isCurrent&&(ownerRole||isAdmin&&!roleCodes.includes('SUPER_ADMIN'));
+  const access=data?.sanction_access;
+  const currentSanctionAllowed=step==='Sanction Decision'
+    ? Boolean(access?.['los.sanction.submit']||access?.['los.sanction.approve'])
+    : Boolean(access?.['los.sanction.acceptance']);
+  const canAct=!closed&&isCurrent&&(stage==='Sanction'&&access
+    ? currentSanctionAllowed
+    : (ownerRole||isAdmin&&!roleCodes.includes('SUPER_ADMIN')));
   const state=data?.state||{};
   const isSanction=stage==='Sanction';
   const isDecision=isSanction&&step==='Sanction Decision';
@@ -53,7 +59,6 @@ export default function PostSanctionWorkspace({request,applicationId,stage,step,
   const isMaker=approval=>actorId!=null&&Number(approval?.maker_id)===Number(actorId);
   const terms=state.sanction||pendingApproval?.proposed||data?.approved_credit_terms;
   const validRemarks=remarks.trim().length>=2;
-  const access=data?.sanction_access;
   const canSubmitSanction=access?Boolean(access['los.sanction.submit']):canAct;
   const canApproveSanction=access?Boolean(access['los.sanction.approve']):canAct;
   const singleApproval=Boolean(access?.['los.sanction.single_approval']&&canSubmitSanction&&canApproveSanction);
@@ -89,8 +94,8 @@ export default function PostSanctionWorkspace({request,applicationId,stage,step,
         {canReview&&!reviewed&&<label className="check-row"><input type="checkbox" checked={!!checks['doc_'+doc.id]} onChange={event=>check('doc_'+doc.id,event.target.checked)}/>Reviewed PDF and terms</label>}
       </article>)}</div>
       {preview&&<div className="sanction-pdf-preview"><div className="section-title"><strong>{preview.file_name}</strong><button onClick={()=>setPreview(null)}>Close preview</button></div><iframe title={'Preview '+preview.file_name} src={docUrl(preview)}/><a href={docUrl(preview)} target="_blank" rel="noopener noreferrer">Open PDF in new tab</a></div>}
-      {reviewed?<p role="status">Verified by employee {state.sanction.document_review?.reviewed_by} · {formatDate(state.sanction.document_review?.reviewed_at)}</p>:canReview?<div className="entry"><label>Verification remarks<textarea value={remarks} maxLength={1000} onChange={event=>setRemarks(event.target.value)}/></label><button className="accent" disabled={busy||!reviewComplete||!validRemarks} onClick={()=>post('sanction/documents/review',{documents:Object.fromEntries(issuedDocs.map(doc=>[String(doc.id),doc.sha256])),remarks:remarks.trim()})}>Verify Sanction Order &amp; KFS</button></div>:<p className="muted-copy">The current Sanction acceptance owner can record verification.</p>}
-      {data.stage==='Sanction'&&data.sub_stage==='Customer Acceptance'&&<button className="accent" disabled={!reviewed} onClick={()=>onNavigateStep?.('Customer Acceptance')}>Open Customer Acceptance</button>}
+      {reviewed?<p role="status">Verified by employee {state.sanction.document_review?.reviewed_by} · {formatDate(state.sanction.document_review?.reviewed_at)}</p>:canReview?<div className="entry"><label>Verification remarks<textarea value={remarks} maxLength={1000} onChange={event=>setRemarks(event.target.value)}/></label><button className="accent" disabled={busy||!reviewComplete||!validRemarks} onClick={()=>post('sanction/documents/review',{documents:Object.fromEntries(issuedDocs.map(doc=>[String(doc.id),doc.sha256])),remarks:remarks.trim()})}>Verify Sanction Order &amp; KFS</button></div>:<p className="muted-copy">Document verification requires Sanction acceptance permission for this application’s branch.</p>}
+      {data.stage==='Sanction'&&data.sub_stage==='Customer Acceptance'&&<button className="accent" disabled={!reviewed||!canReview} onClick={()=>onNavigateStep?.('Customer Acceptance')}>Open Customer Acceptance</button>}
       </>}
     </section>}
     {isSanction&&step==='Customer Acceptance'&&!reviewed&&!state.sanction?.customer_acceptance&&<section className="panel"><h3>Document verification pending</h3><p>Verify the issued Sanction Order and KFS before recording acceptance.</p><button className="accent" onClick={()=>onNavigateStep?.('Sanction Order + KFS')}>Review Sanction Order + KFS</button></section>}

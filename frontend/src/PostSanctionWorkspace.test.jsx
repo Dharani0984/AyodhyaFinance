@@ -74,6 +74,29 @@ describe('Sanction workflow',()=>{
     await waitFor(()=>expect(request).toHaveBeenCalledWith('/los/post-sanction/cases/13/sanction/documents/review',
       {documents:{51:'order-en',52:'order-te',53:'kfs-en',54:'kfs-te'},remarks:'All four PDFs checked'},'POST'));
   });
+  it('uses branch-scoped Sanction acceptance access even for legacy OPS workflow ownership', async()=>{
+    const flow={stages:[{label:'Sanction',steps:[
+      {label:'Sanction Decision',owner_role:'SANCTION'},
+      {label:'Sanction Order + KFS',owner_role:'SANCTION'},
+      {label:'Customer Acceptance',owner_role:'OPS'}]}]};
+    const access={'los.sanction.submit':true,'los.sanction.approve':true,
+      'los.sanction.single_approval':true,'los.sanction.acceptance':true};
+    const request=workspace({...issued,flow,sanction_access:access,sanction_documents_reviewed:true,
+      sanction_execution_configuration:{environment:'UAT',mode:'SIGNDESK',start_ready:true}},'Customer Acceptance');
+    const start=await screen.findByRole('button',{name:'Start UAT e-Stamp and e-Sign'});
+    expect(screen.queryByText('Read-only view')).toBeNull();
+    fireEvent.change(screen.getByLabelText('Execution state (two-letter stamp code)'),{target:{value:'TS'}});
+    fireEvent.click(screen.getByRole('checkbox',{name:/I confirm the execution state/}));
+    fireEvent.click(start);
+    await waitFor(()=>expect(request).toHaveBeenCalledWith('/los/post-sanction/cases/13/sanction/signdesk/start',
+      {document_language:'English',execution_state:'TS',confirm_uat:true},'POST'));
+  });
+  it('keeps verification and acceptance locked when the branch grant is explicitly denied', async()=>{
+    workspace({...issued,sanction_access:{'los.sanction.acceptance':false},sanction_documents_reviewed:true},'Sanction Order + KFS');
+    expect((await screen.findByRole('button',{name:'Open Customer Acceptance'})).disabled).toBe(true);
+    expect(screen.getByText('Read-only view')).toBeTruthy();
+    expect(screen.queryByRole('button',{name:'Verify Sanction Order & KFS'})).toBeNull();
+  });
   it('allows navigation after saved verification, without reapproving sanction',async()=>{
     const navigate=vi.fn();
     workspace({...issued,sanction_documents_reviewed:true},'Sanction Order + KFS',navigate);

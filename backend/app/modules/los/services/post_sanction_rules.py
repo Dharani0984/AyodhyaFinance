@@ -2,6 +2,31 @@
 from app.modules.product_policy.public import fee_breakups_match, validate_net_payout
 
 
+def sanction_workflow_owner_fix(flow):
+    """Repair the legacy OPS acceptance owner only for enabled Sanction workflows.
+
+    Preserve other custom ownership and all other workflow fields. This also
+    protects existing cases while a database is awaiting the master migration.
+    """
+    from copy import deepcopy
+
+    if (flow.get("post_sanction_workflow") or {}).get("enabled") is not True:
+        return flow
+    result = deepcopy(flow)
+    sanction = next((stage for stage in result.get("stages", [])
+                     if stage.get("label") == "Sanction"), None)
+    if not sanction:
+        return flow
+    steps = sanction.get("steps", [])
+    decision = next((step for step in steps if step.get("label") == "Sanction Decision"), {})
+    if decision.get("owner_role") != "SANCTION":
+        return flow
+    for step in steps:
+        if step.get("label") == "Customer Acceptance" and step.get("owner_role") == "OPS":
+            step["owner_role"] = "SANCTION"
+    return result
+
+
 def lock_issued_sanction_snapshot(product_fields, sanction, fee_breakup, locked_at):
     """Persist the checker-approved sanction and its fee snapshot before customer acceptance."""
     fields = dict(product_fields or {})

@@ -38,7 +38,7 @@ from app.shared.events.contracts import (
 )
 from app.modules.los.services.post_sanction_rules import (
     lock_issued_sanction_snapshot, require_different_employee, require_locked_fee_match, require_net_payout, sanction_approval_mode,
-    issued_sanction_documents, sanction_document_manifest, sanction_documents_reviewed,
+    issued_sanction_documents, sanction_document_manifest, sanction_documents_reviewed, sanction_workflow_owner_fix,
 )
 from app.modules.los.services.loan_number_service import (
     get_loan_number, void_expired_sanction_number, void_loan_number_for_application,
@@ -161,7 +161,7 @@ def create_post_sanction_router(actor_dependency):
         with database("los").connect() as connection:
             config = connection.execute(select(master.c.configuration).where(master.c.id == 1)).scalar_one_or_none() or {}
         record["workflow_config"] = config
-        flow = (config.get("products") or {}).get(record["product_code"], {})
+        flow = sanction_workflow_owner_fix((config.get("products") or {}).get(record["product_code"], {}))
         record["flow"] = flow
         record["settings"] = flow.get("post_sanction_workflow") or {}
         if record["settings"].get("enabled") is not True:
@@ -297,7 +297,7 @@ def create_post_sanction_router(actor_dependency):
         result = connection.execute(summary.update().where(summary.c.application_id == record["id"],
             summary.c.stage == record["stage"], summary.c.status == record["status"],
             summary.c.stage_entered_at == record["stage_entered_at"]).values(stage=to_stage,
-            sub_stage=to_step, status=status, stage_entered_at=timestamp, assignee_user_id=None))
+            sub_stage=to_step, status=status, stage_entered_at=timestamp, **({"assignee_user_id": None} if to_stage != record["stage"] else {})))
         if result.rowcount != 1:
             raise HTTPException(409, "Application workflow state changed; refresh and retry")
         history_values = {"application_id": record["id"], "actor_id": user_id, "from_stage": record["stage"],
