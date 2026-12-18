@@ -103,6 +103,18 @@ describe('Sanction workflow',()=>{
     await waitFor(()=>expect(request).toHaveBeenCalledWith('/los/post-sanction/cases/13/sanction/signdesk/start',{document_language:'English',execution_state:'TS',confirm_uat:true},'POST'));
     expect(screen.getByRole('button',{name:'Record acceptance and lock KFS fees'}).disabled).toBe(true);
   });
+  it('keeps pending provider references visible even when credentials are unavailable',async()=>{
+    workspace({...issued,sanction_documents_reviewed:true,
+      sanction_execution_configuration:{environment:'UAT',mode:'DISABLED',ready:false,start_ready:false,message:'UAT not configured'},
+      state:{...issued.state,sanction:{...issued.state.sanction,signdesk_execution:{status:'SIGN_RECONCILE',
+        reference:'REF',stamp_reference:'REF-STAMP',sign_reference:'REF-SIGN',language:'English',execution_state:'TS',stamped_sha256:'hash'}}}},'Customer Acceptance');
+    await screen.findByText('Sign reference: REF-SIGN');
+    expect(screen.getByLabelText('Acceptance mode').disabled).toBe(true);
+    expect(screen.getByRole('button',{name:'Start UAT e-Stamp and e-Sign'}).disabled).toBe(true);
+    expect(screen.getByRole('button',{name:'Record acceptance and lock KFS fees'}).disabled).toBe(true);
+    expect(screen.getByRole('link',{name:'Download UAT stamped KFS'})).toBeTruthy();
+    expect(screen.getByText(/Do not submit a duplicate request/)).toBeTruthy();
+  });
   it('requires explicit mock confirmation and executes only the selected language pair',async()=>{
     const request=workspace({...issued,sanction_documents_reviewed:true,sanction_execution_configuration:{environment:'LOCAL',mode:'MOCK',ready:true,message:'Test only'}},'Customer Acceptance');
     const action=await screen.findByRole('button',{name:'Simulate e-stamp and e-sign for both PDFs'});

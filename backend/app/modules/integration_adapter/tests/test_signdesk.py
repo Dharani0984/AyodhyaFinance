@@ -1,4 +1,5 @@
 import base64
+from decimal import Decimal
 from io import BytesIO
 
 import pytest
@@ -54,6 +55,11 @@ def test_sign_request_two_distinct_pdfs_and_no_false_success(monkeypatch, pdf):
              "signer_id":"signer"+str(i),"document_id":"doc"+str(i)} for i,s in enumerate(request["signers_info"])]
     monkeypatch.setattr(sd, "_post", lambda service, body: {"status":"success","reference_id":"REF","docket_id":"D1","signer_info":rows})
     assert sd.signdesk_sign(request)["status"] == "SIGNING_PENDING"
+    original_id = rows[1]["document_id"]
+    rows[1]["document_id"] = rows[0]["document_id"]
+    with pytest.raises(RuntimeError, match="identifiers missing"):
+        sd.signdesk_sign(request)
+    rows[1]["document_id"] = original_id
     rows.pop()
     with pytest.raises(RuntimeError, match="both documents"):
         sd.signdesk_sign(request)
@@ -88,3 +94,31 @@ def test_http_uses_service_specific_headers_and_documented_url(monkeypatch):
         assert call[1]["x-parse-application-id"] == service+"-id"
         assert call[1]["x-parse-rest-api-key"] == service+"-key"
         assert call[2] == {"reference_id":"REF"}
+
+
+@pytest.mark.parametrize("amount,expected", [(100,100), ("100.01",101)])
+def test_stamp_amount_encoded_as_documented_integer(pdf, amount, expected):
+    data = sd.stamp_payload("REF", pdf, {"full_name":"Test Customer"}, "TS",
+                            Decimal(str(amount)), 6, 10000,
+                            {"name":"Test Company", "address":{"street_address":"Test","city":"Test","state":"TS"}})
+    assert data["stamp_amount"] == expected
+    assert type(data["stamp_amount"]) is int
+
+
+@pytest.mark.parametrize("state,amount", [("ZZ",100), ("TS",0), ("TS",10_000_000_000)])
+def test_invalid_stamp_inputs_rejected_locally(pdf, state, amount):
+    with pytest.raises(ValueError):
+        sd.stamp_payload("REF", pdf, {"full_name":"Test Customer"}, state, amount, 6, 10000,
+                        {"name":"Test Company","address":{"street_address":"Test","city":"Test","state":"TS"}})
+
+
+def test_invalid_and_encrypted_pdfs_rejected(pdf):
+    from pypdf import PdfReader, PdfWriter
+    encrypted = BytesIO()
+    writer = PdfWriter()
+    writer.append(PdfReader(BytesIO(pdf)))
+    writer.encrypt("secret")
+    writer.write(encrypted)
+    for content in (b"%PDF-1.4\ncorrupt", encrypted.getvalue()):
+        with pytest.raises(ValueError, match="PDF must be readable"):
+            sd._pdf(content)

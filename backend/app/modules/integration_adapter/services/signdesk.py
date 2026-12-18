@@ -3,6 +3,7 @@ import base64
 import json
 import os
 import re
+from decimal import Decimal, ROUND_CEILING
 from urllib.request import Request, build_opener, HTTPRedirectHandler
 from urllib.error import HTTPError
 
@@ -12,6 +13,7 @@ from pypdf import PdfReader
 ENVIRONMENTS = {"local": "LOCAL", "development": "LOCAL", "dev": "LOCAL",
                 "test": "LOCAL", "testing": "LOCAL", "uat": "UAT", "staging": "UAT",
                 "production": "PRODUCTION", "prod": "PRODUCTION"}
+STAMP_STATES = frozenset("AN AP AR AS BR CG CH DL GA GJ HP HR JH JK KA KL MH ML MN MP MZ OD PB PY RJ SK TG TN TR TS UK UP WB CT OR".split())
 UAT_URLS = {
     "ESIGN": "https://in-sign.staging-signdesk.com/api/signRequest",
     "ESTAMP": "https://in-stamp.staging-signdesk.com/api/v2/estamp/requestStampPaper",
@@ -93,19 +95,33 @@ def _post(service, payload):
 
 
 def _pdf(content):
-    if not content.startswith(b"%PDF-") or not PdfReader(BytesIO(content)).pages:
-        raise ValueError("Invalid PDF")
+    # The creation API rejects corrupt, encrypted and fillable PDFs.
+    try:
+        if not content.startswith(b"%PDF-"):
+            raise ValueError("Not a PDF")
+        reader = PdfReader(BytesIO(content))
+        if reader.is_encrypted or not reader.pages or any(
+                not (field.get("/FT") == "/Sig" and field.get("/V")) and not (int(field.get("/Ff") or 0) & 1)
+                for field in (reader.get_fields() or {}).values()):
+            raise ValueError("Encrypted, empty or fillable PDF")
+    except Exception:
+        raise ValueError("PDF must be readable, unencrypted and without form fields") from None
     return base64.b64encode(content).decode("ascii")
 
 
 def stamp_payload(reference, content, customer, state_code, amount, category, sanction_amount, company):
-    if not re.fullmatch(r"[A-Z]{2}", state_code) or amount <= 0 or category <= 0:
+    amount = Decimal(str(amount))
+    if state_code not in STAMP_STATES or not amount.is_finite() or amount <= 0 or type(category) is not int or category <= 0:
+        raise ValueError("Approved stamp state, amount and vendor document category are required")
+    # Vendor validates a positive integer (max ten digits) and rounds fractions up.
+    amount = int(amount.to_integral_value(rounding=ROUND_CEILING))
+    if amount > 9_999_999_999:
         raise ValueError("Approved stamp state, amount and vendor document category are required")
     if not customer.get("full_name") or not company.get("name") or not all(company.get("address", {}).get(k) for k in ("street_address", "city", "state")):
         raise ValueError("Borrower name and configured first party address are required")
     return {"reference_id": reference, "first_party_name": company["name"],
             "second_party_name": customer["full_name"], "stamp_state": state_code,
-            "stamp_amount": float(amount), "document_category": category,
+            "stamp_amount": amount, "document_category": category,
             "stamp_duty_paid_by": "First Party", "first_party_address": company["address"],
             "consideration_amount": float(sanction_amount), "content": _pdf(content)}
 
@@ -165,7 +181,9 @@ def signdesk_sign(payload):
     expected = {(s["signer_ref_id"], s["document_to_be_signed"]) for s in payload["signers_info"]}
     if len(rows) != len(expected) or {(r.get("signer_ref_id"), r.get("reference_doc_id")) for r in rows} != expected:
         raise RuntimeError("Signing response does not cover both documents; reconcile in vendor dashboard")
-    if not all(r.get("signer_id") and r.get("document_id") for r in rows):
+    if (not all(r.get("signer_id") and r.get("document_id") for r in rows)
+            or len({r["signer_id"] for r in rows}) != len(expected)
+            or len({r["document_id"] for r in rows}) != len(expected)):
         raise RuntimeError("Signing identifiers missing; reconcile in vendor dashboard")
     return {"status": "SIGNING_PENDING", "reference": payload["reference_id"], "docket_id": response["docket_id"],
             "signers": [{k: r[k] for k in ("signer_ref_id", "reference_doc_id", "signer_id", "document_id")} for r in rows]}

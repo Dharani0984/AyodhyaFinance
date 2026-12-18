@@ -29,8 +29,14 @@ def execution_pair(state, language):
 def verify_source(content, expected_hash):
     if not content.startswith(b"%PDF-") or sha256(content).hexdigest() != expected_hash:
         raise ValueError("Reviewed PDF has changed or is unavailable")
-    if not PdfReader(BytesIO(content)).pages:
-        raise ValueError("Reviewed PDF has no pages")
+    try:
+        reader = PdfReader(BytesIO(content))
+        if reader.is_encrypted or not reader.pages or any(
+                not (field.get("/FT") == "/Sig" and field.get("/V")) and not (int(field.get("/Ff") or 0) & 1)
+                for field in (reader.get_fields() or {}).values()):
+            raise ValueError("Reviewed PDF is encrypted, empty or fillable")
+    except Exception:
+        raise ValueError("Reviewed PDF is not suitable for signing") from None
 
 
 def mock_stamp_pdf(content, reference):

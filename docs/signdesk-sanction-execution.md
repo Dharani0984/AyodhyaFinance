@@ -50,3 +50,31 @@ were made in automated tests. Do not use real customer data in sandbox.
 For local MOCK, remove SIGNDESK_ENVIRONMENT override and set
 SIGNDESK_LOCAL_MODE=MOCK. Original reviewed docs remain intact; mock PDFs are
 visibly marked and cannot be produced in production.
+
+
+## UAT verification checklist
+
+1. Review the original Sanction Order and KFS and confirm the correct language.
+2. Configure effective state/product stamp mapping and the company address. The
+   provider expects integer stamp duty; fractional approved amounts are rounded
+   up as documented and the submitted amount is retained in the case.
+3. Confirm sandbox execution with test-only identity and contact details. A
+   corrupt, encrypted or fillable source PDF is rejected before submission.
+4. When stamp issuance is pending, refresh the existing reference. For
+   SUBMITTING or RECONCILE, inspect the provider dashboard and do not retry
+   blindly. Persisted references and stamped KFS remain visible even if the
+   integration configuration is subsequently removed.
+5. Confirm the KFS contains the correct stamp certificate and both documents
+   appear in the provider docket. Complete both signer invitations as a test
+   customer. Verify the signed PDFs in the vendor dashboard.
+6. **Blocked in LOS:** automatic signed PDF ingestion and acceptance transition.
+   Section 8 of the create-sign-request v2 document describes callback events
+   and embedded signed content but not its field schema or authentication.
+   Section 9 of the stamp v2 document describes encrypted callbacks but not
+   decryption/authentication. Obtain an exact successful callback example,
+   verification instructions, and the status/download API contracts (including
+   document IDs and terminal statuses) from the integration team. Do not mark
+   acceptance complete merely because the signing request was created.
+
+Automated tests exercise request construction and simulated provider responses;
+they do not issue stamps, send invitations or validate a real signature.

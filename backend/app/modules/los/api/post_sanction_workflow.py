@@ -770,7 +770,7 @@ def create_post_sanction_router(actor_dependency):
         progress = {"provider": "SIGNDESK", "environment": "UAT", "status": "STAMP_SUBMITTING",
                     "reference": reference, "stamp_reference": stamp["reference_id"], "language": data.document_language,
                     "execution_state": data.execution_state, "payload_hash": payload_hash,
-                    "stamp_amount": str(amount), "source_document_ids": [d["id"] for d in pair]}
+                    "stamp_amount": str(stamp["stamp_amount"]), "source_document_ids": [d["id"] for d in pair]}
         checkpoint(existing, progress)
         try:
             result = signdesk_stamp(stamp)
@@ -787,7 +787,7 @@ def create_post_sanction_router(actor_dependency):
             key = put_private_object(f"application/{application_id}/signdesk/{reference}-stamped-kfs.pdf", stamped, "application/pdf")
             sources["KFS"] = stamped
             sign = sign_payload(reference+"-SIGN", sources, borrower, position)
-        except (ValueError, OSError, RuntimeError):
+        except Exception:
             checkpoint(progress, dict(progress, status="STAMP_RECONCILE"))
             raise HTTPException(409, "Stamp issued but local processing failed; reconcile before signing") from None
         pending = dict(progress, status="SIGN_SUBMITTING", stamp_transaction_id=result["transaction_id"],
