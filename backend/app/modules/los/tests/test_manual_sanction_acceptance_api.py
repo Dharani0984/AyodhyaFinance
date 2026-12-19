@@ -65,7 +65,7 @@ def test_manual_signed_copies_and_stage_transition(monkeypatch, tmp_path, agreem
         {"label": "Sanction", "steps": [{"label": "Sanction Decision", "owner_role": "SANCTION"},
                                        {"label": "Customer Acceptance", "owner_role": "OPS"}]},
         {"label": "Post-Ops", "steps": [{"label": label, "owner_role": "POSTOPS"} for label in ("Agreement Generation", "Agreement Verification", "eSign", "eNACH Mandate", "Pre-disbursement Clearance")]}]}
-    originals = [pdf("sanction order"), pdf("MITC")]
+    originals = [pdf("sanction order"), pdf("KFS")]
     manifest = []
     with engine.begin() as c:
         c.execute(applications.insert().values(id=13, branch_id=1, application_number="TEST"))
@@ -75,12 +75,20 @@ def test_manual_signed_copies_and_stage_transition(monkeypatch, tmp_path, agreem
         c.execute(products.insert().values(id=1, product_code="PERSONAL_EMPLOYEE", sub_product_code="STANDARD", product_name="Personal", configuration={}))
         c.execute(master.insert().values(id=1, configuration={"products":{"PERSONAL_EMPLOYEE":flow},
             "allowed_stage_transitions":[{"from":"Sanction","to":"Post-Ops"}]}))
-        for i, (content, title) in enumerate(zip(originals, ["Sanction Letter","MITC"]), 1):
+        for i, (content, title) in enumerate(zip(originals, ["Sanction Letter","KFS"]), 1):
             digest = sha256(content).hexdigest()
-            key = api.put_private_object(f"tests/original-{i}.pdf", content, "application/pdf")
-            c.execute(docs.insert().values(id=i, application_id=13, category="SANCTION_TEMPLATE", stage="Sanction",
-                sub_stage="Customer Acceptance", sha256=digest, storage_key=key, review_status="VERIFIED"))
-            manifest.append({"id":i, "category":"SANCTION_TEMPLATE", "doc_code":title, "template_version_id":i,
+            if i == 1:
+                monkeypatch.setenv("DOCUMENT_STORAGE_PATH", str(tmp_path / "legacy"))
+                key = "13/original.pdf"
+                path = tmp_path / "legacy" / key
+                path.parent.mkdir(parents=True)
+                path.write_bytes(content)
+            else:
+                key = api.put_private_object(f"tests/original-{i}.pdf", content, "application/pdf")
+            category = "SANCTION_ORDER" if i == 1 else "KFS"
+            c.execute(docs.insert().values(id=i, application_id=13, category=category, stage="Sanction",
+                sub_stage="Customer Acceptance", sha256=digest, storage_key=key, review_status="PENDING" if i == 1 else "VERIFIED"))
+            manifest.append({"id":i, "category":category, "doc_code":f"ABFPL/PL/LD-0{i}", "template_version_id":i,
                              "title":title, "language":"English", "sha256":digest})
         sanction = {"approved_at":"test", "valid_until":(date.today()+timedelta(days=1)).isoformat(),
                     "amount":"10000", "tenure_months":12, "annual_interest_rate":"10",
@@ -124,10 +132,59 @@ def test_manual_signed_copies_and_stage_transition(monkeypatch, tmp_path, agreem
     assert accept(verified).status_code == 409
     verified = {str(replacement["id"]):replacement["sha256"], str(second["id"]):second["sha256"]}
     assert accept(verified, user=7).status_code == 403
+    # Missing vendor config must never affect the manual path.
+    monkeypatch.setattr(api, "signdesk_configuration", lambda *args, **kwargs: {"ready": False})
+    legacy = tmp_path / "legacy" / "13/original.pdf"
+    legacy.write_bytes(pdf("tampered"))
+    failure = accept(verified)
+    assert failure.status_code == 409 and "SHA-256" in failure.json()["detail"]
+    with engine.connect() as c:
+        assert c.execute(select(summary.c.stage)).scalar_one() == "Sanction"
+        assert "sanction_fee_breakup_locked_at" not in c.execute(select(requirements.c.product_fields)).scalar_one()
+        assert c.execute(select(docs.c.review_status).where(docs.c.id == replacement["id"])).scalar_one() == "PENDING"
+    legacy.write_bytes(originals[0])
+    # Exercise safe re-issue after a pending manual workflow; no previous files are deleted.
+    if agreement_mode == "MOCK":
+        from app.modules.los import public as los_public
+        monkeypatch.setattr(los_public, "load_document_context", lambda *args: {})
+        monkeypatch.setattr(api, "render_approved_sanction_documents", lambda *args, **kwargs: [
+            ({"id":101, "doc_code":"ABFPL/PL/LD-01", "title":"Sanction Order", "version":2, "signers":["borrower"]}, pdf("new sanction")),
+            ({"id":102, "doc_code":"ABFPL/PL/LD-02", "title":"KFS", "version":2, "signers":["borrower"]}, pdf("new KFS"))])
+        generate = base + "/sanction/documents/generate"
+        assert client.post(generate, json={"document_language":"English"}).status_code == 409
+        assert client.post(generate, json={"document_language":"English","reissue_reason":"Recover reviewed files"}, headers={"X-User":"7"}).status_code == 403
+        issued = client.post(generate, json={"document_language":"English","reissue_reason":"Recover reviewed files"})
+        assert issued.status_code == 200, issued.text
+        new_docs = issued.json()["documents"]
+        assert {d["category"] for d in new_docs} == {"SANCTION_ORDER","KFS"}
+        assert accept(verified).status_code == 409
+        with engine.connect() as c:
+            saved = c.execute(select(state.c.sanction)).scalar_one()
+            assert saved["document_issue_history"][0]["manual_signed_documents"]["1"]["id"] == replacement["id"]
+            assert "manual_signed_documents" not in saved and "document_review" not in saved
+            assert c.execute(select(docs.c.review_status).where(docs.c.id == replacement["id"])).scalar_one() == "REJECTED"
+            old = c.execute(select(docs.c.storage_key).where(docs.c.id == replacement["id"])).scalar_one()
+            assert api.get_private_object(old)[0].startswith(b"%PDF-")
+        assert upload(new_docs[0]["id"], pdf("new signed")).status_code == 409
+        review = client.post(base+"/sanction/documents/review", json={"documents":{str(d["id"]):d["sha256"] for d in new_docs},"remarks":"Reviewed both new PDFs"})
+        assert review.status_code == 200, review.text
+        assert upload(1, pdf("old signed")).status_code == 422
+        assert upload(new_docs[0]["id"], api.get_private_object(old)[0]).status_code == 422
+        assert upload(new_docs[0]["id"], originals[0]).status_code == 422
+        replacement = upload(new_docs[0]["id"], pdf("new signed order")).json()
+        second = upload(new_docs[1]["id"], pdf("new signed KFS")).json()
+        verified = {str(d["id"]):d["sha256"] for d in (replacement, second)}
     result = accept(verified)
     assert result.status_code == 200, result.text
     assert result.json()["next_stage"] == "Post-Ops"
+    assert result.json()["fee_breakup_locked"] is True
+    # Restore real configuration service for downstream MOCK tests.
+    from app.modules.integration_adapter.public import signdesk_configuration
+    monkeypatch.setattr(api, "signdesk_configuration", signdesk_configuration)
     with engine.connect() as c:
+        if agreement_mode == "MANUAL":
+            assert c.execute(select(docs.c.review_status).where(docs.c.id == 1)).scalar_one() == "VERIFIED"
+        assert c.execute(select(requirements.c.product_fields)).scalar_one()["sanction_fee_breakup_locked_at"]
         assert c.execute(select(summary.c.stage, summary.c.sub_stage)).one() == ("Post-Ops","Agreement Generation")
         assert c.execute(select(summary.c.assignee_user_id)).scalar_one() is None
         assert c.execute(select(state.c.step_state)).scalar_one()["Customer Acceptance"] == "Completed"
@@ -184,12 +241,14 @@ def test_manual_signed_copies_and_stage_transition(monkeypatch, tmp_path, agreem
             assert dbdoc["review_status"]=="VERIFIED"
 
     # Test-only mandate branch: the verified agreement advances to clearance,
-    # but MITC is not a substitute for the missing KFS.
+    # but a missing verified KFS still blocks clearance.
     monkeypatch.setenv("ENVIRONMENT","local")
     monkeypatch.setenv("SIGNDESK_ENVIRONMENT","LOCAL")
     monkeypatch.setenv("SIGNDESK_LOCAL_MODE","MOCK")
     mandate=client.post(base+"/enach",headers=headers,json={"account_reference":"TEST-ACCOUNT","remarks":"Test only"})
     assert mandate.status_code==200, mandate.text
+    with engine.begin() as c:
+        c.execute(docs.update().where(docs.c.category=="KFS").values(review_status="REJECTED"))
     clearance=client.post(base+"/pre-disbursement-clearance",headers=headers,json={"remarks":"Test clearance"})
     assert clearance.status_code==409, clearance.text
     assert "KFS" in clearance.json()["detail"]

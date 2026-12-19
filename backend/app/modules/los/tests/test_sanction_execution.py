@@ -75,3 +75,22 @@ def test_environment_isolation_and_production_guard(monkeypatch):
     assert not signdesk_configuration()["ready"]
     monkeypatch.setenv("ENVIRONMENT", "unexpected")
     assert not signdesk_configuration()["ready"]
+
+
+def test_manual_form_pdf_integrity_distinct_from_digital_suitability():
+    from io import BytesIO
+    from hashlib import sha256
+    from reportlab.pdfgen.canvas import Canvas
+    from app.modules.los.services.sanction_execution import verify_pdf_integrity
+    buffer = BytesIO()
+    canvas = Canvas(buffer)
+    canvas.acroForm.textfield(name="signature_note", x=50, y=50, width=120, height=20)
+    canvas.showPage()
+    canvas.save()
+    content = buffer.getvalue()
+    digest = sha256(content).hexdigest()
+    verify_pdf_integrity(content, digest)
+    with pytest.raises(ValueError):
+        verify_source(content, digest)
+    with pytest.raises(ValueError):
+        verify_pdf_integrity(content + b"changed", digest)

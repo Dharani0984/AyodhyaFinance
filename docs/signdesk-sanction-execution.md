@@ -136,14 +136,19 @@ they do not issue stamps, send invitations or validate a real signature.
 
 Sanction approval now freezes financial terms without generating synthetic bilingual
 PDFs. In Sanction Order + KFS, choose the customer's language and Generate approved
-documents. The active manifest consists of the latest approved customer-facing
-PRE_DISBURSAL templates for that product/language, one version per document code,
-with product-specific templates taking precedence over wildcard templates.
+documents. New sanction issuance requires exactly the respective approved
+customer-facing PRE_DISBURSAL templates: Sanction Order (ABFPL/PL/LD-01) and
+KFS (ABFPL/PL/LD-02). The latest approved version for the selected product and
+language is used, with product-specific templates taking precedence over
+wildcard templates. If either format is not approved, generation is blocked;
+MITC or another document is not substituted.
 Existing PRE_DISBURSAL templates default to sanction; set the approved template's
 condition_json.execution_stage to POST_OPS for templates intended only for that
-later stage. Old issued files remain stored. Re-issuance is blocked after signing
-activity starts. MITC is not a KFS; only the actual catalog KFS code receives the
-approved KFS stamp treatment.
+later stage. Old issued files remain stored. Re-issue of an unaccepted manual
+case requires a reason if signed copies have already been uploaded. Active vendor
+requests and accepted or expired cases cannot be re-issued by this action.
+Previously issued files and signed-copy bindings remain in the issue history.
+Only the actual catalog KFS code receives the approved KFS stamp treatment.
 
 For a mapped document, SIGNDESK_UAT_SIGNATURE_POSITIONS_JSON also accepts keys
 equal to the exact approved document code, with role keys borrower, co_borrower,
@@ -159,7 +164,9 @@ recipient. Email invitation is requested; SMS and authenticated provider status/
 are not implemented by these creation contracts. Refresh recorded status does not
 poll the provider. Do not create duplicate requests or mark pending requests accepted.
 
-Manual mode: upload a distinct signed PDF for every issued document; view each
+Manual mode does not require any SignDesk credentials, URLs, signature coordinates
+or vendor categories. Download the Sanction Order and KFS separately from Customer
+Acceptance, sign physically, and upload a distinct signed PDF for each; view each
 copy, compare with its reviewed original, verify the required signatures and any
 applicable stamp evidence, then submit the officer's explicit confirmation.
 The backend checks application ownership, current source manifest and file hashes,
@@ -174,6 +181,17 @@ them and moves the case to Post-Ops in one database transaction. Signed-copy
 verification must use Customer Acceptance, not the general Documents tab.
 The initial manual upload locks the document language. Active vendor requests
 are not cancelled or bypassed by manual mode.
+
+If a legacy original passes its recorded SHA-256 but has a pending document-row
+status from older review logic, the authorized officer's explicit review/acceptance
+verifies that row. Legacy application storage and private object storage are both
+supported. Readable non-encrypted form PDFs are valid for physical signing; digital
+signing retains its stricter form suitability checks. A missing, rejected, altered
+or unreadable original blocks acceptance. On the Sanction Order + KFS screen,
+re-issue using approved templates, give a reason if copies were uploaded, and
+review/download/sign/upload the new pair. Do not edit hashes directly or delete
+existing PDFs. The transaction verifies both current signed copies, locks the KFS
+fee snapshot, and moves to Post-Ops. No database migration is required.
 
 SignDesk UAT signing links automatically load from the authorized saved-invitation
 endpoint once a docket is created (or reopened). Links are read-only and individually

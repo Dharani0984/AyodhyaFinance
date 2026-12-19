@@ -31,9 +31,25 @@ def execution_pair(state, language):
     return result
 
 
-def verify_source(content, expected_hash):
+def verify_pdf_integrity(content, expected_hash):
+    """Manual signing accepts readable form PDFs, but never altered originals."""
     if not content.startswith(b"%PDF-") or sha256(content).hexdigest() != expected_hash:
-        raise ValueError("Reviewed PDF has changed or is unavailable")
+        raise ValueError("PDF bytes do not match the reviewed SHA-256")
+    try:
+        reader = PdfReader(BytesIO(content))
+        if reader.is_encrypted or not reader.pages:
+            raise ValueError("Encrypted or empty PDF")
+        for page in reader.pages:
+            # Resolve page streams to detect unreadable contents before review.
+            stream = page.get_contents()
+            if stream is not None:
+                stream.get_data()
+    except Exception:
+        raise ValueError("PDF is unreadable, encrypted or empty") from None
+
+
+def verify_source(content, expected_hash):
+    verify_pdf_integrity(content, expected_hash)
     try:
         reader = PdfReader(BytesIO(content))
         if reader.is_encrypted or not reader.pages or any(

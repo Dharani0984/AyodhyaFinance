@@ -73,6 +73,17 @@ def select_sanction_templates(rows, context, language, execution_stage="SANCTION
     return sorted(result, key=lambda row: (row["sort_order"], row["doc_code"]))
 
 
+SANCTION_PAIR_CODES = ("ABFPL/PL/LD-01", "ABFPL/PL/LD-02")
+
+
+def require_sanction_pair(approved):
+    by_code = {row["doc_code"]: row for row in approved}
+    missing = [code for code in SANCTION_PAIR_CODES if code not in by_code]
+    if missing:
+        raise ValueError("Approve the respective Sanction Order (LD-01) and KFS (LD-02) templates in the selected language; missing: " + ", ".join(missing))
+    return [by_code[code] for code in SANCTION_PAIR_CODES]
+
+
 def render_approved_sanction_documents(context, language, execution_stage="SANCTION"):
     from sqlalchemy import select
     from app.shared.db import database, table
@@ -92,6 +103,8 @@ def render_approved_sanction_documents(context, language, execution_stage="SANCT
         values.setdefault("credit", {})["sanction_validity_days"] = validity
     context = dict(context, template_values=values)
     approved = select_sanction_templates(rows, context, language, execution_stage)
+    if execution_stage == "SANCTION":
+        approved = require_sanction_pair(approved)
     failures = validate_document_pack(context, approved)
     if failures:
         raise ValueError("; ".join(item["message"] for item in failures))

@@ -43,3 +43,17 @@ def get_private_object(key: str) -> tuple[bytes, str]:
     if root not in path.parents or not path.is_file():
         raise FileNotFoundError(key)
     return path.read_bytes(), "application/octet-stream"
+
+
+def legacy_document_root():
+    return Path(os.getenv("DOCUMENT_STORAGE_PATH", str(Path(__file__).resolve().parents[4] / "storage"))).expanduser().resolve()
+
+
+def get_application_document(key: str) -> tuple[bytes, str]:
+    """Read the same scoped legacy or private object used by case downloads."""
+    if not key.startswith("s3://"):
+        root = legacy_document_root()
+        path = (root / key).resolve()
+        if root in path.parents and path.is_file():
+            return path.read_bytes(), "application/octet-stream"
+    return get_private_object(key)

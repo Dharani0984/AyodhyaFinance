@@ -16,8 +16,8 @@ from app.modules.integration_adapter.public import (
     request_estamp, signdesk_configuration, signdesk_uat_inputs, stamp_payload, sign_payload, mapped_sign_payload, signdesk_stamp, signdesk_sign,
 )
 from app.modules.documents.public import approved_kfs_stamp_amount, render_approved_sanction_documents, PDFRendererUnavailable
-from app.modules.los.services.document_storage import put_private_object, get_private_object
-from app.modules.los.services.sanction_execution import execution_pair, verify_source, mock_stamp_pdf, mock_sign_pdf, validate_manual_copies
+from app.modules.los.services.document_storage import put_private_object, get_private_object, get_application_document
+from app.modules.los.services.sanction_execution import execution_pair, verify_source, verify_pdf_integrity, mock_stamp_pdf, mock_sign_pdf, validate_manual_copies
 from app.modules.los.services.credit_rules import super_admin_decision_denied
 from app.modules.masters.public import (
     add_working_hours, get_reason_code, is_working_day, list_reason_codes, list_workflow_templates,
@@ -569,6 +569,26 @@ def create_post_sanction_router(actor_dependency):
         notify_step(user, record, "Customer Acceptance")
         return {"status":"APPROVED", "sanction":sanction, "fee_breakup":fee, "documents":[*order_docs,*kfs_docs]}
 
+    def verify_manual_original(row, expected_hash):
+        if not row or row["review_status"] not in {"PENDING", "VERIFIED"}:
+            raise HTTPException(409, "Original reviewed PDF failed integrity verification: missing or rejected record. Re-issue approved documents.")
+        if row["sha256"] != expected_hash:
+            raise HTTPException(409, "Original reviewed PDF failed integrity verification: document record hash differs. Re-issue approved documents.")
+        try:
+            content, _ = get_application_document(row["storage_key"])
+        except Exception:
+            raise HTTPException(409, "Original reviewed PDF failed integrity verification: stored file unavailable. Re-issue approved documents.") from None
+        try:
+            verify_pdf_integrity(content, expected_hash)
+        except ValueError as exc:
+            raise HTTPException(409, f"Original reviewed PDF failed integrity verification: {exc}. Re-issue approved documents.") from None
+
+    def manual_pair(state, language):
+        pair = execution_pair(state, language)
+        if len(pair) != 2 or {doc["category"] for doc in pair} != {"SANCTION_ORDER", "KFS"}:
+            raise ValueError("Manual acceptance requires the approved Sanction Order and KFS. Re-issue approved documents.")
+        return pair
+
     @router.post("/cases/{application_id}/sanction/documents/generate")
     def generate_sanction_documents(application_id: int, data: dict, request: Request,
                                    user: int = Depends(actor_dependency)):
@@ -581,12 +601,15 @@ def create_post_sanction_router(actor_dependency):
             raise HTTPException(422, "Select the customer document language")
         state = read_state(application_id) or {}
         sanction = state.get("sanction") or {}
+        reissue_reason = data.get("reissue_reason")
+        if reissue_reason is not None and (not isinstance(reissue_reason, str) or not 2 <= len(reissue_reason.strip()) <= 1000):
+            raise HTTPException(422, "Enter a re-issue reason (2–1000 characters)")
         if (not sanction or sanction.get("customer_acceptance") or sanction.get("signdesk_execution")
-                or sanction.get("manual_signed_documents") or date.today() > date.fromisoformat(sanction["valid_until"])):
+                or (sanction.get("manual_signed_documents") and not reissue_reason) or date.today() > date.fromisoformat(sanction["valid_until"])):
             raise HTTPException(409, "An active sanction without signing activity is required")
         try:
             rendered = render_approved_sanction_documents(load_document_context(application_id, user),
-                "EN" if language == "English" else "TE")
+                "EN" if language == "English" else "TE", execution_stage="SANCTION")
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
         except PDFRendererUnavailable as exc:
@@ -599,8 +622,8 @@ def create_post_sanction_router(actor_dependency):
                 raise HTTPException(409, "Sanction changed; refresh before issuing documents")
             for template, content in rendered:
                 digest = hashlib.sha256(content).hexdigest()
-                verify_source(content, digest)
-                filename = f"{record['application_number']}-{template['id']}-{language}.pdf"
+                verify_pdf_integrity(content, digest)
+                filename = f"{record['application_number']}-{'Sanction-Order' if template['doc_code'] == 'ABFPL/PL/LD-01' else 'KFS'}-{language}-v{template['version']}.pdf"
                 key = put_private_object(f"application/{application_id}/generated/{uuid.uuid4().hex}_{filename}", content, "application/pdf")
                 category = "KFS" if template["doc_code"] == "ABFPL/PL/LD-02" else "SANCTION_ORDER" if template["doc_code"] == "ABFPL/PL/LD-01" else "SANCTION_TEMPLATE"
                 inserted = connection.execute(documents.insert().values(application_id=application_id,
@@ -614,12 +637,30 @@ def create_post_sanction_router(actor_dependency):
                     "language": language, "signer_roles": template["signers"]})
             updated = dict(sanction, document_mode="APPROVED_TEMPLATES", document_language=language,
                            document_ids=[doc["id"] for doc in issued])
+            # Keep original rows and old signing artifacts; archive their exact bindings.
+            if issued_sanction_documents(current):
+                archive = list(sanction.get("document_issue_history") or [])
+                archive.append({"documents": issued_sanction_documents(current),
+                    "document_review": sanction.get("document_review"),
+                    "manual_signed_documents": sanction.get("manual_signed_documents"),
+                    "superseded_by": user, "superseded_at": now().isoformat(),
+                    "reason": (reissue_reason or "Re-issued approved documents").strip()})
+                updated["document_issue_history"] = archive
+            for copy in (sanction.get("manual_signed_documents") or {}).values():
+                connection.execute(documents.update().where(
+                    documents.c.id == copy["id"], documents.c.application_id == application_id,
+                    documents.c.category == "SANCTION_SIGNED_COPY", documents.c.review_status == "PENDING"
+                ).values(review_status="REJECTED", reviewed_by=user, reviewed_at=now(),
+                         review_remarks="Superseded by authorized sanction document re-issue"))
+            updated.pop("manual_signed_documents", None)
+            updated.pop("manual_document_language", None)
             updated.pop("document_review", None)
             steps = dict(current.get("step_state") or {}, **{"Sanction Order + KFS": "Pending Review"})
             connection.execute(state_table().update().where(state_table().c.application_id == application_id)
                 .values(sanction=updated, documents=[*(current.get("documents") or []), *issued],
                         step_state=steps, updated_by=user, updated_at=now()))
-        audit_action(user, record, "SANCTION_DOCUMENTS_ISSUED", request, new={"documents": issued})
+        audit_action(user, record, "SANCTION_DOCUMENTS_ISSUED", request, old={"documents": issued_sanction_documents(state), "manual_signed_documents": sanction.get("manual_signed_documents")},
+                     new={"documents": issued}, reason=reissue_reason)
         return {"documents": issued}
 
     @router.post("/cases/{application_id}/sanction/documents/{source_id}/signed-copy")
@@ -633,7 +674,7 @@ def create_post_sanction_router(actor_dependency):
             raise HTTPException(413, "Signed PDF must be at most 25 MB")
         digest = hashlib.sha256(content).hexdigest()
         try:
-            verify_source(content, digest)
+            verify_pdf_integrity(content, digest)
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
         documents = table("los", "application_documents")
@@ -647,12 +688,22 @@ def create_post_sanction_router(actor_dependency):
             if document_language and document_language != language:
                 raise HTTPException(409, "Manual signing language is already locked")
             try:
-                pair = execution_pair(current, language)
+                pair = manual_pair(current, language)
             except ValueError as exc:
                 raise HTTPException(422, str(exc)) from exc
             source = next((doc for doc in pair if doc["id"] == source_id), None)
-            if not source or digest in {doc["sha256"] for doc in issued_sanction_documents(current)}:
+            prior_original_hashes = {doc.get("sha256") for doc in current.get("documents") or []
+                                     if doc.get("category") in {"SANCTION_ORDER", "KFS", "SANCTION_TEMPLATE"}}
+            if not source or digest in prior_original_hashes:
                 raise HTTPException(422, "Upload a signed version of a current reviewed PDF, not the original")
+            superseded_hashes = {copy.get("sha256") for entry in sanction.get("document_issue_history") or []
+                                 for copy in (entry.get("manual_signed_documents") or {}).values()}
+            if digest in superseded_hashes:
+                raise HTTPException(422, "This signed copy belongs to a superseded issue; sign the current reviewed PDF")
+            original = connection.execute(select(documents).where(
+                documents.c.id == source_id, documents.c.application_id == application_id
+            ).with_for_update()).mappings().one_or_none()
+            verify_manual_original(original, source["sha256"])
             copies = dict(sanction.get("manual_signed_documents") or {})
             if any(key != str(source_id) and item["sha256"] == digest for key, item in copies.items()):
                 raise HTTPException(422, "Each reviewed document requires its own signed PDF")
@@ -704,13 +755,11 @@ def create_post_sanction_router(actor_dependency):
             if len(rows) != len(manifest):
                 raise HTTPException(409, "An issued document record is missing")
             for row in rows:
-                try:
-                    content, _ = get_private_object(row["storage_key"])
-                except (OSError, ValueError) as exc:
-                    raise HTTPException(409, "An issued PDF is unavailable; request authorized re-issuance") from exc
-                if (row["review_status"] == "REJECTED" or row["sha256"] != manifest[str(row["id"])]
-                        or hashlib.sha256(content).hexdigest() != row["sha256"] or not content.startswith(b"%PDF-")):
-                    raise HTTPException(409, "An issued PDF failed integrity checks; request authorized re-issuance")
+                verify_manual_original(row, manifest[str(row["id"])])
+                if row["review_status"] == "PENDING":
+                    connection.execute(documents.update().where(documents.c.id == row["id"]).values(
+                        review_status="VERIFIED", reviewed_by=user, reviewed_at=now(),
+                        review_remarks="Officer verified issued PDF and sanction terms"))
             review = {"documents": manifest, "reviewed_by": user, "reviewed_at": now().isoformat(),
                       "remarks": data.remarks}
             sanction["document_review"] = review
@@ -964,7 +1013,7 @@ def create_post_sanction_router(actor_dependency):
             if not data.confirm_manual:
                 raise HTTPException(422, "Confirm verification of all required signatures and applicable stamps")
             try:
-                pair = execution_pair(state, data.document_language)
+                pair = manual_pair(state, data.document_language)
                 manual_copies = validate_manual_copies(pair, sanction.get("manual_signed_documents") or {})
             except ValueError as exc:
                 raise HTTPException(422, str(exc)) from exc
@@ -999,13 +1048,13 @@ def create_post_sanction_router(actor_dependency):
                 for source in pair:
                     original = connection.execute(select(documents).where(
                         documents.c.id == source["id"], documents.c.application_id == application_id).with_for_update()).mappings().one_or_none()
-                    try:
-                        if not original or original["sha256"] != source["sha256"] or original["review_status"] != "VERIFIED":
-                            raise ValueError("Original unavailable")
-                        content, _ = get_private_object(original["storage_key"])
-                        verify_source(content, source["sha256"])
-                    except (ValueError, OSError) as exc:
-                        raise HTTPException(409, "Original reviewed PDF failed integrity verification") from exc
+                    verify_manual_original(original, source["sha256"])
+                    # Older reviews recorded the exact manifest without promoting the row.
+                    # The current authorized officer verifies that reviewed original again.
+                    if original["review_status"] == "PENDING":
+                        connection.execute(documents.update().where(documents.c.id == source["id"]).values(
+                            review_status="VERIFIED", reviewed_by=user, reviewed_at=now(),
+                            review_remarks="Reverified legacy reviewed original during manual acceptance"))
                 for copy in manual_copies:
                     row = connection.execute(select(documents).where(
                         documents.c.id == copy["id"], documents.c.application_id == application_id,
@@ -1013,9 +1062,9 @@ def create_post_sanction_router(actor_dependency):
                     try:
                         if not row or row["sha256"] != copy["sha256"] or row["review_status"] != "PENDING":
                             raise ValueError("Signed copy unavailable")
-                        content, _ = get_private_object(row["storage_key"])
-                        verify_source(content, copy["sha256"])
-                    except (ValueError, OSError) as exc:
+                        content, _ = get_application_document(row["storage_key"])
+                        verify_pdf_integrity(content, copy["sha256"])
+                    except Exception as exc:
                         raise HTTPException(409, "Signed copy failed integrity verification") from exc
                     connection.execute(documents.update().where(documents.c.id == copy["id"]).values(
                         review_status="VERIFIED", reviewed_by=user, reviewed_at=now(),

@@ -1,6 +1,6 @@
 import pytest
 
-from app.modules.documents.public import select_sanction_templates
+from app.modules.documents.public import select_sanction_templates, require_sanction_pair
 from app.modules.los.services.post_sanction_rules import sanction_document_manifest, sanction_documents_reviewed
 from app.modules.los.services.sanction_execution import execution_pair, validate_manual_copies
 
@@ -60,3 +60,15 @@ def test_post_ops_selection_requires_explicit_stage_and_excludes_sanction():
     result = select_sanction_templates(rows, context, "EN", execution_stage="POST_OPS")
     assert [(row["doc_code"],row["version"]) for row in result] == [("AGREEMENT",2)]
     assert [row["doc_code"] for row in select_sanction_templates(rows, context, "EN")] == ["ORDER"]
+
+
+def test_new_sanction_issuance_requires_separate_approved_order_and_kfs():
+    order = template("ABFPL/PL/LD-01", 1)
+    kfs = template("ABFPL/PL/LD-02", 2)
+    mitc = template("ABFPL/PL/LD-03", 3)
+    ctx = {"product_code":"PERSONAL_EMPLOYEE"}
+    approved = select_sanction_templates([order, kfs, mitc], ctx, "EN")
+    assert require_sanction_pair(approved) == [order | {"signers":["borrower"]}, kfs | {"signers":["borrower"]}]
+    for invalid in (dict(kfs, approval_status="DRAFT"), dict(kfs, language="TE")):
+        with pytest.raises(ValueError, match="LD-02"):
+            require_sanction_pair(select_sanction_templates([order, invalid, mitc], ctx, "EN"))

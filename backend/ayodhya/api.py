@@ -1563,7 +1563,8 @@ DOCUMENT_SUBSTAGES = {"PSR": {"PSR Business", "PSR Residence", "PSR Address"}, "
 
 
 def document_storage_root():
-    return Path(os.environ.get("DOCUMENT_STORAGE_PATH", Path(__file__).resolve().parents[1] / "storage")).expanduser().resolve()
+    from app.modules.los.services.document_storage import legacy_document_root
+    return legacy_document_root()
 
 
 @app.get("/api/branches/{branch}/cases/{number}/documents")

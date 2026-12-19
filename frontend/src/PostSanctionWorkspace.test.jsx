@@ -203,7 +203,7 @@ describe('Single sanction approval',()=>{
 
 it('shows only approved manifest and requires manual upload verification for each document', async()=>{
   const docs=[{id:71,category:'SANCTION_ORDER',title:'Sanction Letter',language:'English',sha256:'source1'},
-    {id:72,category:'SANCTION_TEMPLATE',title:'MITC',language:'English',sha256:'source2'}];
+    {id:72,category:'KFS',title:'Key Facts Statement (KFS)',language:'English',sha256:'source2'}];
   const copies={71:{id:81,sha256:'signed1'},72:{id:82,sha256:'signed2'}};
   const record={...base,sub_stage:'Customer Acceptance',issued_sanction_documents:docs,
     sanction_documents_reviewed:true,state:{sanction:{...terms,valid_until:'2099-01-01',
@@ -211,7 +211,9 @@ it('shows only approved manifest and requires manual upload verification for eac
   const request=workspace(record,'Customer Acceptance');
   await screen.findByLabelText('Acceptance mode');
   fireEvent.change(screen.getByLabelText('Acceptance mode'),{target:{value:'SIGNED_COPY'}});
-  expect(screen.getByText('MITC')).toBeTruthy();
+  expect(screen.getByText('Key Facts Statement (KFS)')).toBeTruthy();
+  expect(screen.getByRole('link',{name:'Download Sanction Order PDF'})).toBeTruthy();
+  expect(screen.getByRole('link',{name:'Download KFS PDF'})).toBeTruthy();
   expect(screen.queryByLabelText('Verified document ID')).toBeNull();
   const button=screen.getByRole('button',{name:'Verify signed documents & move to Post-Ops'});
   expect(button.disabled).toBe(true);
