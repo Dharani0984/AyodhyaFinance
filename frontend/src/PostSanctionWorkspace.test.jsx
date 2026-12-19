@@ -222,5 +222,26 @@ it('shows only approved manifest and requires manual upload verification for eac
   expect(button.disabled).toBe(false);
   fireEvent.click(button);
   await waitFor(()=>expect(request).toHaveBeenCalledWith('/los/post-sanction/cases/13/acceptance',
-    expect.objectContaining({mode:'SIGNED_COPY',confirm_manual:true,document_language:'English'}),'POST'));
+    expect.objectContaining({mode:'SIGNED_COPY',confirm_manual:true,document_language:'English',verified_signed_documents:{81:'signed1',82:'signed2'}}),'POST'));
+});
+
+it('automatically loads per-signer links for manual sharing without claiming completion',async()=>{
+  const docs=[{id:71,category:'SANCTION_TEMPLATE',title:'MITC',language:'English',sha256:'source'}];
+  const record={...base,sub_stage:'Customer Acceptance',issued_sanction_documents:docs,sanction_documents_reviewed:true,
+    sanction_execution_configuration:{environment:'UAT',mode:'SIGNDESK',start_ready:true,requires_stamp:false},
+    state:{sanction:{...terms,valid_until:'2099-01-01',document_mode:'APPROVED_TEMPLATES',document_language:'English',
+      signdesk_execution:{status:'SIGNING_PENDING',docket_id:'test-docket',reference:'ref',language:'English'}}}};
+  const links={status:'SIGNING_PENDING',signers:[
+    {signer_ref_id:'DOC-71-BORROWER',reference_doc_id:'DOC-71',signer_id:'a',invitation_link:'https://example.invalid/a'},
+    {signer_ref_id:'DOC-71-CO_BORROWER',reference_doc_id:'DOC-71',signer_id:'b',invitation_link:'https://example.invalid/b'},
+    {signer_ref_id:'DOC-71-GUARANTOR',reference_doc_id:'DOC-71',signer_id:'c'}]};
+  const request=vi.fn(async path=>path.endsWith('/invitations')?links:path.endsWith('/options')?{}:record);
+  render(<PostSanctionWorkspace request={request} applicationId={13} stage="Sanction" step="Customer Acceptance" session={{role_codes:['SANCTION']}}/>);
+  const link=await screen.findByLabelText('Applicant signing link DOC-71');
+  expect(link.value).toBe('https://example.invalid/a');
+  expect(screen.getByLabelText('Co-applicant signing link DOC-71').value).toBe('https://example.invalid/b');
+  expect(screen.getAllByRole('button',{name:'Copy signer link'})).toHaveLength(2);
+  expect(screen.getByText(/No link returned by SignDesk/)).toBeTruthy();
+  expect(screen.getByRole('button',{name:'Record acceptance and lock KFS fees'}).disabled).toBe(true);
+  expect(screen.queryByLabelText(/Execution state/)).toBeNull();
 });

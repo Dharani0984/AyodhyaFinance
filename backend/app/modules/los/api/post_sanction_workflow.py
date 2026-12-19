@@ -69,10 +69,11 @@ def create_post_sanction_router(actor_dependency):
         document_language: str | None = Field(default=None, pattern="^(English|Telugu)$")
         confirm_mock: bool = False
         confirm_manual: bool = False
+        verified_signed_documents: dict[str, str] = Field(default_factory=dict)
 
     class SignDeskStartInput(BaseModel):
         document_language: str = Field(pattern="^(English|Telugu)$")
-        execution_state: str = Field(pattern="^[A-Z]{2}$")
+        execution_state: str | None = Field(default=None, pattern="^[A-Z]{2}$")
         confirm_uat: bool = False
 
     class ChecklistInput(BaseModel):
@@ -471,6 +472,7 @@ def create_post_sanction_router(actor_dependency):
             if exc.status_code != 409:
                 raise
             credit_terms_error = exc.detail
+        requires_stamp = not issued_sanction_documents(state) or any(doc["category"] == "KFS" for doc in issued_sanction_documents(state))
         return {"application_id": application_id, "application_number": record["application_number"],
             "branch_id": record["branch_id"], "actor_id": user,
             "product_code": record["product_code"], "product_name": record["product_name"],
@@ -481,7 +483,7 @@ def create_post_sanction_router(actor_dependency):
             "flow": record["flow"], "settings": record["settings"], "roles": sorted(record["roles"]),
             "state": state, "issued_sanction_documents": issued_sanction_documents(state),
             "sanction_documents_reviewed": sanction_documents_reviewed(state),
-            "sanction_execution_configuration": signdesk_configuration(record["product_code"]), "conditions": [dict(row) for row in condition_rows],
+            "sanction_execution_configuration": signdesk_configuration(record["product_code"], require_stamp=requires_stamp), "conditions": [dict(row) for row in condition_rows],
             "approvals": [dict(row) for row in approval_rows],
             "documents": [dict(row) for row in document_rows],
             "templates": {key: list_workflow_templates(key, record["product_code"])
@@ -693,7 +695,7 @@ def create_post_sanction_router(actor_dependency):
 
     @router.post("/cases/{application_id}/sanction/documents/{source_id}/signed-copy")
     def upload_sanction_signed_copy(application_id: int, source_id: int, request: Request,
-                                   file: UploadFile = File(...), user: int = Depends(actor_dependency)):
+                                   file: UploadFile = File(...), document_language: str | None = None, user: int = Depends(actor_dependency)):
         record = case_record(application_id, user)
         guard(record, user, "Customer Acceptance")
         require_sanction_permission(record, user, "acceptance", "Customer Acceptance")
@@ -712,8 +714,15 @@ def create_post_sanction_router(actor_dependency):
             if (not sanction or sanction.get("customer_acceptance") or sanction.get("signdesk_execution")
                     or not sanction_documents_reviewed(current) or date.today() > date.fromisoformat(sanction["valid_until"])):
                 raise HTTPException(409, "Active reviewed sanction without a vendor request is required")
-            source = next((doc for doc in issued_sanction_documents(current) if doc["id"] == source_id), None)
-            if not source or source["sha256"] == digest:
+            language = sanction.get("manual_document_language") or sanction.get("document_language") or document_language
+            if document_language and document_language != language:
+                raise HTTPException(409, "Manual signing language is already locked")
+            try:
+                pair = execution_pair(current, language)
+            except ValueError as exc:
+                raise HTTPException(422, str(exc)) from exc
+            source = next((doc for doc in pair if doc["id"] == source_id), None)
+            if not source or digest in {doc["sha256"] for doc in issued_sanction_documents(current)}:
                 raise HTTPException(422, "Upload a signed version of a current reviewed PDF, not the original")
             copies = dict(sanction.get("manual_signed_documents") or {})
             if any(key != str(source_id) and item["sha256"] == digest for key, item in copies.items()):
@@ -727,8 +736,16 @@ def create_post_sanction_router(actor_dependency):
             copy = {"id": inserted.inserted_primary_key[0], "category": "SANCTION_SIGNED_COPY",
                     "file_name": filename, "sha256": digest, "source_document_id": source_id,
                     "source_sha256": source["sha256"], "title": source.get("title", source["category"])}
+            previous = copies.get(str(source_id))
+            if previous:
+                connection.execute(documents.update().where(
+                    documents.c.id == previous["id"], documents.c.application_id == application_id,
+                    documents.c.category == "SANCTION_SIGNED_COPY").values(
+                    review_status="REJECTED", reviewed_by=user, reviewed_at=now(),
+                    review_remarks="Superseded by a newer signed-copy upload"))
             copies[str(source_id)] = copy
             sanction["manual_signed_documents"] = copies
+            sanction["manual_document_language"] = language
             connection.execute(state_table().update().where(state_table().c.application_id == application_id)
                 .values(sanction=sanction, updated_by=user, updated_at=now()))
         audit_action(user, record, "SANCTION_SIGNED_COPY_UPLOADED", request, new=copy)
@@ -805,17 +822,18 @@ def create_post_sanction_router(actor_dependency):
         record = case_record(application_id, user)
         guard(record, user, "Customer Acceptance")
         require_sanction_permission(record, user, "acceptance", "Customer Acceptance")
-        config = signdesk_configuration(record["product_code"])
+        state = read_state(application_id) or {}
+        sanction = state.get("sanction") or {}
+        requires_stamp = not issued_sanction_documents(state) or any(doc["category"] == "KFS" for doc in issued_sanction_documents(state))
+        config = signdesk_configuration(record["product_code"], require_stamp=requires_stamp)
         if not config["start_ready"]:
             blockers = [check["name"] + " (" + check["status"] + ")"
                         for check in config["configuration_checks"] if check["status"] != "CONFIGURED"]
             raise HTTPException(409, "SignDesk UAT not ready: " + (", ".join(blockers) or config["message"]))
         if not data.confirm_uat:
             raise HTTPException(409, "Explicitly confirm sandbox execution with test customer data")
-        if data.execution_state not in config["configured_execution_states"]:
+        if requires_stamp and data.execution_state not in config["configured_execution_states"]:
             raise HTTPException(422, "No approved KFS vendor category configured for this state and product")
-        state = read_state(application_id) or {}
-        sanction = state.get("sanction") or {}
         if not sanction or sanction.get("customer_acceptance") or date.today() > date.fromisoformat(sanction["valid_until"]):
             raise HTTPException(409, "An active unaccepted sanction is required")
         try:
@@ -838,7 +856,7 @@ def create_post_sanction_router(actor_dependency):
                     content, _ = get_private_object(row["storage_key"])
                     verify_source(content, doc["sha256"])
                     sources[f"DOC-{doc['id']}" if mapped else doc["category"]] = content
-            company, category, position = signdesk_uat_inputs(record["product_code"], data.execution_state)
+            company, category, position = signdesk_uat_inputs(record["product_code"], data.execution_state, require_stamp=requires_stamp)
             borrower = record["customer_details"]
             reference = "AYO-" + hashlib.sha256(f"{application_id}:{sanction['approved_at']}".encode()).hexdigest()[:32]
             kfs = [doc for doc in pair if doc["category"] == "KFS"]
@@ -1021,6 +1039,8 @@ def create_post_sanction_router(actor_dependency):
                 manual_copies = validate_manual_copies(pair, sanction.get("manual_signed_documents") or {})
             except ValueError as exc:
                 raise HTTPException(422, str(exc)) from exc
+            if data.verified_signed_documents != {str(copy["id"]): copy["sha256"] for copy in manual_copies}:
+                raise HTTPException(409, "Signed copies changed or were not individually verified; reload and review each PDF")
             acceptance.update(document_language=data.document_language, verified_by=user,
                               verified_at=now().isoformat(), signed_documents=manual_copies)
         proposed_fee = calculate_fee_breakup(fee_input(record, sanction["amount"], sanction["tenure_months"], sanction["annual_interest_rate"]))

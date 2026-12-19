@@ -108,10 +108,12 @@ def _unique_json_object(pairs):
     return result
 
 
-def _uat_json_configuration():
+def _uat_json_configuration(require_stamp=True):
     """Return validated private values plus public, value-free diagnostics."""
     validators = {"COMPANY_JSON": _valid_company, "KFS_CATEGORIES_JSON": _valid_categories,
                   "SIGNATURE_POSITIONS_JSON": _valid_positions}
+    if not require_stamp:
+        validators = {"SIGNATURE_POSITIONS_JSON": _valid_positions}
     values, checks = {}, []
     for field, validator in validators.items():
         name = "SIGNDESK_UAT_" + field
@@ -131,18 +133,20 @@ def _uat_json_configuration():
     return values, checks
 
 
-def signdesk_uat_inputs(product_code, state_code):
+def signdesk_uat_inputs(product_code, state_code, require_stamp=True):
     """Private validated request inputs; never return these in case diagnostics."""
-    values, checks = _uat_json_configuration()
+    values, checks = _uat_json_configuration(require_stamp)
     if any(check["status"] != "CONFIGURED" for check in checks):
         raise ValueError("SignDesk UAT JSON configuration is incomplete")
+    if not require_stamp:
+        return None, None, values["SIGNATURE_POSITIONS_JSON"]
     category = values["KFS_CATEGORIES_JSON"].get(state_code, {}).get(product_code)
     if category is None:
         raise ValueError("No approved KFS vendor category configured for this state and product")
     return values["COMPANY_JSON"], category, values["SIGNATURE_POSITIONS_JSON"]
 
 
-def signdesk_configuration(product_code=None):
+def signdesk_configuration(product_code=None, require_stamp=True):
     target = _provider_environment()
     if not target:
         return {"environment": "UNKNOWN", "app_environment": _environment() or "UNKNOWN",
@@ -153,13 +157,14 @@ def signdesk_configuration(product_code=None):
                 "message": "Invalid SignDesk environment selection."}
     prefix = f"SIGNDESK_{target}_"
     mode = os.getenv(prefix + "MODE", "DISABLED").strip().upper()
-    credentials = all(all(_credentials(target, service)[:2]) for service in UAT_URLS)
-    endpoints = target == "UAT" and all(_credentials(target, service)[2] == url for service, url in UAT_URLS.items())
+    services = UAT_URLS if require_stamp else {"ESIGN": UAT_URLS["ESIGN"]}
+    credentials = all(all(_credentials(target, service)[:2]) for service in services)
+    endpoints = target == "UAT" and all(_credentials(target, service)[2] == url for service, url in services.items())
     ready = mode == "MOCK" and target != "PRODUCTION"
     checks, states = [], []
     start_ready = False
     if target == "UAT" and mode == "SIGNDESK":
-        for service, expected_url in UAT_URLS.items():
+        for service, expected_url in services.items():
             app_id, api_key, url = _credentials(target, service)
             for field, value in (("APPLICATION_ID", app_id), ("REST_API_KEY", api_key)):
                 checks.append({"name": f"{prefix}{service}_{field}",
@@ -168,18 +173,18 @@ def signdesk_configuration(product_code=None):
             checks.append({"name": f"{prefix}{service}_REQUEST_URL",
                            "status": "CONFIGURED" if url == expected_url else "INVALID" if url else "MISSING",
                            "detail": f"Expected documented UAT endpoint: {expected_url}"})
-        values, json_checks = _uat_json_configuration()
+        values, json_checks = _uat_json_configuration(require_stamp)
         checks.extend(json_checks)
         states = sorted(state for state, products in values.get("KFS_CATEGORIES_JSON", {}).items()
                         if product_code is None or product_code in products)
-        if product_code is not None and not states and "KFS_CATEGORIES_JSON" in values:
+        if require_stamp and product_code is not None and not states and "KFS_CATEGORIES_JSON" in values:
             checks.append({"name": "KFS category for current product", "status": "MISSING",
                            "detail": "Configure a vendor-approved state/category mapping for this case product."})
-        start_ready = bool(states) and all(check["status"] == "CONFIGURED" for check in checks)
+        start_ready = (not require_stamp or bool(states)) and all(check["status"] == "CONFIGURED" for check in checks)
     if ready:
         message = "Test simulation only. No customer request or legally valid stamp/signature is created."
     elif start_ready:
-        message = "UAT configuration validated locally. Select an approved state; signed PDF retrieval is not enabled."
+        message = ("UAT configuration validated locally. Select an approved state; signed PDF retrieval is not enabled." if require_stamp else "UAT signing configuration validated locally. No KFS stamp requested for this manifest; signed PDF retrieval is not enabled.")
     elif target == "UAT" and mode == "SIGNDESK":
         message = "SignDesk UAT configuration incomplete. Resolve the missing or invalid requirements below before starting."
     elif target == "PRODUCTION":
@@ -192,7 +197,7 @@ def signdesk_configuration(product_code=None):
             "mode": mode if mode in {"MOCK", "SIGNDESK"} else "DISABLED",
             "ready": ready, "start_ready": start_ready, "credentials_configured": credentials,
             "endpoints_configured": endpoints, "configuration_checks": checks,
-            "configured_execution_states": states, "message": message}
+            "configured_execution_states": states, "requires_stamp": require_stamp, "message": message}
 
 
 class _NoRedirect(HTTPRedirectHandler):
@@ -201,7 +206,7 @@ class _NoRedirect(HTTPRedirectHandler):
 
 
 def _post(service, payload):
-    if not signdesk_configuration()["start_ready"]:
+    if not signdesk_configuration(require_stamp=service != "ESIGN")["start_ready"]:
         raise ValueError("SignDesk UAT create APIs are not configured")
     app_id, api_key, url = _credentials("UAT", service)
     request = Request(url, data=json.dumps(payload).encode(), method="POST",

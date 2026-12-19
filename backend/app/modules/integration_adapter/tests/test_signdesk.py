@@ -242,3 +242,17 @@ def test_approved_manifest_multi_signer_links_and_document_ids(monkeypatch, pdf)
     positions["MITC"]["guarantor"] = positions["MITC"]["borrower"]
     with pytest.raises(ValueError, match="coordinates"):
         sd.mapped_sign_payload("REF",{"DOC-1":pdf},manifest,people,positions)
+
+
+def test_sign_only_readiness_does_not_require_unused_stamp_inputs(monkeypatch, uat_env):
+    for field in ("COMPANY_JSON", "KFS_CATEGORIES_JSON", "ESTAMP_APPLICATION_ID", "ESTAMP_REST_API_KEY", "ESTAMP_REQUEST_URL"):
+        monkeypatch.delenv("SIGNDESK_UAT_" + field)
+    assert not sd.signdesk_configuration("PERSONAL_EMPLOYEE")["start_ready"]
+    signing = sd.signdesk_configuration("PERSONAL_EMPLOYEE", require_stamp=False)
+    assert signing["start_ready"] and not signing["requires_stamp"]
+    assert all("ESTAMP" not in check["name"] and "KFS_CATEGORIES" not in check["name"] for check in signing["configuration_checks"])
+    assert sd.signdesk_uat_inputs("PERSONAL_EMPLOYEE", None, require_stamp=False)[:2] == (None,None)
+    with pytest.raises(ValueError):
+        sd.signdesk_uat_inputs("PERSONAL_EMPLOYEE", "TS")
+    monkeypatch.delenv("SIGNDESK_UAT_SIGNATURE_POSITIONS_JSON")
+    assert not sd.signdesk_configuration("PERSONAL_EMPLOYEE", require_stamp=False)["start_ready"]

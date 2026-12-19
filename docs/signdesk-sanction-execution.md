@@ -153,9 +153,7 @@ rectangle with numeric x1, y1, x2, y2. Example schema (nulls deliberately invali
     {"ABFPL/PL/LD-01":{"borrower":{"x1":null,"y1":null,"x2":null,"y2":null},"co_borrower":{"x1":null,"y1":null,"x2":null,"y2":null}}}
 
 Use actual coordinates from the approved PDF and include each configured applicable
-signer; do not use guessed coordinates. Company and KFS category configuration
-remain mandatory readiness prerequisites for UAT transport, even when the particular
-manifest has no KFS. The create response may return individual invitation links;
+signer; do not use guessed coordinates. Company and KFS category configuration are mandatory only when a KFS is included in the issued manifest. For a manifest without KFS, the case readiness requires the UAT eSign credentials, documented eSign URL and verified signature positions only; the general diagnostic CLI still checks the complete stamp-and-sign configuration. The create response may return individual invitation links;
 an authorized acceptance officer may copy them and share only with the intended
 recipient. Email invitation is requested; SMS and authenticated provider status/download
 are not implemented by these creation contracts. Refresh recorded status does not
@@ -168,3 +166,18 @@ The backend checks application ownership, current source manifest and file hashe
 and transitions to Post-Ops atomically with acceptance. This is officer verification,
 not cryptographic signature validation. A pending vendor request must be reconciled
 before manual processing; do not bypass pending vendor execution.
+
+Manual signed-copy acceptance binds the confirmation to every uploaded PDF ID and
+SHA-256; re-uploading a file invalidates its prior confirmation, and the earlier
+upload is retained as superseded. Confirming all current signed copies verifies
+them and moves the case to Post-Ops in one database transaction. Signed-copy
+verification must use Customer Acceptance, not the general Documents tab.
+The initial manual upload locks the document language. Active vendor requests
+are not cancelled or bypassed by manual mode.
+
+SignDesk UAT signing links automatically load from the authorized saved-invitation
+endpoint once a docket is created (or reopened). Links are read-only and individually
+copyable for manual distribution; if clipboard access is denied, select and copy
+the field. The provider must actually return an HTTPS invitation link. Missing links
+are shown explicitly; no link is fabricated. SMS, provider polling and signed PDF
+retrieval remain out of scope until the verified vendor contracts are supplied.

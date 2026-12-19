@@ -1692,6 +1692,8 @@ def review_application_document(branch: int, number: str, document_id: int,
         )).mappings().one_or_none()
         if doc is None:
             raise HTTPException(404, "Document not found")
+        if doc["category"] == "SANCTION_SIGNED_COPY":
+            raise HTTPException(409, "Verify signed sanction copies in Customer Acceptance, not the general Documents tab")
         role_section = {"Pre-Ops": "guarantor", "Credit": "deviation", "Pre-Sanction": "deviation",
                         "Sanction": "deviation", "Post-Ops": "agreement", "Disbursal": "disbursement", "QC": "qc"}.get(doc["stage"], "guarantor")
         if record["stage"] != "Pre-Ops":
