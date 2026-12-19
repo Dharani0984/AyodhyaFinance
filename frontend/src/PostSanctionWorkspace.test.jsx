@@ -245,3 +245,19 @@ it('automatically loads per-signer links for manual sharing without claiming com
   expect(screen.getByRole('button',{name:'Record acceptance and lock KFS fees'}).disabled).toBe(true);
   expect(screen.queryByLabelText(/Execution state/)).toBeNull();
 });
+
+it('allows a Post-Ops officer to continue with a manually signed agreement without live eSign',async()=>{
+  const record={...base,stage:'Post-Ops',sub_stage:'eSign',roles:['POSTOPS'],flow:{stages:[{label:'Post-Ops',steps:[{label:'eSign',owner_role:'POSTOPS'}]}]},
+    state:{agreement:{document:{id:80,sha256:'original',file_name:'agreement.pdf'}}},sanction_execution_configuration:{ready:false}};
+  const request=vi.fn(async(path,payload)=>payload?{status:'SUCCESS'}:path.endsWith('/options')?{}:record);
+  render(<PostSanctionWorkspace request={request} applicationId={13} stage="Post-Ops" step="eSign" session={{role_codes:['POSTOPS']}}/>);
+  const upload=await screen.findByLabelText('Signed agreement PDF');
+  const button=screen.getByRole('button',{name:'Verify signed agreement & continue to eNACH'});
+  expect(button.disabled).toBe(true);
+  const file=new File(['test'],'signed.pdf',{type:'application/pdf'});
+  fireEvent.change(upload,{target:{files:[file]}});
+  fireEvent.click(screen.getByLabelText(/I reviewed the signed agreement/));
+  expect(button.disabled).toBe(false);
+  fireEvent.click(button);
+  await waitFor(()=>expect(request).toHaveBeenCalledWith('/los/post-sanction/cases/13/agreement/signed-copy?source_sha256=original&confirm_manual=true',expect.any(FormData),'POST'));
+});

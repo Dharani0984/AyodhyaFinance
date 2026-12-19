@@ -1,7 +1,6 @@
 """Configured Sanction through Disbursal APIs for Personal/Employee LOS cases."""
 import hashlib
 import json
-import os
 import uuid
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
@@ -82,6 +81,7 @@ def create_post_sanction_router(actor_dependency):
 
     class ESignInput(BaseModel):
         remarks: str = Field(min_length=2, max_length=500)
+        confirm_mock: bool = False
 
     class ENachInput(BaseModel):
         account_reference: str = Field(min_length=4, max_length=80)
@@ -323,77 +323,6 @@ def create_post_sanction_router(actor_dependency):
         connection.execute(state_table().update().where(state_table().c.application_id == record["id"]).values(
             step_state=steps, tat_due_at=due_at, tat_breached=False, updated_by=user_id, updated_at=timestamp))
         return state | {"step_state": steps}
-
-    def make_pdf(lines, language):
-        from io import BytesIO
-        from reportlab.lib.pagesizes import A4
-        from reportlab.lib.utils import simpleSplit
-        from reportlab.pdfbase import pdfmetrics
-        from reportlab.pdfbase.ttfonts import TTFont
-        from reportlab.pdfgen import canvas
-        stream = BytesIO()
-        pdf = canvas.Canvas(stream, pagesize=A4)
-        font_path = os.getenv("LOS_TELUGU_FONT_PATH") if language == "Telugu" else None
-        for candidate in [font_path, "/usr/share/fonts/truetype/noto/NotoSansTelugu-Regular.ttf",
-                          "C:/Windows/Fonts/Nirmala.ttf", "C:/Windows/Fonts/NirmalaUI.ttf"]:
-            if candidate and os.path.isfile(candidate):
-                try:
-                    pdfmetrics.registerFont(TTFont("LOSUnicode", candidate))
-                    pdf.setFont("LOSUnicode", 10)
-                    break
-                except Exception:
-                    continue
-        else:
-            pdf.setFont("Helvetica", 10)
-        width, height = A4
-        y = height - 48
-        for line in lines:
-            for fragment in simpleSplit(str(line), pdf._fontname, 10, width - 90):
-                if y < 48:
-                    pdf.showPage(); y = height - 48; pdf.setFont(pdf._fontname, 10)
-                pdf.drawString(45, y, fragment)
-                y -= 17
-        pdf.save()
-        return stream.getvalue()
-
-    def render_and_store(record, user_id, category, template_type, lines, language="English"):
-        templates = list_workflow_templates(template_type, record["product_code"])
-        suffix = "TE" if language == "Telugu" else "EN"
-        template = next((item for item in templates if item.get("code", "").endswith("_" + suffix)), None)
-        if not template:
-            raise HTTPException(409, f"Approved {template_type} template is not configured for {language}")
-        doc_lines = [template.get("title", category), template.get("description", ""), *lines]
-        payload = make_pdf(doc_lines, language)
-        digest = hashlib.sha256(payload).hexdigest()
-        documents = table("los", "application_documents")
-        with database("los").connect() as connection:
-            version = connection.scalar(select(func.count()).select_from(documents).where(
-                documents.c.application_id == record["id"], documents.c.category == category)) + 1
-        filename = f"{record['application_number']}-{category.lower()}-v{version}-{suffix}.pdf"
-        storage_key = put_private_object(f"application/{record['id']}/generated/{uuid.uuid4().hex}_{filename}", payload, "application/pdf")
-        timestamp = now()
-        with database("los").begin() as connection:
-            result = connection.execute(documents.insert().values(application_id=record["id"], stage=record["stage"],
-                sub_stage=record["sub_stage"], category=category, file_name=filename, storage_key=storage_key,
-                mime_type="application/pdf", size_bytes=len(payload), sha256=digest,
-                review_status="VERIFIED", uploaded_by=user_id, uploaded_at=timestamp,
-                reviewed_by=user_id, reviewed_at=timestamp, review_remarks=f"Generated from template {template['code']}"))
-        return {"id": result.inserted_primary_key[0], "category": category, "version": version,
-            "template_code": template["code"], "sha256": digest, "file_name": filename}
-
-    def store_signed_document(record, user_id, content, label):
-        digest = hashlib.sha256(content).hexdigest()
-        filename = f"{record['application_number']}-{label.lower()}-{digest[:10]}.pdf"
-        storage_key = put_private_object(f"application/{record['id']}/signed/{uuid.uuid4().hex}_{filename}", content, "application/pdf")
-        documents = table("los", "application_documents")
-        stamp = now()
-        with database("los").begin() as connection:
-            inserted = connection.execute(documents.insert().values(application_id=record["id"], stage=record["stage"],
-                sub_stage=record["sub_stage"], category=label, file_name=filename, storage_key=storage_key,
-                mime_type="application/pdf", size_bytes=len(content), sha256=digest, review_status="VERIFIED",
-                uploaded_by=user_id, uploaded_at=stamp, reviewed_by=user_id, reviewed_at=stamp,
-                review_remarks="Signed document received from integration adapter"))
-        return {"id": inserted.inserted_primary_key[0], "category": label, "file_name": filename, "sha256": digest}
 
     def fee_input(record, amount, tenure, rate):
         fields = record.get("product_fields") or {}
@@ -1126,28 +1055,73 @@ def create_post_sanction_router(actor_dependency):
     def generate_agreement(application_id: int, request: Request, user: int = Depends(actor_dependency)):
         record = case_record(application_id, user); guard(record, user, "Agreement Generation")
         state = read_state(application_id) or {}
-        sanction = state.get("sanction") or {}; fee = state.get("fee_breakup") or {}
+        sanction = state.get("sanction") or {}
         if not sanction.get("customer_acceptance"): raise HTTPException(409, "Customer acceptance is required")
-        schedule = calculate_schedule(sanction["amount"], sanction["annual_interest_rate"], sanction["tenure_months"],
-            application=fee_input(record,sanction["amount"],sanction["tenure_months"],sanction["annual_interest_rate"]), actor_id=user)
-        lines = [f"Application: {record['application_number']}", f"Customer: {(record.get('customer_details') or {}).get('full_name') or ''}",
-            f"Gross amount: {fee['gross_sanctioned_amount']}", f"Net disbursal: {fee['net_disbursal']}",
-            f"Total fees and GST: {fee['total_fees']}", f"APR: {fee.get('apr_pct')}",
-            *[f"Fee {item['name']}: base {item['base']}, GST {item['gst']}, total {item['total']}" for item in fee.get("charges", [])],
-            *[f"Condition: {item}" for item in sanction.get("conditions", [])],
-            *[f"Installment {row['period']}: EMI {row['payment']}" for row in schedule.get("schedule", [])]]
-        docs = [render_and_store(record,user,"AGREEMENT",record["settings"].get("agreement_template_type","AGREEMENT"),lines,language)
-                for language in ("English", "Telugu")]
-        doc = docs[0]
-        state = read_state(application_id) or {}
-        steps=dict(state.get("step_state") or {});steps["Agreement Generation"]="Completed";steps["Agreement Verification"]="In Progress"
-        update_state(application_id,user,agreement={"document":doc,"schedule":schedule,"generated_at":now().isoformat()},
-            documents=[*(state.get("documents") or []),*docs],step_state=steps,postops_maker_id=user)
+        from app.modules.los.public import load_document_context
+        from io import BytesIO
+        from pypdf import PdfReader, PdfWriter
+        language = sanction["customer_acceptance"].get("document_language")
+        if language not in ("English", "Telugu"):
+            raise HTTPException(409, "Accepted customer document language is missing")
+        try:
+            context = load_document_context(application_id, user)
+            rendered = render_approved_sanction_documents(context, "EN" if language == "English" else "TE",
+                                                         execution_stage="POST_OPS")
+        except ValueError as exc:
+            raise HTTPException(422, "Approve applicable Post-Ops templates (condition execution_stage=POST_OPS): " + str(exc)) from exc
+        except PDFRendererUnavailable as exc:
+            raise HTTPException(503, str(exc)) from exc
+        if not rendered:
+            raise HTTPException(409, "No approved Post-Ops agreement templates")
+        writer = PdfWriter()
+        template_manifest = []
+        for template, content in rendered:
+            verify_source(content, hashlib.sha256(content).hexdigest())
+            writer.append(PdfReader(BytesIO(content)), outline_item=template["title"])
+            template_manifest.append({"id":template["id"], "doc_code":template["doc_code"],
+                                      "title":template["title"], "signers":template["signers"]})
+        buffer = BytesIO()
+        writer.write(buffer)
+        content = buffer.getvalue()
+        digest = hashlib.sha256(content).hexdigest()
+        filename = f"{record['application_number']}-agreement-{language}-{digest[:10]}.pdf"
+        documents = table("los", "application_documents")
         with database("los").begin() as connection:
+            current = ensure_state(connection, record, user)
+            if current.get("sanction") != sanction or current.get("agreement") != state.get("agreement"):
+                raise HTTPException(409, "Agreement inputs changed; reload")
+            key = put_private_object(f"application/{application_id}/generated/{uuid.uuid4().hex}_{filename}", content, "application/pdf")
+            inserted = connection.execute(documents.insert().values(application_id=application_id, stage=record["stage"],
+                sub_stage=record["sub_stage"], category="AGREEMENT", file_name=filename, storage_key=key,
+                mime_type="application/pdf", size_bytes=len(content), sha256=digest, review_status="VERIFIED",
+                uploaded_by=user, uploaded_at=now(), reviewed_by=user, reviewed_at=now(),
+                review_remarks="Generated from approved Post-Ops templates"))
+            doc = {"id":inserted.inserted_primary_key[0], "category":"AGREEMENT", "sha256":digest,
+                   "file_name":filename, "language":language, "templates":template_manifest}
+            steps = dict(current.get("step_state") or {})
+            steps["Agreement Generation"] = "Completed"; steps["Agreement Verification"] = "In Progress"
+            connection.execute(state_table().update().where(state_table().c.application_id==application_id).values(
+                agreement={"document":doc,"schedule":context["schedule"],"generated_at":now().isoformat()},
+                documents=[*(current.get("documents") or []),doc],step_state=steps,postops_maker_id=user,
+                updated_by=user,updated_at=now(),esign=None))
             transition(connection,record,user,"Post-Ops","Agreement Verification","In Progress","Agreement generated")
-        audit_action(user,record,"AGREEMENT_GENERATED",request,new={"documents":docs})
+        audit_action(user,record,"AGREEMENT_GENERATED",request,new={"documents":[doc]})
         notify_step(user,record,"Agreement Verification")
-        return {"documents":docs,"schedule":schedule}
+        return {"documents":[doc],"schedule":context["schedule"]}
+
+    def agreement_source(connection, application_id, agreement):
+        doc = agreement.get("document") or {}
+        documents = table("los", "application_documents")
+        row = connection.execute(select(documents).where(documents.c.id==doc.get("id"),
+            documents.c.application_id==application_id, documents.c.category=="AGREEMENT")).mappings().one_or_none()
+        try:
+            if not row or row["review_status"] != "VERIFIED" or row["sha256"] != doc.get("sha256"):
+                raise ValueError("Agreement source is not verified")
+            content, _ = get_private_object(row["storage_key"])
+            verify_source(content, doc["sha256"])
+        except (OSError, ValueError) as exc:
+            raise HTTPException(409, "Generated agreement PDF is missing or has changed") from exc
+        return content
 
     @router.post("/cases/{application_id}/agreement/verify")
     def verify_agreement(application_id: int, data: ChecklistInput, request: Request, user: int = Depends(actor_dependency)):
@@ -1156,39 +1130,91 @@ def create_post_sanction_router(actor_dependency):
         missing=[key for key in configured if data.checks.get(key) is not True]
         if missing:raise HTTPException(422,{"message":"Agreement verification checks are incomplete","missing":missing})
         state=read_state(application_id) or {};agreement=dict(state.get("agreement") or {})
-        agreement.update({"verified_by":user,"verified_at":now().isoformat(),"checks":data.checks,"remarks":data.remarks})
+        agreement.update({"verified_source_sha256":(agreement.get("document") or {}).get("sha256"),"verified_by":user,"verified_at":now().isoformat(),"checks":data.checks,"remarks":data.remarks})
         steps=dict(state.get("step_state") or {});steps["Agreement Verification"]="Completed";steps["eSign"]="In Progress"
         with database("los").begin() as connection:
+            current = ensure_state(connection, record, user)
+            if current.get("agreement") != state.get("agreement"):
+                raise HTTPException(409, "Agreement changed; refresh")
+            agreement_source(connection, application_id, agreement)
             transition(connection,record,user,"Post-Ops","eSign","In Progress",data.remarks)
             connection.execute(state_table().update().where(state_table().c.application_id==application_id).values(
                 agreement=agreement,step_state=steps,updated_by=user,updated_at=now()))
         audit_action(user,record,"AGREEMENT_VERIFIED",request,new={"checks":data.checks},reason=data.remarks)
         notify_step(user,record,"eSign");return {"status":"VERIFIED"}
 
+    def finish_agreement_signing(record, user, agreement, content, mode, reference, remarks):
+        application_id = record["id"]
+        doc = agreement.get("document") or {}
+        digest = hashlib.sha256(content).hexdigest()
+        try:
+            verify_source(content, digest)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        if digest == doc.get("sha256"):
+            raise HTTPException(422, "Upload the signed agreement, not the original")
+        filename = f"{record['application_number']}-agreement-{mode.lower()}-{digest[:10]}.pdf"
+        documents = table("los", "application_documents")
+        with database("los").begin() as connection:
+            current = ensure_state(connection, record, user)
+            if current.get("agreement") != agreement or not agreement.get("verified_by") or agreement.get("verified_source_sha256") != doc.get("sha256"):
+                raise HTTPException(409, "Verify the current agreement before signing")
+            agreement_source(connection, application_id, agreement)
+            key = put_private_object(f"application/{application_id}/signed/{uuid.uuid4().hex}_{filename}", content, "application/pdf")
+            inserted = connection.execute(documents.insert().values(application_id=application_id,stage=record["stage"],
+                sub_stage=record["sub_stage"],category="AGREEMENT_SIGNED" if mode=="MANUAL" else "AGREEMENT_MOCK_SIGNED",
+                file_name=filename,storage_key=key,mime_type="application/pdf",size_bytes=len(content),sha256=digest,
+                review_status="VERIFIED" if mode=="MANUAL" else "PENDING",uploaded_by=user,uploaded_at=now(),
+                reviewed_by=user if mode=="MANUAL" else None,reviewed_at=now() if mode=="MANUAL" else None,
+                review_remarks="Officer verified signed agreement" if mode=="MANUAL" else "MOCK only - not legally signed"))
+            saved = {"id":inserted.inserted_primary_key[0],"category":"AGREEMENT_SIGNED" if mode=="MANUAL" else "AGREEMENT_MOCK_SIGNED",
+                     "file_name":filename,"sha256":digest,"source_document_id":doc["id"],"source_sha256":doc["sha256"],"mode":mode}
+            result = {"status":"SUCCESS","mode":mode,"reference":reference,"signed_document_sha256":digest}
+            steps = dict(current.get("step_state") or {})
+            steps["eSign"]="Completed"; steps["eNACH Mandate"]="In Progress"
+            connection.execute(state_table().update().where(state_table().c.application_id==application_id).values(
+                esign=result,agreement=dict(agreement,signed_document=saved,signed_document_sha256=digest),
+                documents=[*(current.get("documents") or []),saved],step_state=steps,updated_by=user,updated_at=now()))
+            transition(connection,record,user,"Post-Ops","eNACH Mandate","In Progress",remarks)
+        notify_step(user,record,"eNACH Mandate")
+        return result
+
+    @router.post("/cases/{application_id}/agreement/signed-copy")
+    def manual_agreement_signed_copy(application_id:int, request:Request, source_sha256:str,
+                                     confirm_manual:bool=False, file:UploadFile=File(...), user:int=Depends(actor_dependency)):
+        record=case_record(application_id,user);guard(record,user,"eSign")
+        if not confirm_manual:
+            raise HTTPException(422,"Confirm that all required signatures and stamps were verified")
+        agreement=(read_state(application_id) or {}).get("agreement") or {}
+        if source_sha256 != (agreement.get("document") or {}).get("sha256"):
+            raise HTTPException(409,"Agreement changed; refresh and verify current PDF")
+        content=file.file.read(25*1024*1024+1)
+        if len(content)>25*1024*1024:
+            raise HTTPException(413,"Signed PDF must be at most 25 MB")
+        result=finish_agreement_signing(record,user,agreement,content,"MANUAL",None,"Manual signed agreement verified")
+        audit_action(user,record,"AGREEMENT_MANUALLY_SIGNED",request,new=result)
+        return result
+
     @router.post("/cases/{application_id}/esign")
     def e_sign(application_id: int, data: ESignInput, request: Request, user: int = Depends(actor_dependency)):
         record=case_record(application_id,user);guard(record,user,"eSign")
+        if not signdesk_configuration(require_stamp=False)["ready"] or not data.confirm_mock:
+            raise HTTPException(409,"Agreement eSign simulation requires explicitly configured non-production MOCK mode and confirmation. Use manual signed copy otherwise.")
         state=read_state(application_id) or {};agreement=state.get("agreement") or {}
         doc=agreement.get("document") or {}
-        if not doc:raise HTTPException(409,"Generated agreement is required before eSign")
+        if not agreement.get("verified_by") or agreement.get("verified_source_sha256") != doc.get("sha256"):
+            raise HTTPException(409,"Verify the current agreement before signing")
+        with database("los").connect() as connection:
+            original=agreement_source(connection,application_id,agreement)
         outcome=(record["product_configuration"].get("integration_mock") or {}).get("esign","success")
         result=create_esign_request({"idempotency_key":f"{application_id}:agreement:{doc['sha256']}","document_sha256":doc["sha256"]},outcome=outcome)
-        current_state=dict(state.get("step_state") or {})
+        clean={key:value for key,value in result.items() if key!="signed_document"}
         if result["status"]=="SUCCESS":
-            result["signed_document_sha256"]=hashlib.sha256(result["signed_document"]).hexdigest()
-            agreement["signed_document_sha256"]=result["signed_document_sha256"]
-            signed_doc=store_signed_document(record,user,result["signed_document"],"AGREEMENT_SIGNED")
-            agreement["signed_document"]=signed_doc
-            current_state["eSign"]="Completed";current_state["eNACH Mandate"]="In Progress"
-            state["esign"]=result;state["agreement"]=agreement;state["step_state"]=current_state
-            update_state(application_id,user,esign={key:value for key,value in result.items() if key!="signed_document"},agreement=agreement,
-                step_state=current_state,documents=[*(state.get("documents") or []),signed_doc])
-            with database("los").begin() as connection:transition(connection,record,user,"Post-Ops","eNACH Mandate","In Progress","eSign completed")
-            notify_step(user,record,"eNACH Mandate")
+            clean=finish_agreement_signing(record,user,agreement,mock_sign_pdf(original,result["reference"]),"MOCK",result["reference"],data.remarks)
         else:
-            update_state(application_id,user,esign=result)
-        audit_action(user,record,"ESIGN_"+result["status"],request,new={"status":result["status"],"reference":result["reference"]},reason=data.remarks)
-        return {key:value for key,value in result.items() if key!="signed_document"}
+            update_state(application_id,user,esign=clean)
+        audit_action(user,record,"ESIGN_"+clean["status"],request,new={"status":clean["status"],"reference":clean["reference"]},reason=data.remarks)
+        return clean
 
     @router.post("/cases/{application_id}/enach")
     def create_enach(application_id: int, data: ENachInput, request: Request, user: int = Depends(actor_dependency)):
@@ -1243,7 +1269,31 @@ def create_post_sanction_router(actor_dependency):
                 docs.c.application_id==application_id,docs.c.review_status=="VERIFIED")).all()}
         state=read_state(application_id) or {}
         if open_conditions:raise HTTPException(409,{"message":"Credit pre-disbursal conditions remain open","conditions":[dict(row) for row in open_conditions]})
-        if not state.get("esign",{}).get("status")=="SUCCESS":raise HTTPException(409,"Successful eSign is required")
+        signing = state.get("esign") or {}
+        if signing.get("status") != "SUCCESS":
+            raise HTTPException(409,"Verified signed agreement is required")
+        if signing.get("mode") != "MANUAL" and not signdesk_configuration(require_stamp=False)["ready"]:
+            raise HTTPException(409,"A test-only signed agreement cannot clear a non-MOCK case")
+        if (state.get("sanction") or {}).get("customer_acceptance", {}).get("simulated") and not signdesk_configuration(require_stamp=False)["ready"]:
+            raise HTTPException(409,"Test-only sanction acceptance cannot clear a non-MOCK case")
+        if signing.get("mode") == "MANUAL":
+            agreement = state.get("agreement") or {}
+            signed = agreement.get("signed_document") or {}
+            original = agreement.get("document") or {}
+            with database("los").connect() as connection:
+                row = connection.execute(select(docs).where(docs.c.id==signed.get("id"),
+                    docs.c.application_id==application_id, docs.c.category=="AGREEMENT_SIGNED")).mappings().one_or_none()
+                agreement_source(connection, application_id, agreement)
+            try:
+                if (not row or row["review_status"] != "VERIFIED" or row["sha256"] != signed.get("sha256")
+                        or signing.get("signed_document_sha256") != signed.get("sha256")
+                        or signed.get("source_document_id") != original.get("id")
+                        or signed.get("source_sha256") != original.get("sha256")):
+                    raise ValueError("Signed agreement evidence is stale")
+                content, _ = get_private_object(row["storage_key"])
+                verify_source(content, signed["sha256"])
+            except (OSError, ValueError) as exc:
+                raise HTTPException(409,"Verified signed agreement PDF is missing or has changed") from exc
         if state.get("enach",{}).get("status")!="SUCCESS" and not state.get("fallback_payment"):
             raise HTTPException(409,"Complete eNACH or record a PDC/SI fallback")
         if not {"AGREEMENT","KFS"}.issubset(verified):raise HTTPException(409,"Verified Agreement and KFS are required")

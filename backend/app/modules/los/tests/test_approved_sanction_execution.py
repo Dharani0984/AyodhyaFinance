@@ -51,3 +51,12 @@ def test_manual_requires_each_distinct_signed_artifact_bound_to_current_review()
     for invalid in ({"sha256":"source-2"},{"sha256":"signed-1"},{"source_sha256":"stale"},{"id":11}):
         with pytest.raises(ValueError):
             validate_manual_copies(pair,dict(copies,**{"2":dict(copies["2"],**invalid)}))
+
+
+def test_post_ops_selection_requires_explicit_stage_and_excludes_sanction():
+    rows = [template("ORDER", 1), template("AGREEMENT", 1, condition_json={"execution_stage":"POST_OPS"}),
+            template("AGREEMENT", 2, condition_json={"execution_stage":"POST_OPS"})]
+    context = {"product_code":"PERSONAL_EMPLOYEE"}
+    result = select_sanction_templates(rows, context, "EN", execution_stage="POST_OPS")
+    assert [(row["doc_code"],row["version"]) for row in result] == [("AGREEMENT",2)]
+    assert [row["doc_code"] for row in select_sanction_templates(rows, context, "EN")] == ["ORDER"]

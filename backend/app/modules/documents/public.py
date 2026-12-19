@@ -45,7 +45,7 @@ def approved_kfs_stamp_amount(state_code, sanctioned_amount):
     return amount.quantize(Decimal("0.01"))
 
 
-def select_sanction_templates(rows, context, language):
+def select_sanction_templates(rows, context, language, execution_stage="SANCTION"):
     """One approved version per code, product-specific before wildcard."""
     from app.modules.documents.api.router import _condition_matches
     product = context.get("product_code")
@@ -55,7 +55,7 @@ def select_sanction_templates(rows, context, language):
         if (row.get("approval_status") != "APPROVED" or row.get("stage") != "PRE_DISBURSAL"
                 or row.get("language") != language or row.get("product_code") not in (product, "*")
                 or not row.get("customer_facing") or not row.get("include_in_pack")
-                or condition.get("execution_stage", "SANCTION") != "SANCTION"
+                or condition.get("execution_stage", "SANCTION") != execution_stage
                 or not _condition_matches(condition, context)):
             continue
         key = row["doc_code"]
@@ -73,7 +73,7 @@ def select_sanction_templates(rows, context, language):
     return sorted(result, key=lambda row: (row["sort_order"], row["doc_code"]))
 
 
-def render_approved_sanction_documents(context, language):
+def render_approved_sanction_documents(context, language, execution_stage="SANCTION"):
     from sqlalchemy import select
     from app.shared.db import database, table
     from app.modules.documents.services.document_service import validate_document_pack, merge_html_templates
@@ -91,7 +91,7 @@ def render_approved_sanction_documents(context, language):
     if validity is not None:
         values.setdefault("credit", {})["sanction_validity_days"] = validity
     context = dict(context, template_values=values)
-    approved = select_sanction_templates(rows, context, language)
+    approved = select_sanction_templates(rows, context, language, execution_stage)
     failures = validate_document_pack(context, approved)
     if failures:
         raise ValueError("; ".join(item["message"] for item in failures))

@@ -6,6 +6,8 @@ from io import BytesIO
 from fastapi import FastAPI, Header
 from fastapi.testclient import TestClient
 from reportlab.pdfgen.canvas import Canvas
+from pypdf import PdfReader
+import pytest
 from sqlalchemy import Boolean, Column, DateTime, Integer, JSON, MetaData, String, Table, create_engine, select
 
 from app.modules.los.api import post_sanction_workflow as api
@@ -19,7 +21,8 @@ def pdf(label):
     return buffer.getvalue()
 
 
-def test_manual_signed_copies_and_stage_transition(monkeypatch, tmp_path):
+@pytest.mark.parametrize("agreement_mode", ["MANUAL", "MOCK"])
+def test_manual_signed_copies_and_stage_transition(monkeypatch, tmp_path, agreement_mode):
     engine = create_engine(f"sqlite:///{tmp_path / 'los.sqlite'}")
     meta = MetaData()
     def define(name, **columns):
@@ -32,7 +35,7 @@ def test_manual_signed_copies_and_stage_transition(monkeypatch, tmp_path):
     define("application_sections", id=Integer, application_id=Integer, section_code=String, payload=JSON)
     master = define("workflow_master", id=Integer, configuration=JSON)
     state = define("post_sanction_workflow_state", application_id=Integer, sanction=JSON, fee_breakup=JSON,
-                   step_state=JSON, documents=JSON, tat_due_at=DateTime, tat_breached=Boolean, updated_by=Integer, updated_at=DateTime)
+                   step_state=JSON, documents=JSON, agreement=JSON, esign=JSON, enach=JSON, fallback_payment=JSON, postops_maker_id=Integer, tat_due_at=DateTime, tat_breached=Boolean, updated_by=Integer, updated_at=DateTime)
     docs = define("application_documents", id=Integer, application_id=Integer, stage=String, sub_stage=String,
                   category=String, file_name=String, storage_key=String, mime_type=String, size_bytes=Integer,
                   sha256=String, review_status=String, uploaded_by=Integer, uploaded_at=DateTime,
@@ -42,10 +45,11 @@ def test_manual_signed_copies_and_stage_transition(monkeypatch, tmp_path):
                      remarks=String, elapsed_seconds=Integer, created_at=DateTime)
     allocation = define("allocation_stage_events", id=Integer, event_key=String, application_id=Integer,
                         stage_code=String, source_stage=String, created_at=DateTime, result=String, details=JSON)
+    define("credit_conditions", id=Integer, application_id=Integer, description=String, condition_type=String, status=String)
     meta.create_all(engine)
     monkeypatch.setattr(api, "database", lambda _: engine)
     monkeypatch.setattr(api, "table", lambda _, name: meta.tables[name])
-    monkeypatch.setattr(api, "role_codes", lambda user, *args: {"SANCTION"} if user != 6 else {"OPS"})
+    monkeypatch.setattr(api, "role_codes", lambda user, *args: {"POSTOPS"} if user == 8 else {"SANCTION"} if user != 6 else {"OPS"})
     monkeypatch.setattr(api, "branch_access", lambda *args: None)
     monkeypatch.setattr(api, "sanction_permissions", lambda user, *args: {"los.sanction.acceptance": user == 5})
     monkeypatch.setattr(api, "get_application_product", lambda *args: {})
@@ -60,7 +64,7 @@ def test_manual_signed_copies_and_stage_transition(monkeypatch, tmp_path):
     flow = {"post_sanction_workflow": {"enabled": True}, "stages": [
         {"label": "Sanction", "steps": [{"label": "Sanction Decision", "owner_role": "SANCTION"},
                                        {"label": "Customer Acceptance", "owner_role": "OPS"}]},
-        {"label": "Post-Ops", "steps": [{"label": "Agreement Generation", "owner_role": "POSTOPS"}]}]}
+        {"label": "Post-Ops", "steps": [{"label": label, "owner_role": "POSTOPS"} for label in ("Agreement Generation", "Agreement Verification", "eSign", "eNACH Mandate", "Pre-disbursement Clearance")]}]}
     originals = [pdf("sanction order"), pdf("MITC")]
     manifest = []
     with engine.begin() as c:
@@ -132,3 +136,62 @@ def test_manual_signed_copies_and_stage_transition(monkeypatch, tmp_path):
         assert c.execute(select(docs.c.review_status).where(docs.c.id == first["id"])).scalar_one() == "REJECTED"
         assert c.execute(select(docs.c.review_status).where(docs.c.id == replacement["id"])).scalar_one() == "VERIFIED"
     assert accept(verified).status_code == 409
+
+    # The real route and DB transition are exercised; template PDF renderer is an
+    # isolated test fixture, not an approved customer agreement or vendor call.
+    from app.modules.los import public as los_public
+    monkeypatch.setattr(los_public, "load_document_context", lambda *args: {"schedule":{"schedule":[]}})
+    monkeypatch.setattr(api, "render_approved_sanction_documents", lambda context, language, execution_stage:
+        [({"id":9,"doc_code":"TEST-AGREEMENT","title":"Test agreement","signers":["borrower"]},pdf("approved agreement test"))]
+        if execution_stage=="POST_OPS" and language=="EN" else [])
+    headers={"X-User":"8"}
+    generated=client.post(base+"/agreement/generate",headers=headers)
+    assert generated.status_code==200, generated.text
+    agreement=generated.json()["documents"][0]
+    assert agreement["templates"][0]["id"]==9
+    verified=client.post(base+"/agreement/verify",headers=headers,json={"checks":{key:True for key in ("sanction_terms","kfs","fee_breakup","signatures")},"remarks":"Reviewed"})
+    assert verified.status_code==200, verified.text
+    monkeypatch.setenv("ENVIRONMENT","production")
+    monkeypatch.setenv("SIGNDESK_ENVIRONMENT","PRODUCTION")
+    monkeypatch.setenv("SIGNDESK_PRODUCTION_MODE","MOCK")
+    blocked=client.post(base+"/esign",headers=headers,json={"remarks":"Test only","confirm_mock":True})
+    assert blocked.status_code==409
+    if agreement_mode=="MANUAL":
+        url=base+"/agreement/signed-copy?source_sha256="+agreement["sha256"]
+        file={"file":("signed.pdf",pdf("manual signed agreement"),"application/pdf")}
+        assert client.post(url,headers=headers,files=file).status_code==422
+        assert client.post(base+"/agreement/signed-copy?source_sha256=stale&confirm_manual=true",headers=headers,files=file).status_code==409
+        signed=client.post(url+"&confirm_manual=true",headers=headers,files=file)
+    else:
+        monkeypatch.setenv("ENVIRONMENT","local")
+        monkeypatch.setenv("SIGNDESK_ENVIRONMENT","LOCAL")
+        monkeypatch.setenv("SIGNDESK_LOCAL_MODE","MOCK")
+        signed=client.post(base+"/esign",headers=headers,json={"remarks":"Test only","confirm_mock":True})
+    assert signed.status_code==200, signed.text
+    assert signed.json()["mode"]==agreement_mode
+    with engine.connect() as c:
+        assert c.execute(select(summary.c.sub_stage)).scalar_one()=="eNACH Mandate"
+        saved=c.execute(select(state.c.agreement)).scalar_one()["signed_document"]
+        dbdoc=c.execute(select(docs).where(docs.c.id==saved["id"])).mappings().one()
+        content,_=api.get_private_object(dbdoc["storage_key"])
+        assert sha256(content).hexdigest()==saved["sha256"]
+        pages=PdfReader(BytesIO(content)).pages
+        assert len(pages)==1
+        if agreement_mode=="MOCK":
+            assert "MOCK ESIGN - NOT LEGALLY SIGNED" in pages[0].extract_text()
+            assert dbdoc["review_status"]=="PENDING"
+        else:
+            assert dbdoc["review_status"]=="VERIFIED"
+
+    # Test-only mandate branch: the verified agreement advances to clearance,
+    # but MITC is not a substitute for the missing KFS.
+    monkeypatch.setenv("ENVIRONMENT","local")
+    monkeypatch.setenv("SIGNDESK_ENVIRONMENT","LOCAL")
+    monkeypatch.setenv("SIGNDESK_LOCAL_MODE","MOCK")
+    mandate=client.post(base+"/enach",headers=headers,json={"account_reference":"TEST-ACCOUNT","remarks":"Test only"})
+    assert mandate.status_code==200, mandate.text
+    clearance=client.post(base+"/pre-disbursement-clearance",headers=headers,json={"remarks":"Test clearance"})
+    assert clearance.status_code==409, clearance.text
+    assert "KFS" in clearance.json()["detail"]
+    with engine.connect() as c:
+        assert c.execute(select(summary.c.sub_stage)).scalar_one()=="Pre-disbursement Clearance"

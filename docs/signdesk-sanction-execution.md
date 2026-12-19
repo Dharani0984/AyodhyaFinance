@@ -181,3 +181,18 @@ copyable for manual distribution; if clipboard access is denied, select and copy
 the field. The provider must actually return an HTTPS invitation link. Missing links
 are shown explicitly; no link is fabricated. SMS, provider polling and signed PDF
 retrieval remain out of scope until the verified vendor contracts are supplied.
+
+### Post-Ops agreement workflow
+
+Approve the actual agreement and applicable annexure templates for the accepted
+customer language and product. Set their Condition JSON to include
+`"execution_stage":"POST_OPS"` (merge with any other required conditions).
+Agreement Generation now renders only that explicit approved set and merges it
+into one PDF; it will not manufacture a legal agreement from placeholder text.
+At Agreement Verification compare the approved version and terms. At eSign,
+choose Manual signed agreement, select the signed PDF, verify signatures/stamps
+and confirm. The backend records the artifact against the original hash and moves
+to eNACH Mandate in the same transaction. Mock eSign is available only with
+explicit non-production MOCK configuration/confirmation, creates a watermarked
+PDF, and cannot satisfy non-MOCK clearance. The existing verified KFS clearance
+requirement is retained; approving MITC does not stand in for the KFS.
