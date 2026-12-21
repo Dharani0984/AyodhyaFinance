@@ -23,10 +23,10 @@ from app.modules.los.services.document_storage import put_private_object, get_pr
 from app.modules.los.services.sanction_execution import execution_pair, verify_source, verify_pdf_integrity, mock_stamp_pdf, mock_sign_pdf, mock_payout_pdf, validate_manual_copies
 from app.modules.los.services.credit_rules import super_admin_decision_denied
 from app.modules.los.services.application_queries import (
-    count_blocking_queries, lock_query_case, require_no_blocking_queries,
+    count_blocking_queries, lock_query_case, require_no_blocking_queries, query_tat_rows, query_adjusted_tat,
 )
 from app.modules.masters.public import (
-    add_working_hours, get_reason_code, is_working_day, list_reason_codes, list_workflow_templates,
+    add_working_hours, get_reason_code, is_working_day, list_reason_codes, list_workflow_templates, working_hours_between,
 )
 from app.modules.product_policy.public import (
     calculate_fee_breakup, calculate_schedule, fee_breakups_match, get_application_product, ProductUnavailable,
@@ -420,6 +420,15 @@ def create_post_sanction_router(actor_dependency):
         rows = list_workflow_templates(template_type, record["product_code"])
         return [item["description"] for item in rows if item.get("code", "").endswith("_EN")]
 
+    def projected_tat(row, branch_id, timestamp, query_rows):
+        try:
+            return query_adjusted_tat(row.get("tat_due_at"), row["stage_entered_at"], timestamp, query_rows,
+                lambda start, end: working_hours_between(start, end, branch_id),
+                lambda start, hours: add_working_hours(start, hours, branch_id))
+        except (RuntimeError, ValueError, TypeError):
+            return {"tat_due_at": None, "tat_paused_by_query": False, "tat_breached": False,
+                    "tat_configuration_required": True}
+
     @router.get("/cases/{application_id}")
     def post_sanction_case(application_id: int, user: int = Depends(actor_dependency)):
         record = case_record(application_id, user)
@@ -428,17 +437,21 @@ def create_post_sanction_router(actor_dependency):
         if execution:
             state["sanction"] = dict(state["sanction"], signdesk_execution=dict(execution,
                 signers=[{k:v for k,v in signer.items() if k != "invitation_link"} for signer in execution.get("signers", [])]))
-        state["tat_breached"] = bool(state.get("tat_due_at") and now() > state["tat_due_at"])
+
         conditions = table("los", "credit_conditions")
         documents = table("los", "application_documents")
         with database("los").connect() as connection:
-            open_queries = count_blocking_queries(connection, table("los", "application_queries"), application_id)
+            queries = table("los", "application_queries")
+            open_queries = count_blocking_queries(connection, queries, application_id)
+            timing = query_tat_rows(connection, queries, {application_id}).get(application_id, []) if open_queries or state.get("tat_due_at") else []
             condition_rows = connection.execute(select(conditions).where(conditions.c.application_id == application_id).order_by(conditions.c.id)).mappings().all()
             document_rows = connection.execute(select(documents.c.id, documents.c.category, documents.c.stage,
                 documents.c.sub_stage, documents.c.file_name, documents.c.sha256, documents.c.review_status,
                 documents.c.uploaded_at).where(documents.c.application_id == application_id).order_by(documents.c.id)).mappings().all()
             approval_rows = connection.execute(select(approval_table()).where(
                 approval_table().c.application_id == application_id).order_by(approval_table().c.created_at.desc())).mappings().all()
+        state.update(projected_tat({"tat_due_at": state.get("tat_due_at"), "stage_entered_at": record["stage_entered_at"]},
+            record["branch_id"], now(), timing))
         credit_terms, credit_terms_error = None, None
         try:
             _, credit_terms = approved_credit(record)
@@ -487,6 +500,8 @@ def create_post_sanction_router(actor_dependency):
                     applications.c.branch_id == branch_id,
                     summary.c.stage.in_(["Sanction", "Post-Ops", "QC", "Disbursal"]),
                     summary.c.status.notin_(["Completed", "Rejected", "Cancelled"]))).mappings().all()
+            timings = query_tat_rows(connection, table("los", "application_queries"), {row["id"] for row in rows})
+        timestamp = now()
         items = []
         for row in rows:
             record = case_record(row["id"], user)
@@ -499,8 +514,8 @@ def create_post_sanction_router(actor_dependency):
             if roles.intersection(owners | {"ADMIN", "SUPER_ADMIN"}):
                 item = dict(row)
                 item.pop("sanction", None)
-                items.append(item | {"tat_age_hours": round((now()-row["stage_entered_at"]).total_seconds()/3600, 1),
-                    "tat_breached": bool(row["tat_due_at"] and now() > row["tat_due_at"])})
+                items.append(item | {"tat_age_hours": round((timestamp-row["stage_entered_at"]).total_seconds()/3600, 1)}
+                    | projected_tat(row, branch_id, timestamp, timings.get(row["id"], [])))
         return {"items": items}
 
     @router.get("/cases/{application_id}/options")

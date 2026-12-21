@@ -169,3 +169,11 @@ Reported means the scenario is recorded but has not been reproduced on a seeded 
 | DOC-OWNER-01 | High | The allocation queue could manually substitute a different employee on an already pinned case. Manual and bulk choices now honor the recorded operator, with a transactional recheck. Existing stage maps are not rewritten. |
 | DOC-OWNER-02 | High | The old Branch 1 demo mapping made the Sanction officer ineligible for Post-Ops and Disbursal. New isolated Branch 1 demo mappings use a shared Workflow Officer level; the existing approved team/access configuration must be reviewed separately. |
 | DOC-CHECKER-01 | High | Branch role and amount authority alone were insufficient: payout checker review now also requires an active member of the case's currently approved Disbursal team. Separate maker and checker and Super Admin restrictions are retained. |
+
+## Party evidence and clarification follow-up
+
+| ID | Severity | Resolution / remaining limitation |
+|---|---|---|
+| DOC-PARTY-01 | High | New uploads can be tagged to a saved borrower, co-applicant or guarantor and filtered in subsequent case views. Cross-case or ambiguous references are rejected and related-party evidence does not satisfy the primary checklist. Existing untagged evidence and signed artifacts are not relabelled. |
+| DOC-QUERY-02 | High | Application Query now reads and writes real case queries; downstream actions use branch-scoped assignee and reviewer authority. The shared cross-case query inbox and dual-signer vendor verification remain open. |
+| DOC-TAT-01 | High | Downstream case and task views account for open, responded and reopened clarification pauses and use working hours on resume. Exact historical windows unavailable before migration are not backfilled. Other allocation and Credit TAT clocks were not changed. |

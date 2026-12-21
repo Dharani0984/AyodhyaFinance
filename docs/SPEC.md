@@ -414,3 +414,22 @@ QC steps, and DISBURSEMENT001 for the payout checker. Existing stage maps are no
 overwritten by seeding. For an existing local database, the approved Sanction,
 Post-Ops and Disbursal mappings must all accept the recorded operator's team level
 and the operator must hold the effective branch roles for all three stages.
+
+### Party evidence and case clarification clocks
+
+Application and later case screens use an optional saved case-party reference
+for new evidence; no filename or document category is used to guess historical
+ownership. Uploaded files remain in the case repository and are filterable by
+borrower, saved co-applicant or guarantor. A related-party upload cannot be
+used to satisfy a primary or case-level document checklist. Existing untagged
+evidence retains its previous checklist behavior and remains visible.
+Application copies its party reference into the canonical LOS document without
+duplicating file bytes. A removed party does not reassign or delete evidence.
+
+The Application case Query tab and downstream case Query actions use the same
+case-scoped clarification records. Downstream responses require the assigned
+role on the branch (or existing Super Admin scope); the raiser or an authorized
+admin may review/clear/reopen. Existing Sales/Pre-Ops clarification permissions
+are retained. Responded queries still block progression until they are cleared.
+Sanction through Disbursal case and task views compute TAT from the approved
+working calendar, union overlapping pause windows and retain prior breaches.

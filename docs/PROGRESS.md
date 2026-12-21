@@ -380,3 +380,22 @@ Use the existing local demo password. Sign out between accounts. Do not reset da
   unavailable in this runner; the alternative fresh SQLite bootstrap hit the
   existing customer 0003 migration's unsupported constraint alteration. This
   does not alter or reset any existing user database.
+
+## A–D follow-up: party evidence, query permissions, and TAT
+
+- Added optional saved-party tags to Application and later-stage evidence, per-party
+  filtering, and a document query linked to a particular saved party. Existing
+  files and signatures are not copied, altered, or assigned to guessed parties.
+  Related-party uploads do not satisfy the main applicant/case checklist.
+- Added an operational Application Query tab. Downstream responders use the actual
+  assigned branch role, and the raiser or authorized reviewer clears/reopens.
+  Permissions returned by the API drive the available actions on the case screens.
+- Added durable query pause windows and working-time TAT projection for the
+  Sanction/Post-Ops/QC/Disbursal workspace and task list. Overlapping intervals are
+  counted once; a query raised after a breach does not reset it.
+- Apply additive LOS migrations 0049 and 0050 using the normal development
+  migration process before testing. No historic query timing or document ownership
+  is fabricated. Existing dates and untouched signed artifacts remain intact.
+- Still open: complete cross-case query inbox and configured per-party signing
+  and QC for multiple guarantors; approved Kotak form and mapping; live SignDesk/
+  Easebuzz; and live MySQL Credit-to-payout acceptance. No UAT/production deployment.

@@ -25,7 +25,10 @@ from ayodhya.product_field_validation import validate_product_fields
 from app.modules.los.services.rule_registry import (evaluate_application_rules,
     missing_required_fields, section_validation_rule)
 from app.modules.los.services.application_section_access import can_resume_application_entry
-from app.modules.los.services.application_queries import count_blocking_queries, lock_query_case
+from app.modules.los.services.document_parties import validate_document_party, case_checklist_evidence
+from app.modules.los.services.application_queries import (
+    count_blocking_queries, lock_query_case, query_permissions,
+)
 from app.shared.events.bus import event_bus
 from app.shared.events.contracts import (
     BRANCH_CHANGED, BRANCH_CHANGED_VERSION, NOTIFICATION_REQUESTED, NOTIFICATION_REQUESTED_VERSION,
@@ -34,7 +37,7 @@ from app.shared.events.contracts import (
 )
 from app.modules.identity_org.public import (
     Actor, branch_access, branch_snapshot, branch_employees_by_roles, create_router as create_identity_router, current_actor as actor, identify,
-    employee_brief, register_approval_handlers, require_master_role, require_super_admin,
+    employee_brief, register_approval_handlers, require_master_role, require_super_admin, role_codes,
 )
 from app.shared.rule_registry import evaluate_preops_readiness, preops_step_completion_state
 from app.modules.los.public import (create_application_stage_router, create_credit_workflow_router, create_allocation_router,
@@ -774,7 +777,7 @@ def require_verified_documents(application_id, required_categories, message):
     documents = table("los", "application_documents")
     with database("los").connect() as connection:
         verified = set(connection.execute(select(documents.c.category).where(
-            documents.c.application_id == application_id, documents.c.review_status == "VERIFIED"
+            documents.c.application_id == application_id, documents.c.review_status == "VERIFIED", case_checklist_evidence(documents)
         )).scalars().all())
     missing = sorted(set(required_categories) - verified)
     if missing:
@@ -807,7 +810,7 @@ def require_application_documents(application_id, required_codes):
     with database("los").connect() as connection:
         uploaded = set(connection.execute(select(documents.c.category).where(
             documents.c.application_id == application_id,
-            documents.c.review_status != "REJECTED")).scalars().all())
+            documents.c.review_status != "REJECTED", case_checklist_evidence(documents))).scalars().all())
     missing = [code for code in required_codes if code not in uploaded]
     if missing:
         raise HTTPException(409, {"message": "Documents tab is incomplete",
@@ -999,7 +1002,7 @@ def case_detail(branch: int, number: str, user: Actor, *, allow_unavailable=Fals
                 history.c.application_id == row["id"], history.c.remarks.like("[RETURN_TO_STEP] %")
             ).order_by(history.c.id.desc()).limit(1)).mappings().one_or_none() if row else None
         accepted_documents = connection.execute(select(preops_documents.c.category).where(
-            preops_documents.c.application_id == row["id"], preops_documents.c.review_status == "VERIFIED"
+            preops_documents.c.application_id == row["id"], preops_documents.c.review_status == "VERIFIED", case_checklist_evidence(preops_documents)
         )).scalars().all() if row else []
         open_queries = count_blocking_queries(connection, preops_queries, row["id"]) if row else 0
     if row is None:
@@ -1580,8 +1583,13 @@ def list_application_documents(branch: int, number: str, user: Actor):
 async def upload_application_document(branch: int, number: str, user: Actor,
                                       category: str = Form(...), stage: str = Form(...),
                                       sub_stage: str = Form(...),
-                                      file: UploadFile = File(...)):
+                                      file: UploadFile = File(...), party_reference: str | None = Form(None)):
     record = case_detail(branch, number, user)
+    payload = (record.get("sections") or {}).get("co_applicants_guarantors")
+    reference = validate_document_party(party_reference, payload) if isinstance(party_reference, str) else None
+    documents = table("los", "application_documents")
+    if reference and "party_reference" not in documents.c:
+        raise HTTPException(503, "Apply the LOS document-party migration before tagging new evidence.")
     if stage not in {"Application", "Pre-Ops", "Credit", "Pre-Sanction", "Sanction", "Post-Ops", "Disbursal", "QC", "PSR", "Guarantor"}:
         raise HTTPException(422, "Unknown document stage")
     if stage in DOCUMENT_SUBSTAGES and sub_stage not in DOCUMENT_SUBSTAGES[stage]:
@@ -1628,13 +1636,13 @@ async def upload_application_document(branch: int, number: str, user: Actor,
         )
         if not valid_signature:
             raise HTTPException(415, "File content does not match the selected document type")
-        documents = table("los", "application_documents")
         now = datetime.now(timezone.utc).replace(tzinfo=None)
         with database("los").begin() as connection:
             inserted = connection.execute(documents.insert().values(
                 application_id=record["id"], stage=stage, sub_stage=sub_stage, category=category, file_name=safe_name,
                 storage_key=storage_key, mime_type=mime_type, size_bytes=size, sha256=digest.hexdigest(),
                 review_status="PENDING", uploaded_by=user, uploaded_at=now,
+                **({"party_reference": reference} if reference else {}),
             ))
             doc_id = inserted.inserted_primary_key[0]
     except Exception:
@@ -1687,6 +1695,7 @@ def review_application_document(branch: int, number: str, document_id: int,
         branch_access(user, branch, {"PREOPS", "ADMIN", "SUPER_ADMIN"})
     documents = table("los", "application_documents")
     with database("los").begin() as connection:
+        lock_query_case(connection, table("los", "los_summary"), record["id"])
         doc = connection.execute(select(documents).where(
             documents.c.id == document_id, documents.c.application_id == record["id"]
         )).mappings().one_or_none()
@@ -1730,20 +1739,41 @@ class ApplicationQueryInput(BaseModel):
     due_at: datetime | None = None
 
 
+def application_query_roles(user, branch):
+    return role_codes(user, branch) | (role_codes(user) & {"SUPER_ADMIN"})
+
+
+def require_query_action(query, user, roles, case, action, status_options):
+    if query["status"] not in status_options:
+        raise HTTPException(409, "This action is not available in the query's current status.")
+    if not query_permissions(query, user, roles, case["stage"], case["status"])[action]:
+        raise HTTPException(403, "Only the assigned branch role may respond, and only the query raiser or an authorized reviewer may clear or reopen.")
+
+
 @app.get("/api/branches/{branch}/cases/{number}/queries")
 def list_application_queries(branch: int, number: str, user: Actor):
     record = case_detail(branch, number, user)
     queries = table("los", "application_queries")
+    roles = application_query_roles(user, branch)
     with database("los").connect() as connection:
-        return connection.execute(select(queries).where(
+        items = connection.execute(select(queries).where(
             queries.c.application_id == record["id"]
         ).order_by(queries.c.id.desc())).mappings().all()
+    return [{k: v for k, v in row.items() if k != "tat_pause_windows"} | {
+        "permissions": query_permissions(row, user, roles, record["stage"], record["status"])
+    } for row in items]
 
 
 @app.post("/api/branches/{branch}/cases/{number}/queries", status_code=201)
 def raise_application_query(branch: int, number: str, data: ApplicationQueryInput, user: Actor):
     record = case_detail(branch, number, user)
     branch_access(user, branch)
+    if len(data.subject.strip()) < 2 or len(data.query_text.strip()) < 2:
+        raise HTTPException(422, "Enter a meaningful query subject and reason.")
+    reference = (data.linked_field or "").removeprefix("document-party-ref:")
+    if data.linked_field and data.linked_field.startswith("document-party-ref:"):
+        if not reference or not validate_document_party(reference, (record.get("sections") or {}).get("co_applicants_guarantors")):
+            raise HTTPException(422, "Select a saved party on this application.")
     available = branch_employees_by_roles(user, branch, [data.assigned_role])
     if not available:
         raise HTTPException(422, "Assigned role is unavailable")
@@ -1780,15 +1810,17 @@ def respond_application_query(branch: int, number: str, query_id: int,
                               data: ApplicationQueryResponse, user: Actor):
     record = case_detail(branch, number, user)
     queries = table("los", "application_queries")
+    roles = application_query_roles(user, branch)
+    if len(data.response_text.strip()) < 2:
+        raise HTTPException(422, "Enter a meaningful query response.")
     with database("los").begin() as connection:
+        current = lock_query_case(connection, table("los", "los_summary"), record["id"])
         query = connection.execute(select(queries).where(
             queries.c.id == query_id, queries.c.application_id == record["id"]
-        )).mappings().one_or_none()
+        ).with_for_update()).mappings().one_or_none()
         if query is None:
             raise HTTPException(404, "Query not found")
-        branch_access(user, branch, {"SM", "BM", "SUPER_ADMIN"})
-        if query["status"] not in {"OPEN", "REOPENED"}:
-            raise HTTPException(409, "Only an open or reopened query can be answered.")
+        require_query_action(query, user, roles, current, "respond", {"OPEN", "REOPENED"})
         connection.execute(queries.update().where(queries.c.id == query_id).values(
             response_text=data.response_text.strip(), responded_by=user,
             status="RESPONDED",
@@ -1800,17 +1832,17 @@ def respond_application_query(branch: int, number: str, query_id: int,
 
 @app.post("/api/branches/{branch}/cases/{number}/queries/{query_id}/clear")
 def clear_application_query(branch: int, number: str, query_id: int, user: Actor):
-    branch_access(user, branch, {"PREOPS", "ADMIN", "SUPER_ADMIN"})
+    roles = application_query_roles(user, branch)
     record = case_detail(branch, number, user)
     queries = table("los", "application_queries")
     now = datetime.now(timezone.utc).replace(tzinfo=None)
     with database("los").begin() as connection:
+        current = lock_query_case(connection, table("los", "los_summary"), record["id"])
         query = connection.execute(select(queries).where(queries.c.id == query_id,
             queries.c.application_id == record["id"]).with_for_update()).mappings().one_or_none()
         if query is None:
             raise HTTPException(404, "Query not found")
-        if query["status"] != "RESPONDED":
-            raise HTTPException(409, "Sales must respond before Ops can clear this query")
+        require_query_action(query, user, roles, current, "clear", {"RESPONDED"})
         paused = query.get("tat_paused_at")
         if paused:
             intake = table("los", "application_stage_cases")
@@ -1823,26 +1855,27 @@ def clear_application_query(branch: int, number: str, query_id: int, user: Actor
                     from_status=linked["status"], to_status=linked["status"], created_at=now,
                     details={"query_id": query_id, "since": paused.isoformat(), "until": now.isoformat()}))
         pause_seconds = int(query.get("tat_pause_seconds") or 0) + (int((now - paused).total_seconds()) if paused else 0)
-        connection.execute(queries.update().where(queries.c.id == query_id).values(
-            status="CLEARED", tat_paused_at=None, tat_pause_seconds=pause_seconds, updated_at=now))
+        updates = dict(status="CLEARED", tat_paused_at=None, tat_pause_seconds=pause_seconds, updated_at=now)
+        if paused and now >= paused and "tat_pause_windows" in queries.c:
+            updates["tat_pause_windows"] = [*(query.get("tat_pause_windows") or []), [paused.isoformat(), now.isoformat()]]
+        connection.execute(queries.update().where(queries.c.id == query_id).values(**updates))
     audit_case_action(user, record, "QUERY_CLEARED", new_value={"query_id": query_id, "status": "CLEARED", "tat_pause_seconds": pause_seconds})
     return {"status": "CLEARED", "tat_pause_seconds": pause_seconds}
 
 
 @app.post("/api/branches/{branch}/cases/{number}/queries/{query_id}/reopen")
 def reopen_application_query(branch: int, number: str, query_id: int, user: Actor):
-    branch_access(user, branch, {"PREOPS", "ADMIN", "SUPER_ADMIN"})
+    roles = application_query_roles(user, branch)
     record = case_detail(branch, number, user)
     queries = table("los", "application_queries")
     now = datetime.now(timezone.utc).replace(tzinfo=None)
     with database("los").begin() as connection:
-        lock_query_case(connection, table("los", "los_summary"), record["id"])
+        current = lock_query_case(connection, table("los", "los_summary"), record["id"])
         query = connection.execute(select(queries).where(queries.c.id == query_id,
             queries.c.application_id == record["id"]).with_for_update()).mappings().one_or_none()
         if query is None:
             raise HTTPException(404, "Query not found")
-        if query["status"] not in {"RESPONDED", "CLEARED"}:
-            raise HTTPException(409, "Only responded or cleared queries can be reopened")
+        require_query_action(query, user, roles, current, "reopen", {"RESPONDED", "CLEARED"})
         connection.execute(queries.update().where(queries.c.id == query_id).values(
             status="REOPENED", tat_paused_at=query["tat_paused_at"] or now, updated_at=now))
     audit_case_action(user, record, "QUERY_REOPENED", new_value={"query_id": query_id, "status": "REOPENED"})
@@ -2113,7 +2146,7 @@ def application_workflow_action(branch: int, number: str, data: WorkflowActionIn
         ).mappings().all()}
         verified_documents = connection.execute(select(documents.c.category).where(
             documents.c.application_id == record["id"],
-            documents.c.review_status == "VERIFIED",
+            documents.c.review_status == "VERIFIED", case_checklist_evidence(documents),
         )).scalars().all()
         loan = connection.execute(select(requirement).where(
             requirement.c.application_id == record["id"]

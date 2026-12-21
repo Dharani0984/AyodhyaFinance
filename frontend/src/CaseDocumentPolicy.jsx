@@ -1,7 +1,7 @@
 import React,{useEffect,useState} from 'react';
 
 const stageCode=stage=>String(stage||'').toUpperCase().replaceAll('-','_').replaceAll(' ','_');
-export default function CaseDocumentPolicy({request,applicationId,stage,onQuery,onRequest}){
+export default function CaseDocumentPolicy({request,applicationId,stage,onQuery,onRequest,partyOptions}){
   const [showRequest,setShowRequest]=useState(false),[requestBusy,setRequestBusy]=useState(false),[requestError,setRequestError]=useState(''),[notice,setNotice]=useState('');
   const [language,setLanguage]=useState('EN'),[policy,setPolicy]=useState(null),[error,setError]=useState('');
   useEffect(()=>{
@@ -16,14 +16,14 @@ export default function CaseDocumentPolicy({request,applicationId,stage,onQuery,
     {showRequest&&<form className="form-grid" onSubmit={async e=>{
       e.preventDefault();const form=e.currentTarget;const data=Object.fromEntries(new FormData(form));
       setRequestBusy(true);setRequestError('');setNotice('');
-      try{await onRequest({subject:'Document request: '+data.document_name,linked_field:'document-party:'+data.party,
+      try{await onRequest({subject:'Document request: '+data.document_name,linked_field:partyOptions?(data.party?'document-party-ref:'+data.party:null):'document-party:'+data.party,
         linked_document_id:null,assigned_role:data.assigned_role,query_text:data.reason,due_at:new Date(data.due_at).toISOString()});
         setNotice('Document request raised. Open Query to follow the response.');setShowRequest(false);
       }catch(error){setRequestError(error.message);}finally{setRequestBusy(false);}
     }}>
       <label>Document needed<input name="document_name" required maxLength="120"/></label>
-      <label>Party<select name="party"><option>Borrower</option><option>Co-applicant</option><option>Guarantor</option><option>Company</option></select></label>
-      <label>Assign to role<select name="assigned_role"><option>SM</option><option>BM</option></select></label>
+      <label>Party<select name="party">{partyOptions?<><option value="">Case-level document</option>{partyOptions.map(party=><option key={party.value} value={party.value}>{party.label}</option>)}</>:<option>Borrower</option>}</select></label>
+      <label>Assign to role<select name="assigned_role">{["SM","BM","PREOPS","CREDIT","PRESANCTION","SANCTION","POSTOPS","QC","DISBURSEMENT"].map(role=><option key={role}>{role}</option>)}</select></label>
       <label>Due date<input name="due_at" type="datetime-local" required/></label>
       <label>Reason<textarea name="reason" required minLength="2" maxLength="2000"/></label>
       <button type="submit" disabled={requestBusy} title={requestBusy?'Sending request':''}>Raise document query</button>

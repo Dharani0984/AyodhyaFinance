@@ -9,6 +9,7 @@ import uuid
 from cryptography.fernet import Fernet
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
+from app.modules.los.services.document_parties import case_checklist_evidence
 from sqlalchemy import func, select
 
 from app.modules.audit.public import make_event, publish_event
@@ -128,7 +129,7 @@ def create_preops_router(actor_dependency, identify, branch_access, case_loader,
         queries = table("los", "application_queries")
         with database("los").connect() as connection:
             document_rows = connection.execute(select(docs.c.category, docs.c.review_status).where(
-                docs.c.application_id == record["id"])).mappings().all()
+                docs.c.application_id == record["id"], case_checklist_evidence(docs))).mappings().all()
             open_queries = connection.scalar(select(func.count()).select_from(queries).where(
                 queries.c.application_id == record["id"], queries.c.status.in_(["OPEN", "RESPONDED", "REOPENED"]))) or 0
         config = record.get("configuration") or {}

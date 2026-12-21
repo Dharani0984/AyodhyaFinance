@@ -34,6 +34,7 @@ from app.modules.los.services.application_clock import application_clocks
 from app.modules.los.services.application_rules import active_product_pan_matches, age_in_years, matches_step_owner, product_limit_failures, valid_mobile
 from app.modules.los.services.rule_registry import missing_required_fields, section_validation_rule
 from app.modules.los.services.customer_onboarding import clean_draft, validate_profile, borrower_projection
+from app.modules.los.services.document_parties import validate_document_party, is_case_checklist_evidence
 from app.modules.los.services.nominee import application_parties, sync_nominee_from_party, validate_nominee
 
 logger = logging.getLogger("ayodhya.application_stage")
@@ -779,7 +780,8 @@ def create_application_stage_router(actor_dependency):
         case_id = row["id"]
         saved = {item["section_code"]: dict(item) for item in connection.execute(
             select(sections).where(sections.c.case_id == case_id)).mappings()}
-        uploaded = [{**item, "category": item["document_code"]} for item in intake_documents(connection, row)]
+        uploaded = [{**item, "category": item["document_code"]} for item in intake_documents(connection, row)
+                    if is_case_checklist_evidence(item)]
         photos = connection.execute(select(psr_photos).where(psr_photos.c.case_id == case_id)).mappings().all()
         readiness = evaluate_application_rules(application_readiness_config(product),
             product_fields=row.get("payload") or {}, sections=saved, documents=uploaded,
@@ -851,7 +853,7 @@ def create_application_stage_router(actor_dependency):
             fee_breakup = None
         configuration = application_readiness_config(product_master)
         saved_sections = {item["section_code"]: dict(item) for item in sections_rows}
-        readiness_documents = [{**dict(item), "category": item.get("document_code")} for item in documents]
+        readiness_documents = [{**dict(item), "category": item.get("document_code")} for item in documents if is_case_checklist_evidence(item)]
         application_readiness = evaluate_application_rules(configuration,
             product_fields=row.get("payload") or {}, sections=saved_sections, documents=readiness_documents, queries=queries, photos=psr_rows)
         return {**row, **linked_customer(row, include_profile=True), "product_configuration": configuration, "queries": queries, "application_clocks": clocks,
@@ -1012,7 +1014,7 @@ def create_application_stage_router(actor_dependency):
     @router.post("/cases/{case_id}/documents", status_code=201)
     async def upload_document(case_id: int, file: UploadFile = File(...),
         document_code: str = Form(...), password_protected: bool = Form(False),
-        received_physically: bool = Form(False), request: Request = None,
+        received_physically: bool = Form(False), party_reference: str | None = Form(None), request: Request = None,
         user: int = Depends(actor_dependency)):
         row = get_case(case_id, user, write=True)
         if row["sales_locked"]:
@@ -1035,16 +1037,22 @@ def create_application_stage_router(actor_dependency):
         digest = hashlib.sha256(content).hexdigest()
         from app.modules.los.services.document_storage import put_private_object
         safe_filename = (file.filename or "upload")[-160:]
-        storage_key = put_private_object(f"application/{case_id}/{uuid.uuid4().hex}_{safe_filename}", content,
-                                         file.content_type or "application/octet-stream")
         stamp = now()
         with database("los").begin() as connection:
             row = lock_case(connection, case_id)
+            payload = connection.scalar(select(sections.c.payload).where(sections.c.case_id == case_id,
+                sections.c.section_code == "co_applicants_guarantors")) if isinstance(party_reference, str) and party_reference else None
+            reference = validate_document_party(party_reference, payload) if isinstance(party_reference, str) else None
+            if reference and "party_reference" not in docs.c:
+                raise HTTPException(503, "Apply the LOS document-party migration before tagging new evidence.")
+            storage_key = put_private_object(f"application/{case_id}/{uuid.uuid4().hex}_{safe_filename}", content,
+                                             file.content_type or "application/octet-stream")
             result = connection.execute(docs.insert().values(case_id=case_id, document_code=document_code,
                 file_name=file.filename or "upload", mime_type=file.content_type or "application/octet-stream",
                 size_bytes=len(content), sha256=digest, storage_key=storage_key,
                 password_protected=password_protected, received_physically=received_physically,
-                review_status="PENDING", uploaded_by=user, uploaded_at=stamp))
+                review_status="PENDING", uploaded_by=user, uploaded_at=stamp,
+                **({"party_reference": reference} if reference else {})))
             doc_id = result.inserted_primary_key[0]
             if row.get("legacy_application_id"):
                 canonical_documents = table("los", "application_documents")
@@ -1055,16 +1063,17 @@ def create_application_stage_router(actor_dependency):
                     mime_type=file.content_type or "application/octet-stream",
                     size_bytes=len(content), sha256=digest, review_status="PENDING",
                     uploaded_by=user, uploaded_at=stamp,
+                    **({"party_reference": reference} if reference else {}),
                 ))
             readiness, _, target = refresh_entry(connection, row, product_master, user)
             history_entry(connection, case_id, user, "DOCUMENT_UPLOADED", row["step"], row["step"],
-                          row["status"], row["status"], {"document_id": doc_id, "document_code": document_code})
+                          row["status"], row["status"], {"document_id": doc_id, "document_code": document_code, "party_reference": reference})
         publish_change(user, "application_document", doc_id, "UPLOAD", row["branch_id"],
-                       new_value={"document_code": document_code, "sha256": digest, "size_bytes": len(content)}, request=request)
+                       new_value={"document_code": document_code, "sha256": digest, "size_bytes": len(content), "party_reference": reference}, request=request)
         event_bus.publish("los.document.scan.requested", 1, __import__(
             "app.modules.los.events.contracts", fromlist=["DocumentScanRequestedV1"]
         ).DocumentScanRequestedV1(document_id=doc_id, storage_key=storage_key, sha256=digest))
-        return {"id": doc_id, "document_code": document_code, "sha256": digest,
+        return {"id": doc_id, "document_code": document_code, "sha256": digest, "party_reference": reference,
                 "uploaded_at": stamp.isoformat(), "application_readiness": readiness}
 
     @router.post("/cases/{case_id}/psr/photos", status_code=201)
