@@ -1438,7 +1438,6 @@ function App() {
           : ['Sanction','Post-Ops','QC','Disbursal'].includes(viewedStage)
             ? <PostSanctionWorkspace key={detail.id} request={request} applicationId={detail.id} stage={viewedStage}
                 step={activeSubstage} session={session} onUpdated={load}
-                packPanel={detailTab==='Stage'&&(viewedStage==='Post-Ops'&&activeSubstage==='Agreement Generation')&&<DocumentPackPanel documentPacks={documentPacks} insuranceStatus={insuranceStatus} busy={busy} onGenerate={generateDocumentPack} canGenerate={['Sanction','Post-Ops'].includes(detail.stage)&&(session?.role_codes||[]).some(role=>['OPS','POSTOPS','POST_OPS','ADMIN','SUPER_ADMIN'].includes(role)||(detail.stage==='Sanction'&&role==='SANCTION'))} generationUnavailable={viewedStage==='Sanction'&&!(session?.role_codes||[]).some(role=>['SANCTION','OPS','POSTOPS','POST_OPS','ADMIN','SUPER_ADMIN'].includes(role))} readiness={packReadiness} packFailure={packFailure} onNavigate={goToPackReadinessItem} onRefresh={refreshPackReadiness}/>}
                 onNavigateStep={nextStep=>{setViewedSubstage(nextStep);inspectStage(viewedStage);setDetailTab('Stage');}} />
           : <><section className="panel workflow">
           <div className="section-title"><div><span className="eyebrow">{stageLabels[viewedStage]||viewedStage}</span><h2>{activeSubstage}</h2></div><span className="status-pill">{isCurrentSubstage ? detail.status : viewedStage===detail.stage?'Not reached':stageHistory.length + ' updates'}</span></div>

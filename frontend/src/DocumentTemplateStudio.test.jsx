@@ -100,3 +100,18 @@ describe('Document template studio',()=>{
     expect(screen.getByRole('button',{name:'Save draft version'})).toBeTruthy();
   });
 });
+
+it('persists a product-specific Post-Ops assignment and opt-in condition',async()=>{
+  const request=vi.fn(async(path,payload,method)=>method==='POST'?{id:9,version:1}:{items:[]});
+  render(<DocumentTemplateStudio request={request} products={[{product_code:'PERSONAL_EMPLOYEE'}]} session={admin} initialProductCode="PERSONAL_EMPLOYEE"/>);
+  fireEvent.click(await screen.findByRole('button',{name:'New HTML template'}));
+  fireEvent.change(screen.getByLabelText('Document code'),{target:{value:'MY-INSURANCE'}});
+  fireEvent.change(screen.getByLabelText('Document title'),{target:{value:'Insurance form'}});
+  fireEvent.change(screen.getByLabelText(/Workflow assignment/),{target:{value:'POST_OPS'}});
+  fireEvent.change(screen.getByLabelText(/Condition JSON/),{target:{value:'{"insurance_elected":true}'}});
+  fireEvent.change(screen.getByLabelText('HTML body'),{target:{value:'<p>Insurance test wording</p>'}});
+  fireEvent.click(screen.getByRole('button',{name:'Save draft version'}));
+  await waitFor(()=>expect(request).toHaveBeenCalledWith('/documents/templates',expect.objectContaining({
+    product_code:'PERSONAL_EMPLOYEE',condition_json:{insurance_elected:true,execution_stage:'POST_OPS'}
+  }),'POST'));
+});

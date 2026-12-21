@@ -38,10 +38,14 @@ const FIELDS = [
   ['insurance.nominee.address','Insurance nominee address','Insurance'],
 ];
 
+const workflowStage = row => row.stage==='POST_DISBURSAL'?'POST_DISBURSAL':row.execution_stage||
+  row.condition_json?.execution_stage||(['ABFPL/PL/LD-01','ABFPL/PL/LD-02'].includes(row.doc_code)?'SANCTION':
+  ['ABFPL/PL/LD-10','ABFPL/PL/LD-14'].includes(row.doc_code)?'POST_OPS':'UNASSIGNED');
+const stageLabel = value => ({SANCTION:'Sanction',POST_OPS:'Post-Ops',UNASSIGNED:'Not assigned',POST_DISBURSAL:'Post-disbursal'})[value]||'Invalid assignment';
 const blankTemplate = (productCode='PERSONAL_EMPLOYEE') => ({
   id:null,doc_code:'',title:'',product_code:productCode,stage:'PRE_DISBURSAL',language:'EN',
   signers:'borrower',required:true,customer_facing:true,include_in_pack:true,
-  condition_json:'{}',sort_order:'10',required_fields:'[]',html_body:'',
+  condition_json:'{}',execution_stage:'',sort_order:'10',required_fields:'[]',html_body:'',
   change_reason:'Configure product document template',
 });
 const parseJson = (value,label) => {
@@ -68,7 +72,7 @@ export default function DocumentTemplateStudio({request,products=[],session,init
   function openEditor(row=null, editCurrent=false) {
     setError('');setNotice('');
     if(!row){setEditor(blankTemplate(productCode==='*'?(productCodes[1]||'PERSONAL_EMPLOYEE'):productCode));return;}
-    setEditor({...row,id:editCurrent?row.id:null,signers:(row.signers||[]).join(', '),condition_json:JSON.stringify(row.condition_json||{},null,2),
+    setEditor({...row,execution_stage:workflowStage(row),id:editCurrent?row.id:null,signers:(row.signers||[]).join(', '),condition_json:JSON.stringify(row.condition_json||{},null,2),
       required_fields:JSON.stringify(row.required_fields||[],null,2),sort_order:String(row.sort_order||10),
       change_reason:editCurrent?'Update current draft wording':`Create new version from ${row.doc_code} v${row.version}`});
   }
@@ -94,6 +98,12 @@ export default function DocumentTemplateStudio({request,products=[],session,init
       const signers=editor.signers.split(',').map(value=>value.trim()).filter(Boolean);
       let requiredFields=parseJson(editor.required_fields,'Required fields');
       const condition=parseJson(editor.condition_json,'Condition');
+      if(!condition||Array.isArray(condition)||typeof condition!=='object')throw new Error('Condition must be a JSON object.');
+      if(editor.stage==='PRE_DISBURSAL')condition.execution_stage=editor.execution_stage||workflowStage({...editor,execution_stage:undefined,condition_json:condition});
+      else delete condition.execution_stage;
+      const pair=['ABFPL/PL/LD-01','ABFPL/PL/LD-02'].includes(editor.doc_code.trim());
+      if(condition.execution_stage==='SANCTION'&&!pair)throw new Error('Only the Sanction Order (LD-01) and KFS (LD-02) can be assigned to Sanction.');
+      if(condition.execution_stage==='POST_OPS'&&pair)throw new Error('Sanction Order and KFS cannot be assigned to Post-Ops.');
       if(!Array.isArray(requiredFields))throw new Error('Required fields must be a JSON array of variable names.');
       if(!editor.html_body.trim())throw new Error('Paste the approved HTML document content before saving.');
       const customFields=[...editor.html_body.matchAll(/{{\s*((?:preops|credit)\.[a-zA-Z0-9_.-]+)\s*}}/g)].map(match=>match[1]);
@@ -118,7 +128,7 @@ export default function DocumentTemplateStudio({request,products=[],session,init
   return <section className="document-template-studio">
     <section className="panel document-template-intro">
       <div><span className="eyebrow">PRODUCT DOCUMENTS · HTML TO PDF</span><h2>Document templates</h2>
-        <p>Configure a separate version per product, stage and language. Import or paste HTML, then insert values from Application, Pre-Ops, Credit and Insurance data. PDF or Word samples must first be converted to HTML; review and preserve approved legal wording.</p></div>
+        <p>Assign each document to its product, workflow step and language. Sanction uses only LD-01 and LD-02. Post-Ops uses its assigned approved templates; not-assigned documents are excluded from workflow generation. Import or paste HTML, then insert values from Application, Pre-Ops, Credit and Insurance data. PDF or Word samples must first be converted to HTML; review and preserve approved legal wording.</p></div>
       <label>Product filter<select value={productCode} onChange={event=>setProductCode(event.target.value)}>{productCodes.map(code=><option key={code} value={code}>{code==='*'?'All products':code}</option>)}</select></label>
       <button className="accent" type="button" disabled={!isAdmin} onClick={()=>openEditor()}>New HTML template</button>
     </section>
@@ -127,6 +137,7 @@ export default function DocumentTemplateStudio({request,products=[],session,init
     <section className="panel catalog-table"><div className="section-title"><div><span className="eyebrow">VERSIONED CONTENT</span><h2>{rows.length} template versions</h2></div><small>Edit drafts in place; approved versions remain unchanged. Drafts never enter a generated pack.</small></div>
       <DataTable rows={rows} initialSortKey="sort_order" columns={[
         {key:'title',label:'Document',render:row=><><strong>{row.title}</strong><small>{row.doc_code} · {row.product_code} · {row.stage?.replaceAll('_',' ')}</small></>},
+        {key:'execution_stage',label:'Workflow assignment',render:row=><>{stageLabel(workflowStage(row))}{!row.include_in_pack&&row.include_in_pack!==undefined?' · Excluded':''}{row.effective_for_product===true&&<small>Current for selected product</small>}{row.effective_for_product===false&&row.approval_status==='APPROVED'&&<small>Historical / overridden</small>}</>},
         {key:'language',label:'Language'},
         {key:'version',label:'Version',render:row=>`v${row.version}`},
         {key:'approval_status',label:'Status',render:row=><StatusChip value={row.approval_status}/>},
@@ -142,10 +153,11 @@ export default function DocumentTemplateStudio({request,products=[],session,init
           <label>Document title<input required minLength="2" maxLength="180" value={editor.title} onChange={event=>setEditor({...editor,title:event.target.value})} placeholder="Sanction Letter"/></label>
           <label>Product<select disabled={Boolean(editor.id)} value={editor.product_code} onChange={event=>setEditor({...editor,product_code:event.target.value})}>{codeChoices.map(code=><option key={code}>{code}</option>)}<option value="*">All products</option></select></label>
           <label>Stage<select value={editor.stage} onChange={event=>setEditor({...editor,stage:event.target.value})}><option value="PRE_DISBURSAL">Pre-disbursal</option><option value="POST_DISBURSAL">Post-disbursal</option></select></label>
+          {editor.stage==='PRE_DISBURSAL'&&<label>Workflow assignment<select value={editor.execution_stage||workflowStage({...editor,condition_json:{}})} onChange={event=>setEditor({...editor,execution_stage:event.target.value})}><option value="UNASSIGNED">Not assigned to workflow</option><option value="SANCTION">Sanction Order + KFS</option><option value="POST_OPS">Post-Ops · Agreement generation</option></select><small>Only approved, included documents in the selected customer language are generated.</small></label>}
           <label>Language<select disabled={Boolean(editor.id)} value={editor.language} onChange={event=>setEditor({...editor,language:event.target.value})}><option value="EN">English</option><option value="TE">Telugu</option></select></label>
           <label>Order in PDF<input required type="number" min="1" value={editor.sort_order} onChange={event=>setEditor({...editor,sort_order:event.target.value})}/></label>
           <label>Signer roles<input value={editor.signers} onChange={event=>setEditor({...editor,signers:event.target.value})} placeholder="borrower, guarantor, company"/><small>Comma-separated: borrower, co_borrower, guarantor, company</small></label>
-          <label>Condition JSON<input value={editor.condition_json} onChange={event=>setEditor({...editor,condition_json:event.target.value})} placeholder="{}"/><small>Optional pack condition, such as insurance_offered.</small></label>
+          <label>Condition JSON<input value={editor.condition_json} onChange={event=>setEditor({...editor,condition_json:event.target.value})} placeholder="{}"/><small>Optional condition, e.g. insurance_elected (opt-in only) or insurance_offered (offer/election form).</small></label>
           <label className="document-template-wide">Required fields JSON<input value={editor.required_fields} onChange={event=>setEditor({...editor,required_fields:event.target.value})} placeholder={'["borrower.full_name"]'}/></label>
           <div className="document-template-wide document-variable-picker"><strong>Insert dynamic value</strong><div>{FIELDS.map(([key,label,source])=><button key={key} type="button" className="secondary" title={`${source} · {{${key}}}`} onClick={()=>insertField(key)}>{label}</button>)}</div><label className="document-custom-variable">Add a custom Pre-Ops/Credit field path<input value={customPath} onChange={event=>setCustomPath(event.target.value)} placeholder="credit.employer_reference"/><button type="button" className="secondary" disabled={!/^(preops|credit)\.[A-Za-z0-9_.-]+$/.test(customPath)} onClick={()=>{try{insertCustomField();}catch(failure){setError(failure.message);}}}>Insert and collect this field</button><small>Fields under <code>preops.*</code> appear in Pre-Ops; <code>credit.*</code> appear in Credit. They are required and saved against the application.</small></label></div>
           <label className="document-template-wide">Import HTML file<input type="file" accept=".html,.htm,text/html" onChange={async event=>{const file=event.target.files?.[0];if(!file)return;try{const body=await file.text();setEditor(current=>({...current,html_body:body}));setError('');}catch{setError('Could not read the selected HTML file.');}event.target.value='';}}/><small>Choose a locally saved .html or .htm template. Uploading a PDF or Word sample is not supported here.</small></label>

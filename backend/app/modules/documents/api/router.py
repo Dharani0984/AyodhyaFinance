@@ -188,6 +188,17 @@ def create_router(actor_dependency, identify, context_loader):
         audit(user, 0, "STAMP_DUTY_RULE_APPROVED", request, {"rule_id": rule_id})
         return {"id": rule_id, "approval_status": "APPROVED"}
 
+    def validate_execution_assignment(row):
+        from app.modules.documents.public import SANCTION_PAIR_CODES
+        explicit = (row.get("condition_json") or {}).get("execution_stage")
+        if explicit is None:
+            return
+        if (explicit not in ("SANCTION", "POST_OPS", "UNASSIGNED")
+                or row["stage"] != "PRE_DISBURSAL"
+                or (explicit == "SANCTION" and row["doc_code"] not in SANCTION_PAIR_CODES)
+                or (explicit == "POST_OPS" and row["doc_code"] in SANCTION_PAIR_CODES)):
+            raise HTTPException(422, "Invalid workflow assignment: Sanction is reserved for LD-01 and LD-02; use Post-Ops or Not assigned for other pre-disbursal documents")
+
     @router.get("/templates")
     def list_templates(user: int = Depends(actor_dependency), product_code: str | None = None):
         target = table("documents", "template_versions")
@@ -196,11 +207,24 @@ def create_router(actor_dependency, identify, context_loader):
             stmt = stmt.where(target.c.product_code.in_([product_code, "*"]))
         with database("documents").connect() as conn:
             rows = conn.execute(stmt).mappings().all()
-        return {"items": [dict(row, draft_revision=draft_revision(row)) for row in rows]}
+        from app.modules.documents.public import document_execution_stage
+        effective = {}
+        if product_code:
+            for row in rows:
+                if row["approval_status"] != "APPROVED":
+                    continue
+                key = (row["doc_code"], row["language"])
+                rank = (row["product_code"] == product_code, row["version"])
+                if key not in effective or rank > effective[key][0]:
+                    effective[key] = (rank, row["id"])
+        active_ids = {item[1] for item in effective.values()}
+        return {"items": [dict(row, draft_revision=draft_revision(row), execution_stage=document_execution_stage(row),
+                               effective_for_product=row["id"] in active_ids if product_code else None) for row in rows]}
 
     @router.post("/templates", status_code=201)
     def create_template(data: TemplateInput, request: Request, user: int = Depends(actor_dependency)):
         require_admin(user)
+        validate_execution_assignment(data.model_dump())
         target = table("documents", "template_versions")
         now = datetime.now(timezone.utc).replace(tzinfo=None)
         with database("documents").begin() as conn:
@@ -219,6 +243,7 @@ def create_router(actor_dependency, identify, context_loader):
     def update_template_draft(template_id: int, data: TemplateDraftUpdateInput, request: Request,
                               user: int = Depends(actor_dependency)):
         require_admin(user)
+        validate_execution_assignment(data.model_dump())
         target = table("documents", "template_versions")
         with database("documents").begin() as conn:
             row = conn.execute(select(target).where(target.c.id == template_id).with_for_update()).mappings().one_or_none()
@@ -270,6 +295,7 @@ def create_router(actor_dependency, identify, context_loader):
                     "message": "This draft has no HTML document content. Edit the current draft or create a new version, import the approved legal wording, save it, then ask a different Admin to approve it.",
                     "template_id": template_id,
                 })
+            validate_execution_assignment(row)
             conn.execute(target.update().where(target.c.id == template_id).values(approval_status="APPROVED", checker_id=user, approved_at=now))
         audit(user, 0, "TEMPLATE_APPROVED", request, {"template_id": template_id})
         return {"id": template_id, "approval_status": "APPROVED"}
@@ -769,4 +795,5 @@ def _condition_matches(condition, context):
     if condition.get("guarantor_exists") and not context.get("guarantor"): return False
     if condition.get("insurance_offered") and not context.get("insurance_offered"): return False
     if condition.get("insurance_opted_out") and context.get("insurance_election") != "OPT_OUT": return False
+    if condition.get("insurance_elected") and context.get("insurance_election") != "OPT_IN": return False
     return True

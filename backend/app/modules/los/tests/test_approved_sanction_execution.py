@@ -12,13 +12,13 @@ def template(code, version, **changes):
 
 
 def test_approved_versions_and_language_only():
-    rows = [template("ORDER", 1), template("ORDER", 2), template("MITC", 3),
+    rows = [template("ABFPL/PL/LD-01", 1), template("ABFPL/PL/LD-01", 2), template("ABFPL/PL/LD-02", 3),
             dict(template("KFS", 4), approval_status="DRAFT"),
-            dict(template("ORDER", 5), language="TE"),
-            dict(template("ORDER", 9), product_code="*"),
+            dict(template("ABFPL/PL/LD-01", 5), language="TE"),
+            dict(template("ABFPL/PL/LD-01", 9), product_code="*"),
             dict(template("OTHER", 1), condition_json={"execution_stage":"POST_OPS"})]
     chosen = select_sanction_templates(rows, {"product_code": "PERSONAL_EMPLOYEE", "co_borrower": {"name":"test"}}, "EN")
-    assert [(row["doc_code"], row["version"]) for row in chosen] == [("ORDER", 2), ("MITC", 3)]
+    assert [(row["doc_code"], row["version"]) for row in chosen] == [("ABFPL/PL/LD-01", 2), ("ABFPL/PL/LD-02", 3)]
     assert chosen[0]["signers"] == ["borrower", "co_borrower"]
 
 
@@ -54,12 +54,12 @@ def test_manual_requires_each_distinct_signed_artifact_bound_to_current_review()
 
 
 def test_post_ops_selection_requires_explicit_stage_and_excludes_sanction():
-    rows = [template("ORDER", 1), template("AGREEMENT", 1, condition_json={"execution_stage":"POST_OPS"}),
+    rows = [template("ABFPL/PL/LD-01", 1), template("AGREEMENT", 1, condition_json={"execution_stage":"POST_OPS"}),
             template("AGREEMENT", 2, condition_json={"execution_stage":"POST_OPS"})]
     context = {"product_code":"PERSONAL_EMPLOYEE"}
     result = select_sanction_templates(rows, context, "EN", execution_stage="POST_OPS")
     assert [(row["doc_code"],row["version"]) for row in result] == [("AGREEMENT",2)]
-    assert [row["doc_code"] for row in select_sanction_templates(rows, context, "EN")] == ["ORDER"]
+    assert [row["doc_code"] for row in select_sanction_templates(rows, context, "EN")] == ["ABFPL/PL/LD-01"]
 
 
 def test_new_sanction_issuance_requires_separate_approved_order_and_kfs():
@@ -72,3 +72,19 @@ def test_new_sanction_issuance_requires_separate_approved_order_and_kfs():
     for invalid in (dict(kfs, approval_status="DRAFT"), dict(kfs, language="TE")):
         with pytest.raises(ValueError, match="LD-02"):
             require_sanction_pair(select_sanction_templates([order, invalid, mitc], ctx, "EN"))
+
+def test_product_assignment_is_current_and_does_not_resurrect_old_versions():
+    agreement = template("ABFPL/PL/LD-14", 1)
+    insurance = template("ABFPL/PL/LD-10", 2, condition_json={"insurance_elected": True})
+    other = template("ABFPL/PL/LD-03", 3)
+    context = {"product_code": "PERSONAL_EMPLOYEE", "insurance_election": "OPT_IN"}
+    rows = [agreement, insurance, other,
+            dict(agreement, version=9, product_code="OTHER_PRODUCT"),
+            dict(insurance, version=9, language="TE")]
+    assert {r["doc_code"] for r in select_sanction_templates(rows, context, "EN", "POST_OPS")} == {
+        agreement["doc_code"], insurance["doc_code"]}
+    assert [r["doc_code"] for r in select_sanction_templates(rows, dict(context, insurance_election="OPT_OUT"), "EN", "POST_OPS")] == [agreement["doc_code"]]
+    rows += [dict(agreement, version=10, include_in_pack=False),
+             dict(agreement, version=99, product_code="*"),
+             dict(insurance, version=3, condition_json={"execution_stage": "UNASSIGNED"})]
+    assert not select_sanction_templates(rows, context, "EN", "POST_OPS")

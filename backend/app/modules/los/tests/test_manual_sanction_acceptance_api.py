@@ -64,7 +64,8 @@ def test_manual_signed_copies_and_stage_transition(monkeypatch, tmp_path, agreem
     flow = {"post_sanction_workflow": {"enabled": True}, "stages": [
         {"label": "Sanction", "steps": [{"label": "Sanction Decision", "owner_role": "SANCTION"},
                                        {"label": "Customer Acceptance", "owner_role": "OPS"}]},
-        {"label": "Post-Ops", "steps": [{"label": label, "owner_role": "POSTOPS"} for label in ("Agreement Generation", "Agreement Verification", "eSign", "eNACH Mandate", "Pre-disbursement Clearance")]}]}
+        {"label": "Post-Ops", "steps": [{"label": label, "owner_role": "POSTOPS"} for label in ("Agreement Generation", "Agreement Verification", "eSign", "eNACH Mandate", "Pre-disbursement Clearance")]},
+        {"label": "QC", "steps": [{"label":"QC Checklist", "owner_role":"QC"}]}]}
     originals = [pdf("sanction order"), pdf("KFS")]
     manifest = []
     with engine.begin() as c:
@@ -74,7 +75,7 @@ def test_manual_signed_copies_and_stage_transition(monkeypatch, tmp_path, agreem
                                          status="In Progress", stage_entered_at=datetime.now(), assignee_user_id=5))
         c.execute(products.insert().values(id=1, product_code="PERSONAL_EMPLOYEE", sub_product_code="STANDARD", product_name="Personal", configuration={}))
         c.execute(master.insert().values(id=1, configuration={"products":{"PERSONAL_EMPLOYEE":flow},
-            "allowed_stage_transitions":[{"from":"Sanction","to":"Post-Ops"}]}))
+            "allowed_stage_transitions":[{"from":"Sanction","to":"Post-Ops"},{"from":"Post-Ops","to":"QC"}]}))
         for i, (content, title) in enumerate(zip(originals, ["Sanction Letter","KFS"]), 1):
             digest = sha256(content).hexdigest()
             if i == 1:
@@ -315,3 +316,13 @@ def test_manual_signed_copies_and_stage_transition(monkeypatch, tmp_path, agreem
     assert "KFS" in clearance.json()["detail"]
     with engine.connect() as c:
         assert c.execute(select(summary.c.sub_stage)).scalar_one()=="Pre-disbursement Clearance"
+
+    # Restore the verified status from the recorded acceptance, then verify the
+    # successful route advances the actual case to QC (not merely a UI label).
+    with engine.begin() as c:
+        c.execute(docs.update().where(docs.c.category=="KFS").values(review_status="VERIFIED"))
+    cleared=client.post(base+"/pre-disbursement-clearance",headers=headers,json={"remarks":"Verified test evidence"})
+    assert cleared.status_code==200, cleared.text
+    assert cleared.json()["stage"]=="QC"
+    with engine.connect() as c:
+        assert c.execute(select(summary.c.sub_stage)).scalar_one()=="QC Checklist"

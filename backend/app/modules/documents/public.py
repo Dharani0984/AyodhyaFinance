@@ -45,25 +45,47 @@ def approved_kfs_stamp_amount(state_code, sanctioned_amount):
     return amount.quantize(Decimal("0.01"))
 
 
+SANCTION_PAIR_CODES = ("ABFPL/PL/LD-01", "ABFPL/PL/LD-02")
+# Existing catalogue codes have known purposes; other documents must be
+# explicitly assigned by an administrator before entering the LOS workflow.
+DEFAULT_POST_OPS_CODES = ("ABFPL/PL/LD-10", "ABFPL/PL/LD-14")
+
+
+def document_execution_stage(row):
+    if row.get("stage") != "PRE_DISBURSAL":
+        return "POST_DISBURSAL"
+    explicit = (row.get("condition_json") or {}).get("execution_stage")
+    if explicit is not None:
+        return explicit
+    if row.get("doc_code") in SANCTION_PAIR_CODES:
+        return "SANCTION"
+    if row.get("doc_code") in DEFAULT_POST_OPS_CODES:
+        return "POST_OPS"
+    return "UNASSIGNED"
+
+
 def select_sanction_templates(rows, context, language, execution_stage="SANCTION"):
-    """One approved version per code, product-specific before wildcard."""
+    """Resolve current approved product assignments before filtering by execution phase."""
     from app.modules.documents.api.router import _condition_matches
     product = context.get("product_code")
     selected = {}
     for row in rows:
-        condition = row.get("condition_json") or {}
-        if (row.get("approval_status") != "APPROVED" or row.get("stage") != "PRE_DISBURSAL"
-                or row.get("language") != language or row.get("product_code") not in (product, "*")
-                or not row.get("customer_facing") or not row.get("include_in_pack")
-                or condition.get("execution_stage", "SANCTION") != execution_stage
-                or not _condition_matches(condition, context)):
+        if (row.get("approval_status") != "APPROVED"
+                or row.get("language") != language or row.get("product_code") not in (product, "*")):
             continue
         key = row["doc_code"]
         rank = (row["product_code"] == product, row["version"])
         prior = selected.get(key)
         if prior is None or rank > prior[0]:
             selected[key] = (rank, dict(row))
-    result = [row for _, row in selected.values()]
+    # Do not resurrect an older version or a wildcard when the newest approved
+    # product-specific version was disabled or reassigned to another phase.
+    result = [row for _, row in selected.values()
+              if row.get("stage") == "PRE_DISBURSAL"
+              and row.get("customer_facing") and row.get("include_in_pack")
+              and document_execution_stage(row) == execution_stage
+              and (row["doc_code"] in SANCTION_PAIR_CODES) == (execution_stage == "SANCTION")
+              and _condition_matches(row.get("condition_json") or {}, context)]
     for row in result:
         roles = list(row.get("signers") or [])
         for role in ("co_borrower", "guarantor"):
@@ -71,9 +93,6 @@ def select_sanction_templates(rows, context, language, execution_stage="SANCTION
                 roles = [item for item in roles if item != role]
         row["signers"] = roles
     return sorted(result, key=lambda row: (row["sort_order"], row["doc_code"]))
-
-
-SANCTION_PAIR_CODES = ("ABFPL/PL/LD-01", "ABFPL/PL/LD-02")
 
 
 def require_sanction_pair(approved):

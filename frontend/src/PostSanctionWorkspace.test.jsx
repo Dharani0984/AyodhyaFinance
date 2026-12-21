@@ -305,3 +305,43 @@ it('imports two externally approved originals with a reference and explicit conf
   expect(sent.get('approval_reference')).toBe('APPROVAL-123');
   expect(sent.get('confirm_approved')).toBe('true');
 });
+
+describe('Post-Ops step-specific views',()=>{
+  const steps=['Agreement Generation','Agreement Verification','eSign','eNACH Mandate','Pre-disbursement Clearance'];
+  const originals=[
+    {id:30,category:'SANCTION_ORDER',file_name:'order-v1-EN.pdf'},
+    {id:31,category:'SANCTION_ORDER',file_name:'order-v2-TE.pdf'},
+    {id:32,category:'KFS',file_name:'kfs-v1-EN.pdf'},
+    {id:33,category:'KFS',file_name:'kfs-v2-TE.pdf'}];
+  const record={...base,stage:'Post-Ops',sub_stage:'Agreement Generation',status:'In Progress',
+    issued_sanction_documents:originals,flow:{stages:[{label:'Post-Ops',steps:steps.map(label=>({label,owner_role:'OPS'}))}]},
+    state:{documents:originals,sanction:{customer_acceptance:{document_language:'English',signed_documents:[{id:40,source_document_id:30},{id:41,source_document_id:32}]}},step_state:{}}};
+  it('shows only the accepted pair as active and distinct read-only content on every step',async()=>{
+    const request=vi.fn(async(path)=>path.endsWith('/options')?{}:record);
+    const props={request,applicationId:13,stage:'Post-Ops',session:{role_codes:['SANCTION']}};
+    const {rerender}=render(<PostSanctionWorkspace {...props} step={steps[0]}/>);
+    await screen.findByText('Read-only view');
+    expect(screen.getAllByRole('link',{name:'Original PDF'})).toHaveLength(2);
+    expect(screen.getAllByRole('link',{name:'Signed PDF'})).toHaveLength(2);
+    expect(screen.getByText('Earlier / alternate-language sanction PDFs (2)')).toBeTruthy();
+    expect(screen.queryByRole('button',{name:'Generate agreement PDF'})).toBeNull();
+    const headings=['Agreement verification checklist','Agreement signing','eNACH mandate','Clearance readiness'];
+    for(let i=1;i<steps.length;i++){
+      rerender(<PostSanctionWorkspace {...props} step={steps[i]}/>);
+      await screen.findByRole('heading',{name:headings[i-1]});
+      expect(screen.queryByText('Accepted Sanction Order and KFS')).toBeNull();
+      expect(screen.queryByRole('button',{name:'Register mandate'})).toBeNull();
+    }
+  });
+  it('only enables current Post-Ops step for assigned owner and uses configured checks',async()=>{
+    const detail={...record,roles:['OPS'],sub_stage:'Agreement Verification',settings:{agreement_verification_checks:['custom_review']},state:{...record.state,agreement:{document:{id:60}}}};
+    const request=vi.fn(async(path,payload)=>payload?{status:'VERIFIED'}:path.endsWith('/options')?{}:detail);
+    render(<PostSanctionWorkspace request={request} applicationId={13} stage="Post-Ops" step="Agreement Verification" session={{role_codes:['OPS']}}/>);
+    const checkbox=await screen.findByRole('checkbox',{name:'custom review'});
+    const button=screen.getByRole('button',{name:'Verify agreement'});
+    expect(button.disabled).toBe(true);
+    fireEvent.click(checkbox);
+    fireEvent.click(button);
+    await waitFor(()=>expect(request).toHaveBeenCalledWith('/los/post-sanction/cases/13/agreement/verify',expect.objectContaining({checks:{custom_review:true}}),'POST'));
+  });
+});

@@ -118,3 +118,19 @@ def test_seed_draft_can_be_edited_repeatedly_and_approved_without_new_version(mo
     with engine.connect() as conn:
         rows = conn.execute(templates.select().order_by(templates.c.version)).mappings().all()
     assert [(row["version"], row["approval_status"]) for row in rows] == [(1,"APPROVED"),(2,"DRAFT")]
+
+
+def test_workflow_assignment_is_product_scoped_and_requires_valid_stage(monkeypatch):
+    client, _engine, _templates = _client(monkeypatch, body="<p>Approved KFS</p>", status="APPROVED")
+    base = "/api/documents/templates"
+    payload = dict(doc_code="ABFPL/PL/LD-14", title="Loan Agreement",
+                   product_code="PERSONAL_EMPLOYEE", stage="PRE_DISBURSAL", language="EN",
+                   sort_order=10, html_body="<p>Approved agreement test wording</p>", change_reason="Configure workflow assignment")
+    assert client.post(base, json=payload | {"condition_json":{"execution_stage":"SANCTION"}}).status_code == 422
+    result = client.post(base, json=payload | {"condition_json":{"execution_stage":"POST_OPS"}})
+    assert result.status_code == 201, result.text
+    new_id = result.json()["id"]
+    assert client.post(f"{base}/{new_id}/approve", headers={"X-User":"13"}).status_code == 200
+    rows = client.get(base+"?product_code=PERSONAL_EMPLOYEE").json()["items"]
+    assert {row["execution_stage"] for row in rows if row["effective_for_product"]} == {"POST_OPS","SANCTION"}
+    assert all(row["id"] != new_id for row in client.get(base+"?product_code=OTHER_PRODUCT").json()["items"])
