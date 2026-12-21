@@ -150,9 +150,9 @@ def test_workflow_assignment_is_product_scoped_and_requires_valid_stage(monkeypa
 def test_independent_mapping_requires_approved_template_and_separate_checker(monkeypatch):
     client, engine, templates = _client(monkeypatch, body="<p>Approved agreement</p>", status="APPROVED")
     with engine.begin() as conn:
-        conn.execute(templates.update().values(doc_code="ABFPL/PL/LD-14", product_code="PERSONAL_EMPLOYEE"))
+        conn.execute(templates.update().values(doc_code="ABFPL/PL/LD-14", product_code="LEGACY_PRODUCT"))
     base = "/api/documents/execution-mappings"
-    payload = {"product_code":"PERSONAL_EMPLOYEE","execution_stage":"POST_OPS","language":"EN",
+    payload = {"product_code":"LEGACY_PRODUCT","execution_stage":"POST_OPS","language":"EN",
                "template_ids":[1],"change_reason":"Configure agreement","expected_version":0}
     assert client.post(base, json=payload, headers={"X-User":"99"}).status_code == 403
     assert client.post(base, json=payload | {"language":"TE"}).status_code == 422
@@ -164,13 +164,13 @@ def test_independent_mapping_requires_approved_template_and_separate_checker(mon
     assert client.post(f"{base}/{ident}/approve").status_code == 409
     assert client.post(f"{base}/{ident}/approve",headers={"X-User":"99"}).status_code == 403
     assert client.post(f"{base}/{ident}/approve",headers={"X-User":"13"}).status_code == 200
-    assert client.get(base+"?product_code=PERSONAL_EMPLOYEE").json()["items"][0]["approval_status"] == "APPROVED"
+    assert client.get(base+"?product_code=LEGACY_PRODUCT").json()["items"][0]["approval_status"] == "APPROVED"
     from app.modules.documents.services.execution_mapping import mapped_templates
     from app.modules.documents.api import router as api
     with engine.connect() as conn:
         rows=conn.execute(templates.select()).mappings().all()
         result=mapped_templates(conn,api.table("documents","execution_mappings"),rows,
-            {"product_code":"PERSONAL_EMPLOYEE"},"EN","POST_OPS")
+            {"product_code":"LEGACY_PRODUCT"},"EN","POST_OPS")
         assert [row["id"] for row in result] == [1]
         assert result[0]["mapping_revision_id"] == ident
         assert mapped_templates(conn,api.table("documents","execution_mappings"),rows,
@@ -178,26 +178,46 @@ def test_independent_mapping_requires_approved_template_and_separate_checker(mon
 
 def test_workflow_configuration_requires_distinct_checker_and_current_revision(monkeypatch):
     from app.modules.documents.services.workflow_configuration import personal_defaults
-    client, _, _ = _client(monkeypatch, body="<p>KFS wording</p>", status="APPROVED")
+    client, engine, templates = _client(monkeypatch, body="<p>KFS wording</p>", status="APPROVED")
     base = "/api/documents/workflow-configurations"
     scope = {"product_code": "PERSONAL_EMPLOYEE", "sub_product_code": "STANDARD", "language": "EN"}
     query = client.get(base, params=scope)
     assert query.status_code == 200
     assert len(query.json()["suggested_rules"]) == 6
     assert query.json()["items"] == []
-    rule = dict(personal_defaults()[0], template_id=1)
-    payload = dict(scope, rules=[rule], change_reason="Configure documents", expected_version=0)
+    rules = [dict(rule, template_id=i) for i, rule in enumerate(personal_defaults(), 1)]
+    with engine.begin() as conn:
+        for i, rule in enumerate(rules[1:], 2):
+            conn.execute(templates.insert().values(id=i, maker_id=11, html_body="<p>Approved fixture</p>",
+                approval_status="APPROVED", doc_code=f"TEST-{i}", product_code="*", language="EN",
+                title=rule["name"], version=1, condition_json={}, stage="POST_DISBURSAL" if rule["generation_stage"]=="POST_DISBURSAL" else "PRE_DISBURSAL"))
+    partial = dict(scope, rules=rules[:1], change_reason="Incomplete configuration", expected_version=0)
+    first_partial = client.post(base, json=partial)
+    assert first_partial.status_code == 201
+    assert client.get(base, params=scope).json()["approval_blocker"]
+    assert client.post(f"{base}/{first_partial.json()['id']}/approve", headers={"X-User":"11"}).status_code == 422
+    payload = dict(scope, rules=rules, change_reason="Configure documents", expected_version=1)
     assert client.post(base, json=payload, headers={"X-User": "99"}).status_code == 403
     first = client.post(base, json=payload)
     assert first.status_code == 201, first.text
     ident = first.json()["id"]
     assert client.post(base, json=payload).status_code == 409
     assert client.post(f"{base}/{ident}/approve").status_code == 409
-    second = client.post(base, json=dict(payload, expected_version=1))
+    second = client.post(base, json=dict(payload, expected_version=2))
     assert second.status_code == 201
+    assert client.get(base, params=scope).json()["approval_blocker"] is None
     assert client.post(f"{base}/{ident}/approve", headers={"X-User": "11"}).status_code == 409
     assert client.post(f"{base}/{second.json()['id']}/approve", headers={"X-User": "11"}).status_code == 200
     assert client.get(base, params=scope).json()["items"][0]["approval_status"] == "APPROVED"
+    mapping = documents_api.table("documents", "execution_mappings")
+    with engine.begin() as conn:
+        conn.execute(mapping.insert().values(product_code="PERSONAL_EMPLOYEE", execution_stage="POST_OPS",
+            language="EN", version=1, approval_status="APPROVED", template_ids=[3], maker_id=11, checker_id=12))
+    listing = client.get(base, params=scope).json()
+    assert listing["legacy_mappings"][0]["template_ids"] == [3]
+    assert listing["items"][0]["rules"] == rules
+    assert client.get(base, params=scope, headers={"X-User":"99"}).status_code == 403
+
 
 
 def test_pdf_form_draft_approval_requires_valid_mapping(monkeypatch):
@@ -227,3 +247,17 @@ def test_pdf_preview_is_read_only_and_reports_missing_data(monkeypatch):
     assert preview.json()["pdf_base64"].startswith("JVBER")
     with engine.connect() as conn:
         assert conn.execute(templates.select()).mappings().one()["approval_status"] == "DRAFT"
+
+
+def test_personal_employee_legacy_mapping_write_and_approval_are_closed(monkeypatch):
+    client, engine, _ = _client(monkeypatch, body="<p>KFS wording</p>", status="APPROVED")
+    mapping = documents_api.table("documents", "execution_mappings")
+    payload = {"product_code":"PERSONAL_EMPLOYEE","execution_stage":"POST_OPS","language":"EN",
+               "template_ids":[1],"change_reason":"Earlier mapping","expected_version":0}
+    with engine.begin() as conn:
+        conn.execute(mapping.insert().values(id=1, **{k:v for k,v in payload.items() if k!="expected_version"},
+            maker_id=11, version=1, approval_status="DRAFT"))
+    assert client.post("/api/documents/execution-mappings", json=payload).status_code == 409
+    assert client.post("/api/documents/execution-mappings/1/approve").status_code == 409
+    with engine.connect() as conn:
+        assert conn.execute(mapping.select()).mappings().one()["approval_status"] == "DRAFT"

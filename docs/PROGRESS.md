@@ -304,3 +304,32 @@ Use the existing local demo password. Sign out between accounts. Do not reset da
   complete signed Sanction or schedule. The probe did not exercise live agreement generation.
 - All A–D functional gaps are listed in the audit; not a production-ready sign-off.
   No UAT/production deploy, no user database access or destructive migration.
+
+## Single product document configuration
+
+- Canonical source for Personal/Employee new generated documents: approved workflow configuration.
+  One all-stage screen per product/sub-product/language; template master separated from
+  execution. Customer upload checklist remains a distinct evidence configuration. Legacy
+  mapping IDs and revisions are viewable, not automatically copied or approved. Existing
+  database rows and signed PDFs untouched. No schema migration required.
+- Approval checks all configured Personal/Employee execution stages with applicable
+  insurance, co-applicant and guarantor shape. Other unsupported generation stages
+  cannot be approved; the UI explains which stages reuse existing documents.
+- Legacy Personal/Employee case may proceed with an approved new configuration without
+  regenerating accepted Sanction documents; generic legacy pack mutation cannot bypass.
+  Existing agreement cannot be silently replaced.
+- Manual acceptance: log in as an authorized master maker, open Products > PDF document
+  configuration, select correct product/sub-product and accepted language, inspect all
+  stages and link exact approved legal template versions (do not upload duplicates or pick
+  unrelated wording). Review missing template list, save a draft and have a different
+  authorized Admin approve. Reopen the existing Post-Ops case as assigned owner, Refresh
+  readiness, generate once and review the consolidated PDF. Keep Sanction signed evidence
+  and older versions intact. No live vendor traffic or UAT/production deployment.
+- Final verified tests: backend 413 passed, 8 subtests passed, 9 warnings; frontend 184 passed
+  across 38 files; Vite production build passed (existing chunk-size warning). Playwright
+  Chromium with isolated MySQL: 38 passed, no failures/skips on final full run; targeted
+  run 11 passed. Earlier full run 36 passed and one seed-login test failed; final rerun
+  passed that test. Browser suite includes fixture-routed readiness/verification and
+  real configuration API/login, not a complete credit-to-payout case. Local customer
+  database, legal PDF content, live vendors and full A–D business execution remain
+  unverified. No deployment.

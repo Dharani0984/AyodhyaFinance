@@ -1373,6 +1373,8 @@ def create_post_sanction_router(actor_dependency):
     def agreement_readiness(application_id: int, user: int = Depends(actor_dependency)):
         record = case_record(application_id, user)
         state = read_state(application_id) or {}
+        if state.get("agreement"):
+            return {"ready": False, "message": "An agreement already exists. Review the issued documents or use authorized rework.", "templates": []}
         language = ((state.get("sanction") or {}).get("customer_acceptance") or {}).get("document_language")
         if language not in ("English", "Telugu"):
             return {"ready": False, "message": "Customer acceptance and document language must be recorded first", "templates": []}
@@ -1381,7 +1383,7 @@ def create_post_sanction_router(actor_dependency):
         try:
             context = load_document_context(application_id, user)
             lang = "EN" if language == "English" else "TE"
-            if (state.get("sanction") or {}).get("document_mode") == "CONFIGURED_TEMPLATES" or has_approved_postops_policy(context, lang):
+            if (state.get("sanction") or {}).get("document_mode") == "CONFIGURED_TEMPLATES" or context.get("product_code") == "PERSONAL_EMPLOYEE" or has_approved_postops_policy(context, lang):
                 sanction = state["sanction"]
                 require_locked_fee_match(state.get("fee_breakup"), calculate_fee_breakup(
                     fee_input(record, sanction["amount"], sanction["tenure_months"], sanction["annual_interest_rate"])))
@@ -1407,6 +1409,8 @@ def create_post_sanction_router(actor_dependency):
         state = read_state(application_id) or {}
         sanction = state.get("sanction") or {}
         if not sanction.get("customer_acceptance"): raise HTTPException(409, "Customer acceptance is required")
+        if state.get("agreement"):
+            raise HTTPException(409, "An agreement already exists. Preserve its history and use the authorized rework process.")
         from app.modules.los.public import load_document_context
         from io import BytesIO
         from pypdf import PdfReader, PdfWriter
@@ -1415,8 +1419,8 @@ def create_post_sanction_router(actor_dependency):
             raise HTTPException(409, "Accepted customer document language is missing")
         try:
             context = load_document_context(application_id, user)
-            configured = sanction.get("document_mode") == "CONFIGURED_TEMPLATES" or has_approved_postops_policy(
-                context, "EN" if language == "English" else "TE")
+            configured = (sanction.get("document_mode") == "CONFIGURED_TEMPLATES" or context.get("product_code") == "PERSONAL_EMPLOYEE"
+                          or has_approved_postops_policy(context, "EN" if language == "English" else "TE"))
             if configured:
                 require_locked_fee_match(state.get("fee_breakup"), calculate_fee_breakup(
                     fee_input(record, sanction["amount"], sanction["tenure_months"], sanction["annual_interest_rate"])))

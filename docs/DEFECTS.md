@@ -144,3 +144,13 @@ Reported means the scenario is recorded but has not been reproduced on a seeded 
 | DOC-AUDIT-03 | Medium | Opening another substep could highlight both it and the actual step; scoped checklist spacing was excessive. Active navigation and compact checklist corrected. |
 | DOC-AUDIT-04 | Medium | Read-only document context invoked a schedule calculation that persisted policy decisions. Preview/readiness uses non-recording calculation; normal schedule decision recording remains unchanged. |
 | DOC-AUDIT-05 | High | A–D are not complete: see the requirement-by-requirement audit. Prior descriptions of browser unavailability are historical; current runs are recorded in PROGRESS. Real Credit-to-payout, insurance/guarantor variants and live vendor execution remain open. |
+
+## Consolidated configuration follow-up
+
+| ID | Severity | Resolution / remaining limitation |
+|---|---|---|
+| DOC-CONFIG-01 | High | Removed the duplicate legacy execution editor from Product Masters; the compatibility component now delegates to the all-stage editor. Personal/Employee legacy mapping creation/approval and generic pack generation are blocked. Other products' legacy API compatibility remains; prior rows are readable. |
+| DOC-CONFIG-02 | High | New Personal/Employee Post-Ops generation previously fell back to the old mapping for accepted legacy cases. Readiness and generation now use the approved product/sub-product/language workflow configuration. No rewrite of historic acceptance or signed artifacts. |
+| DOC-CONFIG-03 | High | Incomplete or unsupported-stage configurations could be approved and later fail in execution. Approval now checks template phase and supported stage/verification and runs all required Personal/Employee stage resolvers in validation-only mode. A saved draft can expose the first approval blocker. Legal wording and actual multi-party evidence remain subject to review. |
+| DOC-CONFIG-04 | Medium | All nine stages rendered in one editor with responsive signer checkboxes, explicit missing template counts, template code/version inventory and read-only legacy mapping references; stale Part B wording removed. |
+| DOC-CONFIG-05 | High | Still open: generation for earlier stages, optional document selection, multiple guarantors/joint-life data, complete per-party document/Query/TAT UI, vendor signing and mandate status, real payout and end-to-end Credit-to-payout. The single-screen generated-document editor does not replace the upload checklist. Local uploaded legal formats and existing Windows case remain unverified. |

@@ -360,3 +360,29 @@ configuration must block generation with an actionable non-secret diagnostic. Th
 agreement must contain the approved legal text, not fabricated text or duplicate standalone
 documents. The compliance team must verify KFS, APR, fees, and the approved consolidated wording.
 See [LOS document workflow audit](LOS_DOCUMENT_WORKFLOW_AUDIT.md) for the detailed A–D acceptance gaps.
+
+### Consolidated product configuration (Personal / Employee Loan)
+
+The Products > PDF document configuration screen displays all nine stages in order,
+for one product/sub-product and language, with a separate reusable PDF template master.
+For the Application stage, customer upload requirements remain an independent customer
+checklist; later steps reuse these records or raise queries. This is not a second generated
+PDF mapping. Generated PDF execution currently supports Sanction, Post-Ops and
+Post-Disbursement only. Other stage generation rules must not be approved until their
+execution is implemented. New Personal/Employee generation uses the approved workflow
+configuration, even for a legacy accepted Sanction case entering Agreement Generation.
+Earlier approved execution mapping rows, issued PDFs, signed copies and audit records are
+retained. Earlier Personal/Employee execution mapping mutation and pack generation are
+blocked; the earlier assignments remain readable to authorized administrators. Existing
+templates can be selected by exact approved ID/version after review; no automatic mapping
+by name, automatic approval, or duplicated templates. Other products retain backend
+legacy compatibility until they adopt an approved workflow configuration.
+
+For Personal/Employee configuration approval, validate every referenced template and
+all supported stage rules against the fully applicable signer/insurance/guarantor shape,
+including KFS, insurance when opted, consolidated agreement, conditional guarantee and
+mandatory unsigned post-disbursement outputs. Templates must match the accepted language
+and pre/post-disbursement phase. Checker approval is independent; draft edits and
+unavailable templates do not change issued PDFs. The generated agreement readiness and
+generation routes both require the approved scope, locked fees and valid data.
+Generation is blocked rather than silently recreating an already issued agreement.

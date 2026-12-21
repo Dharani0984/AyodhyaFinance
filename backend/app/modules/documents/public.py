@@ -166,7 +166,7 @@ def has_approved_postops_policy(context, language):
     configs = table("documents", "workflow_configurations")
     with database("documents").connect() as conn:
         return conn.execute(select(configs.c.id).where(configs.c.product_code == context["product_code"],
-            configs.c.sub_product_code == context.get("sub_product_code", "STANDARD"),
+            configs.c.sub_product_code == (context.get("sub_product_code") or "STANDARD"),
             configs.c.language == language, configs.c.approval_status == "APPROVED").limit(1)).first() is not None
 
 

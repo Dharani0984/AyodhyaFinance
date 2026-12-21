@@ -93,7 +93,7 @@ def render_configured_sanction_documents(context, language):
     with database("documents").connect() as conn:
         config = conn.execute(select(config_table).where(
             config_table.c.product_code == context["product_code"],
-            config_table.c.sub_product_code == context.get("sub_product_code", "STANDARD"),
+            config_table.c.sub_product_code == (context.get("sub_product_code") or "STANDARD"),
             config_table.c.language == language,
             config_table.c.approval_status == "APPROVED").order_by(config_table.c.version.desc()).limit(1)).mappings().one_or_none()
         if not config:

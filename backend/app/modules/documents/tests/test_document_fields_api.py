@@ -232,3 +232,18 @@ def test_sanction_pack_generates_after_issue_and_before_customer_acceptance(monk
     assert [row["id"] for row in chosen] == [2]
     assert chosen[0]["mapping_revision_id"] == 1
     assert prepared["template_values"]["credit.review_reference"] == "EMP-VER-044"
+
+
+def test_personal_employee_legacy_pack_generation_is_not_an_alternative(monkeypatch):
+    from app.modules.documents.tests.test_document_template_approval_api import _client
+    context = {"product_code": "PERSONAL_EMPLOYEE", "case_stage": "Sanction"}
+    client, _, _ = _client(monkeypatch, context=context)
+    # The actor fixture is Admin; the pack route may deny before policy. The
+    # actual Sanction actor is user 99 in this fixture.
+    headers = {"X-User": "99"}
+    ready = client.get("/api/documents/applications/7/packs/readiness", headers=headers)
+    assert ready.status_code == 200, ready.text
+    assert not ready.json()["ready"]
+    assert ready.json()["items"][0]["code"] == "USE_STAGE_WORKFLOW"
+    assert client.post("/api/documents/applications/7/packs/generate", headers=headers,
+        json={"stage":"PRE_DISBURSAL","language":"EN"}).status_code == 409

@@ -378,6 +378,22 @@ def test_manual_signed_copies_and_stage_transition(monkeypatch, tmp_path, agreem
         assert client.post(base+"/agreement/generate", headers=headers).status_code == 503
         with engine.connect() as c:
             assert c.execute(select(state.c.agreement)).scalar_one() is None
+    # A legacy accepted Personal/Employee case cannot generate a new pack
+    # through the superseded mapping, even if it still has an approved legacy mapping.
+    with monkeypatch.context() as patch:
+        patch.setattr(los_public, "load_document_context", lambda *args: {"product_code":"PERSONAL_EMPLOYEE"})
+        patch.setattr(api, "has_approved_postops_policy", lambda *args: False)
+        def needs_policy(*args, **kwargs):
+            raise ValueError("Approve the product, sub-product and language PDF configuration in Masters.")
+        patch.setattr(api, "prepare_configured_postops", needs_policy)
+        patch.setattr(api, "render_configured_postops", needs_policy)
+        patch.setattr(api, "render_approved_sanction_documents", lambda *args, **kwargs: pytest.fail("Legacy generation invoked"))
+        readiness = client.get(base+"/agreement/readiness", headers=headers)
+        assert readiness.json()["ready"] is False
+        assert "Approve the product" in readiness.json()["message"]
+        assert client.post(base+"/agreement/generate", headers=headers).status_code == 422
+        with engine.connect() as c:
+            assert c.execute(select(state.c.agreement)).scalar_one() is None
     # Successful readiness needs the same approved template metadata as generation.
     from app.modules.documents import public as doc_public
     ready_template = [{"id":9,"doc_code":"TEST-AGREEMENT","title":"Test agreement","version":1}]

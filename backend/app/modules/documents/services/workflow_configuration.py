@@ -1,4 +1,4 @@
-"""Independent document policy. Part B/C execution must consume approved revisions."""
+"""Authoritative generated-document policy for supported execution stages."""
 from pydantic import BaseModel, Field, model_validator
 from typing import Literal
 from app.modules.documents.services.pdf_form import is_pdf_form, read_form
@@ -70,6 +70,9 @@ def validate_rules(rules, templates, product, language):
         row = templates.get(rule["template_id"])
         if not row or row["approval_status"] != "APPROVED" or row["product_code"] not in ("*", product) or row["language"] != language:
             raise ValueError(f"Select an approved template in the chosen language for {rule['name']}.")
+        expected_stage = "POST_DISBURSAL" if rule["generation_stage"] == "POST_DISBURSAL" else "PRE_DISBURSAL"
+        if row.get("stage") and row["stage"] != expected_stage:
+            raise ValueError(f"Choose a template with the matching pre/post-disbursement document phase for {rule['name']}.")
         if not (row.get("condition_json") or {}).get("active", True):
             raise ValueError(f"Select an active template for {rule['name']}.")
         if is_pdf_form(row):
@@ -79,3 +82,29 @@ def validate_rules(rules, templates, product, language):
         if row["doc_code"] in seen:
             raise ValueError("A document code can only be configured once per product, sub-product and language.")
         seen.add(row["doc_code"])
+
+
+def validate_execution_shape(config, templates):
+    """Reject drafts that would be approved but could not execute.
+
+    Customer uploads are governed by the separate customer checklist, not
+    generated template rules. Do not invent executable stages or legal content.
+    """
+    for rule in config["rules"]:
+        if rule["generation_stage"] not in {"SANCTION", "POST_OPS", "POST_DISBURSAL"}:
+            raise ValueError("Generated PDFs are supported in Sanction, Post-Ops and Post-Disbursement only. Use the customer document checklist and queries for other stages.")
+        if rule["generation_stage"] != rule["verification_stage"]:
+            raise ValueError(f"Verification must be in the generation stage for {rule['name']}.")
+    if config["product_code"] != "PERSONAL_EMPLOYEE":
+        return
+    # Exercise each stage resolver with all conditional parties present, so a
+    # checker cannot approve a configuration that fails once insurance or a
+    # guarantor is present. No real case, rendering, mutation or vendor traffic.
+    from app.modules.documents.services.sanction_policy import resolve_sanction_policy
+    from app.modules.documents.services.postops_policy import resolve_postops_policy, resolve_post_disbursal_policy
+    context = {"product_code": config["product_code"], "insurance_offered": True,
+        "insurance_election": "OPT_IN", "insurance_joint_life": True,
+        "co_borrower": {"full_name": "Validation only"}, "guarantor": {"full_name": "Validation only"}}
+    resolve_sanction_policy(config, templates, context, config["language"])
+    resolve_postops_policy(config, templates, context, config["language"])
+    resolve_post_disbursal_policy(config, templates, context, config["language"])

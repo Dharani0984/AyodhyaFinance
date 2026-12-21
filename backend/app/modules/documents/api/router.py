@@ -19,7 +19,7 @@ from app.modules.integration_adapter.public import (
     create_pack_signing_session, request_estamp, send_sign_link,
 )
 from app.modules.documents.services.document_service import add_mock_signature_stamps, merge_html_templates, validate_document_pack, PDFRendererUnavailable
-from app.modules.documents.services.workflow_configuration import WorkflowConfigurationInput, personal_defaults, validate_rules
+from app.modules.documents.services.workflow_configuration import WorkflowConfigurationInput, personal_defaults, validate_rules, validate_execution_shape
 from app.modules.documents.services.pdf_form import is_pdf_form, read_form
 from app.modules.documents.services.document_service import missing_template_data
 from app.modules.documents.services.document_access import can_generate_pack
@@ -235,6 +235,8 @@ def create_router(actor_dependency, identify, context_loader):
     @router.post("/execution-mappings", status_code=201)
     def create_execution_mapping(data: ExecutionMappingInput, request: Request, user: int = Depends(actor_dependency)):
         require_admin(user)
+        if data.product_code == "PERSONAL_EMPLOYEE":
+            raise HTTPException(409, "Earlier execution mappings are read-only for Personal / Employee Loan. Use PDF document configuration.")
         from sqlalchemy.exc import IntegrityError
         target = table("documents", "execution_mappings")
         values = data.model_dump(exclude={"expected_version"})
@@ -260,6 +262,8 @@ def create_router(actor_dependency, identify, context_loader):
             row = conn.execute(select(target).where(target.c.id == mapping_id).with_for_update()).mappings().one_or_none()
             if not row:
                 raise HTTPException(404, "Mapping not found")
+            if row["product_code"] == "PERSONAL_EMPLOYEE":
+                raise HTTPException(409, "Earlier execution mappings are read-only for Personal / Employee Loan. Use PDF document configuration.")
             if row["approval_status"] != "DRAFT" or row["maker_id"] == user:
                 raise HTTPException(409, "A different Admin must approve the draft mapping")
             latest = conn.execute(select(target.c.version).where(*mapping_scope(target, row))
@@ -284,7 +288,23 @@ def create_router(actor_dependency, identify, context_loader):
             rows = conn.execute(select(target).where(*configuration_scope(target, {
                 "product_code": product_code, "sub_product_code": sub_product_code, "language": language
             })).order_by(target.c.version.desc())).mappings().all()
+            legacy = table("documents", "execution_mappings")
+            legacy_rows = conn.execute(select(legacy).where(legacy.c.product_code == product_code,
+                legacy.c.language == language).order_by(legacy.c.execution_stage, legacy.c.version.desc())).mappings().all()
+            approval_blocker = None
+            if rows and rows[0]["approval_status"] == "DRAFT":
+                latest = rows[0]
+                templates = table("documents", "template_versions")
+                options = conn.execute(select(templates).where(templates.c.id.in_(
+                    [rule["template_id"] for rule in latest["rules"] if rule["template_id"]]))).mappings().all()
+                try:
+                    validate_rules(latest["rules"], {item["id"]: item for item in options}, product_code, language)
+                    validate_execution_shape(latest, options)
+                except ValueError as exc:
+                    approval_blocker = str(exc)
         return {"items": [dict(row) for row in rows],
+                "approval_blocker": approval_blocker,
+                "legacy_mappings": [dict(row) for row in legacy_rows],
                 "suggested_rules": personal_defaults() if product_code == "PERSONAL_EMPLOYEE" and not rows else []}
 
     @router.get("/applications/{application_id}/workflow-configuration")
@@ -310,7 +330,7 @@ def create_router(actor_dependency, identify, context_loader):
                        or rule["condition"] == "GUARANTOR_EXISTS" and bool(context.get("guarantor")))
             rules.append(dict(rule, applicable=applies))
         return {"version": row["version"], "rules": rules,
-                "message": "Approved policy. Execution status remains in the existing workflow until Part B."}
+                "message": "Approved policy. Generated and signed evidence stays in the case document repository."}
 
     @router.post("/workflow-configurations", status_code=201)
     def create_workflow_configuration(data: WorkflowConfigurationInput, request: Request, user: int = Depends(actor_dependency)):
@@ -350,6 +370,7 @@ def create_router(actor_dependency, identify, context_loader):
                 [rule["template_id"] for rule in row["rules"] if rule["template_id"]]))).mappings().all()
             try:
                 validate_rules(row["rules"], {item["id"]: item for item in options}, row["product_code"], row["language"])
+                validate_execution_shape(row, options)
             except ValueError as exc:
                 raise HTTPException(422, str(exc)) from exc
             conn.execute(target.update().where(target.c.id == config_id).values(approval_status="APPROVED",
@@ -619,6 +640,9 @@ def create_router(actor_dependency, identify, context_loader):
         except (LookupError, PermissionError) as exc:
             raise HTTPException(404 if isinstance(exc, LookupError) else 403, str(exc)) from exc
         require_pack_generation(user, "PRE_DISBURSAL", context.get("case_stage"))
+        if context.get("product_code") == "PERSONAL_EMPLOYEE":
+            return {"application_id": application_id, "ready": False, "missing_count": 1,
+                "items": [{"code": "USE_STAGE_WORKFLOW", "message": "Use the current Sanction or Post-Ops step to generate documents from the approved product configuration."}]}
         value_table = table("documents", "application_template_values")
         with database("documents").connect() as conn:
             collected = conn.execute(select(value_table.c.source, value_table.c.values_json).where(
@@ -662,6 +686,8 @@ def create_router(actor_dependency, identify, context_loader):
         except (LookupError, PermissionError) as exc:
             raise HTTPException(404 if isinstance(exc, LookupError) else 403, str(exc)) from exc
         require_pack_generation(user, data.stage, context.get("case_stage"))
+        if context.get("product_code") == "PERSONAL_EMPLOYEE":
+            raise HTTPException(409, "Use the current workflow step to generate documents from the approved product configuration.")
         value_table = table("documents", "application_template_values")
         with database("documents").connect() as conn:
             collected = conn.execute(select(value_table.c.source, value_table.c.values_json).where(

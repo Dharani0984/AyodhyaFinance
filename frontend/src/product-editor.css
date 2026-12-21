@@ -35,3 +35,23 @@
 .independent-document-mapping input[type=checkbox] { width:18px; height:18px; }
 .independent-document-mapping details { border:1px solid #e2e8f0; border-radius:8px; padding:12px; }
 .independent-document-mapping summary { cursor:pointer; font-weight:600; }
+
+/* Generated documents: one responsive, stage-ordered policy editor. */
+.workflow-document-config{min-width:0;display:grid;gap:14px}
+.workflow-document-config .section-title{flex-wrap:wrap;align-items:flex-start}
+.workflow-config-scope,.workflow-config-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:12px;align-items:start}
+.workflow-config-scope label,.workflow-config-fields label{display:grid;gap:5px;min-width:0}
+.workflow-config-fields input,.workflow-config-fields select,.workflow-config-scope select{width:100%;min-width:0;max-width:100%;box-sizing:border-box}
+.workflow-config-stage{display:grid;gap:12px;border:1px solid #e0e6ef;border-radius:10px;padding:14px;min-width:0}
+.workflow-config-stage-heading{display:flex;gap:12px;flex-wrap:wrap;justify-content:space-between;align-items:start}
+.workflow-config-stage-heading h3,.workflow-config-stage-heading p{margin:0 0 5px}
+.workflow-config-stage-heading span,.workflow-config-status span{font-size:12px;color:#56677c}
+.workflow-config-status{display:flex;flex-wrap:wrap;gap:12px;align-items:center;background:#f7f9fc;border:1px solid #dfe6ef;border-radius:8px;padding:12px}
+.workflow-config-rule{display:grid;gap:12px;min-width:0;border:1px solid #dbe3ee;border-radius:8px;padding:12px;margin:0}
+.workflow-config-rule legend{max-width:100%;overflow-wrap:anywhere;font-weight:650;padding:0 6px}
+.workflow-config-checks{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center}
+.workflow-config-checks label{display:flex!important;gap:6px;align-items:center;min-width:0;min-height:24px}
+.workflow-config-checks input[type=checkbox]{width:16px;height:16px;min-height:0;margin:0;flex:none;accent-color:#315fe8}
+.workflow-config-checks strong{flex-basis:100%;font-size:13px}
+.workflow-config-stage>button,.workflow-config-rule>button{justify-self:start}
+.workflow-document-config details li{overflow-wrap:anywhere}

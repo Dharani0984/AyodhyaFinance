@@ -4,6 +4,9 @@ async function openAdmin(page){
   await page.route('**/api/**',async route=>{
     const url=new URL(route.request().url());const path=url.pathname;
     let data={items:[],total:0,page:1,page_size:200};
+    if(path.endsWith('/masters/products'))data={items:[{id:1,product_code:'PERSONAL_EMPLOYEE',sub_product_code:'STANDARD',product_name:'Personal / Employee Loan',version:1,is_active:true}]};
+    if(path.endsWith('/workflow-configurations'))data={items:[],suggested_rules:[{name:'KFS',template_id:1,generation_stage:'SANCTION',verification_stage:'SANCTION',requirement:'MANDATORY',condition:'ALWAYS',signing_method:'DIGITAL',signers:['borrower','co_borrower'],estamp:false,per_guarantor:false,order:10},{name:'Consolidated loan document',template_id:null,generation_stage:'POST_OPS',verification_stage:'POST_OPS',requirement:'MANDATORY',condition:'ALWAYS',signing_method:'BOTH',signers:['borrower','co_borrower','guarantor','company'],estamp:true,per_guarantor:false,order:30}]};
+    if(path.endsWith('/documents/templates'))data={items:[{id:1,title:'KFS',doc_code:'ABFPL/PL/LD-02',language:'EN',version:1,approval_status:'APPROVED',html_body:'<p>Fixture</p>'}]};
     if(path.endsWith('/workflow-master'))data={configuration:{stages:[]},menu_catalog:[],revision:1,can_edit:true};
     if(path.endsWith('/project-checklist'))data={items:[],can_edit:true};
     if(path.endsWith('/source-users'))data={items:[]};
@@ -22,3 +25,46 @@ test('Geography menu opens States',async({page})=>{await openAdmin(page);await p
 test('Support menu opens Reason Codes',async({page})=>{await openAdmin(page);await page.getByRole('button',{name:'Masters'}).click();await page.getByRole('button',{name:'Reason Codes'}).click();await expect(page.getByRole('heading',{name:'Reason codes'})).toBeVisible();});
 test('Governance menu opens Pending Approvals',async({page})=>{await openAdmin(page);await page.getByRole('button',{name:'Governance'}).click();await page.getByRole('button',{name:'Pending Approvals'}).click();await expect(page.getByRole('heading',{name:'Pending Approvals'})).toBeVisible();});
 test('Settings menu opens Settings',async({page})=>{await openAdmin(page);await page.getByRole('button',{name:'Settings',exact:true}).first().click();await page.getByRole('button',{name:'Settings',exact:true}).last().click();await expect(page.getByRole('heading',{name:'Settings'})).toBeVisible();});
+
+test('all-stage product configuration is one screen and fits three desktop widths',async({page})=>{
+  await openAdmin(page);
+  await page.getByRole('button',{name:'Masters'}).click();
+  await page.getByRole('button',{name:'Products',exact:true}).click();
+  await page.getByRole('button',{name:'PDF document configuration',exact:true}).click();
+  await expect(page.getByRole('heading',{name:'Product document configuration'})).toBeVisible();
+  await expect(page.getByRole('textbox',{name:'Document name'}).first()).toHaveValue('KFS');
+  await expect(page.getByRole('region',{name:'Application document configuration',exact:true})).toBeVisible();
+  await expect(page.getByRole('region',{name:'Post-Disbursement document configuration',exact:true})).toBeVisible();
+  await expect(page.getByText('Legacy execution configuration')).toHaveCount(0);
+  for(const width of [1366,1536,1920]){
+    await page.setViewportSize({width,height:900});
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth)).toBe(true);
+    expect(await page.locator('.workflow-config-rule').evaluateAll(nodes=>nodes.every(node=>node.scrollWidth<=node.clientWidth+1))).toBe(true);
+  }
+  const postOps=page.getByRole('region',{name:'Post-Ops document configuration',exact:true});
+  await postOps.getByRole('button',{name:'Add Post-Ops document'}).click();
+  await expect(postOps.getByRole('textbox',{name:'Document name'})).toHaveCount(2);
+});
+
+test('isolated MySQL approved template inventory and all-stage configuration load through the real API',async({page})=>{
+  test.skip(process.env.LOS_E2E!=='1','Requires isolated MySQL');
+  const login=await page.request.post('/api/login',{data:{identifier:'SUPER01',password:process.env.DEMO_EMPLOYEE_PASSWORD}});
+  expect(login.status()).toBe(200);
+  await page.addInitScript(data=>localStorage.setItem('employee',JSON.stringify(data)),await login.json());
+  await page.goto('/');
+  await page.getByRole('button',{name:'Masters'}).click();
+  await page.getByRole('button',{name:'Products',exact:true}).click();
+  await page.getByRole('button',{name:'PDF document configuration',exact:true}).click();
+  const scope=page.getByLabel('Product / sub-product');
+  await expect(scope.locator('option[value="PERSONAL_EMPLOYEE|STANDARD"]')).toHaveCount(1);
+  await expect(scope).toBeEnabled();
+  await scope.selectOption('PERSONAL_EMPLOYEE|STANDARD');
+  await expect(page.getByText('No approved workflow configuration yet.')).toBeVisible();
+  await expect(page.getByRole('region',{name:'Post-Ops document configuration',exact:true}).getByRole('textbox',{name:'Document name'}).first()).toHaveValue('Consolidated loan document');
+  await expect(page.getByRole('region',{name:'Sanction document configuration',exact:true}).getByRole('textbox',{name:'Document name'}).first()).toHaveValue('Key Facts Statement (KFS)');
+  await expect(page.getByRole('button',{name:'Save configuration draft'})).toBeDisabled();
+  // No defaults were approved by the load and no actual case or legal file was modified.
+  const api=await page.request.get('/api/documents/workflow-configurations?product_code=PERSONAL_EMPLOYEE&sub_product_code=STANDARD&language=EN');
+  expect(api.status()).toBe(200);
+  expect((await api.json()).items).toEqual([]);
+});

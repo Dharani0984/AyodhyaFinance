@@ -52,11 +52,11 @@ def prepare_configured_postops(context, language, *, stage="POST_OPS"):
     values = table("documents", "application_template_values")
     with database("documents").connect() as conn:
         policy = conn.execute(select(configs).where(configs.c.product_code == context["product_code"],
-            configs.c.sub_product_code == context.get("sub_product_code", "STANDARD"),
+            configs.c.sub_product_code == (context.get("sub_product_code") or "STANDARD"),
             configs.c.language == language, configs.c.approval_status == "APPROVED"
             ).order_by(configs.c.version.desc()).limit(1)).mappings().one_or_none()
         if not policy:
-            raise ValueError("Approve the product, sub-product and language PDF configuration in Masters.")
+            raise ValueError(f"No approved product document configuration for {context['product_code']} / {context.get('sub_product_code') or 'STANDARD'} / {language}. Ask an authorized master maker to select the approved templates in Masters > Products > PDF document configuration, then a different Admin to approve the revision.")
         rows = conn.execute(select(templates).where(templates.c.id.in_(
             [rule["template_id"] for rule in policy["rules"]]))).mappings().all()
         collected = conn.execute(select(values.c.source, values.c.values_json).where(

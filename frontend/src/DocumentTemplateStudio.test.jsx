@@ -11,7 +11,7 @@ describe('Document template studio',()=>{
       ?Promise.resolve({id:8,version:1,approval_status:'DRAFT'})
       :Promise.resolve({items:[]}));
     render(<DocumentTemplateStudio request={request} products={[{product_code:'PERSONAL_EMPLOYEE',is_active:true}]} session={admin} initialProductCode="PERSONAL_EMPLOYEE"/>);
-    fireEvent.click(await screen.findByRole('button',{name:'New HTML template'}));
+    fireEvent.click(await screen.findByRole('button',{name:'New template'}));
     expect(screen.getByLabelText('Product').value).toBe('PERSONAL_EMPLOYEE');
     fireEvent.change(screen.getByLabelText('Document code'),{target:{value:'ABFPL/PL/LD-01'}});
     fireEvent.change(screen.getByLabelText('Document title'),{target:{value:'Sanction Letter'}});
@@ -101,17 +101,18 @@ describe('Document template studio',()=>{
   });
 });
 
-it('persists a product-specific Post-Ops assignment and opt-in condition',async()=>{
+it('keeps Personal/Employee execution rules out of the reusable template editor',async()=>{
   const request=vi.fn(async(path,payload,method)=>method==='POST'?{id:9,version:1}:{items:[]});
   render(<DocumentTemplateStudio request={request} products={[{product_code:'PERSONAL_EMPLOYEE'}]} session={admin} initialProductCode="PERSONAL_EMPLOYEE"/>);
-  fireEvent.click(await screen.findByRole('button',{name:'New HTML template'}));
+  fireEvent.click(await screen.findByRole('button',{name:'New template'}));
   fireEvent.change(screen.getByLabelText('Document code'),{target:{value:'MY-INSURANCE'}});
   fireEvent.change(screen.getByLabelText('Document title'),{target:{value:'Insurance form'}});
-  fireEvent.change(screen.getByLabelText(/Workflow assignment/),{target:{value:'POST_OPS'}});
-  fireEvent.change(screen.getByLabelText(/Condition JSON/),{target:{value:'{"insurance_elected":true}'}});
+  expect(screen.queryByLabelText(/Workflow assignment/i)).toBeNull();
+  expect(screen.queryByLabelText(/Signer roles/)).toBeNull();
+  expect(screen.getByText(/controlled in PDF document configuration/)).toBeTruthy();
   fireEvent.change(screen.getByLabelText('HTML body'),{target:{value:'<p>Insurance test wording</p>'}});
   fireEvent.click(screen.getByRole('button',{name:'Save draft version'}));
   await waitFor(()=>expect(request).toHaveBeenCalledWith('/documents/templates',expect.objectContaining({
-    product_code:'PERSONAL_EMPLOYEE',condition_json:{insurance_elected:true,execution_stage:'POST_OPS'}
+    product_code:'PERSONAL_EMPLOYEE',condition_json:{execution_stage:'UNASSIGNED'}
   }),'POST'));
 });
