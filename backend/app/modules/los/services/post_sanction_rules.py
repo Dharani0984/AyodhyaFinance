@@ -94,6 +94,16 @@ def issued_sanction_documents(state):
 def sanction_document_manifest(state):
     docs = issued_sanction_documents(state)
     sanction = state.get("sanction") or {}
+    if sanction.get("document_mode") == "EXTERNAL_APPROVED_PDFS":
+        ids = sanction.get("document_ids") or []
+        if (not sanction.get("approved_at") or not sanction.get("external_issue_reference")
+                or len(ids) != 2 or len(docs) != 2 or set(ids) != {doc.get("id") for doc in docs}
+                or {doc["category"] for doc in docs} != {"SANCTION_ORDER", "KFS"}
+                or any(not doc.get("sha256") or doc.get("language") != sanction.get("document_language")
+                       or doc.get("source") != "EXTERNAL_APPROVED_PDF"
+                       or doc.get("approval_reference") != sanction.get("external_issue_reference") for doc in docs)):
+            raise ValueError("Externally issued Sanction Order and KFS manifest is incomplete")
+        return {str(doc["id"]): doc["sha256"] for doc in docs}
     if sanction.get("document_mode") == "APPROVED_TEMPLATES":
         ids = sanction.get("document_ids") or []
         if (not sanction.get("approved_at") or not docs or len(ids) != len(docs)

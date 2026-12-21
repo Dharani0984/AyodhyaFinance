@@ -94,3 +94,27 @@ def test_manual_form_pdf_integrity_distinct_from_digital_suitability():
         verify_source(content, digest)
     with pytest.raises(ValueError):
         verify_pdf_integrity(content + b"changed", digest)
+
+
+def test_private_storage_is_stable_across_legacy_launch_directories(monkeypatch, tmp_path):
+    from app.modules.los.services import document_storage as storage
+    backend = tmp_path / "repo" / "backend"
+    backend.mkdir(parents=True)
+    monkeypatch.setattr(storage, "BACKEND_ROOT", backend)
+    monkeypatch.delenv("LOS_PRIVATE_DOCUMENT_ROOT", raising=False)
+    monkeypatch.delenv("LOS_S3_BUCKET", raising=False)
+    monkeypatch.chdir(backend.parent)
+    legacy = backend.parent / "private-documents" / "application" / "old.pdf"
+    legacy.parent.mkdir(parents=True)
+    legacy.write_bytes(b"legacy bytes")
+    new = storage.put_private_object("application/new.pdf", b"new bytes", "application/pdf")
+    monkeypatch.chdir(backend)
+    assert storage.get_private_object(str(legacy))[0] == b"legacy bytes"
+    assert storage.get_private_object(new)[0] == b"new bytes"
+    unscoped = tmp_path / "unscoped.pdf"
+    unscoped.write_bytes(b"not a document object")
+    with pytest.raises(FileNotFoundError):
+        storage.get_private_object(str(unscoped))
+    monkeypatch.setenv("LOS_PRIVATE_DOCUMENT_ROOT", str(tmp_path / "configured"))
+    with pytest.raises(FileNotFoundError):
+        storage.get_private_object(str(legacy))

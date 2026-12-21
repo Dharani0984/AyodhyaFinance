@@ -214,3 +214,36 @@ to eNACH Mandate in the same transaction. Mock eSign is available only with
 explicit non-production MOCK configuration/confirmation, creates a watermarked
 PDF, and cannot satisfy non-MOCK clearance. The existing verified KFS clearance
 requirement is retained; approving MITC does not stand in for the KFS.
+
+
+### Missing-original recovery and manual issue
+
+Generated private PDFs now default to `backend/private-documents` regardless
+of the Uvicorn working directory. With no explicit `LOS_PRIVATE_DOCUMENT_ROOT`,
+reads also recognize the old checkout-root `private-documents` directory.
+If a custom root was configured, retain its absolute path (do not point at an
+unrelated folder). Back up both the database and private PDF files.
+
+If an issued PDF is unavailable, use **Sanction Order + KFS → Restore original
+from backup** on that document. Only an exact SHA-256 match is accepted; the
+original ID, review and signed-copy bindings stay intact. If there is no exact
+backup, generate the approved templates again, or choose **Upload externally
+approved original PDFs (manual signing)** for the actual separate, application-
+specific unsigned Sanction Order and KFS issued by the company outside LOS.
+Record the company approval reference and reason, confirm the issued terms/APR/
+fees/schedule, then explicitly review both originals. Prior review and pending
+signed uploads are archived, not deleted. Obtain and upload fresh signed copies
+against this new issue and verify both to move to Post-Ops. Externally approved
+PDFs are manual-only; they are not a substitute for template-master approval.
+Live SignDesk requires approved generated templates or the valid legacy pair,
+configured UAT details, and the authenticated vendor completion contract.
+
+### Editing the template master
+
+Drafts, including seeded empty catalogue entries, have an **Edit draft** action.
+Import or paste company-approved HTML and save repeatedly without increasing the
+version. The editor preserves the document code, product and language; the last
+editor becomes the maker. A different authorized Admin must approve the saved
+draft. **New version** remains available when you intentionally need another
+version or product/language scope. Approved versions are immutable to protect
+issued document history. No database migration is required.

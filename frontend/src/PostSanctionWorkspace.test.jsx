@@ -263,3 +263,45 @@ it('allows a Post-Ops officer to continue with a manually signed agreement witho
   fireEvent.click(button);
   await waitFor(()=>expect(request).toHaveBeenCalledWith('/los/post-sanction/cases/13/agreement/signed-copy?source_sha256=original&confirm_manual=true',expect.any(FormData),'POST'));
 });
+
+it('allows authorized recovery of a missing original from an identical backup', async()=>{
+  const docs=[{id:71,category:'SANCTION_ORDER',title:'Sanction Letter',language:'English',sha256:'order'},
+    {id:72,category:'KFS',title:'KFS',language:'English',sha256:'kfs'}];
+  const record={...base,sub_stage:'Customer Acceptance',issued_sanction_documents:docs,sanction_documents_reviewed:true,
+    state:{sanction:{...terms,valid_until:'2099-01-01',document_mode:'APPROVED_TEMPLATES',document_language:'English'}}};
+  const request=workspace(record,'Sanction Order + KFS');
+  fireEvent.click((await screen.findAllByRole('button',{name:'Restore original from backup'}))[0]);
+  const backup=new File(['%PDF-test'],'backup.pdf',{type:'application/pdf'});
+  fireEvent.change(screen.getByLabelText('Original backup PDF'),{target:{files:[backup]}});
+  const restore=screen.getByRole('button',{name:'Restore identical original'});
+  expect(restore.disabled).toBe(true);
+  fireEvent.change(screen.getByLabelText('Restoration reason'),{target:{value:'Restore original backup'}});
+  fireEvent.click(restore);
+  await waitFor(()=>expect(request).toHaveBeenCalledWith('/los/post-sanction/cases/13/sanction/documents/71/restore-original',expect.any(FormData),'POST'));
+  const sent=request.mock.calls.find(call=>call[0].endsWith('/restore-original'))[1];
+  expect(sent.get('file')).toBe(backup);
+  expect(sent.get('reason')).toBe('Restore original backup');
+});
+
+it('imports two externally approved originals with a reference and explicit confirmation', async()=>{
+  const record={...base,sub_stage:'Customer Acceptance',issued_sanction_documents:[],sanction_documents_reviewed:false,
+    state:{sanction:{...terms,valid_until:'2099-01-01'}}};
+  const request=workspace(record,'Sanction Order + KFS');
+  fireEvent.click(await screen.findByText('Upload externally approved original PDFs (manual signing)'));
+  const order=new File(['%PDF-order'],'order.pdf',{type:'application/pdf'});
+  const kfs=new File(['%PDF-kfs'],'kfs.pdf',{type:'application/pdf'});
+  fireEvent.change(screen.getByLabelText('External Sanction Order PDF'),{target:{files:[order]}});
+  fireEvent.change(screen.getByLabelText('External KFS PDF'),{target:{files:[kfs]}});
+  fireEvent.change(screen.getByLabelText('Company approval reference'),{target:{value:'APPROVAL-123'}});
+  fireEvent.change(screen.getByLabelText('Import reason'),{target:{value:'Missing originals'}});
+  const button=screen.getByRole('button',{name:'Import original PDF pair'});
+  expect(button.disabled).toBe(true);
+  fireEvent.click(screen.getByLabelText(/I confirm these are the company-approved unsigned documents/));
+  fireEvent.click(button);
+  await waitFor(()=>expect(request).toHaveBeenCalledWith('/los/post-sanction/cases/13/sanction/documents/import-originals',expect.any(FormData),'POST'));
+  const sent=request.mock.calls.find(call=>call[0].endsWith('/import-originals'))[1];
+  expect(sent.get('sanction_order')).toBe(order);
+  expect(sent.get('kfs')).toBe(kfs);
+  expect(sent.get('approval_reference')).toBe('APPROVAL-123');
+  expect(sent.get('confirm_approved')).toBe('true');
+});

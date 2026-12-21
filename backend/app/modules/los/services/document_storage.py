@@ -3,6 +3,23 @@ import os
 from pathlib import Path
 
 
+# Anchor default storage to the repository, not the uvicorn working directory.
+BACKEND_ROOT = Path(__file__).resolve().parents[4]
+
+
+def private_document_root():
+    return Path(os.getenv("LOS_PRIVATE_DOCUMENT_ROOT", str(BACKEND_ROOT / "private-documents"))).expanduser().resolve()
+
+
+def private_read_roots():
+    configured = os.getenv("LOS_PRIVATE_DOCUMENT_ROOT")
+    # Explicit configuration is authoritative. Without it, support both historical
+    # launch directories of this checkout; never search arbitrary filesystem roots.
+    if configured:
+        return (private_document_root(),)
+    return (private_document_root(), (BACKEND_ROOT.parent / "private-documents").resolve())
+
+
 def put_private_object(key: str, content: bytes, content_type: str) -> str:
     bucket = os.getenv("LOS_S3_BUCKET")
     if bucket:
@@ -17,7 +34,7 @@ def put_private_object(key: str, content: bytes, content_type: str) -> str:
         client.put_object(Bucket=bucket, Key=key, Body=content,
                           ContentType=content_type, ACL="private")
         return f"s3://{bucket}/{key}"
-    root = Path(os.getenv("LOS_PRIVATE_DOCUMENT_ROOT", "private-documents")).resolve()
+    root = private_document_root()
     target = (root / key).resolve()
     if root not in target.parents:
         raise ValueError("Invalid private object key")
@@ -38,15 +55,15 @@ def get_private_object(key: str) -> tuple[bytes, str]:
             aws_secret_access_key=os.getenv("LOS_S3_SECRET_KEY"))
         result = client.get_object(Bucket=parsed.netloc, Key=parsed.path.lstrip("/"))
         return result["Body"].read(), result.get("ContentType", "application/octet-stream")
-    path = Path(key).resolve()
-    root = Path(os.getenv("LOS_PRIVATE_DOCUMENT_ROOT", "private-documents")).resolve()
-    if root not in path.parents or not path.is_file():
-        raise FileNotFoundError(key)
-    return path.read_bytes(), "application/octet-stream"
+    for root in private_read_roots():
+        path = (root / key).resolve()
+        if root in path.parents and path.is_file():
+            return path.read_bytes(), "application/octet-stream"
+    raise FileNotFoundError("Stored private document is unavailable")
 
 
 def legacy_document_root():
-    return Path(os.getenv("DOCUMENT_STORAGE_PATH", str(Path(__file__).resolve().parents[4] / "storage"))).expanduser().resolve()
+    return Path(os.getenv("DOCUMENT_STORAGE_PATH", str(BACKEND_ROOT / "storage"))).expanduser().resolve()
 
 
 def get_application_document(key: str) -> tuple[bytes, str]:

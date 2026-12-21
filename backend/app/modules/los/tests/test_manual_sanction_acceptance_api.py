@@ -21,8 +21,8 @@ def pdf(label):
     return buffer.getvalue()
 
 
-@pytest.mark.parametrize("agreement_mode", ["MANUAL", "MOCK"])
-def test_manual_signed_copies_and_stage_transition(monkeypatch, tmp_path, agreement_mode):
+@pytest.mark.parametrize("agreement_mode,scenario", [("MANUAL","RESTORE"), ("MOCK","REISSUE"), ("MANUAL","EXTERNAL"), ("MOCK","DIGITAL")])
+def test_manual_signed_copies_and_stage_transition(monkeypatch, tmp_path, agreement_mode, scenario):
     engine = create_engine(f"sqlite:///{tmp_path / 'los.sqlite'}")
     meta = MetaData()
     def define(name, **columns):
@@ -123,6 +123,21 @@ def test_manual_signed_copies_and_stage_transition(monkeypatch, tmp_path, agreem
         c.execute(state.update().values(sanction=sanction))
     assert upload(1, pdf("signed"), user=6).status_code == 403
     assert upload(1, pdf("signed"), user=7).status_code == 403
+    if scenario == "DIGITAL":
+        monkeypatch.setenv("ENVIRONMENT","local")
+        monkeypatch.setenv("SIGNDESK_ENVIRONMENT","LOCAL")
+        monkeypatch.setenv("SIGNDESK_LOCAL_MODE","MOCK")
+        review = client.post(base+"/sanction/documents/review", json={"documents":sanction["document_review"]["documents"],"remarks":"Reviewed both originals"})
+        assert review.status_code == 200, review.text
+        body={"mode":"ESIGN","accepted_at":date.today().isoformat()+"T00:00:00","document_language":"English","confirm_mock":True}
+        assert client.post(base+"/acceptance",json=body|{"confirm_mock":False}).status_code == 422
+        result=client.post(base+"/acceptance",json=body)
+        assert result.status_code == 200, result.text
+        with engine.connect() as c:
+            saved=c.execute(select(state.c.sanction)).scalar_one()["customer_acceptance"]
+            assert saved["simulated"] and len(saved["execution_documents"])==2
+            assert c.execute(select(summary.c.stage)).scalar_one()=="Post-Ops"
+        return
     assert upload(1, originals[1]).status_code == 422
     first = upload(1, pdf("first signed")).json()
     assert accept({str(first["id"]):first["sha256"]}).status_code == 422
@@ -142,9 +157,55 @@ def test_manual_signed_copies_and_stage_transition(monkeypatch, tmp_path, agreem
         assert c.execute(select(summary.c.stage)).scalar_one() == "Sanction"
         assert "sanction_fee_breakup_locked_at" not in c.execute(select(requirements.c.product_fields)).scalar_one()
         assert c.execute(select(docs.c.review_status).where(docs.c.id == replacement["id"])).scalar_one() == "PENDING"
-    legacy.write_bytes(originals[0])
+    if scenario == "RESTORE":
+        legacy.unlink()
+        assert "stored file unavailable" in accept(verified).json()["detail"]
+        restore = base + "/sanction/documents/1/restore-original"
+        def restore_file(content, user=5):
+            return client.post(restore, files={"file":("backup.pdf",content,"application/pdf")},
+                data={"reason":"Recover missing original backup"}, headers={"X-User":str(user)})
+        assert restore_file(originals[0], 7).status_code == 403
+        assert restore_file(pdf("Different PDF")).status_code == 422
+        restored = restore_file(originals[0])
+        assert restored.status_code == 200, restored.text
+        assert restore_file(originals[0]).status_code == 409
+        with engine.connect() as c:
+            row=c.execute(select(docs).where(docs.c.id==1)).mappings().one()
+            assert row["sha256"]==manifest[0]["sha256"] and api.get_application_document(row["storage_key"])[0]==originals[0]
+            saved=c.execute(select(state.c.sanction)).scalar_one()
+            assert saved["manual_signed_documents"]["1"]["id"]==replacement["id"]
+            assert saved["original_restore_history"][0]["document_id"]==1
+    else:
+        legacy.write_bytes(originals[0])
+    if scenario == "EXTERNAL":
+        legacy.unlink()
+        path=base+"/sanction/documents/import-originals"
+        external_order, external_kfs=pdf("external approved order"),pdf("external approved KFS")
+        def import_pair(order=external_order, kfs=external_kfs, user=5, confirm="true"):
+            return client.post(path,data={"document_language":"English","approval_reference":"TEST-APPROVAL",
+                "reason":"Reissue missing original","confirm_approved":confirm},files={
+                "sanction_order":("order.pdf",order,"application/pdf"),"kfs":("kfs.pdf",kfs,"application/pdf")},
+                headers={"X-User":str(user)})
+        assert import_pair(user=7).status_code==403
+        assert import_pair(confirm="false").status_code==422
+        assert import_pair(kfs=external_order).status_code==422
+        issued=import_pair()
+        assert issued.status_code==200,issued.text
+        new_docs=issued.json()["documents"]
+        assert accept(verified).status_code==409
+        assert upload(new_docs[0]["id"],pdf("new signed")).status_code==409
+        review=client.post(base+"/sanction/documents/review",json={"documents":{str(doc["id"]):doc["sha256"] for doc in new_docs},"remarks":"Reviewed external order and KFS against approved terms"})
+        assert review.status_code==200,review.text
+        assert client.post(base+"/acceptance",json={"mode":"ESIGN","accepted_at":date.today().isoformat()+"T00:00:00","document_language":"English","confirm_mock":True}).status_code==409
+        replacement=upload(new_docs[0]["id"],pdf("external signed order")).json()
+        second=upload(new_docs[1]["id"],pdf("external signed KFS")).json()
+        verified={str(doc["id"]):doc["sha256"] for doc in (replacement,second)}
+        with engine.connect() as c:
+            saved=c.execute(select(state.c.sanction)).scalar_one()
+            assert saved["document_mode"]=="EXTERNAL_APPROVED_PDFS"
+            assert saved["document_issue_history"][0]["manual_signed_documents"]["1"]["id"]!=replacement["id"]
     # Exercise safe re-issue after a pending manual workflow; no previous files are deleted.
-    if agreement_mode == "MOCK":
+    if scenario == "REISSUE":
         from app.modules.los import public as los_public
         monkeypatch.setattr(los_public, "load_document_context", lambda *args: {})
         monkeypatch.setattr(api, "render_approved_sanction_documents", lambda *args, **kwargs: [
@@ -182,7 +243,7 @@ def test_manual_signed_copies_and_stage_transition(monkeypatch, tmp_path, agreem
     from app.modules.integration_adapter.public import signdesk_configuration
     monkeypatch.setattr(api, "signdesk_configuration", signdesk_configuration)
     with engine.connect() as c:
-        if agreement_mode == "MANUAL":
+        if scenario == "RESTORE":
             assert c.execute(select(docs.c.review_status).where(docs.c.id == 1)).scalar_one() == "VERIFIED"
         assert c.execute(select(requirements.c.product_fields)).scalar_one()["sanction_fee_breakup_locked_at"]
         assert c.execute(select(summary.c.stage, summary.c.sub_stage)).one() == ("Post-Ops","Agreement Generation")

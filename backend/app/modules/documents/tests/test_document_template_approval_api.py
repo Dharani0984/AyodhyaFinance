@@ -1,29 +1,39 @@
-from fastapi import FastAPI
+from fastapi import FastAPI, Header
 from fastapi.testclient import TestClient
-from sqlalchemy import Column, DateTime, Integer, MetaData, String, Table, create_engine
+from sqlalchemy import Boolean, Column, DateTime, Integer, JSON, MetaData, String, Table, create_engine
 from sqlalchemy.pool import StaticPool
 
 from app.modules.documents.api import router as documents_api
 
 
-def _client(monkeypatch, *, body="", status="DRAFT", maker_id=11, user_id=12):
+def _client(monkeypatch, *, body="", status="DRAFT", maker_id=11, user_id=12, audit_events=None):
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     metadata = MetaData()
     templates = Table("documents_template_versions", metadata,
         Column("id", Integer, primary_key=True), Column("maker_id", Integer),
         Column("html_body", String), Column("approval_status", String),
-        Column("checker_id", Integer), Column("approved_at", DateTime))
+        Column("checker_id", Integer), Column("approved_at", DateTime),
+        Column("doc_code", String), Column("product_code", String), Column("language", String),
+        Column("version", Integer), Column("title", String), Column("stage", String),
+        Column("signers", JSON), Column("required", Boolean), Column("customer_facing", Boolean),
+        Column("include_in_pack", Boolean), Column("condition_json", JSON), Column("sort_order", Integer),
+        Column("required_fields", JSON), Column("change_reason", String), Column("created_at", DateTime))
     metadata.create_all(engine)
     with engine.begin() as conn:
         conn.execute(templates.insert().values(id=1, maker_id=maker_id, html_body=body,
-            approval_status=status))
+            approval_status=status, doc_code="ABFPL/PL/LD-02", product_code="*", language="EN",
+            title="KFS", version=1, stage="PRE_DISBURSAL", signers=["borrower"], required=True,
+            customer_facing=True, include_in_pack=True, condition_json={}, sort_order=20,
+            required_fields=[], change_reason="Initial catalogue"))
     monkeypatch.setattr(documents_api, "database", lambda _service: engine)
     monkeypatch.setattr(documents_api, "table", lambda _service, _name: templates)
-    monkeypatch.setattr(documents_api, "make_event", lambda **_kwargs: None)
-    monkeypatch.setattr(documents_api, "publish_event", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(documents_api, "make_event", lambda **kwargs: kwargs)
+    monkeypatch.setattr(documents_api, "publish_event", lambda event: audit_events.append(event) if audit_events is not None else None)
     app = FastAPI()
+    def actor(x_user: int = Header(default=user_id)):
+        return x_user
     app.include_router(documents_api.create_router(
-        lambda: user_id, lambda _user: [{"code": "ADMIN"}], lambda *_args: {}))
+        actor, lambda user: [{"code": "ADMIN" if user != 99 else "SANCTION"}], lambda *_args: {}))
     return TestClient(app), engine, templates
 
 
@@ -34,8 +44,8 @@ def test_blank_seed_template_returns_clear_actionable_approval_error(monkeypatch
 
     assert response.status_code == 422
     assert response.json()["detail"]["message"] == (
-        "This draft has no HTML document content. Create a new version, import the approved "
-        "legal wording, save it, then ask a different Admin to approve it.")
+        "This draft has no HTML document content. Edit the current draft or create a new version, "
+        "import the approved legal wording, save it, then ask a different Admin to approve it.")
 
 
 def test_nonempty_template_can_be_approved_by_a_different_admin(monkeypatch):
@@ -59,3 +69,52 @@ def test_already_approved_template_cannot_be_approved_again(monkeypatch):
 
     assert response.status_code == 409
     assert response.json()["detail"] == "Only a draft document template can be approved"
+
+
+def test_seed_draft_can_be_edited_repeatedly_and_approved_without_new_version(monkeypatch):
+    audit = []
+    client, engine, templates = _client(monkeypatch, maker_id=None, audit_events=audit)
+    base = "/api/documents/templates"
+    edit = base + "/1"
+    def draft():
+        return client.get(base).json()["items"][0]
+    def payload(row, body):
+        keys = ("doc_code", "title", "product_code", "stage", "language", "signers", "required",
+                "customer_facing", "include_in_pack", "condition_json", "sort_order", "required_fields")
+        return {key: row[key] for key in keys} | {"html_body": body, "change_reason": "Update KFS wording",
+                                                "expected_revision": row["draft_revision"]}
+
+    initial = draft()
+    first = payload(initial, "<p>First test wording</p>")
+    assert client.put(edit, json=first, headers={"X-User": "99"}).status_code == 403
+    assert client.put(edit, json=first | {"html_body": " "}).status_code == 422
+    assert client.put(edit, json=first | {"language": "TE"}).status_code == 422
+    first_save = client.put(edit, json=first)
+    assert first_save.status_code == 200, first_save.text
+    assert first_save.json()["version"] == 1
+    saved = draft()
+    assert saved["maker_id"] == 12
+    assert saved["html_body"] == first["html_body"]
+    assert client.put(edit, json=first).status_code == 409
+
+    second = payload(saved, "<p>Second test wording</p>")
+    assert client.put(edit, json=second).status_code == 200
+    current = draft()
+    # Stale checker cannot approve; same maker cannot approve latest draft.
+    assert client.post(edit + "/approve", json={"expected_revision": saved["draft_revision"]}, headers={"X-User":"13"}).status_code == 409
+    assert client.post(edit + "/approve", json={"expected_revision": current["draft_revision"]}).status_code == 409
+    assert client.post(edit + "/approve", json={"expected_revision": current["draft_revision"]}, headers={"X-User":"13"}).status_code == 200
+    assert client.put(edit, json=payload(draft(), "<p>Must not overwrite</p>")).status_code == 409
+    with engine.connect() as conn:
+        rows = conn.execute(templates.select()).mappings().all()
+    assert len(rows) == 1 and rows[0]["version"] == 1
+    assert rows[0]["html_body"] == second["html_body"] and rows[0]["checker_id"] == 13
+    changes = [event for event in audit if event["action"] == "TEMPLATE_DRAFT_UPDATED"]
+    assert len(changes) == 2
+    assert changes[0]["new_value"]["new_revision"] == changes[1]["new_value"]["previous_revision"]
+    # An explicit New version creates a new draft; approved v1 stays untouched.
+    created = client.post(base, json=second)
+    assert created.status_code == 201 and created.json()["version"] == 2
+    with engine.connect() as conn:
+        rows = conn.execute(templates.select().order_by(templates.c.version)).mappings().all()
+    assert [(row["version"], row["approval_status"]) for row in rows] == [(1,"APPROVED"),(2,"DRAFT")]

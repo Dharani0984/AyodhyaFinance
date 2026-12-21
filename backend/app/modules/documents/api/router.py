@@ -121,6 +121,17 @@ def create_router(actor_dependency, identify, context_loader):
         html_body: str = ""
         change_reason: str = Field(min_length=5, max_length=500)
 
+    class TemplateDraftUpdateInput(TemplateInput):
+        expected_revision: str = Field(pattern="^[0-9a-f]{64}$")
+
+    class TemplateApproveInput(BaseModel):
+        expected_revision: str | None = Field(default=None, pattern="^[0-9a-f]{64}$")
+
+    def draft_revision(row):
+        # No schema change: fingerprint the complete persisted template state.
+        return sha256(json.dumps(dict(row), sort_keys=True, default=str,
+                                 separators=(",", ":")).encode("utf-8")).hexdigest()
+
     class GenerateInput(BaseModel):
         language: str = Field(default="EN", pattern="^(EN|TE)$")
         stage: str = Field(default="PRE_DISBURSAL", pattern="^(PRE_DISBURSAL|POST_DISBURSAL)$")
@@ -185,7 +196,7 @@ def create_router(actor_dependency, identify, context_loader):
             stmt = stmt.where(target.c.product_code.in_([product_code, "*"]))
         with database("documents").connect() as conn:
             rows = conn.execute(stmt).mappings().all()
-        return {"items": [dict(row) for row in rows]}
+        return {"items": [dict(row, draft_revision=draft_revision(row)) for row in rows]}
 
     @router.post("/templates", status_code=201)
     def create_template(data: TemplateInput, request: Request, user: int = Depends(actor_dependency)):
@@ -204,8 +215,43 @@ def create_router(actor_dependency, identify, context_loader):
         audit(user, 0, "TEMPLATE_DRAFT_CREATED", request, {"template_id": template_id, "doc_code": data.doc_code, "version": version})
         return {"id": template_id, "version": version, "approval_status": "DRAFT"}
 
+    @router.put("/templates/{template_id}")
+    def update_template_draft(template_id: int, data: TemplateDraftUpdateInput, request: Request,
+                              user: int = Depends(actor_dependency)):
+        require_admin(user)
+        target = table("documents", "template_versions")
+        with database("documents").begin() as conn:
+            row = conn.execute(select(target).where(target.c.id == template_id).with_for_update()).mappings().one_or_none()
+            if not row:
+                raise HTTPException(404, "Template not found")
+            if row["approval_status"] != "DRAFT":
+                raise HTTPException(409, "Only drafts can be edited in place; create a new version of an approved template")
+            old_revision = draft_revision(row)
+            if data.expected_revision != old_revision:
+                raise HTTPException(409, "Draft changed since you opened it; refresh and reopen before saving")
+            if any(getattr(data, field) != row[field] for field in ("doc_code", "product_code", "language")):
+                raise HTTPException(422, "Document code, product and language identify this version; use New version to change them")
+            if not data.html_body.strip():
+                raise HTTPException(422, "Import or paste the document HTML before saving")
+            if len(data.change_reason.strip()) < 5:
+                raise HTTPException(422, "Enter a change reason of at least 5 characters")
+            values = data.model_dump(exclude={"expected_revision", "doc_code", "product_code", "language"})
+            # The last editor is the maker; previous approval metadata cannot carry over.
+            values.update(maker_id=user, checker_id=None, approved_at=None, change_reason=data.change_reason.strip())
+            conn.execute(target.update().where(target.c.id == template_id).values(**values))
+            updated = conn.execute(select(target).where(target.c.id == template_id)).mappings().one()
+            new_revision = draft_revision(updated)
+            version = row["version"]
+            doc_code = row["doc_code"]
+        audit(user, 0, "TEMPLATE_DRAFT_UPDATED", request, {
+            "template_id": template_id, "doc_code": doc_code, "version": version,
+            "previous_revision": old_revision, "new_revision": new_revision,
+            "change_reason": data.change_reason.strip(),
+        })
+        return {"id": template_id, "version": version, "approval_status": "DRAFT", "draft_revision": new_revision}
+
     @router.post("/templates/{template_id}/approve")
-    def approve_template(template_id: int, request: Request, user: int = Depends(actor_dependency)):
+    def approve_template(template_id: int, request: Request, data: TemplateApproveInput | None = None, user: int = Depends(actor_dependency)):
         require_admin(user)
         target = table("documents", "template_versions")
         now = datetime.now(timezone.utc).replace(tzinfo=None)
@@ -217,9 +263,11 @@ def create_router(actor_dependency, identify, context_loader):
                 raise HTTPException(409, "A different Admin must approve this template")
             if row["approval_status"] != "DRAFT":
                 raise HTTPException(409, "Only a draft document template can be approved")
+            if data and data.expected_revision and data.expected_revision != draft_revision(row):
+                raise HTTPException(409, "Draft changed since you opened it; refresh and review before approval")
             if not (row["html_body"] or "").strip():
                 raise HTTPException(422, {
-                    "message": "This draft has no HTML document content. Create a new version, import the approved legal wording, save it, then ask a different Admin to approve it.",
+                    "message": "This draft has no HTML document content. Edit the current draft or create a new version, import the approved legal wording, save it, then ask a different Admin to approve it.",
                     "template_id": template_id,
                 })
             conn.execute(target.update().where(target.c.id == template_id).values(approval_status="APPROVED", checker_id=user, approved_at=now))
