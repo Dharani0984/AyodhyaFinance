@@ -154,3 +154,10 @@ Reported means the scenario is recorded but has not been reproduced on a seeded 
 | DOC-CONFIG-03 | High | Incomplete or unsupported-stage configurations could be approved and later fail in execution. Approval now checks template phase and supported stage/verification and runs all required Personal/Employee stage resolvers in validation-only mode. A saved draft can expose the first approval blocker. Legal wording and actual multi-party evidence remain subject to review. |
 | DOC-CONFIG-04 | Medium | All nine stages rendered in one editor with responsive signer checkboxes, explicit missing template counts, template code/version inventory and read-only legacy mapping references; stale Part B wording removed. |
 | DOC-CONFIG-05 | High | Still open: generation for earlier stages, optional document selection, multiple guarantors/joint-life data, complete per-party document/Query/TAT UI, vendor signing and mandate status, real payout and end-to-end Credit-to-payout. The single-screen generated-document editor does not replace the upload checklist. Local uploaded legal formats and existing Windows case remain unverified. |
+
+## A–D query and migration follow-up
+
+| ID | Severity | Resolution / remaining limitation |
+|---|---|---|
+| DOC-QUERY-01 | High | Previously Sanction through Disbursal transitions did not check application queries. Transactional workflow gate and Post-Ops readiness now block until cleared. API regression covers an open query before agreement generation and a responded query before payout; browser fixture covers the follow-up link. Full query inbox, downstream TAT and MySQL concurrency remain unverified. |
+| LOS-MIG-0042 | High | SQLite on Windows CI rejected direct ALTER COLUMN nullability before tests could reach the browser. SQLite batch alter preserves existing rows, index and foreign key, and retains the null-actor downgrade guard. Fourteen focused migration cases passed on SQLite 3.46.1; remote Windows CI is separate. |

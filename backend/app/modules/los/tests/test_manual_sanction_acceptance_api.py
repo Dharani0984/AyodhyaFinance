@@ -46,6 +46,7 @@ def test_manual_signed_copies_and_stage_transition(monkeypatch, tmp_path, agreem
     allocation = define("allocation_stage_events", id=Integer, event_key=String, application_id=Integer,
                         stage_code=String, source_stage=String, created_at=DateTime, result=String, details=JSON)
     define("credit_conditions", id=Integer, application_id=Integer, description=String, condition_type=String, status=String)
+    queries = define("application_queries", id=Integer, application_id=Integer, status=String)
     approvals=define("post_sanction_approvals", id=Integer, application_id=Integer, approval_type=String, version=Integer, maker_id=Integer, proposed=JSON, status=String, created_at=DateTime, checker_id=Integer, comment=String, decided_at=DateTime, reason_code=String)
     meta.create_all(engine)
     monkeypatch.setattr(api, "database", lambda _: engine)
@@ -403,6 +404,16 @@ def test_manual_signed_copies_and_stage_transition(monkeypatch, tmp_path, agreem
         readiness=client.get(base+"/agreement/readiness",headers=headers)
         assert readiness.status_code==200 and readiness.json()["ready"] is True
         assert readiness.json()["templates"][0]["id"]==9
+    if scenario == "EXTERNAL":
+        with engine.begin() as c:
+            c.execute(queries.insert().values(application_id=13, status="OPEN"))
+        readiness=client.get(base+"/agreement/readiness", headers=headers)
+        assert readiness.json()["code"] == "OPEN_QUERIES"
+        blocked=client.post(base+"/agreement/generate", headers=headers)
+        assert blocked.status_code==409 and "Query tab" in blocked.json()["detail"]
+        with engine.begin() as c:
+            assert c.execute(select(state.c.agreement)).scalar_one() is None
+            c.execute(queries.update().values(status="CLEARED"))
     generated=client.post(base+"/agreement/generate",headers=headers)
     assert generated.status_code==200, generated.text
     agreement=generated.json()["documents"][0]
@@ -577,6 +588,17 @@ def test_manual_signed_copies_and_stage_transition(monkeypatch, tmp_path, agreem
     with engine.begin() as c:
         c.execute(products.update().values(configuration={"integration_mock":{"payout":"failure"}}))
     first_key=request_and_approve()
+    with engine.begin() as c:
+        c.execute(queries.update().values(status="RESPONDED"))
+    with monkeypatch.context() as patch:
+        patch.setattr(api, "submit_payout", lambda *a, **kw: pytest.fail("Payout adapter called with an outstanding query"))
+        blocked=client.post(base+"/payout",headers=headers,json={"remarks":"Blocked payout"})
+    assert blocked.status_code==409 and "Query tab" in blocked.json()["detail"]
+    with engine.begin() as c:
+        assert c.execute(select(state.c.payout_attempts)).scalar_one() in (0, None)
+        assert c.execute(select(summary.c.sub_stage)).scalar_one()=="Payout (UTR)"
+        c.execute(queries.update().values(status="CLEARED"))
+
     failure=client.post(base+"/payout",headers=headers,json={"remarks":"Test failure"})
     assert failure.status_code==200,failure.text
     assert failure.json()["status"]=="FAILURE"

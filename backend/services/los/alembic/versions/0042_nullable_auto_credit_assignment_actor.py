@@ -9,6 +9,17 @@ branch_labels = None
 depends_on = None
 
 
+def _alter_actor(bind, actor, *, nullable):
+    kwargs = dict(existing_type=actor["type"], existing_nullable=not nullable, nullable=nullable)
+    if bind.dialect.name == "sqlite":
+        # SQLite versions bundled with Windows Python do not all support
+        # ALTER COLUMN ... DROP/SET NOT NULL. Preserve rows, indexes and FKs.
+        with op.batch_alter_table("credit_assignments", recreate="always") as batch:
+            batch.alter_column("assigned_by", **kwargs)
+    else:
+        op.alter_column("credit_assignments", "assigned_by", **kwargs)
+
+
 def upgrade():
     bind = op.get_bind()
     inspector = sa.inspect(bind)
@@ -17,8 +28,7 @@ def upgrade():
     columns = {column["name"]: column for column in inspector.get_columns("credit_assignments")}
     actor = columns.get("assigned_by")
     if actor and not actor.get("nullable", True):
-        op.alter_column("credit_assignments", "assigned_by",
-            existing_type=actor["type"], existing_nullable=False, nullable=True)
+        _alter_actor(bind, actor, nullable=True)
 
 
 def downgrade():
@@ -33,5 +43,4 @@ def downgrade():
         # assignments. Refuse while such rows exist.
         if bind.scalar(sa.text("SELECT count(*) FROM credit_assignments WHERE assigned_by IS NULL")):
             raise RuntimeError("Cannot restore required Credit assignment actor while automatic rows exist")
-        op.alter_column("credit_assignments", "assigned_by",
-            existing_type=actor["type"], existing_nullable=True, nullable=False)
+        _alter_actor(bind, actor, nullable=False)

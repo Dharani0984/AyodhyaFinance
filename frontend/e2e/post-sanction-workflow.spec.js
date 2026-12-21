@@ -1,7 +1,7 @@
 import {test,expect} from '@playwright/test';
 
 for (const postOps of [false,true]) test(postOps?'Post-Ops readiness blocker and agreement verification at three widths':'Sanction case opens its configured maker-checker workspace',async({page})=>{
-  let ready=false;
+  let ready=false, openQueries=postOps?1:0;
   const labels=['Application','Pre-Ops','Credit','Pre-Sanction','Sanction','Post-Ops','QC','Disbursal'];
   const stageSteps={
     Application:['Lead Registration','Application Entry','Documents Upload','PSR Upload','Sales Submission'],
@@ -29,9 +29,9 @@ for (const postOps of [false,true]) test(postOps?'Post-Ops readiness blocker and
     else if(path==='/api/workflow-master')body={configuration:{stages,products:{PERSONAL_EMPLOYEE:{...flow,tabs:['Summary','Borrower','Financial','Bureau','Bank Summary','Deviation','Query','Fees','TAT','Timeline']}}},menu_catalog:[],revision:3};
     else if(path==='/api/branches/1/cases/APP-DEMO-003')body=record;
     else if(path==='/api/branches/1/cases/APP-DEMO-003/history'||path==='/api/branches/1/cases/APP-DEMO-003/sections'||path==='/api/branches/1/cases/APP-DEMO-003/documents'||path==='/api/branches/1/cases/APP-DEMO-003/queries')body=[];
-    else if(path.endsWith('/agreement/readiness'))body=ready?{ready:true,language:'English',templates:[{id:1,title:'Consolidated loan document',version:1}]}:{ready:false,message:'Approve the Post-Ops document mapping first.'};
+    else if(path.endsWith('/agreement/readiness'))body=openQueries?{ready:false,message:'Clear all outstanding case queries in the Query tab before continuing.'}:ready?{ready:true,language:'English',templates:[{id:1,title:'Consolidated loan document',version:1}]}:{ready:false,message:'Approve the Post-Ops document mapping first.'};
     else if(path.endsWith('/agreement/generate')){record.sub_stage='Agreement Verification';body={next_step:'Agreement Verification'};}
-    else if(path==='/api/los/post-sanction/cases/3')body={application_id:3,application_number:record.application_number,stage:record.stage,sub_stage:record.sub_stage,status:record.status,flow,settings:flow.post_sanction_workflow,roles:session.role_codes,actor_id:41,branch_id:1,assignee_user_id:41,approved_credit_terms:{amount:'300000',tenure_months:17,annual_interest_rate:'24'},state:{step_state:{'Sanction Decision':'Pending'},documents:[],conditions:[],approvals:[],...(postOps?{sanction:{workflow_owner_id:41,customer_acceptance:{document_language:'English'}},agreement:record.sub_stage==='Agreement Verification'?{configured_documents:[{id:18,title:'Consolidated loan document'}]}:{}}:{})},conditions:[],documents:[],templates:{}};
+    else if(path==='/api/los/post-sanction/cases/3')body={application_id:3,open_query_count:openQueries,application_number:record.application_number,stage:record.stage,sub_stage:record.sub_stage,status:record.status,flow,settings:flow.post_sanction_workflow,roles:session.role_codes,actor_id:41,branch_id:1,assignee_user_id:41,approved_credit_terms:{amount:'300000',tenure_months:17,annual_interest_rate:'24'},state:{step_state:{'Sanction Decision':'Pending'},documents:[],conditions:[],approvals:[],...(postOps?{sanction:{workflow_owner_id:41,customer_acceptance:{document_language:'English'}},agreement:record.sub_stage==='Agreement Verification'?{configured_documents:[{id:18,title:'Consolidated loan document'}]}:{}}:{})},conditions:[],documents:[],templates:{}};
     else if(path==='/api/los/post-sanction/cases/3/options')body={qc_reasons:[],sanction_validity_days:null,payment_mode_rules:[]};
     await route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(body)});
   });
@@ -39,6 +39,13 @@ for (const postOps of [false,true]) test(postOps?'Post-Ops readiness blocker and
   await expect(page.getByLabel('Page breadcrumb')).toContainText('APP-DEMO-003');
   await page.getByRole('button',{name:'Expand stage panel'}).click();
   if(postOps){
+    await expect(page.getByText('1 outstanding query')).toBeVisible();
+    await expect(page.getByRole('button',{name:'Generate agreement PDF'})).toBeDisabled();
+    await page.getByRole('button',{name:'Open Query',exact:true}).click();
+    await expect(page.getByRole('heading',{name:'Internal queries'})).toBeVisible();
+    openQueries=0;
+    await page.getByRole('button',{name:'Agreement Generation',exact:true}).click();
+    await expect(page.getByText('1 outstanding query')).toHaveCount(0);
     await expect(page.getByText('Approve the Post-Ops document mapping first.')).toBeVisible();
     await expect(page.getByRole('button',{name:'Generate agreement PDF'})).toBeDisabled();
     ready=true;

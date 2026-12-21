@@ -386,3 +386,14 @@ and pre/post-disbursement phase. Checker approval is independent; draft edits an
 unavailable templates do not change issued PDFs. The generated agreement readiness and
 generation routes both require the approved scope, locked fees and valid data.
 Generation is blocked rather than silently recreating an already issued agreement.
+
+### Outstanding queries in Sanction through Disbursal
+
+An open, responded-but-not-cleared, or reopened case query blocks workflow advancement
+in Sanction, Post-Ops, QC and Disbursal. The Post-Ops readiness response and case
+workspace identify the blocker and link to the existing Query tab. Query creation
+and reopening serialize on the workflow case row with advancement. Mock eNACH and
+mock payout check the same gate before calling an adapter. Replay of a previously
+submitted payout is read-only with respect to the adapter. Existing query clearing
+permissions and maker-checker requirements are unchanged. This gate does not itself
+pause the downstream TAT clock or extend the case query inbox.

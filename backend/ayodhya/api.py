@@ -25,6 +25,7 @@ from ayodhya.product_field_validation import validate_product_fields
 from app.modules.los.services.rule_registry import (evaluate_application_rules,
     missing_required_fields, section_validation_rule)
 from app.modules.los.services.application_section_access import can_resume_application_entry
+from app.modules.los.services.application_queries import count_blocking_queries, lock_query_case
 from app.shared.events.bus import event_bus
 from app.shared.events.contracts import (
     BRANCH_CHANGED, BRANCH_CHANGED_VERSION, NOTIFICATION_REQUESTED, NOTIFICATION_REQUESTED_VERSION,
@@ -1000,9 +1001,7 @@ def case_detail(branch: int, number: str, user: Actor, *, allow_unavailable=Fals
         accepted_documents = connection.execute(select(preops_documents.c.category).where(
             preops_documents.c.application_id == row["id"], preops_documents.c.review_status == "VERIFIED"
         )).scalars().all() if row else []
-        open_queries = connection.scalar(select(func.count()).select_from(preops_queries).where(
-            preops_queries.c.application_id == row["id"],
-            preops_queries.c.status.in_(("OPEN", "RESPONDED", "REOPENED")))) if row else 0
+        open_queries = count_blocking_queries(connection, preops_queries, row["id"]) if row else 0
     if row is None:
         raise HTTPException(404, "Application not found")
     if row.get("status") in {"Rejected", "Cancelled", "Declined"} and row.get("stage") != "Disbursal":
@@ -1754,6 +1753,7 @@ def raise_application_query(branch: int, number: str, data: ApplicationQueryInpu
         intake = table("los", "application_stage_cases")
         connection.execute(select(intake.c.id).where(
             intake.c.legacy_application_id == record["id"]).with_for_update()).first()
+        lock_query_case(connection, table("los", "los_summary"), record["id"])
         if data.linked_document_id:
             documents = table("los", "application_documents")
             if not connection.scalar(select(documents.c.id).where(documents.c.application_id == record["id"],
@@ -1836,6 +1836,7 @@ def reopen_application_query(branch: int, number: str, query_id: int, user: Acto
     queries = table("los", "application_queries")
     now = datetime.now(timezone.utc).replace(tzinfo=None)
     with database("los").begin() as connection:
+        lock_query_case(connection, table("los", "los_summary"), record["id"])
         query = connection.execute(select(queries).where(queries.c.id == query_id,
             queries.c.application_id == record["id"]).with_for_update()).mappings().one_or_none()
         if query is None:

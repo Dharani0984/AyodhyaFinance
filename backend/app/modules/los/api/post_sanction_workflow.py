@@ -21,6 +21,9 @@ from app.modules.documents.public import approved_kfs_stamp_amount, render_appro
 from app.modules.los.services.document_storage import put_private_object, get_private_object, get_application_document
 from app.modules.los.services.sanction_execution import execution_pair, verify_source, verify_pdf_integrity, mock_stamp_pdf, mock_sign_pdf, mock_payout_pdf, validate_manual_copies
 from app.modules.los.services.credit_rules import super_admin_decision_denied
+from app.modules.los.services.application_queries import (
+    count_blocking_queries, lock_query_case, require_no_blocking_queries,
+)
 from app.modules.masters.public import (
     add_working_hours, get_reason_code, is_working_day, list_reason_codes, list_workflow_templates,
 )
@@ -305,6 +308,13 @@ def create_post_sanction_router(actor_dependency):
         connection.execute(state.insert().values(**values))
         return values
 
+    def require_query_clearance(connection, record):
+        application_id = record["id"]
+        current = lock_query_case(connection, table("los", "los_summary"), application_id)
+        if any(current[key] != record[key] for key in ("stage", "sub_stage", "status", "stage_entered_at")):
+            raise HTTPException(409, "Application workflow state changed; refresh and retry")
+        require_no_blocking_queries(connection, table("los", "application_queries"), application_id)
+
     def transition(connection, record, user_id, to_stage, to_step, status, remarks):
         workflow = record["workflow_config"]
         edges = {(item.get("from"), item.get("to")) for item in workflow.get("allowed_stage_transitions", []) if isinstance(item, dict)}
@@ -313,6 +323,7 @@ def create_post_sanction_router(actor_dependency):
         summary, history = table("los", "los_summary"), table("los", "stage_history")
         timestamp = now()
         state = ensure_state(connection, record, user_id)
+        require_query_clearance(connection, record)
         steps = dict(state.get("step_state") or {})
         current_label = record["sub_stage"]
         if current_label in steps and steps[current_label] not in {"Completed", "Rework"}:
@@ -420,6 +431,7 @@ def create_post_sanction_router(actor_dependency):
         conditions = table("los", "credit_conditions")
         documents = table("los", "application_documents")
         with database("los").connect() as connection:
+            open_queries = count_blocking_queries(connection, table("los", "application_queries"), application_id)
             condition_rows = connection.execute(select(conditions).where(conditions.c.application_id == application_id).order_by(conditions.c.id)).mappings().all()
             document_rows = connection.execute(select(documents.c.id, documents.c.category, documents.c.stage,
                 documents.c.sub_stage, documents.c.file_name, documents.c.sha256, documents.c.review_status,
@@ -444,6 +456,7 @@ def create_post_sanction_router(actor_dependency):
             "flow": record["flow"], "settings": record["settings"],
             "agreement_verification_checks": agreement_verification_requirements(record["settings"], state.get("agreement") or {}), "roles": sorted(record["roles"]), "assignee_user_id": record.get("assignee_user_id"),
             "qc_checks": qc_requirements(record, state) if record["stage"] == "QC" else [],
+            "open_query_count": open_queries,
             "state": state, "issued_sanction_documents": issued_sanction_documents(state),
             "sanction_documents_reviewed": sanction_documents_reviewed(state),
             "sanction_execution_configuration": signdesk_configuration(record["product_code"], require_stamp=requires_stamp),
@@ -1373,6 +1386,12 @@ def create_post_sanction_router(actor_dependency):
     def agreement_readiness(application_id: int, user: int = Depends(actor_dependency)):
         record = case_record(application_id, user)
         state = read_state(application_id) or {}
+        if record["stage"] == "Post-Ops" and record["sub_stage"] == "Agreement Generation":
+            with database("los").connect() as connection:
+                open_queries = count_blocking_queries(connection, table("los", "application_queries"), application_id)
+            if open_queries:
+                return {"ready": False, "message": "Clear all outstanding case queries in the Query tab before continuing.",
+                        "templates": [], "code": "OPEN_QUERIES"}
         if state.get("agreement"):
             return {"ready": False, "message": "An agreement already exists. Review the issued documents or use authorized rework.", "templates": []}
         language = ((state.get("sanction") or {}).get("customer_acceptance") or {}).get("document_language")
@@ -1448,6 +1467,7 @@ def create_post_sanction_router(actor_dependency):
             documents = table("los", "application_documents")
             with database("los").begin() as connection:
                 current = ensure_state(connection, record, user)
+                require_query_clearance(connection, record)
                 if current.get("sanction") != sanction or current.get("agreement") != state.get("agreement"):
                     raise HTTPException(409, "Agreement inputs changed; reload")
                 for template, content in rendered:
@@ -1495,6 +1515,7 @@ def create_post_sanction_router(actor_dependency):
         documents = table("los", "application_documents")
         with database("los").begin() as connection:
             current = ensure_state(connection, record, user)
+            require_query_clearance(connection, record)
             if current.get("sanction") != sanction or current.get("agreement") != state.get("agreement"):
                 raise HTTPException(409, "Agreement inputs changed; reload")
             key = put_private_object(f"application/{application_id}/generated/{uuid.uuid4().hex}_{filename}", content, "application/pdf")
@@ -1786,6 +1807,7 @@ def create_post_sanction_router(actor_dependency):
             current = ensure_state(connection, record, user)
             if current.get("enach") != state.get("enach") or current.get("fallback_payment") != state.get("fallback_payment"):
                 raise HTTPException(409, "Mandate changed; refresh before retrying.")
+            require_query_clearance(connection, record)
             result=register_enach_mandate({"idempotency_key":f"{application_id}:nach:{attempt_no}:{uuid.uuid4().hex}",
                 "account_reference":data.account_reference,"approved_emi":str(emi)},outcome=outcome)
             attempt = {**result, "attempt": attempt_no, "approved_emi": str(emi), "recorded_at": now().isoformat(),
@@ -2412,6 +2434,7 @@ def create_post_sanction_router(actor_dependency):
             if current.get("disbursement_approval")!=approval or current.get("disbursement_request")!=proposal or current.get("payout_idempotency_key")!=key:
                 raise HTTPException(409,"Payout approval changed; refresh.")
             check_payout_terms(record,current,proposal)
+            require_query_clearance(connection, record)
             try:
                 result=submit_payout({"amount":proposal["amount"],"beneficiary_name":proposal["beneficiary_name"],
                     "account_reference":proposal["account_reference"],"payment_mode":proposal["payment_mode"]},key,outcome=outcome)

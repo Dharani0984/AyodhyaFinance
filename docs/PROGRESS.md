@@ -333,3 +333,30 @@ Use the existing local demo password. Sign out between accounts. Do not reset da
   real configuration API/login, not a complete credit-to-payout case. Local customer
   database, legal PDF content, live vendors and full A–D business execution remain
   unverified. No deployment.
+
+## A–D follow-up: workflow query gate and Windows migration compatibility
+
+- Added a transactional case query gate to Sanction through Disbursal advancement.
+  The Post-Ops workspace points the user to Query. Agreement generation, test mandate
+  initiation and test payout are blocked before writing an agreement or calling their
+  adapter when a query is outstanding. The payout replay and maker-checker paths
+  remain intact.
+- LOS migration 0042 uses Alembic's batch operation on SQLite. The MySQL alter
+  remains unchanged. Rows, index and foreign key were verified, and the downgrade
+  refuses to rewrite an automated allocation as a human assignment. No new revision
+  is required for an already upgraded installation.
+- Linux backend/API: 413 tests passed, plus 8 subtests. Migration regressions: 14
+  passed on SQLite 3.46.1, including 0047 → 0048. Frontend: 184 tests passed across
+  38 files; Vite built with the existing large-chunk warning. Playwright: 16 passed,
+  4 MySQL-only scenarios skipped in fixture mode; focused Post-Ops/Sanction: 2
+  passed, including the query link and 1366/1536/1920 layout checks.
+- Isolated MySQL 8.4.13 initialized, but its UNIX socket could not bind on this
+  runner. No successful live MySQL or full Credit-to-payout browser run is claimed.
+  No user database, signed PDFs, payment providers, UAT or production were touched.
+- Remaining A–D acceptance includes per-party Documents/Query and downstream TAT,
+  approved legal templates and joint-life/multiple-guarantor evidence, live signing
+  and mandate status, and an actual Credit-to-payout run with independent roles.
+  On Windows PowerShell 5.1, run `git pull --ff-only origin development`, then
+  `.\scripts\test.ps1`. With local MySQL and Chromium installed, run
+  `.\scripts\e2e.ps1` using the dedicated local database setup; the current
+  browser suite is not by itself a complete A–D acceptance test.

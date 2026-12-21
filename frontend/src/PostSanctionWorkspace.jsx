@@ -5,7 +5,7 @@ import VerificationChecklist from './VerificationChecklist';
 const API='/los/post-sanction';
 const POSTOPS_CHECKS=[['sanction_terms','Sanction terms match'],['kfs','KFS verified'],['fee_breakup','Fee breakup matches'],['sanction_acceptance','Accepted Sanction evidence verified'],['parties','All parties match'],['schedule','Repayment schedule matches']];
 
-export default function PostSanctionWorkspace({request,applicationId,stage,step,session,onUpdated,onNavigateStep}) {
+export default function PostSanctionWorkspace({request,applicationId,stage,step,session,onUpdated,onNavigateStep,onOpenQueries}) {
   const [data,setData]=useState(null); const [agreementReadiness,setAgreementReadiness]=useState(null); const [options,setOptions]=useState({});
   const [busy,setBusy]=useState(false); const [error,setError]=useState(''); const [notice,setNotice]=useState('');
   const [checks,setChecks]=useState({}); const [remarks,setRemarks]=useState('');
@@ -129,6 +129,11 @@ export default function PostSanctionWorkspace({request,applicationId,stage,step,
   if(!data)return <section className="panel post-sanction-workspace"><h2>{step}</h2>{error?<><p role="alert">{error}</p><button onClick={()=>{setError('');load();}}>Retry</button></>:'Loading workflow…'}</section>;
   return <div className="post-sanction-workspace">
     <section className="panel credit-workspace-heading"><div><span className="eyebrow">{stage.toUpperCase()} · LOS WORKFLOW</span><h2>{step}</h2><p>{data.application_number} · {data.product_name||data.product_code} · {data.status}</p></div><div className="credit-tat"><span>Step status</span><strong>{isOrder&&state.sanction&&!reviewed&&!state.sanction.customer_acceptance?'Pending Review':state.step_state?.[step]||(isCurrent?data.status:'Not reached')}</strong><small>{state.tat_breached?'TAT breached':state.tat_due_at?`Due ${formatDate(state.tat_due_at)}`:'TAT tracked by policy'}</small></div></section>
+    {!closed&&isCurrent&&data.open_query_count>0&&<section className="panel entry" role="status">
+      <strong>{data.open_query_count===1?'1 outstanding query':`${data.open_query_count} outstanding queries`}</strong>
+      <p>Clear the case queries before advancing this step.</p>
+      {onOpenQueries&&<button type="button" onClick={onOpenQueries}>Open Query</button>}
+    </section>}
     {(error||notice)&&<div className={error?'error-banner':'success-banner'} role="status">{error||notice}</div>}
     {closed&&<section className="panel"><strong>Case closed</strong><p className="muted-copy">This application is read-only after payout or a terminal decision.</p></section>}
     {!closed&&!canAct&&!(isOrder&&canReview)&&<section className="panel"><strong>Read-only view</strong><p className="muted-copy">{requiresOwner&&!ownerMatches?'This case belongs to the assigned workflow owner. Resolve assignment or branch access with your allocation manager.':!isCurrent?'Complete the current step: '+data.sub_stage+'. This step is available for review only.':'This action requires the configured branch role.'}</p></section>}
