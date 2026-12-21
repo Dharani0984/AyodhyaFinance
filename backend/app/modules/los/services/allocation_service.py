@@ -13,6 +13,17 @@ from app.modules.identity_org.public import (
 logger = logging.getLogger("ayodhya.allocation")
 
 AUTO_STAGES = {"Pre-Ops", "Credit", "Pre-Sanction", "Sanction", "Post-Ops", "Disbursal", "QC"}
+PINNED_OWNER_STAGES = {"Sanction", "Post-Ops", "Disbursal"}
+
+
+def pinned_workflow_owner(connection, application_id, stage_code):
+    """QC has its own owner; governed execution stages keep the recorded operator."""
+    if stage_code not in PINNED_OWNER_STAGES:
+        return None
+    state = table("los", "post_sanction_workflow_state")
+    sanction = connection.scalar(select(state.c.sanction).where(state.c.application_id == application_id)) or {}
+    return sanction.get("workflow_owner_id")
+
 
 
 def _conflicts(application_id: int, stage_code: str) -> set[int]:
@@ -192,13 +203,8 @@ def allocate_stage_entry(application_id: int, stage_code: str, source_stage: str
     assignment = table("los", "allocation_assignments")
     weights = allocation_stage_weights()
     conflicts = _conflicts(application_id, stage_code)
-    pinned_owner = None
-    if stage_code in {"Sanction", "Post-Ops", "Disbursal"}:
-        workflow_state = table("los", "post_sanction_workflow_state")
-        with database("los").connect() as connection:
-            sanction = connection.scalar(select(workflow_state.c.sanction).where(
-                workflow_state.c.application_id == application_id)) or {}
-        pinned_owner = sanction.get("workflow_owner_id")
+    with database("los").connect() as connection:
+        pinned_owner = pinned_workflow_owner(connection, application_id, stage_code)
 
     def workload_loader(user_ids):
         if not user_ids:

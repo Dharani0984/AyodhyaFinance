@@ -21,7 +21,7 @@ def count_blocking_queries(connection, queries, application_id):
 
 def lock_query_case(connection, summary, application_id):
     case = connection.execute(select(summary.c.status, summary.c.stage,
-        summary.c.sub_stage, summary.c.stage_entered_at).where(
+        summary.c.sub_stage, summary.c.stage_entered_at, summary.c.assignee_user_id).where(
         summary.c.application_id == application_id).with_for_update()).mappings().one_or_none()
     if not case:
         raise HTTPException(404, "Application workflow not found")

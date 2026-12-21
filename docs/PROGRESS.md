@@ -360,3 +360,23 @@ Use the existing local demo password. Sign out between accounts. Do not reset da
   `.\scripts\test.ps1`. With local MySQL and Chromium installed, run
   `.\scripts\e2e.ps1` using the dedicated local database setup; the current
   browser suite is not by itself a complete A–D acceptance test.
+
+## A–D follow-up: same-owner allocation and payout checker
+
+- Allocation now hides substitute candidates for pinned cases and rechecks the
+  recorded owner under the manual assignment transaction. The queue explains
+  how to recover a case whose original owner lost effective access.
+- Disbursal checker review requires the case's assignment to the currently
+  approved Disbursal team and the separate checker's active team membership,
+  in addition to the existing branch, amount and maker-checker checks.
+- Fresh development/test Branch 1 seed data has a single execution role path
+  via DEMO_WORKFLOW001. Legacy approved maps are unchanged by reseeding and
+  may require authorized stage-map correction. No schema migration is required.
+- Isolated regressions cover actual Identity selection and LOS allocation on
+  separate SQLite databases, Post-Ops/QC/rework/Disbursal return, denial of a
+  substitute when the owner loses access, and a checker with the role but not
+  the team. The application API regression uses synthetic PDFs and mock payout.
+- A full live browser run was not verified: local MySQL requires a socket
+  unavailable in this runner; the alternative fresh SQLite bootstrap hit the
+  existing customer 0003 migration's unsupported constraint alteration. This
+  does not alter or reset any existing user database.

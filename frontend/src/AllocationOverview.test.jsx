@@ -48,6 +48,13 @@ describe('Allocation overview',()=>{
   fireEvent.click(screen.getByRole('button',{name:'Assign'}));
   await waitFor(()=>expect(request).toHaveBeenCalledWith('/los/allocation/assign/4',{user_id:2,reason:null,mode:'MANUAL'}));
  });
+ it('explains why an unavailable recorded workflow owner cannot be replaced',async()=>{
+  const request=vi.fn().mockResolvedValue({...sample,cases:[{...sample.cases[0],stage:'Disbursal',
+    workflow_owner_id:1,assigned_user_id:null,assigned_user:null,assignment_status:'UNASSIGNED',candidates:[]}]});
+  render(<AllocationOverview request={request} session={manager}/>);
+  expect(await screen.findByText(/Restore their approved branch role or team access/)).toBeTruthy();
+  expect(screen.getByRole('button',{name:'Assign',exact:true}).disabled).toBe(true);
+ });
  it('shows the dev-only seeded user switch for Super Admin and enters the returned session',async()=>{
   const request=vi.fn((path)=>path==='/view-as/users'?Promise.resolve({items:[{id:5,employee_code:'PREOPS001',full_name:'Pre-Ops A'}]}):path==='/view-as/start'?Promise.resolve({employee_id:5,employee_code:'PREOPS001'}):Promise.resolve({...sample,cases:[],workload:[]}));
   const onViewAs=vi.fn();

@@ -397,3 +397,20 @@ mock payout check the same gate before calling an adapter. Replay of a previousl
 submitted payout is read-only with respect to the adapter. Existing query clearing
 permissions and maker-checker requirements are unchanged. This gate does not itself
 pause the downstream TAT clock or extend the case query inbox.
+
+### Same-owner allocation and independent payout approval
+
+For cases with a recorded workflow owner, Allocation may assign only that employee
+during Sanction, Post-Ops and Disbursal. QC continues to use its separate team.
+An unavailable operator remains unassigned until their existing branch or team access
+is restored; managers may not assign a substitute by manual or bulk allocation.
+Disbursement review requires a checker other than the maker, effective approval authority
+for the amount, the current approved Disbursal team assignment, and active checker
+membership on that team. The review does not grant branch permissions or bypass QC.
+
+Fresh isolated Branch 1 demo data adds DEMO_WORKFLOW001 for this operator path.
+Use a different Sanction officer for its checker, QC001 and QC002 for independent
+QC steps, and DISBURSEMENT001 for the payout checker. Existing stage maps are not
+overwritten by seeding. For an existing local database, the approved Sanction,
+Post-Ops and Disbursal mappings must all accept the recorded operator's team level
+and the operator must hold the effective branch roles for all three stages.

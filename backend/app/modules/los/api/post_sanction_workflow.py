@@ -12,7 +12,8 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import NoSuchTableError, OperationalError, ProgrammingError
 
 from app.modules.identity_org.public import (branch_access, branch_employees_by_roles,
-    branch_snapshot, employee_snapshot, role_codes, sanction_permissions)
+    branch_snapshot, employee_snapshot, role_codes, sanction_permissions,
+    allocation_stage_team, allocation_member_available)
 from app.modules.integration_adapter.public import (
     create_esign_request, register_enach_mandate, submit_payout, verify_bank_account,
     request_estamp, signdesk_configuration, signdesk_uat_inputs, stamp_payload, sign_payload, mapped_sign_payload, signdesk_stamp, signdesk_sign,
@@ -311,7 +312,7 @@ def create_post_sanction_router(actor_dependency):
     def require_query_clearance(connection, record):
         application_id = record["id"]
         current = lock_query_case(connection, table("los", "los_summary"), application_id)
-        if any(current[key] != record[key] for key in ("stage", "sub_stage", "status", "stage_entered_at")):
+        if any(current[key] != record[key] for key in ("stage", "sub_stage", "status", "stage_entered_at", "assignee_user_id")):
             raise HTTPException(409, "Application workflow state changed; refresh and retry")
         require_no_blocking_queries(connection, table("los", "application_queries"), application_id)
 
@@ -2229,7 +2230,20 @@ def create_post_sanction_router(actor_dependency):
             if not authority or authority["role"] not in record["roles"] or authority["role"] != proposal.get("authority_role"):
                 raise HTTPException(403,"Disbursement approval is routed to another authority")
             branch_access(user, record["branch_id"], {authority["role"]})
+            checker_team = allocation_stage_team("Disbursal", branch_id=record["branch_id"])
+            if not checker_team:
+                raise HTTPException(409, "Configure the approved Disbursal team before checker review.")
             current = ensure_state(connection,record,user)
+            require_query_clearance(connection, record)
+            assignment = table("los", "allocation_assignments")
+            assigned_team = connection.scalar(select(assignment.c.team_id).where(
+                assignment.c.application_id == application_id, assignment.c.stage_code == "Disbursal",
+                assignment.c.status == "OPEN", assignment.c.assigned_user_id == record.get("assignee_user_id"),
+            ).order_by(assignment.c.id.desc()).limit(1))
+            if assigned_team != checker_team["team_id"]:
+                raise HTTPException(409, "Restore the case owner's assignment to the approved Disbursal team before checker review.")
+            if not allocation_member_available(assigned_team, user, branch_id=record["branch_id"]):
+                raise HTTPException(403, "Disbursement checker must be an active member of the approved Disbursal team.")
             if proposal != current.get("disbursement_request"):
                 raise HTTPException(409, "The requested disbursement has changed; refresh.")
             check_payout_terms(record,current,proposal)

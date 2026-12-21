@@ -14,6 +14,7 @@ from app.shared.events.bus import event_bus
 from app.shared.events.contracts import NOTIFICATION_REQUESTED, NOTIFICATION_REQUESTED_VERSION, NotificationRequestedV1
 from app.modules.los.services.allocation_ui_rules import (candidate_is_eligible, member_availability,
     reassignment_reason_required, choose_balanced_member, visible_team_ids)
+from app.modules.los.services.allocation_service import PINNED_OWNER_STAGES, pinned_workflow_owner
 
 logger = logging.getLogger("ayodhya.allocation.api")
 
@@ -74,6 +75,10 @@ def return_case_query(summary, cases, application_id):
         summary.join(cases, cases.c.id == summary.c.application_id)
     ).where(summary.c.application_id == application_id).with_for_update()
 
+
+def reject_different_workflow_owner(pinned_owner, candidate):
+    if pinned_owner is not None and int(pinned_owner) != int(candidate):
+        raise HTTPException(409, "This case belongs to its recorded workflow owner. Restore that employee's approved stage access before assigning.")
 
 def create_allocation_router(actor_dependency):
     router = APIRouter(prefix="/api/los/allocation", tags=["Allocation"])
@@ -153,6 +158,13 @@ def create_allocation_router(actor_dependency):
         if search: query = query.where(cases.c.application_number.ilike(f"%{search.strip()}%"))
         with database("los").connect() as connection:
             rows = connection.execute(query.order_by(summary.c.stage, cases.c.application_number)).mappings().all()
+            pinned_ids = {row["application_id"] for row in rows if row["stage"] in PINNED_OWNER_STAGES}
+            pinned = {}
+            if pinned_ids:
+                workflow_state = table("los", "post_sanction_workflow_state")
+                pinned = {app_id: (snapshot or {}).get("workflow_owner_id") for app_id, snapshot in
+                          connection.execute(select(workflow_state.c.application_id, workflow_state.c.sanction)
+                          .where(workflow_state.c.application_id.in_(pinned_ids)))}
             load_rows = connection.execute(select(assignments.c.assigned_user_id, func.count(assignments.c.id))
                 .where(assignments.c.status == "OPEN", assignments.c.assigned_user_id.is_not(None))
                 .group_by(assignments.c.assigned_user_id)).all()
@@ -255,6 +267,7 @@ def create_allocation_router(actor_dependency):
                 "assignment_status": row["assignment_status"] or "UNASSIGNED",
                 "product": " / ".join(x for x in (row.pop("product_code", None), row.pop("sub_product_code", None)) if x)})
             region = branch_region.get(int(row["branch_id"]))
+            row["workflow_owner_id"] = pinned.get(row["application_id"])
             row["candidates"], row["excluded_candidates"] = eligible_candidates(row, user_id, members_by_team, workload,
                 region, staff_access, team, mapping)
             assigned_cases.append(row)
@@ -294,6 +307,8 @@ def create_allocation_router(actor_dependency):
         try:
             seen = set()
             for member in members_by_team.get(int(team_id), []):
+                if row.get("workflow_owner_id") is not None and int(member["user_id"]) != int(row["workflow_owner_id"]):
+                    continue
                 if not scope_matches(member["scope_type"], member["scope_id"], row["branch_id"], branch_region):
                     continue
                 if not stage_role_matches(row["stage"], staff_access.get((member["user_id"], row["branch_id"]), set())):
@@ -361,6 +376,7 @@ def create_allocation_router(actor_dependency):
                 chosen = result.get("assigned_user_id")
             else:
                 if data.user_id is None: raise HTTPException(422, "Choose a team member")
+                reject_different_workflow_owner(current.get("workflow_owner_id"), data.user_id)
                 if reassignment_reason_required(old_owner,data.user_id,data.reason):
                     raise HTTPException(422, "A reason is required to reassign a case")
                 option = next((item for item in current["candidates"] if item["user_id"] == data.user_id), None)
@@ -375,6 +391,8 @@ def create_allocation_router(actor_dependency):
                         summary.c.application_id==application_id).with_for_update()).mappings().one_or_none()
                     if not locked_case or locked_case["stage"]!=current["stage"]:
                         raise HTTPException(409,"The case moved to another stage. Refresh the allocation queue.")
+                    reject_different_workflow_owner(
+                        pinned_workflow_owner(connection, application_id, locked_case["stage"]), chosen)
                     old_owner=connection.scalar(select(assignment.c.assigned_user_id).where(
                         assignment.c.application_id==application_id,assignment.c.stage_code==current["stage"],
                         assignment.c.status.in_(("OPEN","UNASSIGNED"))).order_by(assignment.c.id.desc()).limit(1))

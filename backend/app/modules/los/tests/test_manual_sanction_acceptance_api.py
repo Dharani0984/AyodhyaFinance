@@ -47,6 +47,8 @@ def test_manual_signed_copies_and_stage_transition(monkeypatch, tmp_path, agreem
                         stage_code=String, source_stage=String, created_at=DateTime, result=String, details=JSON)
     define("credit_conditions", id=Integer, application_id=Integer, description=String, condition_type=String, status=String)
     queries = define("application_queries", id=Integer, application_id=Integer, status=String)
+    allocation_assignments = define("allocation_assignments", id=Integer, application_id=Integer,
+        stage_code=String, assigned_user_id=Integer, team_id=Integer, status=String)
     approvals=define("post_sanction_approvals", id=Integer, application_id=Integer, approval_type=String, version=Integer, maker_id=Integer, proposed=JSON, status=String, created_at=DateTime, checker_id=Integer, comment=String, decided_at=DateTime, reason_code=String)
     meta.create_all(engine)
     monkeypatch.setattr(api, "database", lambda _: engine)
@@ -357,7 +359,7 @@ def test_manual_signed_copies_and_stage_transition(monkeypatch, tmp_path, agreem
             for i, code, title, roles in [(9,"TEST-AGREEMENT","Consolidated agreement",["borrower","company"]),
                                           (10,"TEST-DEED","Deed of Guarantee",["guarantor"])]])
     # Simulate the approved allocation outbox result; allocation selection is tested separately.
-    monkeypatch.setattr(api, "role_codes", lambda user,*args: {"SANCTION","POSTOPS","DISBURSEMENT"} if user==5 else {"QC"} if user in (10,11) else {"DISBURSEMENT","SUPER_ADMIN"} if user==13 else {"DISBURSEMENT"} if user==12 else {"POSTOPS"})
+    monkeypatch.setattr(api, "role_codes", lambda user,*args: {"SANCTION","POSTOPS","DISBURSEMENT"} if user==5 else {"QC"} if user in (10,11) else {"DISBURSEMENT","SUPER_ADMIN"} if user==13 else {"DISBURSEMENT"} if user in (12,14) else {"POSTOPS"})
     with engine.begin() as c:
         c.execute(summary.update().values(assignee_user_id=5))
     assert client.post(base+"/agreement/generate",headers={"X-User":"8"}).status_code == 403
@@ -559,11 +561,15 @@ def test_manual_signed_copies_and_stage_transition(monkeypatch, tmp_path, agreem
     assert approved.status_code==200,approved.text
     with engine.begin() as c:
         c.execute(summary.update().values(assignee_user_id=5))
+        c.execute(allocation_assignments.insert().values(application_id=13, stage_code="Disbursal",
+            assigned_user_id=5, team_id=2, status="OPEN"))
         flow["post_sanction_workflow"].update(disbursement_payment_mode_policy_key="payment",disbursement_approval_policy_key="authority")
         c.execute(master.update().values(configuration={"products":{"PERSONAL_EMPLOYEE":flow},"allowed_stage_transitions":[]}))
     monkeypatch.setattr(api,"get_application_product",lambda *args:{"policies":{"penny_drop_min_name_match_score":80,"payment":[{"modes":["NEFT"]}],"authority":[{"role":"DISBURSEMENT","max_amount":100000}]}})
     monkeypatch.setattr(api,"is_working_day",lambda *args:True)
     monkeypatch.setattr(api,"branch_snapshot",lambda *args:{"name":"Test Branch"})
+    monkeypatch.setattr(api,"allocation_stage_team",lambda stage,**kwargs:{"team_id":2})
+    monkeypatch.setattr(api,"allocation_member_available",lambda team,user,**kwargs:team==2 and user==12)
     monkeypatch.setenv("INTEGRATION_PAYOUT_MODE","MOCK")
     monkeypatch.setenv("INTEGRATION_BANK_ACCOUNT_MODE","MOCK")
     bank={"beneficiary_name":"Test Borrower","account_reference":"TEST-ACCOUNT","ifsc":"TEST0000001"}
@@ -579,6 +585,16 @@ def test_manual_signed_copies_and_stage_transition(monkeypatch, tmp_path, agreem
         decision={"decision":"APPROVE","comment":"Reviewed"}
         assert client.post(path,headers=headers,json=decision).status_code==403
         assert client.post(path,headers={"X-User":"13"},json=decision).status_code==403
+        wrong_team=client.post(path,headers={"X-User":"14"},json=decision)
+        assert wrong_team.status_code==403 and "approved Disbursal team" in wrong_team.json()["detail"]
+        with monkeypatch.context() as patch:
+            patch.setattr(api, "allocation_stage_team", lambda *args,**kwargs:None)
+            missing_team=client.post(path,headers={"X-User":"12"},json=decision)
+        assert missing_team.status_code==409 and "Configure" in missing_team.json()["detail"]
+        with monkeypatch.context() as patch:
+            patch.setattr(api, "allocation_stage_team", lambda *args,**kwargs:{"team_id":9})
+            changed_team=client.post(path,headers={"X-User":"12"},json=decision)
+        assert changed_team.status_code==409 and "Restore" in changed_team.json()["detail"]
         approved=client.post(path,headers={"X-User":"12"},json=decision)
         assert approved.status_code==200,approved.text
         return out.json()["request"]["idempotency_key"]

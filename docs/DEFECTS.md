@@ -161,3 +161,11 @@ Reported means the scenario is recorded but has not been reproduced on a seeded 
 |---|---|---|
 | DOC-QUERY-01 | High | Previously Sanction through Disbursal transitions did not check application queries. Transactional workflow gate and Post-Ops readiness now block until cleared. API regression covers an open query before agreement generation and a responded query before payout; browser fixture covers the follow-up link. Full query inbox, downstream TAT and MySQL concurrency remain unverified. |
 | LOS-MIG-0042 | High | SQLite on Windows CI rejected direct ALTER COLUMN nullability before tests could reach the browser. SQLite batch alter preserves existing rows, index and foreign key, and retains the null-actor downgrade guard. Fourteen focused migration cases passed on SQLite 3.46.1; remote Windows CI is separate. |
+
+## Same-owner and checker follow-up
+
+| ID | Severity | Resolution / remaining limitation |
+|---|---|---|
+| DOC-OWNER-01 | High | The allocation queue could manually substitute a different employee on an already pinned case. Manual and bulk choices now honor the recorded operator, with a transactional recheck. Existing stage maps are not rewritten. |
+| DOC-OWNER-02 | High | The old Branch 1 demo mapping made the Sanction officer ineligible for Post-Ops and Disbursal. New isolated Branch 1 demo mappings use a shared Workflow Officer level; the existing approved team/access configuration must be reviewed separately. |
+| DOC-CHECKER-01 | High | Branch role and amount authority alone were insufficient: payout checker review now also requires an active member of the case's currently approved Disbursal team. Separate maker and checker and Super Admin restrictions are retained. |

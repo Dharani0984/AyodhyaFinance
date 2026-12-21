@@ -291,6 +291,9 @@ def _seed_all():
             ("BM001", "BM", (1, 2)),
             ("CREDIT001", "CREDIT", (1, 2)),
             ("SANCTION001", "SANCTION", (1, 2)),
+            ("DEMO_WORKFLOW001", "SANCTION", (1,)),
+            ("DEMO_WORKFLOW001", "POSTOPS", (1,)),
+            ("DEMO_WORKFLOW001", "DISBURSEMENT", (1,)),
             ("PRESAN001", "PRESANCTION", (1, 2)),
             ("PREOPS001", "PREOPS", (1, 2)),
             ("POSTOPS001", "POSTOPS", (1, 2)),
@@ -396,7 +399,8 @@ def _seed_all():
             ("CREDIT", ("CREDITANALYST001", "Credit Analyst"), ("CREDITANALYST002", "Credit Analyst"),
                 ("CREDITANALYST003", "Credit Analyst"), ("CREDITMGR001", "Credit Manager"),
                 ("CREDITMGR002", "Credit Manager"), ("REGIONALCREDIT001", "Regional Credit Head"), ("CCO001", "Chief Credit Officer")),
-            ("POSTOPS", ("SANCTION001", "Sanction Officer"), ("SANCTION002", "Sanction Officer"),
+            ("POSTOPS", ("DEMO_WORKFLOW001", "Workflow Officer"),
+                ("SANCTION001", "Sanction Officer"), ("SANCTION002", "Sanction Officer"),
                 ("SANCTION003", "Sanction Officer"), ("POSTOPS001", "Post-Ops Officer"),
                 ("POSTOPS002", "Post-Ops Officer"), ("POSTOPS003", "Post-Ops Officer"),
                 ("DISBURSEMENT001", "Disbursement Officer")),
@@ -419,9 +423,9 @@ def _seed_all():
             ("Pre-Ops", "PREOPS", True, 1.0, {"eligible_levels": ["Pre-Ops A", "Pre-Ops B", "Pre-Ops C"]}),
             ("Credit", "CREDIT", True, 1.0, {"eligible_levels": ["Credit Analyst"], "separate_cam_maker": True, "separate_recommender": True}),
             ("Pre-Sanction", "CREDIT", True, 1.0, {"eligible_levels": ["Credit Manager", "Regional Credit Head", "Chief Credit Officer"], "separate_credit_approvers": True}),
-            ("Sanction", "POSTOPS", True, 1.0, {"eligible_levels": ["Sanction Officer"], "separate_credit_approvers": True}),
-            ("Post-Ops", "POSTOPS", True, 1.0, {"eligible_levels": ["Post-Ops Officer"], "separate_qc_maker": True}),
-            ("Disbursal", "POSTOPS", True, 1.0, {"eligible_levels": ["Disbursement Officer"], "separate_credit_approvers": True}),
+            ("Sanction", "POSTOPS", True, 1.0, {"eligible_levels": ["Workflow Officer"], "separate_credit_approvers": True}),
+            ("Post-Ops", "POSTOPS", True, 1.0, {"eligible_levels": ["Workflow Officer"], "separate_qc_maker": True}),
+            ("Disbursal", "POSTOPS", True, 1.0, {"eligible_levels": ["Workflow Officer"], "separate_credit_approvers": True}),
             ("QC", "QC", True, 1.0, {"eligible_levels": ["QC Officer"], "separate_postops_maker": True}),
         )
         for stage_code, team_code, auto_assign, weight, conflicts in stage_specs:
@@ -778,7 +782,7 @@ def seed():
                      "CREDITMGR001", "CREDITMGR002", "CREDITANALYST001", "CREDITANALYST002",
                      "CREDITANALYST003", "REGIONALCREDIT001", "REGIONALCREDIT002", "CCO001",
                      "SANCTION001", "SANCTION002", "SANCTION003", "POSTOPS001", "POSTOPS002",
-                     "POSTOPS003", "QC001", "QC002"):
+                     "POSTOPS003", "DEMO_WORKFLOW001", "DISBURSEMENT001", "QC001", "QC002"):
             email, _ = deterministic_employee_contact(code)
             print(f"  {code} · {email}")
         print("Demo workflow cases (existing cases are retained):")
