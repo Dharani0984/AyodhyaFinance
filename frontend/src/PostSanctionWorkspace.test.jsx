@@ -384,3 +384,34 @@ it('requires every configured KFS signer in local simulation and does not show K
   await waitFor(()=>expect(request).toHaveBeenCalledWith('/los/post-sanction/cases/13/acceptance',
     expect.objectContaining({confirmed_mock_signers:['88:borrower','88:co_borrower']}),'POST'));
 });
+
+it('requires each configured signer and physical stamp before uploading a signed Post-Ops document',async()=>{
+  const doc={id:80,sha256:'original',title:'Consolidated loan document',signers:['borrower','company'],estamp:true,signing_method:'BOTH'};
+  const record={...base,stage:'Post-Ops',sub_stage:'eSign',roles:['POSTOPS'],flow:{stages:[{label:'Post-Ops',steps:[{label:'eSign',owner_role:'POSTOPS'}]}]},
+    state:{agreement:{document:doc,configured_documents:[doc]}},sanction_execution_configuration:{ready:false}};
+  const request=vi.fn(async(path,payload)=>payload?{status:'SUCCESS'}:path.endsWith('/options')?{}:record);
+  render(<PostSanctionWorkspace request={request} applicationId={13} stage="Post-Ops" step="eSign" session={{role_codes:['POSTOPS']}}/>);
+  const upload=await screen.findByLabelText('Signed PDF');
+  const button=screen.getByRole('button',{name:'Verify signed PDF'});
+  fireEvent.change(upload,{target:{files:[new File(['test'],'signed.pdf',{type:'application/pdf'})]}});
+  fireEvent.click(screen.getByLabelText('Verified signature: borrower'));
+  fireEvent.click(screen.getByLabelText('Verified physical stamp evidence'));
+  expect(button.disabled).toBe(true);
+  fireEvent.click(screen.getByLabelText('Verified signature: company'));
+  expect(button.disabled).toBe(false);
+  fireEvent.click(button);
+  await waitFor(()=>expect(request).toHaveBeenCalledWith('/los/post-sanction/cases/13/agreement/documents/80/manual',expect.any(FormData),'POST'));
+  const body=request.mock.calls.find(([path])=>path.endsWith('/80/manual'))[1];
+  expect(body.getAll('confirmed_signers')).toEqual(['borrower','company']);
+  expect(body.get('confirm_stamp')).toBe('true');
+});
+
+it('keeps a pending eNACH fallback read-only for its maker',async()=>{
+  const record={...base,actor_id:8,stage:'Post-Ops',sub_stage:'eNACH Mandate',roles:['POSTOPS'],flow:{stages:[{label:'Post-Ops',steps:[{label:'eNACH Mandate',owner_role:'POSTOPS'}]}]},
+    state:{agreement:{schedule:{emi:'879.16'}},enach:{status:'FAILED'},fallback_payment:{mode:'PDC',status:'PENDING',maker_id:8}},enach_configuration:{mock_ready:true}};
+  const request=vi.fn(async path=>path.endsWith('/options')?{}:record);
+  render(<PostSanctionWorkspace request={request} applicationId={13} stage="Post-Ops" step="eNACH Mandate" session={{role_codes:['POSTOPS']}}/>);
+  fireEvent.change(await screen.findByLabelText('Decision remarks'),{target:{value:'Review evidence'}});
+  expect(screen.getByRole('button',{name:'Approve fallback'}).disabled).toBe(true);
+  expect(screen.getByRole('button',{name:'Reject fallback'}).disabled).toBe(true);
+});

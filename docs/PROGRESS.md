@@ -242,3 +242,21 @@ Use the existing local demo password. Sign out between accounts. Do not reset da
   Playwright attempted: 0 passed, 1 failed at browser launch, 1 interrupted, 15 not run; missing
   browser binary. Ruff unavailable in workspace. No real Windows/MySQL or live vendor E2E run.
 - Part B remains partial; see DOC-B-01 through DOC-B-05. Part C/D not started. No deployment.
+
+## Document workflow — Part C (Post-Ops)
+
+- Approved independent policy consumed at generation/readiness, including legacy Sanction
+  cases once approved mapping exists. Separate original PDF/hash for consolidated agreement and
+  applicable deed; parties, schedule, fees and required signers checked. Existing legacy
+  issued agreements remain intact. Signed evidence per document, no duplicate original upload,
+  manual physical stamp/signature attestations, and ordered test stamp then test signing.
+- Explicit non-production EASEBUZZ_MODE=MOCK only: EMI from approved agreement schedule,
+  recorded attempts, failed retry with unique reference and separate failed-mandate fallback
+  approval with actor and evidence. Clearance validates current evidence and moves to QC.
+- Final full run: 406 backend tests passed, 8 subtests passed, 9 warnings; 179 frontend tests
+  passed in 38 files; Vite production build passed (chunk-size warning). Ruff F821/F401 and
+  compileall passed. Database-backed readiness and actual English PDF render passed. Route
+  tests use isolated SQLite and synthetic PDFs, not legal documents or production provider.
+- Playwright attempt: 0 passed, 1 failed at launch, 1 interrupted, 15 not run (Chromium absent).
+  Live MySQL, provider and viewport tests unverified. Part C partial; see DOC-C-01 to DOC-C-06.
+  Part D not started. No UAT or production deployment.

@@ -309,3 +309,23 @@ but acceptance remains blocked without verified vendor completion evidence. No l
 signed-file API is invented. Configured acceptance retains the assigned summary owner and records
 workflow history; full one-owner routing remains Part D. KFS acceptance is currently the aggregate
 required signing gate, not a separately editable policy switch. See the Part B open defects.
+
+Part C implementation boundary: for new Post-Ops issues after configured Sanction, and legacy
+Sanction cases with an independently approved workflow policy, use the exact product/sub-product/
+language policy. The legacy generation mapping is retained only for legacy cases with no approved
+independent policy. Reject an invalid approved policy rather than falling back. A mandatory
+consolidated document and conditional separate deed for the current supported single guarantor
+are issued with separate hashes and pinned revisions. Actual consolidated legal content must
+come from the approved template; no document wording is invented. Required signing roles,
+methods and stamp flags are pinned per document; officer manual evidence confirms every role
+and physical stamp where applicable. MOCK executes stamping before signing and visibly marks
+the PDF as test-only. Mixed configured methods are allowed per document; advancing waits for
+every required signed artifact. Generated unsigned documents still require verification.
+The approved EMI from the agreement schedule is the mandate test input. Live Easebuzz is
+disabled (no provider module in this branch); explicit non-production EASEBUZZ_MODE=MOCK
+enables test attempts, history, failed-attempt retry and separate evidence-based fallback
+maker/checker. Pending attempts cannot be blindly retried. The current master already places
+eNACH in Post-Ops; the requested pre-approval flag does not exist in source. Clearance
+validates signed artifacts and current configured Sanction evidence, conditions and successful
+test mandate or independently approved test fallback before moving to QC. No production
+transport, real authorization link, or legal signature/stamp is enabled.

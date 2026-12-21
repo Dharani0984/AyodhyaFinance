@@ -21,7 +21,7 @@ def pdf(label):
     return buffer.getvalue()
 
 
-@pytest.mark.parametrize("agreement_mode,scenario", [("MANUAL","RESTORE"), ("MOCK","REISSUE"), ("MANUAL","EXTERNAL"), ("MOCK","DIGITAL"), ("MOCK","CONFIGURED_MOCK"), ("MOCK","CONFIGURED_UAT")])
+@pytest.mark.parametrize("agreement_mode,scenario", [("MANUAL","RESTORE"), ("MOCK","REISSUE"), ("MANUAL","REISSUE"), ("MANUAL","EXTERNAL"), ("MOCK","DIGITAL"), ("MOCK","CONFIGURED_MOCK"), ("MOCK","CONFIGURED_UAT")])
 def test_manual_signed_copies_and_stage_transition(monkeypatch, tmp_path, agreement_mode, scenario):
     engine = create_engine(f"sqlite:///{tmp_path / 'los.sqlite'}")
     meta = MetaData()
@@ -49,7 +49,7 @@ def test_manual_signed_copies_and_stage_transition(monkeypatch, tmp_path, agreem
     meta.create_all(engine)
     monkeypatch.setattr(api, "database", lambda _: engine)
     monkeypatch.setattr(api, "table", lambda _, name: meta.tables[name])
-    monkeypatch.setattr(api, "role_codes", lambda user, *args: {"POSTOPS"} if user == 8 else {"SANCTION"} if user != 6 else {"OPS"})
+    monkeypatch.setattr(api, "role_codes", lambda user, *args: {"POSTOPS"} if user in (8, 9) else {"SANCTION"} if user != 6 else {"OPS"})
     monkeypatch.setattr(api, "branch_access", lambda *args: None)
     monkeypatch.setattr(api, "sanction_permissions", lambda user, *args: {"los.sanction.acceptance": user == 5})
     monkeypatch.setattr(api, "get_application_product", lambda *args: {})
@@ -339,23 +339,51 @@ def test_manual_signed_copies_and_stage_transition(monkeypatch, tmp_path, agreem
     # The real route and DB transition are exercised; template PDF renderer is an
     # isolated test fixture, not an approved customer agreement or vendor call.
     from app.modules.los import public as los_public
-    monkeypatch.setattr(los_public, "load_document_context", lambda *args: {"schedule":{"schedule":[]}})
+    monkeypatch.setattr(los_public, "load_document_context", lambda *args: {"schedule":{"schedule":[], "emi":"879.16"}})
     monkeypatch.setattr(api, "render_approved_sanction_documents", lambda context, language, execution_stage:
         [({"id":9,"doc_code":"TEST-AGREEMENT","title":"Test agreement","signers":["borrower"]},pdf("approved agreement test"))]
         if execution_stage=="POST_OPS" and language=="EN" else [])
+    monkeypatch.setattr(api, "has_approved_postops_policy", lambda *args: scenario == "EXTERNAL")
+    configured_postops = scenario in ("REISSUE", "EXTERNAL")
+    if configured_postops:
+        monkeypatch.setattr(api, "render_configured_postops", lambda *args: [
+            ({ "id": i, "doc_code": code, "title": title, "version": 1, "signers": roles,
+               "signing_method": "BOTH", "estamp": True, "workflow_configuration_id": 9,
+               "workflow_configuration_version": 1}, pdf(title))
+            for i, code, title, roles in [(9,"TEST-AGREEMENT","Consolidated agreement",["borrower","company"]),
+                                          (10,"TEST-DEED","Deed of Guarantee",["guarantor"])]])
     headers={"X-User":"8"}
     generated=client.post(base+"/agreement/generate",headers=headers)
     assert generated.status_code==200, generated.text
     agreement=generated.json()["documents"][0]
-    assert agreement["templates"][0]["id"]==9
-    verified=client.post(base+"/agreement/verify",headers=headers,json={"checks":{key:True for key in ("sanction_terms","kfs","fee_breakup","signatures")},"remarks":"Reviewed"})
+    if configured_postops:
+        assert len(generated.json()["documents"]) == 2
+        assert agreement["template_version_id"] == 9
+        assert client.post(base+"/agreement/generate",headers=headers).status_code == 409
+    else:
+        assert agreement["templates"][0]["id"]==9
+    checks = {key: True for key in ("sanction_terms","kfs","fee_breakup","signatures")}
+    if configured_postops:
+        assert client.post(base+"/agreement/verify",headers=headers,json={"checks":checks,"remarks":"Reviewed"}).status_code == 422
+        checks.update(parties=True,schedule=True)
+    verified=client.post(base+"/agreement/verify",headers=headers,json={"checks":checks,"remarks":"Reviewed"})
     assert verified.status_code==200, verified.text
     monkeypatch.setenv("ENVIRONMENT","production")
     monkeypatch.setenv("SIGNDESK_ENVIRONMENT","PRODUCTION")
     monkeypatch.setenv("SIGNDESK_PRODUCTION_MODE","MOCK")
     blocked=client.post(base+"/esign",headers=headers,json={"remarks":"Test only","confirm_mock":True})
     assert blocked.status_code==409
-    if agreement_mode=="MANUAL":
+    if agreement_mode=="MANUAL" and configured_postops:
+        for index, doc in enumerate(generated.json()["documents"]):
+            path = base+f"/agreement/documents/{doc['id']}/manual"
+            file = {"file":("signed.pdf",pdf("signed "+doc["title"]),"application/pdf")}
+            assert client.post(path,headers=headers,files=file,data={"confirmed_signers":doc["signers"],"confirm_stamp":"false"}).status_code == 422
+            signed = client.post(path,headers=headers,files=file,data={"confirmed_signers":doc["signers"],"confirm_stamp":"true"})
+            assert signed.status_code == 200, signed.text
+            if index == 0:
+                assert signed.json()["status"] == "SIGNING_PENDING"
+                assert client.post(path,headers=headers,files=file,data={"confirmed_signers":doc["signers"],"confirm_stamp":"true"}).status_code == 409
+    elif agreement_mode=="MANUAL":
         url=base+"/agreement/signed-copy?source_sha256="+agreement["sha256"]
         file={"file":("signed.pdf",pdf("manual signed agreement"),"application/pdf")}
         assert client.post(url,headers=headers,files=file).status_code==422
@@ -365,17 +393,28 @@ def test_manual_signed_copies_and_stage_transition(monkeypatch, tmp_path, agreem
         monkeypatch.setenv("ENVIRONMENT","local")
         monkeypatch.setenv("SIGNDESK_ENVIRONMENT","LOCAL")
         monkeypatch.setenv("SIGNDESK_LOCAL_MODE","MOCK")
-        signed=client.post(base+"/esign",headers=headers,json={"remarks":"Test only","confirm_mock":True})
+        if configured_postops:
+            for index, doc in enumerate(generated.json()["documents"]):
+                path = base+f"/agreement/documents/{doc['id']}/mock"
+                assert client.post(path,headers=headers,json={"remarks":"Test only","confirm_mock":True}).status_code == 422
+                signed = client.post(path,headers=headers,json={"remarks":"Test only","confirm_mock":True,"confirmed_signers":doc["signers"]})
+                assert signed.status_code == 200, signed.text
+                if index == 0:
+                    assert signed.json()["status"] == "SIGNING_PENDING"
+                    assert client.post(path,headers=headers,json={"remarks":"Test only","confirm_mock":True,"confirmed_signers":doc["signers"]}).status_code == 409
+        else:
+            signed=client.post(base+"/esign",headers=headers,json={"remarks":"Test only","confirm_mock":True})
     assert signed.status_code==200, signed.text
     assert signed.json()["mode"]==agreement_mode
     with engine.connect() as c:
         assert c.execute(select(summary.c.sub_stage)).scalar_one()=="eNACH Mandate"
-        saved=c.execute(select(state.c.agreement)).scalar_one()["signed_document"]
+        saved_agreement=c.execute(select(state.c.agreement)).scalar_one()
+        saved=next(iter(saved_agreement["signed_documents"].values())) if configured_postops else saved_agreement["signed_document"]
         dbdoc=c.execute(select(docs).where(docs.c.id==saved["id"])).mappings().one()
         content,_=api.get_private_object(dbdoc["storage_key"])
         assert sha256(content).hexdigest()==saved["sha256"]
         pages=PdfReader(BytesIO(content)).pages
-        assert len(pages)==1
+        assert len(pages)==(2 if configured_postops and agreement_mode=="MOCK" else 1)
         if agreement_mode=="MOCK":
             assert "MOCK ESIGN - NOT LEGALLY SIGNED" in pages[0].extract_text()
             assert dbdoc["review_status"]=="PENDING"
@@ -387,8 +426,37 @@ def test_manual_signed_copies_and_stage_transition(monkeypatch, tmp_path, agreem
     monkeypatch.setenv("ENVIRONMENT","local")
     monkeypatch.setenv("SIGNDESK_ENVIRONMENT","LOCAL")
     monkeypatch.setenv("SIGNDESK_LOCAL_MODE","MOCK")
-    mandate=client.post(base+"/enach",headers=headers,json={"account_reference":"TEST-ACCOUNT","remarks":"Test only"})
-    assert mandate.status_code==200, mandate.text
+    body={"account_reference":"TEST-ACCOUNT","remarks":"Test only"}
+    monkeypatch.setenv("EASEBUZZ_MODE","DISABLED")
+    assert client.post(base+"/enach",headers=headers,json=body).status_code == 409
+    monkeypatch.setenv("EASEBUZZ_MODE","MOCK")
+    if scenario == "RESTORE":
+        with engine.begin() as c:
+            c.execute(products.update().values(configuration={"integration_mock":{"enach":"failed"}}))
+        mandate=client.post(base+"/enach",headers=headers,json=body)
+        assert mandate.json()["status"] == "FAILED"
+        assert client.post(base+"/enach",headers=headers,json=body).status_code == 409
+        mandate=client.post(base+"/enach",headers=headers,json={**body,"retry":True})
+        assert len(mandate.json()["attempts"]) == 2
+        fallback=client.post(base+"/enach/fallback",headers=headers,json={**body,"fallback_mode":"PDC","fallback_details":{"evidence_reference":"TEST-PDC"}})
+        assert fallback.status_code == 200, fallback.text
+        assert client.post(base+"/enach/fallback/decision",headers=headers,json={"approve":True,"remarks":"Reviewed"}).status_code == 403
+        assert client.post(base+"/enach/fallback/decision",headers={"X-User":"9"},json={"approve":True,"remarks":"Reviewed"}).status_code == 200
+    else:
+        if scenario == "EXTERNAL":
+            with engine.begin() as c:
+                c.execute(products.update().values(configuration={"integration_mock":{"enach":"failed"}}))
+            failed=client.post(base+"/enach",headers=headers,json=body)
+            assert failed.json()["status"] == "FAILED"
+            with engine.begin() as c:
+                c.execute(products.update().values(configuration={"integration_mock":{"enach":"success"}}))
+            body["retry"] = True
+        mandate=client.post(base+"/enach",headers=headers,json=body)
+        assert mandate.status_code==200, mandate.text
+        assert mandate.json()["approved_emi"] == "879.16"
+        if scenario == "EXTERNAL":
+            assert mandate.json()["status"] == "SUCCESS"
+            assert [item["status"] for item in mandate.json()["attempts"]] == ["FAILED","SUCCESS"]
     with engine.begin() as c:
         c.execute(docs.update().where(docs.c.category=="KFS").values(review_status="REJECTED"))
     clearance=client.post(base+"/pre-disbursement-clearance",headers=headers,json={"remarks":"Test clearance"})

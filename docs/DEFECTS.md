@@ -113,3 +113,14 @@ Reported means the scenario is recorded but has not been reproduced on a seeded 
 | DOC-B-03 | High | Open: no separate configurable KFS acceptance switch, mixed per-document signing methods or optional-document case selection. Current gate requires all applicable signing documents; incompatible manual/digital methods block execution. |
 | DOC-B-04 | Medium | Open: owner ID retained for configured Sanction transition; real branch-role authority, allocation queue and notification delivery, full one-owner routing and party changes after issue are unverified. Part D covers full routing. |
 | DOC-B-05 | Medium | Open: browser widths, field-level errors/toast and all legacy disabled controls not fully audited; real MySQL and SignDesk UAT not exercised. Part A remaining gaps persist; DOC-A-01 is addressed for new Sanction only, not Post-Ops or post-disbursement. |
+
+## Document workflow Part C — open acceptance gaps
+
+| ID | Severity | Status / reproduction |
+|---|---|---|
+| DOC-C-01 | High | Easebuzz module, live link/create, status retrieval, verified UMRN and authorization/signing details are absent from the current branch. Test adapter only; pending attempts cannot be reconciled or retried automatically. No new guessed endpoints or hashes. |
+| DOC-C-02 | High | Post-Ops digital signing only MOCK. SignDesk live authenticated completion, resend and artifact retrieval remain DOC-B-01; no actual eStamp category or stamp provider assumed. Stamp/sign is sequenced in one test action, not an independent vendor screen. |
+| DOC-C-03 | High | Case context has one co-applicant and guarantor section, not a multi-party list. Separate deed implemented for that supported guarantor; multiple guarantors and joint-life data remain open. Actual approved consolidated legal wording and Telugu PDF not tested. |
+| DOC-C-04 | High | Configured regeneration/rework with already issued agreements deliberately blocks instead of overwriting signed history. Rework invalidation and one-owner QC return are Part D work. Legacy fallback without recorded independent approval cannot clear; needs supervised recovery, not automatic approval. |
+| DOC-C-05 | Medium | Current master already has eNACH under Post-Ops. No live pre-approval mandate flag exists; no speculative migration added. Test mandate account reference is officer-entered, not verified bank-account selection. Fallback only in explicitly enabled test mode. |
+| DOC-C-06 | Medium | Real Windows/MySQL, browser widths, universal field-level/toast and disabled-control audit remain unverified. Browser E2E could not launch. Part A/B remaining gaps persist. |

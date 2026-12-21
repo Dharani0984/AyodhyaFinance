@@ -1,6 +1,7 @@
 """Configured Sanction through Disbursal APIs for Personal/Employee LOS cases."""
 import hashlib
 import json
+import os
 import uuid
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
@@ -15,7 +16,7 @@ from app.modules.integration_adapter.public import (
     create_esign_request, register_enach_mandate, submit_payout, verify_bank_account,
     request_estamp, signdesk_configuration, signdesk_uat_inputs, stamp_payload, sign_payload, mapped_sign_payload, signdesk_stamp, signdesk_sign,
 )
-from app.modules.documents.public import approved_kfs_stamp_amount, render_approved_sanction_documents, render_configured_sanction_documents, PDFRendererUnavailable
+from app.modules.documents.public import approved_kfs_stamp_amount, render_approved_sanction_documents, render_configured_sanction_documents, prepare_configured_postops, render_configured_postops, has_approved_postops_policy, PDFRendererUnavailable
 from app.modules.los.services.document_storage import put_private_object, get_private_object, get_application_document
 from app.modules.los.services.sanction_execution import execution_pair, verify_source, verify_pdf_integrity, mock_stamp_pdf, mock_sign_pdf, validate_manual_copies
 from app.modules.los.services.credit_rules import super_admin_decision_denied
@@ -84,11 +85,17 @@ def create_post_sanction_router(actor_dependency):
     class ESignInput(BaseModel):
         remarks: str = Field(min_length=2, max_length=500)
         confirm_mock: bool = False
+        confirmed_signers: list[str] = Field(default_factory=list)
 
     class ENachInput(BaseModel):
         account_reference: str = Field(min_length=4, max_length=80)
         fallback_mode: str | None = Field(default=None, pattern="^(PDC|SI)$")
         fallback_details: dict = Field(default_factory=dict)
+        remarks: str = Field(min_length=2, max_length=500)
+        retry: bool = False
+
+    class FallbackDecision(BaseModel):
+        approve: bool
         remarks: str = Field(min_length=2, max_length=500)
 
     class ConditionInput(BaseModel):
@@ -417,7 +424,8 @@ def create_post_sanction_router(actor_dependency):
             "flow": record["flow"], "settings": record["settings"], "roles": sorted(record["roles"]),
             "state": state, "issued_sanction_documents": issued_sanction_documents(state),
             "sanction_documents_reviewed": sanction_documents_reviewed(state),
-            "sanction_execution_configuration": signdesk_configuration(record["product_code"], require_stamp=requires_stamp), "conditions": [dict(row) for row in condition_rows],
+            "sanction_execution_configuration": signdesk_configuration(record["product_code"], require_stamp=requires_stamp),
+            "enach_configuration": {"mock_ready": enach_mock_enabled(), "live_ready": False}, "conditions": [dict(row) for row in condition_rows],
             "approvals": [dict(row) for row in approval_rows],
             "documents": [dict(row) for row in document_rows],
             "templates": {key: list_workflow_templates(key, record["product_code"])
@@ -1328,8 +1336,15 @@ def create_post_sanction_router(actor_dependency):
         from app.modules.los.public import load_document_context
         from app.modules.documents.public import prepare_workflow_documents
         try:
-            _, templates = prepare_workflow_documents(load_document_context(application_id, user),
-                "EN" if language == "English" else "TE", "POST_OPS")
+            context = load_document_context(application_id, user)
+            lang = "EN" if language == "English" else "TE"
+            if (state.get("sanction") or {}).get("document_mode") == "CONFIGURED_TEMPLATES" or has_approved_postops_policy(context, lang):
+                sanction = state["sanction"]
+                require_locked_fee_match(state.get("fee_breakup"), calculate_fee_breakup(
+                    fee_input(record, sanction["amount"], sanction["tenure_months"], sanction["annual_interest_rate"])))
+                _, templates = prepare_configured_postops(context, lang)
+            else:
+                _, templates = prepare_workflow_documents(context, lang, "POST_OPS")
         except ValueError as exc:
             return {"ready": False, "message": str(exc), "templates": [], "language": language,
                     "product_code": record["product_code"]}
@@ -1351,14 +1366,61 @@ def create_post_sanction_router(actor_dependency):
             raise HTTPException(409, "Accepted customer document language is missing")
         try:
             context = load_document_context(application_id, user)
-            rendered = render_approved_sanction_documents(context, "EN" if language == "English" else "TE",
-                                                         execution_stage="POST_OPS")
+            configured = sanction.get("document_mode") == "CONFIGURED_TEMPLATES" or has_approved_postops_policy(
+                context, "EN" if language == "English" else "TE")
+            if configured:
+                require_locked_fee_match(state.get("fee_breakup"), calculate_fee_breakup(
+                    fee_input(record, sanction["amount"], sanction["tenure_months"], sanction["annual_interest_rate"])))
+                rendered = render_configured_postops(context, "EN" if language == "English" else "TE")
+            else:
+                rendered = render_approved_sanction_documents(context, "EN" if language == "English" else "TE",
+                                                             execution_stage="POST_OPS")
         except ValueError as exc:
             raise HTTPException(422, "Post-Ops document readiness: " + str(exc)) from exc
         except PDFRendererUnavailable as exc:
             raise HTTPException(503, str(exc)) from exc
         if not rendered:
             raise HTTPException(409, "No approved Post-Ops agreement templates")
+        if configured:
+            if len({hashlib.sha256(content).hexdigest() for _, content in rendered}) != len(rendered):
+                raise HTTPException(422, "Configured Post-Ops documents contain identical PDFs; review the approved templates.")
+            if state.get("agreement"):
+                raise HTTPException(409, "An agreement already exists. Preserve its history and use the authorized rework process.")
+            issued = []
+            documents = table("los", "application_documents")
+            with database("los").begin() as connection:
+                current = ensure_state(connection, record, user)
+                if current.get("sanction") != sanction or current.get("agreement") != state.get("agreement"):
+                    raise HTTPException(409, "Agreement inputs changed; reload")
+                for template, content in rendered:
+                    digest = hashlib.sha256(content).hexdigest()
+                    try:
+                        verify_source(content, digest)
+                    except ValueError as exc:
+                        raise HTTPException(422, "The generated Post-Ops PDF is not suitable for signing.") from exc
+                    filename = f"{record['application_number']}-{template['doc_code'].replace('/', '-')}-{language}-{digest[:10]}.pdf"
+                    key = put_private_object(f"application/{application_id}/generated/{uuid.uuid4().hex}_{filename}", content, "application/pdf")
+                    inserted = connection.execute(documents.insert().values(application_id=application_id, stage=record["stage"],
+                        sub_stage=record["sub_stage"], category="AGREEMENT", file_name=filename, storage_key=key,
+                        mime_type="application/pdf", size_bytes=len(content), sha256=digest, review_status="VERIFIED",
+                        uploaded_by=user, uploaded_at=now(), reviewed_by=user, reviewed_at=now(),
+                        review_remarks="Generated from approved Post-Ops document configuration"))
+                    issued.append({"id": inserted.inserted_primary_key[0], "category": "AGREEMENT", "file_name": filename,
+                        "sha256": digest, "language": language, "title": template["title"], "doc_code": template["doc_code"],
+                        "template_version_id": template["id"], "version": template["version"],
+                        "signers": template["signers"], "signing_method": template["signing_method"], "estamp": template["estamp"],
+                        "workflow_configuration_id": template["workflow_configuration_id"],
+                        "workflow_configuration_version": template["workflow_configuration_version"]})
+                steps = dict(current.get("step_state") or {})
+                steps.update({"Agreement Generation": "Completed", "Agreement Verification": "In Progress"})
+                connection.execute(state_table().update().where(state_table().c.application_id == application_id).values(
+                    agreement={"document": issued[0], "configured_documents": issued, "schedule": context["schedule"],
+                        "generated_at": now().isoformat()}, documents=[*(current.get("documents") or []), *issued],
+                    step_state=steps, postops_maker_id=user, updated_by=user, updated_at=now(), esign=None))
+                transition(connection, record, user, "Post-Ops", "Agreement Verification", "In Progress", "Configured agreements generated")
+            audit_action(user, record, "AGREEMENT_GENERATED", request, new={"documents": issued})
+            notify_step(user, record, "Agreement Verification")
+            return {"documents": issued, "schedule": context["schedule"]}
         writer = PdfWriter()
         template_manifest = []
         for template, content in rendered:
@@ -1413,17 +1475,22 @@ def create_post_sanction_router(actor_dependency):
     @router.post("/cases/{application_id}/agreement/verify")
     def verify_agreement(application_id: int, data: ChecklistInput, request: Request, user: int = Depends(actor_dependency)):
         record=case_record(application_id,user);guard(record,user,"Agreement Verification")
+        state=read_state(application_id) or {};agreement=dict(state.get("agreement") or {})
         configured=record["settings"].get("agreement_verification_checks") or ["sanction_terms","kfs","fee_breakup","signatures"]
+        if agreement.get("configured_documents"):
+            configured = list(dict.fromkeys([*configured, "parties", "schedule"]))
         missing=[key for key in configured if data.checks.get(key) is not True]
         if missing:raise HTTPException(422,{"message":"Agreement verification checks are incomplete","missing":missing})
-        state=read_state(application_id) or {};agreement=dict(state.get("agreement") or {})
         agreement.update({"verified_source_sha256":(agreement.get("document") or {}).get("sha256"),"verified_by":user,"verified_at":now().isoformat(),"checks":data.checks,"remarks":data.remarks})
         steps=dict(state.get("step_state") or {});steps["Agreement Verification"]="Completed";steps["eSign"]="In Progress"
         with database("los").begin() as connection:
             current = ensure_state(connection, record, user)
             if current.get("agreement") != state.get("agreement"):
                 raise HTTPException(409, "Agreement changed; refresh")
-            agreement_source(connection, application_id, agreement)
+            for doc in agreement.get("configured_documents") or [agreement.get("document")]:
+                agreement_source(connection, application_id, {"document": doc})
+            if agreement.get("configured_documents"):
+                agreement["verified_documents"] = {str(doc["id"]): doc["sha256"] for doc in agreement["configured_documents"]}
             transition(connection,record,user,"Post-Ops","eSign","In Progress",data.remarks)
             connection.execute(state_table().update().where(state_table().c.application_id==application_id).values(
                 agreement=agreement,step_state=steps,updated_by=user,updated_at=now()))
@@ -1473,6 +1540,8 @@ def create_post_sanction_router(actor_dependency):
         if not confirm_manual:
             raise HTTPException(422,"Confirm that all required signatures and stamps were verified")
         agreement=(read_state(application_id) or {}).get("agreement") or {}
+        if agreement.get("configured_documents"):
+            raise HTTPException(409, "Use the individual configured-document signing controls.")
         if source_sha256 != (agreement.get("document") or {}).get("sha256"):
             raise HTTPException(409,"Agreement changed; refresh and verify current PDF")
         content=file.file.read(25*1024*1024+1)
@@ -1488,6 +1557,8 @@ def create_post_sanction_router(actor_dependency):
         if not signdesk_configuration(require_stamp=False)["ready"] or not data.confirm_mock:
             raise HTTPException(409,"Agreement eSign simulation requires explicitly configured non-production MOCK mode and confirmation. Use manual signed copy otherwise.")
         state=read_state(application_id) or {};agreement=state.get("agreement") or {}
+        if agreement.get("configured_documents"):
+            raise HTTPException(409, "Use the individual configured-document signing controls.")
         doc=agreement.get("document") or {}
         if not agreement.get("verified_by") or agreement.get("verified_source_sha256") != doc.get("sha256"):
             raise HTTPException(409,"Verify the current agreement before signing")
@@ -1503,26 +1574,221 @@ def create_post_sanction_router(actor_dependency):
         audit_action(user,record,"ESIGN_"+clean["status"],request,new={"status":clean["status"],"reference":clean["reference"]},reason=data.remarks)
         return clean
 
+    def configured_source(agreement, source_id):
+        doc = next((item for item in agreement.get("configured_documents", []) if item["id"] == source_id), None)
+        if not doc or (agreement.get("verified_documents") or {}).get(str(source_id)) != doc["sha256"]:
+            raise HTTPException(409, "Verify the current configured document before signing.")
+        if doc["signing_method"] == "NONE":
+            raise HTTPException(422, "This document does not require signing.")
+        return doc
+
+    def store_configured_evidence(connection, record, user, agreement, doc, content, mode, reference, stamp_reference):
+        digest = hashlib.sha256(content).hexdigest()
+        verify_source(content, digest)
+        if digest in {item["sha256"] for item in agreement["configured_documents"]}:
+            raise HTTPException(422, "Upload the signed PDF, not an original issued document.")
+        docs = table("los", "application_documents")
+        current = ensure_state(connection, record, user)
+        if current.get("agreement") != agreement:
+            raise HTTPException(409, "Agreement changed; refresh.")
+        agreement_source(connection, record["id"], {"document": doc})
+        completed = dict(agreement.get("signed_documents") or {})
+        if str(doc["id"]) in completed:
+            raise HTTPException(409, "This document has already been signed.")
+        if any(item["sha256"] == digest for item in completed.values()):
+            raise HTTPException(422, "The same signed PDF cannot be used for different documents.")
+        filename = f"{record['application_number']}-{doc['id']}-{mode.lower()}-{digest[:10]}.pdf"
+        key = put_private_object(f"application/{record['id']}/signed/{uuid.uuid4().hex}_{filename}", content, "application/pdf")
+        category = "AGREEMENT_SIGNED" if mode == "MANUAL" else "AGREEMENT_MOCK_SIGNED"
+        inserted = connection.execute(docs.insert().values(application_id=record["id"], stage=record["stage"],
+            sub_stage=record["sub_stage"], category=category, file_name=filename, storage_key=key,
+            mime_type="application/pdf", size_bytes=len(content), sha256=digest,
+            review_status="VERIFIED" if mode == "MANUAL" else "PENDING", uploaded_by=user, uploaded_at=now(),
+            reviewed_by=user if mode == "MANUAL" else None, reviewed_at=now() if mode == "MANUAL" else None,
+            review_remarks="Officer verified required signatures and physical stamp evidence" if mode == "MANUAL" else "MOCK only - not legally signed or stamped"))
+        evidence = {"id": inserted.inserted_primary_key[0], "category": category, "file_name": filename,
+            "sha256": digest, "source_document_id": doc["id"], "source_sha256": doc["sha256"],
+            "mode": mode, "signers": doc["signers"], "stamp_reference": stamp_reference, "reference": reference}
+        completed[str(doc["id"])] = evidence
+        required = {str(item["id"]) for item in agreement["configured_documents"] if item["signing_method"] != "NONE"}
+        finished = set(completed) == required
+        updated = dict(agreement, signed_documents=completed)
+        result = {"status": "SUCCESS" if finished else "SIGNING_PENDING",
+                  "mode": "MOCK" if any(item["mode"] == "MOCK" for item in completed.values()) else "MANUAL"}
+        steps = dict(current.get("step_state") or {})
+        if finished:
+            steps.update({"eSign": "Completed", "eNACH Mandate": "In Progress"})
+            transition(connection, record, user, "Post-Ops", "eNACH Mandate", "In Progress", "All required agreement signatures verified")
+        connection.execute(state_table().update().where(state_table().c.application_id == record["id"]).values(
+            agreement=updated, esign=result, documents=[*(current.get("documents") or []), evidence],
+            step_state=steps, updated_by=user, updated_at=now()))
+        return result
+
+    @router.post("/cases/{application_id}/agreement/documents/{source_id}/manual")
+    def configured_manual(application_id: int, source_id: int, request: Request, file: UploadFile = File(...),
+                          confirmed_signers: list[str] = Form(...), confirm_stamp: bool = Form(False),
+                          user: int = Depends(actor_dependency)):
+        record = case_record(application_id, user); guard(record, user, "eSign")
+        agreement = (read_state(application_id) or {}).get("agreement") or {}
+        doc = configured_source(agreement, source_id)
+        if doc["signing_method"] not in ("MANUAL", "BOTH"):
+            raise HTTPException(422, "The approved policy does not allow manual signing for this document.")
+        if set(confirmed_signers) != set(doc["signers"]) or (doc["estamp"] and not confirm_stamp):
+            raise HTTPException(422, "Verify every required signer and physical stamp evidence before uploading.")
+        content = file.file.read(25 * 1024 * 1024 + 1)
+        if len(content) > 25 * 1024 * 1024:
+            raise HTTPException(413, "Signed PDF must be at most 25 MB.")
+        try:
+            with database("los").begin() as connection:
+                result = store_configured_evidence(connection, record, user, agreement, doc, content,
+                    "MANUAL", None, "OFFICER_VERIFIED" if doc["estamp"] else None)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        audit_action(user, record, "AGREEMENT_DOCUMENT_MANUALLY_SIGNED", request, new={"source_id": source_id, "result": result})
+        if result["status"] == "SUCCESS":
+            notify_step(user, record, "eNACH Mandate")
+        return result
+
+    @router.post("/cases/{application_id}/agreement/documents/{source_id}/mock")
+    def configured_mock(application_id: int, source_id: int, data: ESignInput, request: Request, user: int = Depends(actor_dependency)):
+        record = case_record(application_id, user); guard(record, user, "eSign")
+        if not data.confirm_mock or not signdesk_configuration(require_stamp=False)["ready"]:
+            raise HTTPException(409, "Explicit non-production MOCK configuration and confirmation are required.")
+        agreement = (read_state(application_id) or {}).get("agreement") or {}
+        doc = configured_source(agreement, source_id)
+        if doc["signing_method"] not in ("DIGITAL", "BOTH") or set(data.confirmed_signers) != set(doc["signers"]):
+            raise HTTPException(422, "Confirm every required signer and use a permitted signing method.")
+        with database("los").connect() as connection:
+            original = agreement_source(connection, application_id, {"document": doc})
+        if str(source_id) in (agreement.get("signed_documents") or {}):
+            raise HTTPException(409, "This document has already been signed.")
+        ref = None
+        config = record["product_configuration"].get("integration_mock") or {}
+        if doc["estamp"]:
+            stamp = request_estamp({"idempotency_key": f"{application_id}:{source_id}:stamp:{doc['sha256']}"}, outcome=config.get("estamp", "success"))
+            if stamp["status"] != "SUCCESS":
+                audit_action(user, record, "AGREEMENT_MOCK_STAMP_FAILED", request, new={"source_id": source_id, "status": stamp["status"]})
+                raise HTTPException(409, "Test stamp did not complete; retry after resolving the mock outcome.")
+            ref = stamp["reference"]
+            original = mock_stamp_pdf(original, ref)
+        signed = create_esign_request({"idempotency_key": f"{application_id}:{source_id}:esign:{hashlib.sha256(original).hexdigest()}",
+            "document_sha256": hashlib.sha256(original).hexdigest()}, outcome=config.get("esign", "success"))
+        if signed["status"] != "SUCCESS":
+            audit_action(user, record, "AGREEMENT_MOCK_SIGN_FAILED", request, new={"source_id": source_id, "status": signed["status"]})
+            raise HTTPException(409, "Test signing did not complete; retry after resolving the mock outcome.")
+        with database("los").begin() as connection:
+            result = store_configured_evidence(connection, record, user, agreement, doc, mock_sign_pdf(original, signed["reference"]),
+                "MOCK", signed["reference"], ref)
+        audit_action(user, record, "AGREEMENT_DOCUMENT_MOCK_SIGNED", request, new={"source_id": source_id, "result": result})
+        if result["status"] == "SUCCESS":
+            notify_step(user, record, "eNACH Mandate")
+        return result
+
+    def enach_mock_enabled():
+        return os.getenv("ENVIRONMENT", "").lower() in ("local", "development", "test", "uat") and os.getenv("EASEBUZZ_MODE", "").upper() == "MOCK"
+
+    def advance_mandate(connection, record, user, state, mandate, fallback, remarks):
+        steps = dict(state.get("step_state") or {})
+        steps.update({"eNACH Mandate": "Completed", "Pre-disbursement Clearance": "In Progress"})
+        transition(connection, record, user, "Post-Ops", "Pre-disbursement Clearance", "In Progress", remarks)
+        connection.execute(state_table().update().where(state_table().c.application_id == record["id"]).values(
+            enach=mandate, fallback_payment=fallback, step_state=steps, updated_by=user, updated_at=now()))
+
     @router.post("/cases/{application_id}/enach")
     def create_enach(application_id: int, data: ENachInput, request: Request, user: int = Depends(actor_dependency)):
         record=case_record(application_id,user);guard(record,user,"eNACH Mandate")
+        if not enach_mock_enabled():
+            raise HTTPException(409, "Easebuzz live transport is not configured. Use explicitly enabled MOCK only with test cases.")
+        if data.fallback_mode:
+            raise HTTPException(422, "Submit a separate fallback request for independent approval.")
+        state = read_state(application_id) or {}
+        if (state.get("fallback_payment") or {}).get("status") == "PENDING":
+            raise HTTPException(409, "Resolve the pending fallback approval before retrying.")
+        schedule = (state.get("agreement") or {}).get("schedule") or {}
+        try:
+            emi = Decimal(str(schedule.get("emi")))
+            if not emi.is_finite() or emi <= 0:
+                raise ValueError()
+        except (InvalidOperation, ValueError):
+            raise HTTPException(409, "A verified agreement schedule with approved EMI is required.")
+        old = state.get("enach") or {}
+        attempts = list(old.get("attempts") or [])
+        if old.get("status") in ("FAILED", "PENDING") and not data.retry:
+            raise HTTPException(409, "An attempt already exists. Use Retry to start a new test attempt.")
+        if old.get("status") == "SUCCESS":
+            raise HTTPException(409, "A successful mandate already exists.")
+        if data.retry and old.get("status") not in ("FAILED",):
+            raise HTTPException(409, "Only failed test mandates can be retried; pending attempts must be reconciled.")
         outcome=(record["product_configuration"].get("integration_mock") or {}).get("enach","success")
-        result=register_enach_mandate({"idempotency_key":f"{application_id}:nach:{data.account_reference}","account_reference":data.account_reference},outcome=outcome)
-        fallback=None
-        if result["status"]!="SUCCESS" and data.fallback_mode:
-            fallback={"mode":data.fallback_mode,"details":data.fallback_details,"recorded_by":user,"recorded_at":now().isoformat()}
-        if result["status"]!="SUCCESS" and fallback is None:
-            update_state(application_id,user,enach=result)
-            audit_action(user,record,"ENACH_"+result["status"],request,new=result,reason=data.remarks)
-            return result
-        state=read_state(application_id) or {};steps=dict(state.get("step_state") or {})
-        steps["eNACH Mandate"]="Completed";steps["Pre-disbursement Clearance"]="In Progress"
+        attempt_no = len(attempts) + 1
         with database("los").begin() as connection:
-            transition(connection,record,user,"Post-Ops","Pre-disbursement Clearance","In Progress",data.remarks)
-            connection.execute(state_table().update().where(state_table().c.application_id==application_id).values(
-                enach=result,fallback_payment=fallback,step_state=steps,updated_by=user,updated_at=now()))
-        audit_action(user,record,"ENACH_"+result["status"],request,new={"mandate":result,"fallback":fallback},reason=data.remarks)
-        notify_step(user,record,"Pre-disbursement Clearance");return {"mandate":result,"fallback":fallback}
+            current = ensure_state(connection, record, user)
+            if current.get("enach") != state.get("enach") or current.get("fallback_payment") != state.get("fallback_payment"):
+                raise HTTPException(409, "Mandate changed; refresh before retrying.")
+            result=register_enach_mandate({"idempotency_key":f"{application_id}:nach:{attempt_no}",
+                "account_reference":data.account_reference,"approved_emi":str(emi)},outcome=outcome)
+            attempt = {**result, "attempt": attempt_no, "approved_emi": str(emi), "recorded_at": now().isoformat(),
+                       "account_last4": data.account_reference[-4:], "remarks": data.remarks}
+            result = dict(attempt, attempts=[*attempts, attempt], provider="EASEBUZZ_MOCK")
+            if result["status"] == "SUCCESS":
+                advance_mandate(connection, record, user, state, result, None, data.remarks)
+            else:
+                connection.execute(state_table().update().where(state_table().c.application_id==application_id).values(
+                    enach=result, updated_by=user, updated_at=now()))
+        audit_action(user,record,"ENACH_"+result["status"],request,new=result,reason=data.remarks)
+        if result["status"] == "SUCCESS":
+            notify_step(user,record,"Pre-disbursement Clearance")
+        return result
+
+    @router.post("/cases/{application_id}/enach/fallback")
+    def request_enach_fallback(application_id: int, data: ENachInput, request: Request, user: int = Depends(actor_dependency)):
+        record = case_record(application_id, user); guard(record, user, "eNACH Mandate")
+        if not enach_mock_enabled():
+            raise HTTPException(409, "Fallback testing requires an explicitly enabled MOCK environment.")
+        evidence = str(data.fallback_details.get("evidence_reference") or "").strip()
+        if not data.fallback_mode or not 2 <= len(evidence) <= 255:
+            raise HTTPException(422, "Choose a fallback method and enter its evidence reference.")
+        with database("los").begin() as connection:
+            state = ensure_state(connection, record, user)
+            if (state.get("enach") or {}).get("status") != "FAILED":
+                raise HTTPException(409, "A failed mandate is required before requesting fallback.")
+            previous = state.get("fallback_payment") or {}
+            if previous.get("status") == "PENDING":
+                raise HTTPException(409, "A fallback approval is already pending.")
+            fallback = {"mode": data.fallback_mode, "status": "PENDING", "evidence_reference": evidence,
+                        "maker_id": user, "remarks": data.remarks, "requested_at": now().isoformat(),
+                        "previous": previous or None}
+            connection.execute(state_table().update().where(state_table().c.application_id == application_id).values(
+                fallback_payment=fallback, updated_by=user, updated_at=now()))
+        audit_action(user, record, "ENACH_FALLBACK_REQUESTED", request, new=fallback)
+        return fallback
+
+    @router.post("/cases/{application_id}/enach/fallback/decision")
+    def decide_enach_fallback(application_id: int, data: FallbackDecision, request: Request, user: int = Depends(actor_dependency)):
+        record = case_record(application_id, user); _, step = guard(record, user, "eNACH Mandate")
+        owner = step.get("owner_role")
+        owners = {owner.upper()} if isinstance(owner, str) else {str(role).upper() for role in (owner or [])}
+        if not enach_mock_enabled() or not record["roles"].intersection(owners) or record["roles"].intersection({"SUPER_ADMIN"}):
+            raise HTTPException(403, "Only an independent authorized officer can decide a test fallback.")
+        branch_access(user, record["branch_id"], owners)
+        with database("los").begin() as connection:
+            state = ensure_state(connection, record, user)
+            fallback = state.get("fallback_payment") or {}
+            if fallback.get("status") != "PENDING" or (state.get("enach") or {}).get("status") != "FAILED":
+                raise HTTPException(409, "No current fallback request is pending.")
+            if fallback["maker_id"] == user:
+                raise HTTPException(403, "The fallback maker cannot approve or reject their own request.")
+            fallback = dict(fallback, status="APPROVED" if data.approve else "REJECTED", checker_id=user,
+                            checked_at=now().isoformat(), checker_remarks=data.remarks)
+            if data.approve:
+                advance_mandate(connection, record, user, state, state["enach"], fallback, data.remarks)
+            else:
+                connection.execute(state_table().update().where(state_table().c.application_id == application_id).values(
+                    fallback_payment=fallback, updated_by=user, updated_at=now()))
+        audit_action(user, record, "ENACH_FALLBACK_" + fallback["status"], request, new=fallback)
+        if data.approve:
+            notify_step(user, record, "Pre-disbursement Clearance")
+        return fallback
 
     @router.post("/cases/{application_id}/conditions/{condition_id}/complete")
     def complete_condition(application_id: int, condition_id: int, data: ConditionInput, request: Request,
@@ -1563,7 +1829,29 @@ def create_post_sanction_router(actor_dependency):
             raise HTTPException(409,"A test-only signed agreement cannot clear a non-MOCK case")
         if (state.get("sanction") or {}).get("customer_acceptance", {}).get("simulated") and not signdesk_configuration(require_stamp=False)["ready"]:
             raise HTTPException(409,"Test-only sanction acceptance cannot clear a non-MOCK case")
-        if signing.get("mode") == "MANUAL":
+        agreement = state.get("agreement") or {}
+        if agreement.get("configured_documents"):
+            completed = agreement.get("signed_documents") or {}
+            required = {str(doc["id"]) for doc in agreement["configured_documents"] if doc["signing_method"] != "NONE"}
+            if set(completed) != required:
+                raise HTTPException(409, "All configured required documents must be signed.")
+            with database("los").connect() as connection:
+                for doc in agreement["configured_documents"]:
+                    agreement_source(connection, application_id, {"document": doc})
+                    if doc["signing_method"] == "NONE":
+                        continue
+                    evidence = completed[str(doc["id"])]
+                    row = connection.execute(select(docs).where(docs.c.id == evidence["id"], docs.c.application_id == application_id)).mappings().one_or_none()
+                    try:
+                        if (not row or row["sha256"] != evidence["sha256"] or evidence["source_sha256"] != doc["sha256"]
+                                or evidence["source_document_id"] != doc["id"] or set(evidence["signers"]) != set(doc["signers"])
+                                or (doc["estamp"] and not evidence.get("stamp_reference"))
+                                or (evidence["mode"] == "MANUAL" and row["review_status"] != "VERIFIED")):
+                            raise ValueError("Missing or stale signing evidence")
+                        verify_source(get_private_object(row["storage_key"])[0], evidence["sha256"])
+                    except (OSError, ValueError) as exc:
+                        raise HTTPException(409, "A signed Post-Ops document is missing or has changed.") from exc
+        elif signing.get("mode") == "MANUAL":
             agreement = state.get("agreement") or {}
             signed = agreement.get("signed_document") or {}
             original = agreement.get("document") or {}
@@ -1581,11 +1869,40 @@ def create_post_sanction_router(actor_dependency):
                 verify_source(content, signed["sha256"])
             except (OSError, ValueError) as exc:
                 raise HTTPException(409,"Verified signed agreement PDF is missing or has changed") from exc
-        if state.get("enach",{}).get("status")!="SUCCESS" and not state.get("fallback_payment"):
-            raise HTTPException(409,"Complete eNACH or record a PDC/SI fallback")
+        mandate = state.get("enach") or {}
+        fallback = state.get("fallback_payment") or {}
+        if mandate.get("mode") == "MOCK" and not enach_mock_enabled():
+            raise HTTPException(409, "Test-only mandate cannot clear a non-MOCK case.")
+        if mandate.get("status") != "SUCCESS" and fallback.get("status") != "APPROVED":
+            raise HTTPException(409, "Complete eNACH or obtain independent approval for the PDC/SI fallback.")
         if not {"AGREEMENT","KFS"}.issubset(verified):raise HTTPException(409,"Verified Agreement and KFS are required")
+        if (state.get("sanction") or {}).get("document_mode") == "CONFIGURED_TEMPLATES":
+            sanction = state["sanction"]
+            acceptance = sanction.get("customer_acceptance") or {}
+            originals = issued_sanction_documents(state)
+            required = {doc["id"]: doc for doc in originals if doc.get("signing_method") != "NONE"}
+            evidence = acceptance.get("signed_documents") or acceptance.get("execution_documents") or []
+            if not required or {item["source_document_id"] for item in evidence} != set(required):
+                raise HTTPException(409, "Current Sanction signing evidence is incomplete.")
+            with database("los").connect() as connection:
+                for doc in originals:
+                    row = connection.execute(select(docs).where(docs.c.id == doc["id"], docs.c.application_id == application_id)).mappings().one_or_none()
+                    verify_manual_original(row, doc["sha256"])
+                    if row["review_status"] != "VERIFIED":
+                        raise HTTPException(409, "Current Sanction documents including KFS must be verified.")
+                for item in evidence:
+                    row = connection.execute(select(docs).where(docs.c.id == item["id"], docs.c.application_id == application_id)).mappings().one_or_none()
+                    try:
+                        if not row or row["sha256"] != item["sha256"] or item["source_sha256"] != required[item["source_document_id"]]["sha256"] or (not acceptance.get("simulated") and row["review_status"] != "VERIFIED"):
+                            raise ValueError("Stale Sanction signature")
+                        verify_pdf_integrity(get_application_document(row["storage_key"])[0], item["sha256"])
+                    except (OSError, ValueError) as exc:
+                        raise HTTPException(409, "A signed Sanction PDF is missing or has changed.") from exc
         steps=dict(state.get("step_state") or {});steps["Pre-disbursement Clearance"]="Completed";steps["QC Checklist"]="In Progress"
         with database("los").begin() as connection:
+            current = ensure_state(connection, record, user)
+            if any(current.get(key) != state.get(key) for key in ("agreement", "esign", "enach", "fallback_payment", "sanction")):
+                raise HTTPException(409, "Clearance evidence changed; refresh and verify again.")
             transition(connection,record,user,"QC","QC Checklist","Pending QC",data.remarks)
             connection.execute(state_table().update().where(state_table().c.application_id==application_id).values(
                 step_state=steps,postops_maker_id=state.get("postops_maker_id") or user,updated_by=user,updated_at=now()))

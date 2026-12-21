@@ -15,7 +15,7 @@ def is_application_pack_signed(application_id):
             packs.c.status == "SIGNED").limit(1)).first()
     return bool(row)
 
-__all__ = ["create_router", "is_application_pack_signed", "approved_kfs_stamp_amount", "render_approved_sanction_documents", "render_configured_sanction_documents", "prepare_workflow_documents", "select_sanction_templates", "PDFRendererUnavailable"]
+__all__ = ["create_router", "is_application_pack_signed", "approved_kfs_stamp_amount", "render_approved_sanction_documents", "render_configured_sanction_documents", "prepare_workflow_documents", "prepare_configured_postops", "has_approved_postops_policy", "render_configured_postops", "select_sanction_templates", "PDFRendererUnavailable"]
 
 
 def approved_kfs_stamp_amount(state_code, sanctioned_amount):
@@ -147,3 +147,24 @@ def render_approved_sanction_documents(context, language, execution_stage="SANCT
 def render_configured_sanction_documents(context, language):
     from app.modules.documents.services.sanction_policy import render_configured_sanction_documents as render
     return render(context, language)
+
+
+def prepare_configured_postops(context, language):
+    from app.modules.documents.services.postops_policy import prepare_configured_postops as prepare
+    return prepare(context, language)
+
+
+def render_configured_postops(context, language):
+    from app.modules.documents.services.postops_policy import render_configured_postops as render
+    return render(context, language)
+
+
+def has_approved_postops_policy(context, language):
+    """Legacy cases adopt the independent mapping once one is approved."""
+    from sqlalchemy import select
+    from app.shared.db import database, table
+    configs = table("documents", "workflow_configurations")
+    with database("documents").connect() as conn:
+        return conn.execute(select(configs.c.id).where(configs.c.product_code == context["product_code"],
+            configs.c.sub_product_code == context.get("sub_product_code", "STANDARD"),
+            configs.c.language == language, configs.c.approval_status == "APPROVED").limit(1)).first() is not None
