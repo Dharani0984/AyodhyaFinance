@@ -226,3 +226,19 @@ Use the existing local demo password. Sign out between accounts. Do not reset da
   No successful browser test or viewport validation. SQLite migration idempotency tested.
 - Final backend run: 390 passed, 8 subtests passed, 9 warnings; pinned pypdf 7.4.0.
   Preview API, independent checker, stale revision, PDF flattening and migration regressions passed.
+
+## Document workflow — Part B (Sanction)
+
+- Approved policy now drives new Sanction generation, with conditional insurance, KFS without
+  stamp, approved fee/data validation, pinned revision and integrity hashes. Existing legacy
+  issued records are retained. Repeated issue is idempotent; identical PDFs are rejected.
+- Configured manual verification and local MOCK confirmation require every required signer;
+  configured transition preserves the assigned summary owner. SignDesk UAT submits each configured
+  document separately, saves request references and signer links, blocks repeat creation, and does
+  not infer acceptance from invitation creation. No real transport was exercised.
+- Tests: final backend 399 passed, 8 subtests passed, 9 warnings (first full run had one architecture
+  failure, corrected by exporting the public interface). Frontend 177 passed across 38 files;
+  production build passed with chunk-size warning; Python compileall and diff checks passed.
+  Playwright attempted: 0 passed, 1 failed at browser launch, 1 interrupted, 15 not run; missing
+  browser binary. Ruff unavailable in workspace. No real Windows/MySQL or live vendor E2E run.
+- Part B remains partial; see DOC-B-01 through DOC-B-05. Part C/D not started. No deployment.

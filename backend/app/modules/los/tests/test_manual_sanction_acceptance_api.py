@@ -21,7 +21,7 @@ def pdf(label):
     return buffer.getvalue()
 
 
-@pytest.mark.parametrize("agreement_mode,scenario", [("MANUAL","RESTORE"), ("MOCK","REISSUE"), ("MANUAL","EXTERNAL"), ("MOCK","DIGITAL")])
+@pytest.mark.parametrize("agreement_mode,scenario", [("MANUAL","RESTORE"), ("MOCK","REISSUE"), ("MANUAL","EXTERNAL"), ("MOCK","DIGITAL"), ("MOCK","CONFIGURED_MOCK"), ("MOCK","CONFIGURED_UAT")])
 def test_manual_signed_copies_and_stage_transition(monkeypatch, tmp_path, agreement_mode, scenario):
     engine = create_engine(f"sqlite:///{tmp_path / 'los.sqlite'}")
     meta = MetaData()
@@ -106,9 +106,10 @@ def test_manual_signed_copies_and_stage_transition(monkeypatch, tmp_path, agreem
     def upload(source, content, user=5):
         return client.post(f"{base}/sanction/documents/{source}/signed-copy?document_language=English",
                            files={"file":("signed.pdf",content,"application/pdf")},headers={"X-User":str(user)})
+    confirmed_manual = []
     def accept(verified, user=5):
         return client.post(base+"/acceptance", json={"mode":"SIGNED_COPY","accepted_at":date.today().isoformat()+"T00:00:00",
-            "document_language":"English","confirm_manual":True,"verified_signed_documents":verified},headers={"X-User":str(user)})
+            "document_language":"English","confirm_manual":True,"verified_signed_documents":verified,"confirmed_manual_signers":confirmed_manual},headers={"X-User":str(user)})
     execution = {"status":"SIGNING_PENDING","signers":[{"signer_ref_id":"DOC-1-BORROWER",
         "reference_doc_id":"DOC-1","signer_id":"TEST","invitation_link":"https://example.invalid/sign/test"}]}
     with engine.begin() as c:
@@ -124,6 +125,77 @@ def test_manual_signed_copies_and_stage_transition(monkeypatch, tmp_path, agreem
         c.execute(state.update().values(sanction=sanction))
     assert upload(1, pdf("signed"), user=6).status_code == 403
     assert upload(1, pdf("signed"), user=7).status_code == 403
+    if scenario in ("CONFIGURED_MOCK", "CONFIGURED_UAT"):
+        from app.modules.los import public as los_public
+        people = [{"role":"borrower","name":"Test Borrower","email":"borrower@example.invalid","mobile":"9876543210"},
+                  {"role":"co_borrower","name":"Test Co-applicant","email":"co@example.invalid","mobile":"9876543211"}]
+        monkeypatch.setattr(los_public, "load_document_context", lambda *args: {"signers":people})
+        templates = [
+            ({"id":101,"doc_code":"ABFPL/PL/LD-02","title":"KFS","version":2,"signers":["borrower","co_borrower"],
+              "signing_method":"DIGITAL","estamp":False,"requirement":"MANDATORY","workflow_configuration_id":9,
+              "workflow_configuration_version":1}, pdf("configured KFS")),
+            ({"id":102,"doc_code":"ABFPL/PL/LD-10","title":"Insurance","version":2,"signers":["borrower"],
+              "signing_method":"DIGITAL","estamp":False,"requirement":"CONDITIONAL","workflow_configuration_id":9,
+              "workflow_configuration_version":1}, pdf("configured insurance"))]
+        if scenario == "CONFIGURED_MOCK":
+            templates = templates[:1]
+        monkeypatch.setattr(api, "render_configured_sanction_documents", lambda *args: templates)
+        generate = base + "/sanction/documents/generate"
+        result=client.post(generate,json={"document_language":"English","reissue_reason":"Use approved configuration"})
+        assert result.status_code == 200, result.text
+        issued=result.json()["documents"]
+        assert len(issued) == len(templates)
+        assert all(not doc["estamp"] for doc in issued)
+        assert client.post(generate,json={"document_language":"English"}).json()["documents"]==issued
+        assert client.post(base+"/sanction/documents/review",json={
+            "documents":{str(doc["id"]):doc["sha256"] for doc in issued},"remarks":"Reviewed configured PDFs"}).status_code==200
+        assert upload(issued[0]["id"],pdf("manual not allowed")).status_code==409
+        body={"mode":"ESIGN","accepted_at":date.today().isoformat()+"T00:00:00","document_language":"English","confirm_mock":True}
+        if scenario == "CONFIGURED_MOCK":
+            monkeypatch.setenv("ENVIRONMENT","local")
+            monkeypatch.setenv("SIGNDESK_ENVIRONMENT","LOCAL")
+            monkeypatch.setenv("SIGNDESK_LOCAL_MODE","MOCK")
+            monkeypatch.setattr(api,"request_estamp",lambda *args,**kwargs: pytest.fail("No KFS stamp may be requested"))
+            assert client.post(base+"/acceptance",json=body).status_code==422
+            expected=[f"{doc['id']}:{role}" for doc in issued for role in doc["signer_roles"]]
+            assert client.post(base+"/acceptance",json=body|{"confirmed_mock_signers":expected[:1]}).status_code==422
+            accepted=client.post(base+"/acceptance",json=body|{"confirmed_mock_signers":expected})
+            assert accepted.status_code==200, accepted.text
+            with engine.connect() as c:
+                saved=c.execute(select(state.c.sanction)).scalar_one()["customer_acceptance"]
+                assert saved["simulated"] and saved["confirmed_test_signers"]==sorted(expected)
+                assert len(saved["execution_documents"])==1
+                assert saved["execution_documents"][0]["stamp_reference"] is None
+                assert c.execute(select(summary.c.stage,summary.c.assignee_user_id)).one()==("Post-Ops",5)
+        else:
+            monkeypatch.setattr(api,"signdesk_configuration",lambda *args,**kwargs: {
+                "start_ready":True,"configuration_checks":[],"configured_execution_states":[]})
+            coords={"borrower":{"x1":10,"y1":10,"x2":80,"y2":40},
+                    "co_borrower":{"x1":100,"y1":10,"x2":170,"y2":40}}
+            monkeypatch.setattr(api,"signdesk_uat_inputs",lambda *args,**kwargs:(None,None,{
+                "ABFPL/PL/LD-02":coords,"ABFPL/PL/LD-10":coords}))
+            monkeypatch.setattr(api,"signdesk_stamp",lambda *args: pytest.fail("No KFS stamp may be requested"))
+            requests=[]
+            def sign(payload):
+                requests.append(payload)
+                return {"docket_id":f"TEST-{len(requests)}","signers":[{
+                    "signer_ref_id":x["signer_ref_id"],"reference_doc_id":x["document_to_be_signed"],
+                    "signer_id":x["signer_ref_id"],"document_id":x["document_to_be_signed"],
+                    "invitation_link":"https://example.invalid/sign/"+x["signer_ref_id"]}
+                    for x in payload["signers_info"]]}
+            monkeypatch.setattr(api,"signdesk_sign",sign)
+            start=base+"/sanction/signdesk/start"
+            response=client.post(start,json={"document_language":"English","confirm_uat":True})
+            assert response.status_code==200,response.text
+            assert len(requests)==2 and all(len(p["documents"])==1 for p in requests)
+            assert [len(p["signers_info"]) for p in requests]==[2,1]
+            assert client.post(start,json={"document_language":"English","confirm_uat":True}).status_code==409
+            assert len(requests)==2
+            assert len(client.get(link_path).json()["signers"])==3
+            assert client.post(base+"/acceptance",json=body).status_code==409
+            with engine.connect() as c:
+                assert c.execute(select(summary.c.stage)).scalar_one()=="Sanction"
+        return
     if scenario == "DIGITAL":
         monkeypatch.setenv("ENVIRONMENT","local")
         monkeypatch.setenv("SIGNDESK_ENVIRONMENT","LOCAL")
@@ -209,16 +281,22 @@ def test_manual_signed_copies_and_stage_transition(monkeypatch, tmp_path, agreem
     if scenario == "REISSUE":
         from app.modules.los import public as los_public
         monkeypatch.setattr(los_public, "load_document_context", lambda *args: {})
-        monkeypatch.setattr(api, "render_approved_sanction_documents", lambda *args, **kwargs: [
-            ({"id":101, "doc_code":"ABFPL/PL/LD-01", "title":"Sanction Order", "version":2, "signers":["borrower"]}, pdf("new sanction")),
-            ({"id":102, "doc_code":"ABFPL/PL/LD-02", "title":"KFS", "version":2, "signers":["borrower"]}, pdf("new KFS"))])
+        monkeypatch.setattr(api, "render_configured_sanction_documents", lambda *args, **kwargs: [
+            ({"id":101, "doc_code":"ABFPL/PL/LD-02", "title":"KFS", "version":2, "signers":["borrower"],
+              "signing_method":"BOTH","estamp":False,"requirement":"MANDATORY","workflow_configuration_id":9,
+              "workflow_configuration_version":1}, pdf("new KFS")),
+            ({"id":102, "doc_code":"ABFPL/PL/LD-10", "title":"Insurance", "version":2, "signers":["borrower","co_borrower"],
+              "signing_method":"BOTH","estamp":False,"requirement":"CONDITIONAL","workflow_configuration_id":9,
+              "workflow_configuration_version":1}, pdf("new insurance"))])
         generate = base + "/sanction/documents/generate"
         assert client.post(generate, json={"document_language":"English"}).status_code == 409
         assert client.post(generate, json={"document_language":"English","reissue_reason":"Recover reviewed files"}, headers={"X-User":"7"}).status_code == 403
         issued = client.post(generate, json={"document_language":"English","reissue_reason":"Recover reviewed files"})
         assert issued.status_code == 200, issued.text
         new_docs = issued.json()["documents"]
-        assert {d["category"] for d in new_docs} == {"SANCTION_ORDER","KFS"}
+        assert {d["category"] for d in new_docs} == {"SANCTION_TEMPLATE","KFS"}
+        assert client.post(generate,json={"document_language":"English"}).json()["documents"] == new_docs
+        assert client.post(generate,json={"document_language":"Telugu"}).status_code == 409
         assert accept(verified).status_code == 409
         with engine.connect() as c:
             saved = c.execute(select(state.c.sanction)).scalar_one()
@@ -236,6 +314,8 @@ def test_manual_signed_copies_and_stage_transition(monkeypatch, tmp_path, agreem
         replacement = upload(new_docs[0]["id"], pdf("new signed order")).json()
         second = upload(new_docs[1]["id"], pdf("new signed KFS")).json()
         verified = {str(d["id"]):d["sha256"] for d in (replacement, second)}
+        assert accept(verified).status_code == 422
+        confirmed_manual.extend(f"{doc['id']}:{role}" for doc in new_docs for role in doc["signer_roles"])
     result = accept(verified)
     assert result.status_code == 200, result.text
     assert result.json()["next_stage"] == "Post-Ops"
@@ -248,10 +328,10 @@ def test_manual_signed_copies_and_stage_transition(monkeypatch, tmp_path, agreem
             assert c.execute(select(docs.c.review_status).where(docs.c.id == 1)).scalar_one() == "VERIFIED"
         assert c.execute(select(requirements.c.product_fields)).scalar_one()["sanction_fee_breakup_locked_at"]
         assert c.execute(select(summary.c.stage, summary.c.sub_stage)).one() == ("Post-Ops","Agreement Generation")
-        assert c.execute(select(summary.c.assignee_user_id)).scalar_one() is None
+        assert c.execute(select(summary.c.assignee_user_id)).scalar_one() == (5 if scenario == "REISSUE" else None)
         assert c.execute(select(state.c.step_state)).scalar_one()["Customer Acceptance"] == "Completed"
         assert c.execute(select(history.c.to_stage)).scalar_one() == "Post-Ops"
-        assert c.execute(select(allocation.c.stage_code)).scalar_one() == "Post-Ops"
+        assert c.execute(select(allocation.c.stage_code)).scalar_one_or_none() == (None if scenario == "REISSUE" else "Post-Ops")
         assert c.execute(select(docs.c.review_status).where(docs.c.id == first["id"])).scalar_one() == "REJECTED"
         assert c.execute(select(docs.c.review_status).where(docs.c.id == replacement["id"])).scalar_one() == "VERIFIED"
     assert accept(verified).status_code == 409

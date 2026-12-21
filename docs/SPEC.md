@@ -293,3 +293,19 @@ part at a time; report executable test results, unverified items and manual test
 Part A implementation boundary: the independent workflow configuration is stored separately from
 the legacy execution mapping. The legacy execution rules are deliberately not changed until B/C
 so that new editable policy cannot bypass the existing signature and fee gates.
+
+Part B implementation boundary: new Sanction issues resolve the latest independently approved
+policy for the exact product, sub-product and selected language, validate the locked fee snapshot
+and approved data, and pin the policy and template versions with each stored PDF hash. The
+Personal/Employee KFS is mandatory and unsigned drafts never qualify. Insurance is selected only
+on opt-in; a missing joint-life election with a co-applicant blocks issuance. The previous
+reviewed Sanction Order/KFS manifest remains readable for existing cases. Explicit reissue retains
+old records; the same issued language and unchanged manifest do not create another pack.
+Manual mode is available only when all required signing documents permit it; officer verification
+must cover each required role and the uploaded artifact hash. Configured KFS needs no stamp.
+Mock digital execution requires explicit confirmations and is not a legal signature. SignDesk UAT
+request creation uses one request per configured document; links and request references are exposed,
+but acceptance remains blocked without verified vendor completion evidence. No live status, resend or
+signed-file API is invented. Configured acceptance retains the assigned summary owner and records
+workflow history; full one-owner routing remains Part D. KFS acceptance is currently the aggregate
+required signing gate, not a separately editable policy switch. See the Part B open defects.

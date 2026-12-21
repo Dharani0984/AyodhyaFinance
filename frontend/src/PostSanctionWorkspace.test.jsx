@@ -284,8 +284,8 @@ it('allows authorized recovery of a missing original from an identical backup', 
 });
 
 it('imports two externally approved originals with a reference and explicit confirmation', async()=>{
-  const record={...base,sub_stage:'Customer Acceptance',issued_sanction_documents:[],sanction_documents_reviewed:false,
-    state:{sanction:{...terms,valid_until:'2099-01-01'}}};
+  const record={...base,sub_stage:'Customer Acceptance',issued_sanction_documents:[{id:71,category:'SANCTION_ORDER',sha256:'order'},{id:72,category:'KFS',sha256:'kfs'}],sanction_documents_reviewed:false,
+    state:{sanction:{...terms,valid_until:'2099-01-01',document_mode:'APPROVED_TEMPLATES'}}};
   const request=workspace(record,'Sanction Order + KFS');
   fireEvent.click(await screen.findByText('Upload externally approved original PDFs (manual signing)'));
   const order=new File(['%PDF-order'],'order.pdf',{type:'application/pdf'});
@@ -363,4 +363,24 @@ it('blocks agreement generation before readiness and enables it only after refre
   expect(button.disabled).toBe(false);
   fireEvent.click(button);
   await waitFor(()=>expect(request).toHaveBeenCalledWith('/los/post-sanction/cases/13/agreement/generate',{},'POST'));
+});
+
+it('requires every configured KFS signer in local simulation and does not show KFS stamping',async()=>{
+  const record={...base,stage:'Sanction',sub_stage:'Customer Acceptance',status:'In Progress',
+    issued_sanction_documents:[{id:88,category:'KFS',title:'Key Facts Statement',language:'English',sha256:'hash',
+      signing_method:'DIGITAL',estamp:false,signer_roles:['borrower','co_borrower']}],
+    state:{sanction:{document_mode:'CONFIGURED_TEMPLATES',document_language:'English',valid_until:'2099-01-01'}},
+    sanction_documents_reviewed:true,sanction_execution_configuration:{environment:'LOCAL',mode:'MOCK',ready:true,requires_stamp:false}};
+  const request=workspace(record,'Customer Acceptance');
+  const complete=await screen.findByRole('button',{name:'Complete test signatures and move to Post-Ops'});
+  expect(complete.disabled).toBe(true);
+  expect(screen.queryByText('E-stamp first, then e-sign')).toBeNull();
+  fireEvent.click(screen.getByRole('checkbox',{name:/I understand this is a test simulation/}));
+  fireEvent.click(screen.getByRole('checkbox',{name:/Simulate test signature: Key Facts Statement · borrower$/}));
+  expect(complete.disabled).toBe(true);
+  fireEvent.click(screen.getByRole('checkbox',{name:/Simulate test signature: Key Facts Statement · co borrower/}));
+  expect(complete.disabled).toBe(false);
+  fireEvent.click(complete);
+  await waitFor(()=>expect(request).toHaveBeenCalledWith('/los/post-sanction/cases/13/acceptance',
+    expect.objectContaining({confirmed_mock_signers:['88:borrower','88:co_borrower']}),'POST'));
 });

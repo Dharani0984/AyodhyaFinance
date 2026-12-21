@@ -15,7 +15,7 @@ def is_application_pack_signed(application_id):
             packs.c.status == "SIGNED").limit(1)).first()
     return bool(row)
 
-__all__ = ["create_router", "is_application_pack_signed", "approved_kfs_stamp_amount", "render_approved_sanction_documents", "prepare_workflow_documents", "select_sanction_templates", "PDFRendererUnavailable"]
+__all__ = ["create_router", "is_application_pack_signed", "approved_kfs_stamp_amount", "render_approved_sanction_documents", "render_configured_sanction_documents", "prepare_workflow_documents", "select_sanction_templates", "PDFRendererUnavailable"]
 
 
 def approved_kfs_stamp_amount(state_code, sanctioned_amount):
@@ -142,3 +142,8 @@ def render_approved_sanction_documents(context, language, execution_stage="SANCT
     product = context.get("product") or {}
     return [(row, merge_html_templates([row], values, font_path=product.get("telugu_font_path"),
         letterhead_html=product.get("letterhead_html", ""))["pdf"]) for row in approved]
+
+
+def render_configured_sanction_documents(context, language):
+    from app.modules.documents.services.sanction_policy import render_configured_sanction_documents as render
+    return render(context, language)

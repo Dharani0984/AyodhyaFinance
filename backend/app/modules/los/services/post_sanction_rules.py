@@ -104,7 +104,7 @@ def sanction_document_manifest(state):
                        or doc.get("approval_reference") != sanction.get("external_issue_reference") for doc in docs)):
             raise ValueError("Externally issued Sanction Order and KFS manifest is incomplete")
         return {str(doc["id"]): doc["sha256"] for doc in docs}
-    if sanction.get("document_mode") == "APPROVED_TEMPLATES":
+    if sanction.get("document_mode") in {"APPROVED_TEMPLATES", "CONFIGURED_TEMPLATES"}:
         ids = sanction.get("document_ids") or []
         if (not sanction.get("approved_at") or not docs or len(ids) != len(docs)
                 or set(ids) != {doc.get("id") for doc in docs}
@@ -113,6 +113,15 @@ def sanction_document_manifest(state):
                 or any(not doc.get("doc_code") or not doc.get("template_version_id") or not doc.get("sha256")
                        or doc.get("language") != sanction.get("document_language") for doc in docs)):
             raise ValueError("Approved sanction document manifest is incomplete")
+        if sanction.get("document_mode") == "CONFIGURED_TEMPLATES" and (
+            not sanction.get("workflow_configuration_id") or any(
+                doc.get("workflow_configuration_id") != sanction["workflow_configuration_id"]
+                or doc.get("workflow_configuration_version") != sanction.get("workflow_configuration_version")
+                or doc.get("signing_method") not in {"NONE", "DIGITAL", "MANUAL", "BOTH"}
+                or not isinstance(doc.get("estamp"), bool)
+                or (doc.get("signing_method") != "NONE" and not doc.get("signer_roles"))
+                for doc in docs)):
+            raise ValueError("Configured sanction document manifest is incomplete.")
         return {str(doc["id"]): doc["sha256"] for doc in docs}
     if (not sanction.get("approved_at")
         or any(sum(doc["category"] == category for doc in docs) != 2

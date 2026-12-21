@@ -103,3 +103,13 @@ Reported means the scenario is recorded but has not been reproduced on a seeded 
 | DOC-A-04 | Medium | Open: dictionary covers the standard UI keys, not all dynamically collected keys; real-case preview reports owner step but no direct Go to link from master. |
 | DOC-A-05 | Medium | Open: live MySQL migration, real Windows browser and 1366/1536/1920 widths unverified; Playwright browser binary unavailable in execution environment. Global field-specific errors/toast and all legacy disabled controls not audited. |
 | DOC-A-06 | Medium | Open: suggested Personal/Employee rules are idempotent read-time defaults, deliberately unapproved/unbound to legal templates; users select approved versions and save a draft before checker approval. |
+
+## Document workflow Part B — remaining acceptance gaps
+
+| ID | Severity | Status / reproduction |
+|---|---|---|
+| DOC-B-01 | High | Open: authenticated SignDesk status, per-signer resend, callback verification and executed PDF retrieval require vendor endpoint/payload documentation. UAT creation is not signing evidence; completion stays blocked. |
+| DOC-B-02 | High | Open: insurance election data does not capture joint-life selection. Opt-in with a co-applicant fails closed until insured party data is captured. The resolver's explicit true/false cases were tested with synthetic data, not real insurance records. |
+| DOC-B-03 | High | Open: no separate configurable KFS acceptance switch, mixed per-document signing methods or optional-document case selection. Current gate requires all applicable signing documents; incompatible manual/digital methods block execution. |
+| DOC-B-04 | Medium | Open: owner ID retained for configured Sanction transition; real branch-role authority, allocation queue and notification delivery, full one-owner routing and party changes after issue are unverified. Part D covers full routing. |
+| DOC-B-05 | Medium | Open: browser widths, field-level errors/toast and all legacy disabled controls not fully audited; real MySQL and SignDesk UAT not exercised. Part A remaining gaps persist; DOC-A-01 is addressed for new Sanction only, not Post-Ops or post-disbursement. |

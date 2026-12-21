@@ -14,7 +14,7 @@ def execution_pair(state, language):
     if language not in {"English", "Telugu"}:
         raise ValueError("Select the customer document language")
     sanction = state.get("sanction") or {}
-    if sanction.get("document_mode") in {"APPROVED_TEMPLATES", "EXTERNAL_APPROVED_PDFS"}:
+    if sanction.get("document_mode") in {"APPROVED_TEMPLATES", "EXTERNAL_APPROVED_PDFS", "CONFIGURED_TEMPLATES"}:
         if language != sanction.get("document_language"):
             raise ValueError("Select the issued document language")
         return issued_sanction_documents(state)
