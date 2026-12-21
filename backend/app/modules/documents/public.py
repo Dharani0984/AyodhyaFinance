@@ -15,7 +15,7 @@ def is_application_pack_signed(application_id):
             packs.c.status == "SIGNED").limit(1)).first()
     return bool(row)
 
-__all__ = ["create_router", "is_application_pack_signed", "approved_kfs_stamp_amount", "render_approved_sanction_documents", "select_sanction_templates", "PDFRendererUnavailable"]
+__all__ = ["create_router", "is_application_pack_signed", "approved_kfs_stamp_amount", "render_approved_sanction_documents", "prepare_workflow_documents", "select_sanction_templates", "PDFRendererUnavailable"]
 
 
 def approved_kfs_stamp_amount(state_code, sanctioned_amount):
@@ -103,10 +103,11 @@ def require_sanction_pair(approved):
     return [by_code[code] for code in SANCTION_PAIR_CODES]
 
 
-def render_approved_sanction_documents(context, language, execution_stage="SANCTION"):
+def prepare_workflow_documents(context, language, execution_stage="SANCTION"):
     from sqlalchemy import select
     from app.shared.db import database, table
-    from app.modules.documents.services.document_service import validate_document_pack, merge_html_templates
+    from app.modules.documents.services.document_service import validate_document_pack
+    from app.modules.documents.services.execution_mapping import mapped_templates
     values = dict(context.get("template_values") or {})
     value_table = table("documents", "application_template_values")
     templates = table("documents", "template_versions")
@@ -117,16 +118,27 @@ def render_approved_sanction_documents(context, language, execution_stage="SANCT
         rows = conn.execute(select(templates).where(
             templates.c.product_code.in_([context["product_code"], "*"]),
             templates.c.language == language, templates.c.approval_status == "APPROVED")).mappings().all()
+        approved = mapped_templates(conn, table("documents", "execution_mappings"), rows, context, language, execution_stage)
     validity = (context.get("template_values") or {}).get("credit", {}).get("sanction_validity_days")
     if validity is not None:
         values.setdefault("credit", {})["sanction_validity_days"] = validity
     context = dict(context, template_values=values)
-    approved = select_sanction_templates(rows, context, language, execution_stage)
+    if approved is None:
+        approved = select_sanction_templates(rows, context, language, execution_stage)
     if execution_stage == "SANCTION":
         approved = require_sanction_pair(approved)
+    if not approved:
+        raise ValueError(f"No applicable approved PDF mapping for {context['product_code']} / {execution_stage} / {language}. Open Masters > Products > PDF document configuration; select approved templates and have a different Admin approve the mapping.")
     failures = validate_document_pack(context, approved)
     if failures:
         raise ValueError("; ".join(item["message"] for item in failures))
+    return context, approved
+
+
+def render_approved_sanction_documents(context, language, execution_stage="SANCTION"):
+    from app.modules.documents.services.document_service import merge_html_templates
+    context, approved = prepare_workflow_documents(context, language, execution_stage)
+    values = context["template_values"]
     product = context.get("product") or {}
     return [(row, merge_html_templates([row], values, font_path=product.get("telugu_font_path"),
         letterhead_html=product.get("letterhead_html", ""))["pdf"]) for row in approved]

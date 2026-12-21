@@ -6,7 +6,7 @@ const API='/los/post-sanction';
 const POSTOPS_CHECKS=[['sanction_terms','Sanction terms match'],['kfs','KFS verified'],['fee_breakup','Fee breakup matches'],['signatures','Required signatures verified']];
 
 export default function PostSanctionWorkspace({request,applicationId,stage,step,session,onUpdated,onNavigateStep}) {
-  const [data,setData]=useState(null); const [options,setOptions]=useState({});
+  const [data,setData]=useState(null); const [agreementReadiness,setAgreementReadiness]=useState(null); const [options,setOptions]=useState({});
   const [busy,setBusy]=useState(false); const [error,setError]=useState(''); const [notice,setNotice]=useState('');
   const [checks,setChecks]=useState({}); const [remarks,setRemarks]=useState('');
   const [form,setForm]=useState({});
@@ -70,6 +70,18 @@ export default function PostSanctionWorkspace({request,applicationId,stage,step,
     catch(failure){setError(failure.message);}
   }
   useEffect(()=>{if(applicationId)load();},[applicationId]);
+  async function refreshAgreementReadiness(){
+    setAgreementReadiness(null);
+    try {setAgreementReadiness(await request(`${API}/cases/${applicationId}/agreement/readiness`));}
+    catch(failure){setAgreementReadiness({ready:false,message:failure.message});}
+  }
+  useEffect(()=>{
+    if(!applicationId||stage!=='Post-Ops'||step!=='Agreement Generation')return;
+    let active=true;
+    setAgreementReadiness(null);
+    request(`${API}/cases/${applicationId}/agreement/readiness`).then(result=>{if(active)setAgreementReadiness(result);}).catch(failure=>{if(active)setAgreementReadiness({ready:false,message:failure.message});});
+    return()=>{active=false;};
+  },[applicationId,stage,step]);
   const invitationDocket=liveExecution?.status==='SIGNING_PENDING'&&liveExecution.docket_id;
   useEffect(()=>{
     if(!invitationDocket||!canReview||step!=='Customer Acceptance')return;
@@ -213,7 +225,7 @@ export default function PostSanctionWorkspace({request,applicationId,stage,step,
     {canAct&&!canAcceptSanction&&stage==='Sanction'&&step==='Customer Acceptance'&&<section className="panel">Customer acceptance permission is required.</section>}
     {postOps&&step==='Agreement Generation'&&<section className="panel entry"><h3>Agreement and repayment annexure</h3><p>Only approved templates assigned to Post-Ops for this product and accepted customer language are generated.</p>
       {agreement.document?<><a href={docUrl(agreement.document)}>Download generated agreement PDF</a><ul>{(agreement.document.templates||[]).map(doc=><li key={doc.id}>{doc.title} · {doc.doc_code}</li>)}</ul></>:<p>No agreement generated yet.</p>}
-      {canAct&&<button className="accent" disabled={busy} onClick={()=>post('agreement/generate')}>Generate agreement PDF</button>}
+      {canAct&&<><div role="status">{!agreementReadiness?'Checking document readiness…':agreementReadiness.ready?<><strong>Ready · {agreementReadiness.language}</strong><ul>{(agreementReadiness.templates||[]).map(row=><li key={row.id}>{row.title} · v{row.version}</li>)}</ul></>:<p role="alert">{agreementReadiness.message||'Document readiness could not be confirmed.'}</p>}</div><div className="button-row"><button className="secondary" disabled={busy} onClick={refreshAgreementReadiness}>Refresh readiness</button><button className="accent" disabled={busy||agreementReadiness?.ready!==true} onClick={()=>post('agreement/generate')}>Generate agreement PDF</button></div></>}
     </section>}
     {postOps&&step==='Agreement Verification'&&<section className="panel entry"><h3>Agreement verification checklist</h3>{agreement.document&&<a href={docUrl(agreement.document)}>Review generated agreement PDF</a>}{agreement.verified_at&&<p>Verified by employee {agreement.verified_by} · {formatDate(agreement.verified_at)}</p>}{agreementChecks.map(([code,label])=><label className="check-row" key={code}><input type="checkbox" checked={canAct?!!checks[code]:!!agreement.checks?.[code]} disabled={!canAct||busy} onChange={event=>check(code,event.target.checked)}/>{label}</label>)}{canAct?<><label>Remarks<textarea value={remarks} onChange={event=>setRemarks(event.target.value)}/></label><button className="accent" disabled={busy||agreementChecks.some(([code])=>!checks[code])} onClick={()=>submit('agreement/verify',{checks,remarks})}>Verify agreement</button></>:agreement.remarks&&<p>{agreement.remarks}</p>}</section>}
     {postOps&&step==='eSign'&&!canAct&&<section className="panel entry"><h3>Agreement signing</h3><p>{state.esign?.status||'Signing not completed'}{state.esign?.mode?' · '+state.esign.mode:''}</p>{agreement.document&&<a href={docUrl(agreement.document)}>View agreement PDF</a>}{agreement.signed_document&&<a href={docUrl(agreement.signed_document)}>{state.esign?.mode==='MOCK'?'Download test-only signed PDF':'Download verified signed agreement'}</a>}</section>}

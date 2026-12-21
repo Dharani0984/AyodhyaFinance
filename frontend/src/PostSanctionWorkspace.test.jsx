@@ -345,3 +345,22 @@ describe('Post-Ops step-specific views',()=>{
     await waitFor(()=>expect(request).toHaveBeenCalledWith('/los/post-sanction/cases/13/agreement/verify',expect.objectContaining({checks:{custom_review:true}}),'POST'));
   });
 });
+
+it('blocks agreement generation before readiness and enables it only after refresh succeeds',async()=>{
+  const record={...base,roles:['OPS'],stage:'Post-Ops',sub_stage:'Agreement Generation',
+    flow:{stages:[{label:'Post-Ops',steps:[{label:'Agreement Generation',owner_role:'OPS'}]}]},
+    state:{sanction:{customer_acceptance:{document_language:'English'}},step_state:{}}};
+  let ready=false;
+  const request=vi.fn(async(path,payload)=>payload?{status:'GENERATED'}:path.endsWith('/options')?{}:
+    path.endsWith('/agreement/readiness')?ready?{ready:true,language:'English',templates:[{id:5,title:'Loan Agreement',version:1}]}:{ready:false,message:'No applicable approved PDF mapping'}:record);
+  render(<PostSanctionWorkspace request={request} applicationId={13} stage="Post-Ops" step="Agreement Generation" session={{role_codes:['OPS']}}/>);
+  await screen.findByText('No applicable approved PDF mapping');
+  const button=screen.getByRole('button',{name:'Generate agreement PDF'});
+  expect(button.disabled).toBe(true);
+  ready=true;
+  fireEvent.click(screen.getByRole('button',{name:'Refresh readiness'}));
+  await screen.findByText('Loan Agreement · v1');
+  expect(button.disabled).toBe(false);
+  fireEvent.click(button);
+  await waitFor(()=>expect(request).toHaveBeenCalledWith('/los/post-sanction/cases/13/agreement/generate',{},'POST'));
+});

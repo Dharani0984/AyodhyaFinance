@@ -199,6 +199,76 @@ def create_router(actor_dependency, identify, context_loader):
                 or (explicit == "POST_OPS" and row["doc_code"] in SANCTION_PAIR_CODES)):
             raise HTTPException(422, "Invalid workflow assignment: Sanction is reserved for LD-01 and LD-02; use Post-Ops or Not assigned for other pre-disbursal documents")
 
+    class ExecutionMappingInput(BaseModel):
+        product_code: str = Field(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
+        execution_stage: str = Field(pattern="^(SANCTION|POST_OPS|POST_DISBURSAL)$")
+        language: str = Field(pattern="^(EN|TE)$")
+        template_ids: list[int] = Field(min_length=1, max_length=100)
+        change_reason: str = Field(min_length=5, max_length=500)
+        expected_version: int = Field(ge=0)
+
+    def mapping_scope(target, data):
+        return (target.c.product_code == data["product_code"],
+                target.c.execution_stage == data["execution_stage"], target.c.language == data["language"])
+
+    def check_mapping(conn, data):
+        from app.modules.documents.services.execution_mapping import validate_assignment
+        templates = table("documents", "template_versions")
+        rows = conn.execute(select(templates).where(templates.c.id.in_(data["template_ids"]))).mappings().all()
+        try:
+            validate_assignment(rows, data["template_ids"], data["product_code"], data["execution_stage"], data["language"])
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+
+    @router.get("/execution-mappings")
+    def list_execution_mappings(product_code: str, user: int = Depends(actor_dependency)):
+        require_admin(user)
+        target = table("documents", "execution_mappings")
+        with database("documents").connect() as conn:
+            rows = conn.execute(select(target).where(target.c.product_code == product_code)
+                .order_by(target.c.version.desc(), target.c.id.desc())).mappings().all()
+        return {"items": [dict(row) for row in rows]}
+
+    @router.post("/execution-mappings", status_code=201)
+    def create_execution_mapping(data: ExecutionMappingInput, request: Request, user: int = Depends(actor_dependency)):
+        require_admin(user)
+        from sqlalchemy.exc import IntegrityError
+        target = table("documents", "execution_mappings")
+        values = data.model_dump(exclude={"expected_version"})
+        try:
+            with database("documents").begin() as conn:
+                check_mapping(conn, values)
+                latest = conn.execute(select(target.c.version).where(*mapping_scope(target, values))
+                    .order_by(target.c.version.desc()).limit(1).with_for_update()).scalar_one_or_none() or 0
+                if data.expected_version != latest:
+                    raise HTTPException(409, "Mapping changed; reload")
+                ident = conn.execute(target.insert().values(**values, version=latest+1, approval_status="DRAFT",
+                    maker_id=user, created_at=datetime.now(timezone.utc).replace(tzinfo=None))).inserted_primary_key[0]
+        except IntegrityError as exc:
+            raise HTTPException(409, "Mapping changed; reload") from exc
+        audit(user, 0, "EXECUTION_MAPPING_DRAFTED", request, {"id": ident, **values})
+        return {"id": ident, "version": latest+1, "approval_status": "DRAFT"}
+
+    @router.post("/execution-mappings/{mapping_id}/approve")
+    def approve_execution_mapping(mapping_id: int, request: Request, user: int = Depends(actor_dependency)):
+        require_admin(user)
+        target = table("documents", "execution_mappings")
+        with database("documents").begin() as conn:
+            row = conn.execute(select(target).where(target.c.id == mapping_id).with_for_update()).mappings().one_or_none()
+            if not row:
+                raise HTTPException(404, "Mapping not found")
+            if row["approval_status"] != "DRAFT" or row["maker_id"] == user:
+                raise HTTPException(409, "A different Admin must approve the draft mapping")
+            latest = conn.execute(select(target.c.version).where(*mapping_scope(target, row))
+                .order_by(target.c.version.desc()).limit(1).with_for_update()).scalar_one()
+            if row["version"] != latest:
+                raise HTTPException(409, "Only the latest draft revision may be approved")
+            check_mapping(conn, row)
+            conn.execute(target.update().where(target.c.id == mapping_id).values(approval_status="APPROVED",
+                checker_id=user, approved_at=datetime.now(timezone.utc).replace(tzinfo=None)))
+        audit(user, 0, "EXECUTION_MAPPING_APPROVED", request, {"id": mapping_id})
+        return {"id": mapping_id, "approval_status": "APPROVED"}
+
     @router.get("/templates")
     def list_templates(user: int = Depends(actor_dependency), product_code: str | None = None):
         target = table("documents", "template_versions")
@@ -388,8 +458,33 @@ def create_router(actor_dependency, identify, context_loader):
         return {"application_id": application_id, "source": source, "version": next_version,
                 "values": values, "updated_at": now.isoformat()}
 
+    def pack_templates(conn, rows, context, language, stage):
+        from app.modules.documents.services.execution_mapping import mapped_templates
+        phase = "POST_DISBURSAL" if stage == "POST_DISBURSAL" else (
+            "SANCTION" if context.get("case_stage") == "Sanction" else "POST_OPS")
+        try:
+            mapped = mapped_templates(conn, table("documents", "execution_mappings"), rows, context, language, phase)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        if mapped is not None:
+            return mapped
+        if stage == "PRE_DISBURSAL":
+            from app.modules.documents.public import select_sanction_templates
+            return select_sanction_templates(rows, context, language, phase)
+        # Legacy post-disbursal callers retain the latest applicable approved version.
+        latest = {}
+        for row in rows:
+            key = row["doc_code"]
+            rank = (row["product_code"] == context.get("product_code"), row["version"])
+            if key not in latest or rank > latest[key][0]:
+                latest[key] = (rank, row)
+        return sorted([dict(row) for _, row in latest.values() if row["include_in_pack"]],
+                      key=lambda row: (row["sort_order"], row["doc_code"]))
+
     @router.get("/applications/{application_id}/packs/readiness")
-    def get_pack_readiness(application_id: int, user: int = Depends(actor_dependency)):
+    def get_pack_readiness(application_id: int, language: str = "EN", user: int = Depends(actor_dependency)):
+        if language not in ("EN", "TE"):
+            raise HTTPException(422, "Choose EN or TE document language")
         try:
             context = context_loader(application_id, user)
         except (LookupError, PermissionError) as exc:
@@ -410,11 +505,11 @@ def create_router(actor_dependency, identify, context_loader):
         template_table = table("documents", "template_versions")
         with database("documents").connect() as conn:
             rows = conn.execute(select(template_table).where(
-                template_table.c.stage == "PRE_DISBURSAL", template_table.c.language == "EN",
+                template_table.c.stage == "PRE_DISBURSAL", template_table.c.language == language,
                 template_table.c.product_code.in_([context.get("product_code", ""), "*"]),
-                template_table.c.approval_status == "APPROVED", template_table.c.include_in_pack.is_(True),
+                template_table.c.approval_status == "APPROVED",
             ).order_by(template_table.c.sort_order)).mappings().all()
-        templates = [dict(row) for row in rows]
+            templates = pack_templates(conn, rows, context, language, "PRE_DISBURSAL")
         templates = [row for row in templates if _condition_matches(row.get("condition_json") or {}, context)]
         for template in templates:
             configured = list(template.get("signers") or [])
@@ -466,9 +561,9 @@ def create_router(actor_dependency, identify, context_loader):
             templates = conn.execute(select(template_table).where(
                 template_table.c.stage == data.stage, template_table.c.language == data.language,
                 template_table.c.product_code.in_([context.get("product_code", ""), "*"]),
-                template_table.c.approval_status == "APPROVED", template_table.c.include_in_pack.is_(True),
+                template_table.c.approval_status == "APPROVED",
             ).order_by(template_table.c.sort_order)).mappings().all()
-        templates = [dict(row) for row in templates]
+            templates = pack_templates(conn, templates, context, data.language, data.stage)
         templates = [row for row in templates if _condition_matches(row.get("condition_json") or {}, context)]
         for template in templates:
             configured = list(template.get("signers") or [])
@@ -501,27 +596,70 @@ def create_router(actor_dependency, identify, context_loader):
                     template_values=context.get("template_values") or {}, has_custom_values=bool(collected))
             raise HTTPException(422, detail)
         product = context.get("product") or {}
+        from app.modules.documents.services.document_service import sha256_json
+        fingerprint = sha256_json({"templates": [(row["id"], row.get("mapping_revision_id"), row.get("signers")) for row in templates],
+            "values": context.get("template_values"),
+            "font": product.get("telugu_font_path"), "letterhead": product.get("letterhead_html")})
+        source_hashes["generation_fingerprint"] = fingerprint
+        context["source_hashes"] = source_hashes
+        with database("documents").connect() as conn:
+            prior = conn.execute(select(pack_table).where(pack_table.c.application_id == application_id,
+                pack_table.c.stage == data.stage, pack_table.c.language == data.language)
+                .order_by(pack_table.c.version.desc()).limit(1)).mappings().one_or_none()
+            if prior and prior["status"] == "GENERATED" and not prior["signing_started_at"] and (
+                    prior["source_hashes"] or {}).get("generation_fingerprint") == fingerprint:
+                path = storage / (prior["storage_key"] or "")
+                if path.is_file() and sha256(path.read_bytes()).hexdigest() == prior["sha256"]:
+                    return {"id": prior["id"], "version": prior["version"], "status": "GENERATED",
+                            "sha256": prior["sha256"], "page_count": prior["page_count"], "reused": True}
         try:
             rendered = merge_html_templates(templates, context.get("template_values") or {},
                 font_path=product.get("telugu_font_path"), letterhead_html=product.get("letterhead_html", ""))
         except PDFRendererUnavailable as exc:
             raise HTTPException(503, {"code": "PDF_RENDERER_UNAVAILABLE", "message": str(exc)}) from exc
-        version = _next_pack_version(application_id)
-        key = f"application-{application_id}-pack-v{version}-{rendered['sha256'][:12]}.pdf"
-        (storage / key).write_bytes(rendered["pdf"])
         target = table("documents", "pack_versions")
-        with database("documents").begin() as conn:
-            result = conn.execute(target.insert().values(application_id=application_id, version=version,
-                stage=data.stage, language=data.language, status="GENERATED", storage_key=key,
-                sha256=rendered["sha256"], page_count=rendered["page_count"], validation_report=[],
-                source_hashes=context.get("source_hashes") or {}, created_by=user,
-                created_at=datetime.now(timezone.utc).replace(tzinfo=None)))
-            pack_id = result.inserted_primary_key[0]
-            item_table = table("documents", "pack_items")
-            conn.execute(item_table.insert(), [{"pack_id": pack_id, "doc_code": section["doc_code"],
-                "template_version_id": section["template_version_id"], "first_page": section["first_page"],
-                "page_count": section["page_count"], "condition_snapshot": {}}
-                for section in rendered["sections"]])
+        item_table = table("documents", "pack_items")
+        from sqlalchemy.exc import IntegrityError
+        path = None
+        try:
+            with database("documents").begin() as conn:
+                latest = conn.execute(select(target).where(target.c.application_id == application_id)
+                    .order_by(target.c.version.desc()).limit(1).with_for_update()).mappings().one_or_none()
+                if conn.execute(select(target.c.id).where(target.c.application_id == application_id,
+                        target.c.signing_started_at.is_not(None)).limit(1)).first():
+                    raise HTTPException(409, "Pack regeneration is closed after any e-sign session starts")
+                if latest and latest["stage"] == data.stage and latest["language"] == data.language and latest["status"] == "GENERATED":
+                    old_path = storage / (latest["storage_key"] or "")
+                    old_ids = conn.execute(select(item_table.c.template_version_id).where(item_table.c.pack_id == latest["id"])
+                        .order_by(item_table.c.first_page)).scalars().all()
+                    same_input = (latest["source_hashes"] or {}).get("generation_fingerprint") == fingerprint
+                    same_bytes = (not (latest["source_hashes"] or {}).get("generation_fingerprint")
+                        and all(row.get("mapping_revision_id") is None for row in templates)
+                        and latest["sha256"] == rendered["sha256"] and list(old_ids) == [row["id"] for row in templates])
+                    if (same_input or same_bytes) and old_path.is_file() and sha256(old_path.read_bytes()).hexdigest() == latest["sha256"]:
+                        return {"id":latest["id"], "version":latest["version"], "status":"GENERATED",
+                                "sha256":latest["sha256"], "page_count":latest["page_count"], "reused":True}
+                version = (latest["version"] if latest else 0) + 1
+                key = f"application-{application_id}-pack-v{version}-{rendered['sha256'][:12]}-{secrets.token_hex(8)}.pdf"
+                path = storage / key
+                path.write_bytes(rendered["pdf"])
+                result = conn.execute(target.insert().values(application_id=application_id, version=version,
+                    stage=data.stage, language=data.language, status="GENERATED", storage_key=key,
+                    sha256=rendered["sha256"], page_count=rendered["page_count"], validation_report=[],
+                    source_hashes=context.get("source_hashes") or {}, created_by=user,
+                    created_at=datetime.now(timezone.utc).replace(tzinfo=None)))
+                pack_id = result.inserted_primary_key[0]
+                by_id = {row["id"]: row for row in templates}
+                conn.execute(item_table.insert(), [{"pack_id": pack_id, "doc_code": section["doc_code"],
+                    "template_version_id": section["template_version_id"], "first_page": section["first_page"],
+                    "page_count": section["page_count"], "condition_snapshot": {
+                        "mapping_revision_id": by_id[section["template_version_id"]].get("mapping_revision_id"),
+                        "signers": by_id[section["template_version_id"]].get("signers")}}
+                    for section in rendered["sections"]])
+        except IntegrityError as exc:
+            if path is not None:
+                path.unlink(missing_ok=True)
+            raise HTTPException(409, "Another pack generation completed; refresh and retry") from exc
         audit(user, application_id, "PACK_GENERATED", request, {"pack_id": pack_id, "version": version, "sha256": rendered["sha256"]})
         return {"id": pack_id, "version": version, "status": "GENERATED", "sha256": rendered["sha256"],
                 "page_count": rendered["page_count"], "sections": rendered["sections"]}

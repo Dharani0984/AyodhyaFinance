@@ -1227,6 +1227,25 @@ def create_post_sanction_router(actor_dependency):
         notify_step(user, record, "Agreement Generation")
         return {"accepted":True,"mode":data.mode,"fee_breakup_locked":True,"next_stage":"Post-Ops"}
 
+    @router.get("/cases/{application_id}/agreement/readiness")
+    def agreement_readiness(application_id: int, user: int = Depends(actor_dependency)):
+        record = case_record(application_id, user)
+        state = read_state(application_id) or {}
+        language = ((state.get("sanction") or {}).get("customer_acceptance") or {}).get("document_language")
+        if language not in ("English", "Telugu"):
+            return {"ready": False, "message": "Customer acceptance and document language must be recorded first", "templates": []}
+        from app.modules.los.public import load_document_context
+        from app.modules.documents.public import prepare_workflow_documents
+        try:
+            _, templates = prepare_workflow_documents(load_document_context(application_id, user),
+                "EN" if language == "English" else "TE", "POST_OPS")
+        except ValueError as exc:
+            return {"ready": False, "message": str(exc), "templates": [], "language": language,
+                    "product_code": record["product_code"]}
+        return {"ready": True, "language": language, "product_code": record["product_code"],
+                "templates": [{"id": row["id"], "title": row["title"], "doc_code": row["doc_code"],
+                    "version": row["version"], "mapping_revision_id": row.get("mapping_revision_id")} for row in templates]}
+
     @router.post("/cases/{application_id}/agreement/generate")
     def generate_agreement(application_id: int, request: Request, user: int = Depends(actor_dependency)):
         record = case_record(application_id, user); guard(record, user, "Agreement Generation")
@@ -1244,7 +1263,7 @@ def create_post_sanction_router(actor_dependency):
             rendered = render_approved_sanction_documents(context, "EN" if language == "English" else "TE",
                                                          execution_stage="POST_OPS")
         except ValueError as exc:
-            raise HTTPException(422, "Approve applicable Post-Ops templates (condition execution_stage=POST_OPS): " + str(exc)) from exc
+            raise HTTPException(422, "Post-Ops document readiness: " + str(exc)) from exc
         except PDFRendererUnavailable as exc:
             raise HTTPException(503, str(exc)) from exc
         if not rendered:
@@ -1255,7 +1274,8 @@ def create_post_sanction_router(actor_dependency):
             verify_source(content, hashlib.sha256(content).hexdigest())
             writer.append(PdfReader(BytesIO(content)), outline_item=template["title"])
             template_manifest.append({"id":template["id"], "doc_code":template["doc_code"],
-                                      "title":template["title"], "signers":template["signers"]})
+                                      "title":template["title"], "signers":template["signers"],
+                                      "mapping_revision_id":template.get("mapping_revision_id")})
         buffer = BytesIO()
         writer.write(buffer)
         content = buffer.getvalue()

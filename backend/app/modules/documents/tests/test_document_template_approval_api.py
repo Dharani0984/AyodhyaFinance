@@ -18,6 +18,11 @@ def _client(monkeypatch, *, body="", status="DRAFT", maker_id=11, user_id=12, au
         Column("signers", JSON), Column("required", Boolean), Column("customer_facing", Boolean),
         Column("include_in_pack", Boolean), Column("condition_json", JSON), Column("sort_order", Integer),
         Column("required_fields", JSON), Column("change_reason", String), Column("created_at", DateTime))
+    mappings = Table("documents_execution_mappings", metadata,
+        Column("id", Integer, primary_key=True), Column("product_code", String), Column("execution_stage", String),
+        Column("language", String), Column("version", Integer), Column("approval_status", String),
+        Column("template_ids", JSON), Column("maker_id", Integer), Column("checker_id", Integer),
+        Column("change_reason", String), Column("created_at", DateTime), Column("approved_at", DateTime))
     metadata.create_all(engine)
     with engine.begin() as conn:
         conn.execute(templates.insert().values(id=1, maker_id=maker_id, html_body=body,
@@ -26,7 +31,7 @@ def _client(monkeypatch, *, body="", status="DRAFT", maker_id=11, user_id=12, au
             customer_facing=True, include_in_pack=True, condition_json={}, sort_order=20,
             required_fields=[], change_reason="Initial catalogue"))
     monkeypatch.setattr(documents_api, "database", lambda _service: engine)
-    monkeypatch.setattr(documents_api, "table", lambda _service, _name: templates)
+    monkeypatch.setattr(documents_api, "table", lambda _service, name: mappings if name == "execution_mappings" else templates)
     monkeypatch.setattr(documents_api, "make_event", lambda **kwargs: kwargs)
     monkeypatch.setattr(documents_api, "publish_event", lambda event: audit_events.append(event) if audit_events is not None else None)
     app = FastAPI()
@@ -134,3 +139,32 @@ def test_workflow_assignment_is_product_scoped_and_requires_valid_stage(monkeypa
     rows = client.get(base+"?product_code=PERSONAL_EMPLOYEE").json()["items"]
     assert {row["execution_stage"] for row in rows if row["effective_for_product"]} == {"POST_OPS","SANCTION"}
     assert all(row["id"] != new_id for row in client.get(base+"?product_code=OTHER_PRODUCT").json()["items"])
+
+def test_independent_mapping_requires_approved_template_and_separate_checker(monkeypatch):
+    client, engine, templates = _client(monkeypatch, body="<p>Approved agreement</p>", status="APPROVED")
+    with engine.begin() as conn:
+        conn.execute(templates.update().values(doc_code="ABFPL/PL/LD-14", product_code="PERSONAL_EMPLOYEE"))
+    base = "/api/documents/execution-mappings"
+    payload = {"product_code":"PERSONAL_EMPLOYEE","execution_stage":"POST_OPS","language":"EN",
+               "template_ids":[1],"change_reason":"Configure agreement","expected_version":0}
+    assert client.post(base, json=payload, headers={"X-User":"99"}).status_code == 403
+    assert client.post(base, json=payload | {"language":"TE"}).status_code == 422
+    assert client.post(base, json=payload | {"product_code":"OTHER"}).status_code == 422
+    result = client.post(base, json=payload)
+    assert result.status_code == 201, result.text
+    ident = result.json()["id"]
+    assert client.post(base, json=payload).status_code == 409
+    assert client.post(f"{base}/{ident}/approve").status_code == 409
+    assert client.post(f"{base}/{ident}/approve",headers={"X-User":"99"}).status_code == 403
+    assert client.post(f"{base}/{ident}/approve",headers={"X-User":"13"}).status_code == 200
+    assert client.get(base+"?product_code=PERSONAL_EMPLOYEE").json()["items"][0]["approval_status"] == "APPROVED"
+    from app.modules.documents.services.execution_mapping import mapped_templates
+    from app.modules.documents.api import router as api
+    with engine.connect() as conn:
+        rows=conn.execute(templates.select()).mappings().all()
+        result=mapped_templates(conn,api.table("documents","execution_mappings"),rows,
+            {"product_code":"PERSONAL_EMPLOYEE"},"EN","POST_OPS")
+        assert [row["id"] for row in result] == [1]
+        assert result[0]["mapping_revision_id"] == ident
+        assert mapped_templates(conn,api.table("documents","execution_mappings"),rows,
+            {"product_code":"OTHER"},"EN","POST_OPS") is None

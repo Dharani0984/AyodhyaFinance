@@ -111,6 +111,9 @@ def test_sanction_pack_generates_after_issue_and_before_customer_acceptance(monk
         Column("id", Integer, primary_key=True), Column("pack_id", Integer), Column("doc_code", String),
         Column("template_version_id", Integer), Column("first_page", Integer), Column("page_count", Integer),
         Column("condition_snapshot", JSON))
+    mappings = Table("documents_execution_mappings", metadata,
+        Column("id", Integer, primary_key=True), Column("product_code", String), Column("execution_stage", String),
+        Column("language", String), Column("version", Integer), Column("approval_status", String), Column("template_ids", JSON))
     metadata.create_all(engine)
     with engine.begin() as conn:
         conn.execute(templates.insert().values(id=1, doc_code="ABFPL/PL/LD-01", version=1,
@@ -122,14 +125,14 @@ def test_sanction_pack_generates_after_issue_and_before_customer_acceptance(monk
     monkeypatch.setattr(documents_api, "database", lambda _service: engine)
     monkeypatch.setattr(documents_api, "table", lambda _service, name: {
         "template_versions": templates, "application_template_values": values,
-        "pack_versions": packs, "pack_items": items,
+        "pack_versions": packs, "pack_items": items, "execution_mappings": mappings,
     }[name])
     monkeypatch.setattr(documents_api, "make_event", lambda **_kwargs: None)
     monkeypatch.setattr(documents_api, "publish_event", lambda *_args, **_kwargs: None)
     rendered_values = {}
     def fake_render(selected, values_to_render, **_kwargs):
         rendered_values.update(values_to_render)
-        return {"pdf": b"fake-pdf", "sha256": "a" * 64, "page_count": 1,
+        return {"pdf": b"fake-pdf", "sha256": __import__("hashlib").sha256(b"fake-pdf").hexdigest(), "page_count": 1,
             "sections": [{"doc_code": selected[0]["doc_code"], "template_version_id": selected[0]["id"],
                 "first_page": 1, "page_count": 1}]}
     monkeypatch.setattr(documents_api, "merge_html_templates", fake_render)
@@ -195,6 +198,11 @@ def test_sanction_pack_generates_after_issue_and_before_customer_acceptance(monk
         "/api/documents/applications/7/packs/generate", json={"stage": "PRE_DISBURSAL", "language": "EN"})
     assert generated.status_code == 201, generated.text
     assert generated.json()["status"] == "GENERATED"
+    repeated = sanction_client.post("/api/documents/applications/7/packs/generate",
+        json={"stage":"PRE_DISBURSAL","language":"EN"})
+    assert repeated.status_code == 201, repeated.text
+    assert repeated.json()["reused"] is True
+    assert repeated.json()["id"] == generated.json()["id"]
     assert rendered_values["credit.review_reference"] == "EMP-VER-044"
     # Acceptance is recorded only after the pack has successfully been generated.
     sanction["customer_acceptance"] = {"mode": "ESIGN"}
@@ -202,3 +210,25 @@ def test_sanction_pack_generates_after_issue_and_before_customer_acceptance(monk
     with engine.connect() as conn:
         pack = conn.execute(packs.select()).mappings().one()
     assert "credit_document_fields" in pack["source_hashes"]
+
+    # Use the real workflow resolver with persisted mapping and context.  Existing
+    # pack and approval remain untouched; no fixture bypass of template selection.
+    from app.shared import db
+    from app.modules.documents.public import prepare_workflow_documents
+    monkeypatch.setattr(db, "database", lambda service: engine)
+    monkeypatch.setattr(db, "table", lambda service, name: {
+        "template_versions":templates,"application_template_values":values,"execution_mappings":mappings
+    }[name])
+    context["application"]["id"] = 7
+    with engine.begin() as conn:
+        conn.execute(templates.insert().values(id=2, doc_code="ABFPL/PL/LD-14", version=1,
+            title="Loan Agreement", product_code="PL", stage="PRE_DISBURSAL", language="EN",
+            signers=[], required=True, customer_facing=True, include_in_pack=True,
+            condition_json={"execution_stage":"UNASSIGNED"}, sort_order=1, required_fields=["credit.review_reference"],
+            html_body="<p>{{credit.review_reference}}</p>", approval_status="APPROVED"))
+        conn.execute(mappings.insert().values(id=1,product_code="PL",execution_stage="POST_OPS",language="EN",
+            version=1,approval_status="APPROVED",template_ids=[2]))
+    prepared, chosen = prepare_workflow_documents(context,"EN","POST_OPS")
+    assert [row["id"] for row in chosen] == [2]
+    assert chosen[0]["mapping_revision_id"] == 1
+    assert prepared["template_values"]["credit.review_reference"] == "EMP-VER-044"
