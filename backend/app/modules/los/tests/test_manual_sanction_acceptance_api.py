@@ -35,7 +35,7 @@ def test_manual_signed_copies_and_stage_transition(monkeypatch, tmp_path, agreem
     define("application_sections", id=Integer, application_id=Integer, section_code=String, payload=JSON)
     master = define("workflow_master", id=Integer, configuration=JSON)
     state = define("post_sanction_workflow_state", application_id=Integer, sanction=JSON, fee_breakup=JSON,
-                   step_state=JSON, documents=JSON, agreement=JSON, esign=JSON, enach=JSON, fallback_payment=JSON, postops_maker_id=Integer, tat_due_at=DateTime, tat_breached=Boolean, updated_by=Integer, updated_at=DateTime)
+                   step_state=JSON, documents=JSON, agreement=JSON, esign=JSON, enach=JSON, fallback_payment=JSON, postops_maker_id=Integer, qc_maker_id=Integer, qc=JSON, bank_verification=JSON, disbursement_request=JSON, disbursement_approval=JSON, payout=JSON, payout_idempotency_key=String, payout_attempts=Integer, reconciliation_status=String, conditions=JSON, tat_due_at=DateTime, tat_breached=Boolean, updated_by=Integer, updated_at=DateTime)
     docs = define("application_documents", id=Integer, application_id=Integer, stage=String, sub_stage=String,
                   category=String, file_name=String, storage_key=String, mime_type=String, size_bytes=Integer,
                   sha256=String, review_status=String, uploaded_by=Integer, uploaded_at=DateTime,
@@ -46,6 +46,7 @@ def test_manual_signed_copies_and_stage_transition(monkeypatch, tmp_path, agreem
     allocation = define("allocation_stage_events", id=Integer, event_key=String, application_id=Integer,
                         stage_code=String, source_stage=String, created_at=DateTime, result=String, details=JSON)
     define("credit_conditions", id=Integer, application_id=Integer, description=String, condition_type=String, status=String)
+    approvals=define("post_sanction_approvals", id=Integer, application_id=Integer, approval_type=String, version=Integer, maker_id=Integer, proposed=JSON, status=String, created_at=DateTime, checker_id=Integer, comment=String, decided_at=DateTime, reason_code=String)
     meta.create_all(engine)
     monkeypatch.setattr(api, "database", lambda _: engine)
     monkeypatch.setattr(api, "table", lambda _, name: meta.tables[name])
@@ -59,13 +60,14 @@ def test_manual_signed_copies_and_stage_transition(monkeypatch, tmp_path, agreem
     monkeypatch.setattr(api, "list_workflow_templates", lambda *args: [])
     monkeypatch.setenv("LOS_PRIVATE_DOCUMENT_ROOT", str(tmp_path / "private"))
     monkeypatch.delenv("LOS_S3_BUCKET", raising=False)
-    fee = {"total_fees": "100.00", "net_disbursal": "9900.00"}
+    fee = {"total_fees": "100.00", "net_disbursal": "9900.00", "gross_sanctioned_amount":"10000.00"}
     monkeypatch.setattr(api, "calculate_fee_breakup", lambda *args: fee)
     flow = {"post_sanction_workflow": {"enabled": True}, "stages": [
         {"label": "Sanction", "steps": [{"label": "Sanction Decision", "owner_role": "SANCTION"},
                                        {"label": "Customer Acceptance", "owner_role": "OPS"}]},
         {"label": "Post-Ops", "steps": [{"label": label, "owner_role": "POSTOPS"} for label in ("Agreement Generation", "Agreement Verification", "eSign", "eNACH Mandate", "Pre-disbursement Clearance")]},
-        {"label": "QC", "steps": [{"label":"QC Checklist", "owner_role":"QC"}]}]}
+        {"label": "QC", "steps": [{"label":label,"owner_role":"QC"} for label in ("QC Checklist","QC Approval")]},
+        {"label":"Disbursal", "steps":[{"label":label,"owner_role":"DISBURSEMENT"} for label in ("Bank Verification","Disbursement Request","Disbursement Approval","Payout (UTR)")]}]}
     originals = [pdf("sanction order"), pdf("KFS")]
     manifest = []
     with engine.begin() as c:
@@ -75,7 +77,7 @@ def test_manual_signed_copies_and_stage_transition(monkeypatch, tmp_path, agreem
                                          status="In Progress", stage_entered_at=datetime.now(), assignee_user_id=5))
         c.execute(products.insert().values(id=1, product_code="PERSONAL_EMPLOYEE", sub_product_code="STANDARD", product_name="Personal", configuration={}))
         c.execute(master.insert().values(id=1, configuration={"products":{"PERSONAL_EMPLOYEE":flow},
-            "allowed_stage_transitions":[{"from":"Sanction","to":"Post-Ops"},{"from":"Post-Ops","to":"QC"}]}))
+            "allowed_stage_transitions":[{"from":"Sanction","to":"Post-Ops"},{"from":"Post-Ops","to":"QC"},{"from":"QC","to":"Post-Ops"},{"from":"QC","to":"Disbursal"}]}))
         for i, (content, title) in enumerate(zip(originals, ["Sanction Letter","KFS"]), 1):
             digest = sha256(content).hexdigest()
             if i == 1:
@@ -166,7 +168,7 @@ def test_manual_signed_copies_and_stage_transition(monkeypatch, tmp_path, agreem
                 assert saved["simulated"] and saved["confirmed_test_signers"]==sorted(expected)
                 assert len(saved["execution_documents"])==1
                 assert saved["execution_documents"][0]["stamp_reference"] is None
-                assert c.execute(select(summary.c.stage,summary.c.assignee_user_id)).one()==("Post-Ops",5)
+                assert c.execute(select(summary.c.stage,summary.c.assignee_user_id)).one()==("Post-Ops",None)
         else:
             monkeypatch.setattr(api,"signdesk_configuration",lambda *args,**kwargs: {
                 "start_ready":True,"configuration_checks":[],"configured_execution_states":[]})
@@ -328,10 +330,11 @@ def test_manual_signed_copies_and_stage_transition(monkeypatch, tmp_path, agreem
             assert c.execute(select(docs.c.review_status).where(docs.c.id == 1)).scalar_one() == "VERIFIED"
         assert c.execute(select(requirements.c.product_fields)).scalar_one()["sanction_fee_breakup_locked_at"]
         assert c.execute(select(summary.c.stage, summary.c.sub_stage)).one() == ("Post-Ops","Agreement Generation")
-        assert c.execute(select(summary.c.assignee_user_id)).scalar_one() == (5 if scenario == "REISSUE" else None)
+        assert c.execute(select(summary.c.assignee_user_id)).scalar_one() is None
+        assert c.execute(select(state.c.sanction)).scalar_one()["workflow_owner_id"] == 5
         assert c.execute(select(state.c.step_state)).scalar_one()["Customer Acceptance"] == "Completed"
         assert c.execute(select(history.c.to_stage)).scalar_one() == "Post-Ops"
-        assert c.execute(select(allocation.c.stage_code)).scalar_one_or_none() == (None if scenario == "REISSUE" else "Post-Ops")
+        assert c.execute(select(allocation.c.stage_code)).scalar_one_or_none() == "Post-Ops"
         assert c.execute(select(docs.c.review_status).where(docs.c.id == first["id"])).scalar_one() == "REJECTED"
         assert c.execute(select(docs.c.review_status).where(docs.c.id == replacement["id"])).scalar_one() == "VERIFIED"
     assert accept(verified).status_code == 409
@@ -352,7 +355,12 @@ def test_manual_signed_copies_and_stage_transition(monkeypatch, tmp_path, agreem
                "workflow_configuration_version": 1}, pdf(title))
             for i, code, title, roles in [(9,"TEST-AGREEMENT","Consolidated agreement",["borrower","company"]),
                                           (10,"TEST-DEED","Deed of Guarantee",["guarantor"])]])
-    headers={"X-User":"8"}
+    # Simulate the approved allocation outbox result; allocation selection is tested separately.
+    monkeypatch.setattr(api, "role_codes", lambda user,*args: {"SANCTION","POSTOPS","DISBURSEMENT"} if user==5 else {"QC"} if user in (10,11) else {"DISBURSEMENT","SUPER_ADMIN"} if user==13 else {"DISBURSEMENT"} if user==12 else {"POSTOPS"})
+    with engine.begin() as c:
+        c.execute(summary.update().values(assignee_user_id=5))
+    assert client.post(base+"/agreement/generate",headers={"X-User":"8"}).status_code == 403
+    headers={"X-User":"5"}
     generated=client.post(base+"/agreement/generate",headers=headers)
     assert generated.status_code==200, generated.text
     agreement=generated.json()["documents"][0]
@@ -474,3 +482,104 @@ def test_manual_signed_copies_and_stage_transition(monkeypatch, tmp_path, agreem
     assert cleared.json()["stage"]=="QC"
     with engine.connect() as c:
         assert c.execute(select(summary.c.sub_stage)).scalar_one()=="QC Checklist"
+
+
+    if scenario != "EXTERNAL":
+        return
+    # Independent QC, rework and same-owner return; isolated allocation result is simulated.
+    monkeypatch.setattr(api,"list_workflow_templates",lambda kind,*args:[{"code":"TERMS","title":"Terms match"}] if kind=="QC_CHECKLIST" else [])
+    monkeypatch.setattr(api,"get_reason_code",lambda *args:{"code":"REWORK"})
+    qc_checks={"TERMS":True,"PARTY_borrower_DOCUMENTS":True,"PARTY_borrower_SIGNATURES":True,
+        "PARTY_guarantor_DOCUMENTS":True,"PARTY_guarantor_SIGNATURES":True,"PARTY_company_SIGNATURES":True}
+    rework=client.post(base+"/qc/checklist",headers={"X-User":"10"},json={"checks":{},"failed_step":"Pre-disbursement Clearance","reason_code":"REWORK","remarks":"Review clearance"})
+    assert rework.status_code==200,rework.text
+    with engine.begin() as c:
+        assert c.execute(select(state.c.sanction)).scalar_one()["workflow_owner_id"]==5
+        c.execute(summary.update().values(assignee_user_id=5))
+    assert client.post(base+"/pre-disbursement-clearance",headers={"X-User":"8"},json={"remarks":"Wrong owner"}).status_code==403
+    assert client.post(base+"/pre-disbursement-clearance",headers=headers,json={"remarks":"Rechecked"}).status_code==200
+    passed=client.post(base+"/qc/checklist",headers={"X-User":"10"},json={"checks":qc_checks,"remarks":"QC verified"})
+    assert passed.status_code==200,passed.text
+    assert passed.json()["status"]=="PASSED"
+    assert client.post(base+"/qc/approval",headers={"X-User":"10"},json={"remarks":"Same maker"}).status_code==403
+    approved=client.post(base+"/qc/approval",headers={"X-User":"11"},json={"remarks":"Independent QC approval"})
+    assert approved.status_code==200,approved.text
+    with engine.begin() as c:
+        c.execute(summary.update().values(assignee_user_id=5))
+        flow["post_sanction_workflow"].update(disbursement_payment_mode_policy_key="payment",disbursement_approval_policy_key="authority")
+        c.execute(master.update().values(configuration={"products":{"PERSONAL_EMPLOYEE":flow},"allowed_stage_transitions":[]}))
+    monkeypatch.setattr(api,"get_application_product",lambda *args:{"policies":{"penny_drop_min_name_match_score":80,"payment":[{"modes":["NEFT"]}],"authority":[{"role":"DISBURSEMENT","max_amount":100000}]}})
+    monkeypatch.setattr(api,"is_working_day",lambda *args:True)
+    monkeypatch.setattr(api,"branch_snapshot",lambda *args:{"name":"Test Branch"})
+    monkeypatch.setenv("INTEGRATION_PAYOUT_MODE","MOCK")
+    monkeypatch.setenv("INTEGRATION_BANK_ACCOUNT_MODE","MOCK")
+    bank={"beneficiary_name":"Test Borrower","account_reference":"TEST-ACCOUNT","ifsc":"TEST0000001"}
+    assert client.post(base+"/bank-verification",headers={"X-User":"12"},json=bank).status_code==403
+    verified_bank=client.post(base+"/bank-verification",headers=headers,json=bank)
+    assert verified_bank.status_code==200,verified_bank.text
+    proposal={**bank,"amount":"9900.00","payment_mode":"NEFT","disbursement_date":date.today().isoformat(),"remarks":"Test payout"}
+    assert client.post(base+"/disbursement-request",headers=headers,json={**proposal,"amount":"10000.00"}).status_code==422
+    def request_and_approve():
+        out=client.post(base+"/disbursement-request",headers=headers,json=proposal)
+        assert out.status_code==200,out.text
+        path=base+f"/disbursement-approval/{out.json()['approval_id']}"
+        decision={"decision":"APPROVE","comment":"Reviewed"}
+        assert client.post(path,headers=headers,json=decision).status_code==403
+        assert client.post(path,headers={"X-User":"13"},json=decision).status_code==403
+        approved=client.post(path,headers={"X-User":"12"},json=decision)
+        assert approved.status_code==200,approved.text
+        return out.json()["request"]["idempotency_key"]
+    monkeypatch.setattr(los_public,"load_document_context",lambda *args:{"schedule":{"schedule":[{"payment":"879.16"}],"emi":"879.16"},"signers":[{"role":"borrower","name":"Test Borrower"}]})
+    event_calls=[]
+    monkeypatch.setattr(api.event_bus,"publish",lambda name,version,payload:event_calls.append((name,payload.model_dump())))
+    with engine.begin() as c:
+        c.execute(products.update().values(configuration={"integration_mock":{"payout":"failure"}}))
+    first_key=request_and_approve()
+    failure=client.post(base+"/payout",headers=headers,json={"remarks":"Test failure"})
+    assert failure.status_code==200,failure.text
+    assert failure.json()["status"]=="FAILURE"
+    with engine.begin() as c:
+        c.execute(products.update().values(configuration={"integration_mock":{"payout":"success"}}))
+    second_key=request_and_approve()
+    assert first_key!=second_key
+    def no_template(*args):
+        raise ValueError("Approved welcome template is missing.")
+    monkeypatch.setattr(api,"render_post_disbursal",no_template)
+    success=client.post(base+"/payout",headers=headers,json={"remarks":"Test retry"})
+    assert success.status_code==200,success.text
+    paid=success.json()
+    assert paid["status"]=="SUCCESS" and paid["document_status"]=="PENDING"
+    assert len(event_calls)==2
+    assert event_calls[1][1]["mandate"]["umrn"] is None and event_calls[1][1]["parties"][0]["role"]=="borrower"
+    replay=client.post(base+"/payout",headers=headers,json={"remarks":"Repeat"})
+    assert replay.json()["utr"]==paid["utr"] and replay.json()["replayed"] is True
+    monkeypatch.setattr(api,"submit_payout",lambda *args,**kw:pytest.fail("Output retry called payout adapter"))
+    monkeypatch.setattr(api,"render_post_disbursal",lambda *args:[
+        ({"id":21,"doc_code":"WELCOME","title":"Welcome","workflow_configuration_id":9,"workflow_configuration_version":1},pdf("Welcome")),
+        ({"id":22,"doc_code":"SCHEDULE","title":"Schedule","workflow_configuration_id":9,"workflow_configuration_version":1},pdf("Schedule"))])
+    output=client.post(base+"/payout/outputs",headers=headers,json={})
+    assert output.status_code==200,output.text
+    assert len(output.json()["post_documents"])==2
+    assert len(event_calls)==3
+    again=client.post(base+"/payout/outputs",headers=headers,json={})
+    assert again.json()["post_documents"]==output.json()["post_documents"]
+    assert len(event_calls)==3
+    with engine.connect() as c:
+        assert c.execute(select(state.c.payout_attempts)).scalar_one()==2
+        assert c.execute(select(summary.c.status)).scalar_one()=="Completed"
+
+
+def test_mock_payout_watermark_does_not_claim_legal_signature():
+    from io import BytesIO
+    from pypdf import PdfReader
+    from reportlab.pdfgen import canvas
+    from app.modules.los.services.sanction_execution import mock_payout_pdf
+    buffer = BytesIO()
+    doc = canvas.Canvas(buffer)
+    doc.drawString(30, 500, "Test welcome")
+    doc.showPage()
+    doc.drawString(30, 500, "Test schedule")
+    doc.save()
+    reader = PdfReader(BytesIO(mock_payout_pdf(buffer.getvalue())))
+    assert len(reader.pages) == 2
+    assert all("MOCK PAYOUT - NOT A REAL DISBURSEMENT" in page.extract_text() for page in reader.pages)

@@ -329,3 +329,22 @@ eNACH in Post-Ops; the requested pre-approval flag does not exist in source. Cle
 validates signed artifacts and current configured Sanction evidence, conditions and successful
 test mandate or independently approved test fallback before moving to QC. No production
 transport, real authorization link, or legal signature/stamp is enabled.
+
+Part D implementation boundary: carry the Sanction assignee as the pinned workflow owner
+through Post-Ops, and return to that owner after independent QC. The allocator requires
+the same active, branch-authorized team member, respecting capacity and conflict rules;
+if unavailable, leave unassigned and alert management, never silently substitute.
+Independent checker roles remain required; no super-admin payout approval.
+QC checks combine the approved checklist with applicable party-document/signature rows.
+Rework archives prior evidence and invalidates downstream completion; it does not delete
+issued originals or signed files. QC approval binds to the clearance evidence snapshot.
+Disbursement binds the independently approved request, verified beneficiary and accepted
+net fee snapshot to an idempotency key. Bank verification and payout are explicitly
+non-production MOCK only, disabled by default. A known failed payout requires a fresh
+request and checker; uncertain outcomes are blocked for reconciliation. Successful test
+payout is persisted before issuing two approved unsigned post-disbursement outputs.
+All output pages are marked test-only. Stable event IDs and pending publication state are
+persisted, including party roles/names and mandate reference; mock UMRN remains null.
+Output retry never calls payout. Boarding waits for post-disbursement output documents.
+Events are at-least-once intent, not a guarantee of downstream delivery or deduplication.
+Compliance review required for actual KFS, APR, fee and consolidated legal wording.

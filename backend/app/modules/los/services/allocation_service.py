@@ -33,7 +33,11 @@ def _conflicts(application_id: int, stage_code: str) -> set[int]:
                 chain.c.application_id == application_id, chain.c.status == "APPROVED",
                 chain.c.decided_by.is_not(None)
             )).scalars().all())
+        pinned = {}
         if stage_code in {"Post-Ops", "Disbursal", "QC"}:
+            sanction = table("los", "post_sanction_workflow_state")
+            pinned = connection.scalar(select(sanction.c.sanction).where(sanction.c.application_id == application_id)) or {}
+        if stage_code == "QC" or (stage_code in {"Post-Ops", "Disbursal"} and not pinned.get("workflow_owner_id")):
             assignments = table("los", "allocation_assignments")
             postops_owner = connection.scalar(select(assignments.c.assigned_user_id).where(
                 assignments.c.application_id == application_id,
@@ -42,6 +46,8 @@ def _conflicts(application_id: int, stage_code: str) -> set[int]:
             ).order_by(assignments.c.id.desc()).limit(1))
             if postops_owner:
                 excluded.add(int(postops_owner))
+            if stage_code == "QC" and pinned.get("workflow_owner_id"):
+                excluded.add(int(pinned["workflow_owner_id"]))
         if stage_code == "Post-Ops":
             qc_owner = connection.scalar(select(table("los", "allocation_assignments").c.assigned_user_id).where(
                 table("los", "allocation_assignments").c.application_id == application_id,
@@ -186,6 +192,13 @@ def allocate_stage_entry(application_id: int, stage_code: str, source_stage: str
     assignment = table("los", "allocation_assignments")
     weights = allocation_stage_weights()
     conflicts = _conflicts(application_id, stage_code)
+    pinned_owner = None
+    if stage_code in {"Sanction", "Post-Ops", "Disbursal"}:
+        workflow_state = table("los", "post_sanction_workflow_state")
+        with database("los").connect() as connection:
+            sanction = connection.scalar(select(workflow_state.c.sanction).where(
+                workflow_state.c.application_id == application_id)) or {}
+        pinned_owner = sanction.get("workflow_owner_id")
 
     def workload_loader(user_ids):
         if not user_ids:
@@ -222,7 +235,8 @@ def allocate_stage_entry(application_id: int, stage_code: str, source_stage: str
                     branch_id=branch_id, tat_hours=team_map.get("tat_hours"))
 
     selection = reserve_allocation_member(team_map, branch_id, conflicts, workload_loader,
-        reservation_writer=write_reservation, preferred_user_id=previous_owner if prefer_previous_owner else None)
+        reservation_writer=write_reservation, preferred_user_id=pinned_owner or (previous_owner if prefer_previous_owner else None),
+        required_user_id=pinned_owner)
     chosen = selection["selected"]
     now = datetime.now(timezone.utc).replace(tzinfo=None)
     if not chosen:
@@ -251,7 +265,8 @@ def allocate_stage_entry(application_id: int, stage_code: str, source_stage: str
             for recipient in sorted(recipients):
                 connection.execute(alerts.insert().values(application_id=application_id, stage_code=stage_code,
                     team_id=team_map["team_id"], recipient_user_id=recipient, alert_type="UNASSIGNED",
-                    message="Case is waiting because no available team member is below capacity.", created_at=now))
+                    message=("Pinned workflow owner is unavailable or lacks this stage's approved team access. Manager review required."
+                             if pinned_owner else "Case is waiting because no available team member is below capacity."), created_at=now))
     result = "ASSIGNED" if chosen else "UNASSIGNED"
     with database("los").begin() as connection:
         connection.execute(events.update().where(events.c.event_key == event_key).values(

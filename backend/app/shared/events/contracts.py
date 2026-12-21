@@ -147,6 +147,8 @@ class AccountsDisbursementPostedV1(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
+    event_id: str | None = None
+    simulated: bool = False
     application_id: int
     application_number: str
     branch_id: int
@@ -166,6 +168,10 @@ ACCOUNTS_DISBURSEMENT_POSTED_VERSION = 1
 class DisbursementCompletedV1(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    event_id: str | None = None
+    simulated: bool = False
+    parties: list[dict[str, Any]] = Field(default_factory=list)
+    mandate: dict[str, Any] | None = None
     application_id: int
     application_number: str
     branch_id: int
@@ -193,6 +199,10 @@ class DisbursementCompletedV1(BaseModel):
 class LoanReadyForBoardingV1(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    event_id: str | None = None
+    simulated: bool = False
+    parties: list[dict[str, Any]] = Field(default_factory=list)
+    mandate: dict[str, Any] | None = None
     application_id: int
     application_number: str
     branch_id: int

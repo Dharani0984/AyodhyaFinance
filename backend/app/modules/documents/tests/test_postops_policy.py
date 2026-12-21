@@ -85,3 +85,18 @@ def test_configured_postops_database_readiness_and_render(monkeypatch, tmp_path)
     context["template_values"].pop("borrower.full_name")
     with pytest.raises(ValueError, match="unresolved fields"):
         prepare_configured_postops(context, "EN")
+
+
+def test_post_disbursal_requires_two_unsigned_mandatory_documents():
+    from app.modules.documents.services.postops_policy import resolve_post_disbursal_policy
+    config, rows = sample()
+    context = {"product_code": "PERSONAL_EMPLOYEE"}
+    selected = resolve_post_disbursal_policy(config, rows, context, "EN")
+    assert [(item["doc_code"], item["signing_method"]) for item in selected] == [
+        ("WELCOME", "NONE"), ("SCHEDULE", "NONE")]
+    config["rules"][-1]["estamp"] = True
+    with pytest.raises(ValueError):
+        resolve_post_disbursal_policy(config, rows, context, "EN")
+    config["rules"].pop()
+    with pytest.raises(ValueError, match="welcome letter and repayment schedule"):
+        resolve_post_disbursal_policy(config, rows, context, "EN")

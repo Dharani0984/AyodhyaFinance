@@ -44,7 +44,7 @@ def resolve_postops_policy(config, templates, context, language):
     return selected
 
 
-def prepare_configured_postops(context, language):
+def prepare_configured_postops(context, language, *, stage="POST_OPS"):
     from sqlalchemy import select
     from app.shared.db import database, table
     configs = table("documents", "workflow_configurations")
@@ -62,7 +62,8 @@ def prepare_configured_postops(context, language):
         collected = conn.execute(select(values.c.source, values.c.values_json).where(
             values.c.application_id == context["application"]["id"])).all()
     context = dict(context, template_values=merge_collected_values(context.get("template_values") or {}, collected))
-    selected = resolve_postops_policy(policy, rows, context, language)
+    selected = (resolve_postops_policy(policy, rows, context, language) if stage == "POST_OPS"
+                else resolve_post_disbursal_policy(policy, rows, context, language))
     failures = validate_document_pack(context, selected)
     if failures:
         raise ValueError("; ".join(row["message"] for row in failures))
@@ -71,6 +72,35 @@ def prepare_configured_postops(context, language):
 
 def render_configured_postops(context, language):
     context, selected = prepare_configured_postops(context, language)
+    product = context.get("product") or {}
+    return [(row, merge_html_templates([row], context["template_values"], font_path=product.get("telugu_font_path"),
+        letterhead_html=product.get("letterhead_html", ""))["pdf"]) for row in selected]
+
+
+def resolve_post_disbursal_policy(config, templates, context, language):
+    by_id = {row["id"]: row for row in templates}
+    validate_rules(config["rules"], by_id, context["product_code"], language)
+    selected = []
+    for rule in sorted(config["rules"], key=lambda item: item["order"]):
+        if rule["generation_stage"] != "POST_DISBURSAL":
+            continue
+        if rule["condition"] == "GUARANTOR_EXISTS" and not context.get("guarantor"):
+            continue
+        if rule["condition"] == "INSURANCE_OPTED" and context.get("insurance_election") != "OPT_IN":
+            continue
+        if rule["signing_method"] != "NONE" or rule["signers"] or rule["estamp"] or rule["verification_stage"] != "POST_DISBURSAL":
+            raise ValueError("Post-disbursement documents must be unsigned and unstamped.")
+        selected.append(dict(by_id[rule["template_id"]], signers=[], signing_method="NONE",
+            requirement=rule["requirement"], workflow_configuration_id=config["id"],
+            workflow_configuration_version=config["version"]))
+    if not selected or (context["product_code"] == "PERSONAL_EMPLOYEE" and
+        sum(item["requirement"] == "MANDATORY" for item in selected) < 2):
+        raise ValueError("Configure the mandatory welcome letter and repayment schedule in the approved post-disbursement policy.")
+    return selected
+
+
+def render_post_disbursal(context, language):
+    context, selected = prepare_configured_postops(context, language, stage="POST_DISBURSAL")
     product = context.get("product") or {}
     return [(row, merge_html_templates([row], context["template_values"], font_path=product.get("telugu_font_path"),
         letterhead_html=product.get("letterhead_html", ""))["pdf"]) for row in selected]

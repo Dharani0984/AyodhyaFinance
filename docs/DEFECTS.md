@@ -124,3 +124,13 @@ Reported means the scenario is recorded but has not been reproduced on a seeded 
 | DOC-C-04 | High | Configured regeneration/rework with already issued agreements deliberately blocks instead of overwriting signed history. Rework invalidation and one-owner QC return are Part D work. Legacy fallback without recorded independent approval cannot clear; needs supervised recovery, not automatic approval. |
 | DOC-C-05 | Medium | Current master already has eNACH under Post-Ops. No live pre-approval mandate flag exists; no speculative migration added. Test mandate account reference is officer-entered, not verified bank-account selection. Fallback only in explicitly enabled test mode. |
 | DOC-C-06 | Medium | Real Windows/MySQL, browser widths, universal field-level/toast and disabled-control audit remain unverified. Browser E2E could not launch. Part A/B remaining gaps persist. |
+
+## Document workflow Part D — remaining acceptance gaps
+
+| ID | Severity | Status / reproduction |
+|---|---|---|
+| DOC-D-01 | High | One-owner routing uses approved target team/branch access and capacity; an unavailable pinned owner is left unassigned. Manager resolution, full one-inbox navigation, actual MySQL allocation/outbox and concurrent requests remain unverified. |
+| DOC-D-02 | High | Penny-drop and payout are test adapters only. Uncertain payouts stay blocked; real reconciliation, provider idempotency and independent checker policy configuration with real identities remain unverified. Existing cases with pre-Part-D QC evidence must repeat authorized QC; do not bypass. |
+| DOC-D-03 | High | Post-disbursement output retries use approved mapping and stable event IDs. Event publication is at least once; external Accounts/LMS deduplication, actual boarding and UMRN are unverified. No live provider or legal document transport. |
+| DOC-D-04 | High | Isolated API coverage starts at Sanction using synthetic data and simulated allocation. Full Credit-to-payout browser path across insurance, multiple guarantors, manual/digital and mandate failure variants is not verified. Existing Part A/B/C gaps persist. |
+| DOC-D-05 | Medium | Browser executable unavailable; 1366/1536/1920 widths, universal field-level errors/toasts, all disabled reasons and real Windows data not verified. Rework preserves history but replacement agreement policy/approved document recovery still requires review. |

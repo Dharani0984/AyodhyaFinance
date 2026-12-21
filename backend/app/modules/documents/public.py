@@ -15,7 +15,7 @@ def is_application_pack_signed(application_id):
             packs.c.status == "SIGNED").limit(1)).first()
     return bool(row)
 
-__all__ = ["create_router", "is_application_pack_signed", "approved_kfs_stamp_amount", "render_approved_sanction_documents", "render_configured_sanction_documents", "prepare_workflow_documents", "prepare_configured_postops", "has_approved_postops_policy", "render_configured_postops", "select_sanction_templates", "PDFRendererUnavailable"]
+__all__ = ["create_router", "is_application_pack_signed", "approved_kfs_stamp_amount", "render_approved_sanction_documents", "render_configured_sanction_documents", "prepare_workflow_documents", "prepare_configured_postops", "has_approved_postops_policy", "render_post_disbursal", "render_configured_postops", "select_sanction_templates", "PDFRendererUnavailable"]
 
 
 def approved_kfs_stamp_amount(state_code, sanctioned_amount):
@@ -168,3 +168,8 @@ def has_approved_postops_policy(context, language):
         return conn.execute(select(configs.c.id).where(configs.c.product_code == context["product_code"],
             configs.c.sub_product_code == context.get("sub_product_code", "STANDARD"),
             configs.c.language == language, configs.c.approval_status == "APPROVED").limit(1)).first() is not None
+
+
+def render_post_disbursal(context, language):
+    from app.modules.documents.services.postops_policy import render_post_disbursal as render
+    return render(context, language)

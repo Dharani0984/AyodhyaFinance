@@ -16,9 +16,9 @@ from app.modules.integration_adapter.public import (
     create_esign_request, register_enach_mandate, submit_payout, verify_bank_account,
     request_estamp, signdesk_configuration, signdesk_uat_inputs, stamp_payload, sign_payload, mapped_sign_payload, signdesk_stamp, signdesk_sign,
 )
-from app.modules.documents.public import approved_kfs_stamp_amount, render_approved_sanction_documents, render_configured_sanction_documents, prepare_configured_postops, render_configured_postops, has_approved_postops_policy, PDFRendererUnavailable
+from app.modules.documents.public import approved_kfs_stamp_amount, render_approved_sanction_documents, render_configured_sanction_documents, prepare_configured_postops, render_configured_postops, has_approved_postops_policy, render_post_disbursal, PDFRendererUnavailable
 from app.modules.los.services.document_storage import put_private_object, get_private_object, get_application_document
-from app.modules.los.services.sanction_execution import execution_pair, verify_source, verify_pdf_integrity, mock_stamp_pdf, mock_sign_pdf, validate_manual_copies
+from app.modules.los.services.sanction_execution import execution_pair, verify_source, verify_pdf_integrity, mock_stamp_pdf, mock_sign_pdf, mock_payout_pdf, validate_manual_copies
 from app.modules.los.services.credit_rules import super_admin_decision_denied
 from app.modules.masters.public import (
     add_working_hours, get_reason_code, is_working_day, list_reason_codes, list_workflow_templates,
@@ -218,7 +218,18 @@ def create_post_sanction_router(actor_dependency):
             raise HTTPException(403, f"Only {', '.join(sorted(owners))} or Admin may act on {step_label}")
         if writable and not roles.intersection({"ADMIN", "SUPER_ADMIN"}):
             branch_access(user_id, record["branch_id"], owners)
+        if writable and step_label not in {"Sanction Decision", "Disbursement Approval", "QC Approval", "QC Checklist", "eNACH Mandate"} and record["stage"] in {"Sanction", "Post-Ops", "Disbursal"}:
+            workflow_owner = ((read_state(record["id"]) or {}).get("sanction") or {}).get("workflow_owner_id")
+            if not workflow_owner and record["stage"] == "Sanction":
+                workflow_owner = record.get("assignee_user_id")
+            if workflow_owner and (record.get("assignee_user_id") != workflow_owner or int(user_id) != int(workflow_owner)):
+                raise HTTPException(403, "Only the assigned workflow owner may act. Ask your allocation manager to resolve owner access.")
         return stage, step
+
+    def require_pinned_owner(record, user):
+        pinned = ((read_state(record["id"]) or {}).get("sanction") or {}).get("workflow_owner_id")
+        if pinned and (record.get("assignee_user_id") != pinned or int(user) != int(pinned)):
+            raise HTTPException(403, "Only the assigned workflow owner may act.")
 
     def sanction_access(record, user_id, step_label="Sanction Decision"):
         _, step = step_by_label(record, step_label)
@@ -265,7 +276,10 @@ def create_post_sanction_router(actor_dependency):
         owners = [str(owner).upper()] if isinstance(owner, str) else [str(item).upper() for item in (owner or [])]
         templates = list_workflow_templates(record["settings"].get("notification_template_type", "POST_SANCTION_NOTIFICATION"),
                                             record["product_code"])
+        pinned = ((read_state(record["id"]) or {}).get("sanction") or {}).get("workflow_owner_id")
         for employee in branch_employees_by_roles(user_id, record["branch_id"], owners):
+            if pinned and step_label not in {"Sanction Decision","Disbursement Approval","QC Checklist","QC Approval"} and int(employee["id"]) != int(pinned):
+                continue
             for code, language in (("EN_STEP_ASSIGNED", "English"), ("TE_STEP_ASSIGNED", "Telugu")):
                 template = next((item for item in templates if item.get("code") == code), None)
                 if not template:
@@ -304,13 +318,18 @@ def create_post_sanction_router(actor_dependency):
             steps[current_label] = "Completed"
         if to_step in steps and status not in {"Completed", "Rejected", "Declined"}:
             steps[to_step] = "In Progress"
-        keep_owner = (record["stage"] == "Sanction" and to_stage == "Post-Ops"
-                      and (state.get("sanction") or {}).get("document_mode") == "CONFIGURED_TEMPLATES"
-                      and record.get("assignee_user_id") is not None)
+        sanction = dict(state.get("sanction") or {})
+        pinned = sanction.get("workflow_owner_id")
+        if not pinned and record["stage"] in {"Sanction", "Post-Ops"} and to_stage != record["stage"] and record.get("assignee_user_id"):
+            pinned = record["assignee_user_id"]
+            sanction["workflow_owner_id"] = pinned
+            connection.execute(state_table().update().where(state_table().c.application_id == record["id"]).values(sanction=sanction))
+        # Allocation outbox validates the pinned owner's effective target team/role,
+        # and will leave the target unassigned instead of silently choosing someone else.
         result = connection.execute(summary.update().where(summary.c.application_id == record["id"],
             summary.c.stage == record["stage"], summary.c.status == record["status"],
             summary.c.stage_entered_at == record["stage_entered_at"]).values(stage=to_stage,
-            sub_stage=to_step, status=status, stage_entered_at=timestamp, **({"assignee_user_id": None} if to_stage != record["stage"] and not keep_owner else {})))
+            sub_stage=to_step, status=status, stage_entered_at=timestamp, **({"assignee_user_id": None} if to_stage != record["stage"] else {})))
         if result.rowcount != 1:
             raise HTTPException(409, "Application workflow state changed; refresh and retry")
         history_values = {"application_id": record["id"], "actor_id": user_id, "from_stage": record["stage"],
@@ -321,7 +340,7 @@ def create_post_sanction_router(actor_dependency):
         if "from_status" in history.c: history_values["from_status"] = record["status"]
         if "to_status" in history.c: history_values["to_status"] = status
         connection.execute(history.insert().values(**history_values))
-        if to_stage != record["stage"] and not keep_owner and to_stage in {"Pre-Ops", "Credit", "Pre-Sanction", "Sanction", "Post-Ops", "Disbursal", "QC"}:
+        if to_stage != record["stage"] and to_stage in {"Pre-Ops", "Credit", "Pre-Sanction", "Sanction", "Post-Ops", "Disbursal", "QC"}:
             allocation_events = table("los", "allocation_stage_events")
             event_key = f"{record['id']}:{to_stage}:{timestamp.isoformat()}"
             if not connection.scalar(select(allocation_events.c.id).where(allocation_events.c.event_key == event_key)):
@@ -421,11 +440,12 @@ def create_post_sanction_router(actor_dependency):
             "sanction_access": sanction_access(record, user, "Customer Acceptance" if record["sub_stage"] == "Customer Acceptance" else "Sanction Decision"),
             "stage": record["stage"], "sub_stage": record["sub_stage"], "status": record["status"],
             "loan_number": get_loan_number(application_id),
-            "flow": record["flow"], "settings": record["settings"], "roles": sorted(record["roles"]),
+            "flow": record["flow"], "settings": record["settings"], "roles": sorted(record["roles"]), "assignee_user_id": record.get("assignee_user_id"),
+            "qc_checks": qc_requirements(record, state) if record["stage"] == "QC" else [],
             "state": state, "issued_sanction_documents": issued_sanction_documents(state),
             "sanction_documents_reviewed": sanction_documents_reviewed(state),
             "sanction_execution_configuration": signdesk_configuration(record["product_code"], require_stamp=requires_stamp),
-            "enach_configuration": {"mock_ready": enach_mock_enabled(), "live_ready": False}, "conditions": [dict(row) for row in condition_rows],
+            "enach_configuration": {"mock_ready": enach_mock_enabled(), "live_ready": False}, "payout_configuration": {"mock_ready": payout_mock_ready()}, "conditions": [dict(row) for row in condition_rows],
             "approvals": [dict(row) for row in approval_rows],
             "documents": [dict(row) for row in document_rows],
             "templates": {key: list_workflow_templates(key, record["product_code"])
@@ -443,6 +463,7 @@ def create_post_sanction_router(actor_dependency):
         with database("los").connect() as connection:
             rows = connection.execute(select(applications.c.id, applications.c.application_number,
                 summary.c.stage, summary.c.sub_stage, summary.c.status, summary.c.stage_entered_at,
+                summary.c.assignee_user_id, state.c.sanction,
                 requirements.c.requested_amount, requirements.c.tenure_months, state.c.tat_due_at,
                 state.c.tat_breached).select_from(applications.join(summary, summary.c.application_id == applications.c.id)
                 .join(requirements, requirements.c.application_id == applications.c.id)
@@ -456,8 +477,13 @@ def create_post_sanction_router(actor_dependency):
             stage, step = step_by_label(record, row["sub_stage"])
             owner = step.get("owner_role") if step else None
             owners = {str(owner).upper()} if isinstance(owner, str) else {str(item).upper() for item in (owner or [])}
+            pinned = (row.get("sanction") or {}).get("workflow_owner_id")
+            if pinned and row["stage"] in {"Sanction","Post-Ops","Disbursal"} and row["sub_stage"] not in {"Sanction Decision","Disbursement Approval","eNACH Mandate"} and int(user) != int(pinned) and not roles.intersection({"ADMIN","SUPER_ADMIN"}):
+                continue
             if roles.intersection(owners | {"ADMIN", "SUPER_ADMIN"}):
-                items.append(dict(row) | {"tat_age_hours": round((now()-row["stage_entered_at"]).total_seconds()/3600, 1),
+                item = dict(row)
+                item.pop("sanction", None)
+                items.append(item | {"tat_age_hours": round((now()-row["stage_entered_at"]).total_seconds()/3600, 1),
                     "tat_breached": bool(row["tat_due_at"] and now() > row["tat_due_at"])})
         return {"items": items}
 
@@ -476,6 +502,8 @@ def create_post_sanction_router(actor_dependency):
                         user: int = Depends(actor_dependency)):
         record = case_record(application_id, user)
         guard(record, user, "Sanction Decision")
+        if record.get("assignee_user_id") and int(record["assignee_user_id"]) != int(user):
+            raise HTTPException(403, "Only the assigned sanction owner may submit.")
         access = require_sanction_permission(record, user, "submit")
         if data.single_approval and not access.get("los.sanction.single_approval"):
             raise HTTPException(403, "Single approval is not granted for this branch")
@@ -1697,6 +1725,7 @@ def create_post_sanction_router(actor_dependency):
     @router.post("/cases/{application_id}/enach")
     def create_enach(application_id: int, data: ENachInput, request: Request, user: int = Depends(actor_dependency)):
         record=case_record(application_id,user);guard(record,user,"eNACH Mandate")
+        require_pinned_owner(record, user)
         if not enach_mock_enabled():
             raise HTTPException(409, "Easebuzz live transport is not configured. Use explicitly enabled MOCK only with test cases.")
         if data.fallback_mode:
@@ -1725,7 +1754,7 @@ def create_post_sanction_router(actor_dependency):
             current = ensure_state(connection, record, user)
             if current.get("enach") != state.get("enach") or current.get("fallback_payment") != state.get("fallback_payment"):
                 raise HTTPException(409, "Mandate changed; refresh before retrying.")
-            result=register_enach_mandate({"idempotency_key":f"{application_id}:nach:{attempt_no}",
+            result=register_enach_mandate({"idempotency_key":f"{application_id}:nach:{attempt_no}:{uuid.uuid4().hex}",
                 "account_reference":data.account_reference,"approved_emi":str(emi)},outcome=outcome)
             attempt = {**result, "attempt": attempt_no, "approved_emi": str(emi), "recorded_at": now().isoformat(),
                        "account_last4": data.account_reference[-4:], "remarks": data.remarks}
@@ -1743,6 +1772,7 @@ def create_post_sanction_router(actor_dependency):
     @router.post("/cases/{application_id}/enach/fallback")
     def request_enach_fallback(application_id: int, data: ENachInput, request: Request, user: int = Depends(actor_dependency)):
         record = case_record(application_id, user); guard(record, user, "eNACH Mandate")
+        require_pinned_owner(record, user)
         if not enach_mock_enabled():
             raise HTTPException(409, "Fallback testing requires an explicitly enabled MOCK environment.")
         evidence = str(data.fallback_details.get("evidence_reference") or "").strip()
@@ -1909,14 +1939,45 @@ def create_post_sanction_router(actor_dependency):
         audit_action(user,record,"PRE_DISBURSEMENT_CLEARED",request,new={"verified_documents":sorted(verified)},reason=data.remarks)
         notify_step(user,record,"QC Checklist");return {"status":"PENDING_QC","stage":"QC"}
 
+    def qc_requirements(record, state):
+        rows = list_workflow_templates(record["settings"].get("qc_checklist_template_type", "QC_CHECKLIST"), record["product_code"])
+        if not rows:
+            return []
+        result = [{"code": row["code"], "title": row["title"]} for row in rows]
+        signing_roles = {role for doc in (state.get("agreement") or {}).get("configured_documents", [])
+                         if doc.get("signing_method") != "NONE" for role in doc.get("signers", [])}
+        signing_roles.update(role for doc in issued_sanction_documents(state)
+                             if doc.get("signing_method") != "NONE" for role in doc.get("signer_roles", []))
+        sections = table("los", "application_sections")
+        with database("los").connect() as connection:
+            party_rows = connection.execute(select(sections.c.section_code, sections.c.payload).where(
+                sections.c.application_id == record["id"], sections.c.section_code.in_(("borrower", "co_borrower", "guarantor")))).all()
+        parties = {"borrower", *[role for role, payload in party_rows if payload]}
+        for role in sorted(parties | signing_roles):
+            label = role.replace("_", " ").title()
+            if role != "company":
+                result.append({"code": f"PARTY_{role}_DOCUMENTS", "title": f"{label}: verify identity and required documents"})
+            if role in signing_roles:
+                result.append({"code": f"PARTY_{role}_SIGNATURES", "title": f"{label}: verify required signatures"})
+        return result
+
+    def clearance_snapshot(state):
+        return hashlib.sha256(json.dumps({key: state.get(key) for key in (
+            "sanction", "fee_breakup", "agreement", "esign", "enach", "fallback_payment", "conditions")
+            }, sort_keys=True, default=str).encode()).hexdigest()
+
     @router.post("/cases/{application_id}/qc/checklist")
     def qc_checklist(application_id:int,data:QCInput,request:Request,user:int=Depends(actor_dependency)):
         record=case_record(application_id,user);guard(record,user,"QC Checklist")
-        templates=list_workflow_templates(record["settings"].get("qc_checklist_template_type","QC_CHECKLIST"),record["product_code"])
-        required={item["code"] for item in templates}
-        if not required:raise HTTPException(409,"QC checklist templates are not configured")
-        missing=sorted(code for code in required if data.checks.get(code) is not True)
         state=read_state(application_id) or {};steps=dict(state.get("step_state") or {})
+        pinned = (state.get("sanction") or {}).get("workflow_owner_id")
+        if pinned and int(pinned) == user:
+            raise HTTPException(403, "QC must be performed by a different employee from the workflow owner.")
+        required={item["code"] for item in qc_requirements(record, state)}
+        if not required:raise HTTPException(409,"QC checklist templates are not configured")
+        if steps.get("Pre-disbursement Clearance") != "Completed":
+            raise HTTPException(409, "Post-Ops clearance must be completed before QC.")
+        missing=sorted(code for code in required if data.checks.get(code) is not True)
         if missing:
             reason=get_reason_code(data.reason_code,record["settings"].get("qc_rework_reason_type","QC_REWORK"),"QC")
             if not reason:raise HTTPException(422,"Select an active QC rework reason")
@@ -1924,19 +1985,53 @@ def create_post_sanction_router(actor_dependency):
             postops=stage_by_label(record,"Post-Ops")
             if not target or not postops or target not in postops.get("steps",[]):raise HTTPException(422,"Select a configured Post-Ops step to rework")
             steps["QC Checklist"]="Rework";steps["Rework"]="Completed";steps[data.failed_step]="Rework"
+            order = ["Agreement Generation", "Agreement Verification", "eSign", "eNACH Mandate", "Pre-disbursement Clearance"]
+            if data.failed_step not in order:
+                raise HTTPException(422, "Select a supported Post-Ops rework step.")
+            rank = order.index(data.failed_step)
+            for label in order[rank+1:]:
+                steps[label] = "Pending"
+            steps["QC Approval"] = "Pending"
+            snapshot = {key: state.get(key) for key in ("agreement", "esign", "enach", "fallback_payment")}
+            if rank <= 3 and (snapshot["enach"] or {}).get("status") == "SUCCESS" and (snapshot["enach"] or {}).get("mode") != "MOCK":
+                raise HTTPException(409, "A live mandate must be reconciled before this rework.")
+            sanction = dict(state.get("sanction") or {})
+            sanction["postops_rework_history"] = [*(sanction.get("postops_rework_history") or []),
+                {"prior": snapshot, "step": data.failed_step, "reason": data.remarks, "actor": user, "at": now().isoformat()}]
+            reset = {}
+            if rank == 0:
+                reset["agreement"] = None
+            elif rank <= 2:
+                agreement = dict(snapshot["agreement"] or {})
+                for key in ("signed_documents", "signed_document", "signed_document_sha256"):
+                    agreement.pop(key, None)
+                if rank == 1:
+                    for key in ("verified_by", "verified_at", "verified_documents", "verified_source_sha256", "checks", "remarks"):
+                        agreement.pop(key, None)
+                reset["agreement"] = agreement
+            if rank <= 2:
+                reset["esign"] = None
+            if rank <= 3:
+                reset.update(enach=None, fallback_payment=None)
             with database("los").begin() as connection:
+                current = ensure_state(connection,record,user)
+                if clearance_snapshot(current) != clearance_snapshot(state):
+                    raise HTTPException(409, "QC evidence changed; refresh.")
                 transition(connection,record,user,"Post-Ops",data.failed_step,"Rework Required",data.remarks)
                 connection.execute(state_table().update().where(state_table().c.application_id==application_id).values(
-                    qc={"status":"REWORK","checks":data.checks,"failed_step":data.failed_step,
+                    sanction=sanction, **reset, qc={"status":"REWORK","checks":data.checks,"failed_step":data.failed_step,
                         "reason_code":reason["code"],"remarks":data.remarks,"maker_id":user,"created_at":now().isoformat()},
                     qc_maker_id=user,step_state=steps,updated_by=user,updated_at=now()))
             audit_action(user,record,"QC_REWORK_REQUESTED",request,new={"checks":data.checks,"failed_step":data.failed_step,"reason_code":reason["code"]},reason=data.remarks)
             notify_step(user,record,data.failed_step);return {"status":"REWORK_REQUIRED","stage":"Post-Ops","step":data.failed_step}
         steps["QC Checklist"]="Completed";steps["QC Approval"]="In Progress"
         with database("los").begin() as connection:
+            current = ensure_state(connection,record,user)
+            if clearance_snapshot(current) != clearance_snapshot(state):
+                raise HTTPException(409, "QC evidence changed; refresh.")
             transition(connection,record,user,"QC","QC Approval","Pending QC Approval",data.remarks)
             connection.execute(state_table().update().where(state_table().c.application_id==application_id).values(
-                qc={"status":"PASSED","checks":data.checks,"remarks":data.remarks,"maker_id":user,"created_at":now().isoformat()},
+                qc={"status":"PASSED","checks":data.checks,"evidence_hash":clearance_snapshot(state),"remarks":data.remarks,"maker_id":user,"created_at":now().isoformat()},
                 qc_maker_id=user,step_state=steps,updated_by=user,updated_at=now()))
         audit_action(user,record,"QC_CHECKLIST_PASSED",request,new={"checks":data.checks},reason=data.remarks)
         notify_step(user,record,"QC Approval");return {"status":"PASSED"}
@@ -1945,25 +2040,60 @@ def create_post_sanction_router(actor_dependency):
     def approve_qc(application_id:int,data:ClearanceInput,request:Request,user:int=Depends(actor_dependency)):
         record=case_record(application_id,user);guard(record,user,"QC Approval")
         state=read_state(application_id) or {}
-        if state.get("qc",{}).get("status")!="PASSED":raise HTTPException(409,"QC checklist must pass first")
+        if (state.get("qc") or {}).get("status")!="PASSED":raise HTTPException(409,"QC checklist must pass first")
+        if state["qc"].get("evidence_hash") != clearance_snapshot(state):
+            raise HTTPException(409, "QC evidence changed or predates the current checklist. Repeat QC review.")
+        if "SUPER_ADMIN" in record["roles"]:
+            raise HTTPException(403, "Super Admin cannot approve QC.")
         try:
+            require_different_employee((state.get("sanction") or {}).get("workflow_owner_id"), user, "QC checker and workflow owner")
             require_different_employee(state.get("postops_maker_id"), user, "QC checker and Post-Ops maker")
             require_different_employee(state.get("qc_maker_id"), user, "QC checker and checklist maker")
         except ValueError as exc:
             raise HTTPException(403, str(exc)) from exc
         steps=dict(state.get("step_state") or {});steps["QC Approval"]="Completed";steps["Bank Verification"]="In Progress"
         with database("los").begin() as connection:
+            current = ensure_state(connection,record,user)
+            if current.get("qc") != state.get("qc") or clearance_snapshot(current) != clearance_snapshot(state):
+                raise HTTPException(409, "QC evidence changed; refresh.")
             transition(connection,record,user,"Disbursal","Bank Verification","Ready for Bank Verification",data.remarks)
             connection.execute(state_table().update().where(state_table().c.application_id==application_id).values(
                 qc=dict(state["qc"],approved_by=user,approved_at=now().isoformat()),step_state=steps,updated_by=user,updated_at=now()))
         audit_action(user,record,"QC_APPROVED",request,new={"checker_id":user},reason=data.remarks)
         notify_step(user,record,"Bank Verification");return {"status":"APPROVED","stage":"Disbursal"}
 
+    def payout_mock_ready():
+        return os.getenv("ENVIRONMENT", "").strip().lower() in {"local", "development", "test", "uat"} and os.getenv("INTEGRATION_PAYOUT_MODE", "").upper() == "MOCK"
+
+    def require_qc_approval(state):
+        qc = state.get("qc") or {}
+        if qc.get("status") != "PASSED" or not qc.get("approved_by") or qc.get("evidence_hash") != clearance_snapshot(state):
+            raise HTTPException(409, "Current evidence must pass independent QC approval before Disbursal.")
+
+    def check_payout_terms(record, state, proposal):
+        require_qc_approval(state)
+        locked = state.get("fee_breakup") or {}
+        accepted = (record.get("product_fields") or {}).get("sanction_fee_breakup") or {}
+        if not locked or not accepted or not fee_breakups_match(accepted, locked) or not fee_breakups_match(proposal.get("fee_breakup") or {}, locked):
+            raise HTTPException(409, "Accepted fee breakup is missing or changed.")
+        try:
+            require_net_payout(locked, proposal["amount"])
+        except (ValueError, KeyError, InvalidOperation) as exc:
+            raise HTTPException(409, "Payout amount must match the locked net disbursal.") from exc
+        bank = state.get("bank_verification") or {}
+        if not bank.get("verified_by") or any(bank.get(key) != proposal.get(key) for key in ("beneficiary_name", "account_reference", "ifsc")):
+            raise HTTPException(409, "Approved beneficiary must match verified bank details.")
+        if bank.get("result", {}).get("mode") == "MOCK" and not payout_mock_ready():
+            raise HTTPException(409, "Test bank verification is not valid in this environment.")
+
     @router.post("/cases/{application_id}/bank-verification")
     def bank_verification(application_id:int,data:BankVerifyInput,request:Request,user:int=Depends(actor_dependency)):
         record=case_record(application_id,user);guard(record,user,"Bank Verification")
+        if not payout_mock_ready() or os.getenv("INTEGRATION_BANK_ACCOUNT_MODE", "").upper() != "MOCK":
+            raise HTTPException(409, "Bank verification is available only in explicitly configured non-production MOCK mode.")
+        require_qc_approval(read_state(application_id) or {})
         result=verify_bank_account({"beneficiary_name":data.beneficiary_name,"account_reference":data.account_reference,
-            "mock_account_name":data.mock_account_name},outcome=(record["product_configuration"].get("integration_mock") or {}).get("penny_drop","success"))
+            "mock_account_name":None},outcome=(record["product_configuration"].get("integration_mock") or {}).get("penny_drop","success"))
         threshold=Decimal(str(setting(record,"penny_drop_min_name_match_score")))
         override=None
         if data.officer_decision != "VERIFIED" or result["status"]!="SUCCESS" or Decimal(result["name_match_score"])<threshold:
@@ -1986,6 +2116,9 @@ def create_post_sanction_router(actor_dependency):
     def disbursement_request(application_id:int,data:RequestPayoutInput,request:Request,user:int=Depends(actor_dependency)):
         record=case_record(application_id,user);guard(record,user,"Disbursement Request")
         state=read_state(application_id) or {};locked=(state.get("fee_breakup") or {})
+        require_qc_approval(state)
+        if not payout_mock_ready():
+            raise HTTPException(409, "Test payout mode must be explicitly enabled in a non-production environment.")
         product_fields=record.get("product_fields") or {};accepted=product_fields.get("sanction_fee_breakup")
         if not accepted or not fee_breakups_match(accepted,locked):raise HTTPException(409,"Accepted sanction fee breakup is missing or changed")
         try:require_net_payout(locked,data.amount)
@@ -2010,6 +2143,9 @@ def create_post_sanction_router(actor_dependency):
             "fee_breakup":locked,"authority_role":authority["role"],"idempotency_key":key,"remarks":data.remarks}
         with database("los").begin() as connection:
             state_current=ensure_state(connection,record,user)
+            check_payout_terms(record, state_current, proposal)
+            if (state_current.get("payout") or {}).get("status") in {"SUCCESS","PENDING","TIMEOUT"}:
+                raise HTTPException(409, "Existing payout is successful or uncertain. Reconcile it before requesting another payout.")
             version=connection.scalar(select(func.max(approval.c.version)).where(approval.c.application_id==application_id,
                 approval.c.approval_type=="DISBURSEMENT")) or 0
             result=connection.execute(approval.insert().values(application_id=application_id,approval_type="DISBURSEMENT",
@@ -2024,6 +2160,8 @@ def create_post_sanction_router(actor_dependency):
     @router.post("/cases/{application_id}/disbursement-approval/{approval_id}")
     def disbursement_approval(application_id:int,approval_id:int,data:CheckerInput,request:Request,user:int=Depends(actor_dependency)):
         record=case_record(application_id,user);guard(record,user,"Disbursement Approval")
+        if "SUPER_ADMIN" in record["roles"]:
+            raise HTTPException(403, "Super Admin cannot approve or reject disbursement.")
         approvals=approval_table()
         with database("los").begin() as connection:
             approval=connection.execute(select(approvals).where(approvals.c.id==approval_id,
@@ -2034,8 +2172,13 @@ def create_post_sanction_router(actor_dependency):
             proposal=dict(approval["proposed"])
             from app.modules.los.services.credit_rules import authority_for_amount
             authority=authority_for_amount(policy_setting(record,"disbursement_approval_policy_key"),proposal["amount"])
-            if not authority or (authority["role"] not in record["roles"] and not record["roles"].intersection({"ADMIN","SUPER_ADMIN"})):
+            if not authority or authority["role"] not in record["roles"] or authority["role"] != proposal.get("authority_role"):
                 raise HTTPException(403,"Disbursement approval is routed to another authority")
+            branch_access(user, record["branch_id"], {authority["role"]})
+            current = ensure_state(connection,record,user)
+            if proposal != current.get("disbursement_request"):
+                raise HTTPException(409, "The requested disbursement has changed; refresh.")
+            check_payout_terms(record,current,proposal)
             if data.decision=="REJECT":
                 reason=get_reason_code(data.reason_code,"DISBURSEMENT_REJECTION","Disbursal")
                 if not reason:raise HTTPException(422,"Select an active disbursement rejection reason")
@@ -2052,84 +2195,223 @@ def create_post_sanction_router(actor_dependency):
                 state=ensure_state(connection,record,user);steps=dict(state.get("step_state") or {})
                 steps["Disbursement Approval"]="Completed";steps["Payout (UTR)"]="In Progress"
                 connection.execute(state_table().update().where(state_table().c.application_id==application_id).values(
-                    disbursement_approval={"status":"APPROVED","approval_id":approval_id,"maker_id":approval["maker_id"],"checker_id":user,"approved_at":now().isoformat()},
+                    disbursement_approval={"status":"APPROVED","approval_id":approval_id,"maker_id":approval["maker_id"],"checker_id":user,"approved_at":now().isoformat(),"proposal_hash":hashlib.sha256(json.dumps(proposal,sort_keys=True).encode()).hexdigest()},
                     step_state=steps,updated_by=user,updated_at=now()))
                 transition(connection,record,user,"Disbursal","Payout (UTR)","Ready for Payout",data.comment)
         audit_action(user,record,"DISBURSEMENT_"+data.decision,request,new={"approval_id":approval_id,"decision":data.decision},reason=data.comment)
         if data.decision=="APPROVE":notify_step(user,record,"Payout (UTR)")
         return {"status":"APPROVED" if data.decision=="APPROVE" else "REJECTED"}
 
+    def require_payout_read_access(record, user):
+        _, step = step_by_label(record, "Payout (UTR)")
+        role = (step or {}).get("owner_role")
+        roles = {role.upper()} if isinstance(role, str) else {str(item).upper() for item in (role or [])}
+        if not roles.intersection(record["roles"]) or "SUPER_ADMIN" in record["roles"]:
+            raise HTTPException(403, "Only an authorized payout officer may access payout execution.")
+        branch_access(user, record["branch_id"], roles)
+        require_pinned_owner(record, user)
+
+    def build_payout_events(record, user, state, proposal, result, schedule, context):
+        fee = proposal["fee_breakup"]
+        stamp = now().isoformat()
+        base = {"application_id": record["id"], "application_number": record["application_number"],
+                "branch_id": record["branch_id"], "occurred_at": stamp, "simulated": True}
+        gross = str(fee["gross_sanctioned_amount"])
+        net = str(fee["net_disbursal"])
+        gst = str(sum((Decimal(str(line.get("gst",0))) for line in fee.get("charges",[])),Decimal("0.00")))
+        product = {"product_code": record["product_code"], "sub_product_code": record["sub_product_code"] or "STANDARD"}
+        parties = [{"role": item["role"], "name": item["name"]} for item in context.get("signers", [])
+                   if item.get("role") in {"borrower","co_borrower","guarantor"} and item.get("name")]
+        mandate = state.get("enach") or {}
+        fallback = state.get("fallback_payment") or {}
+        mandate_summary = {"status": mandate.get("status"), "mode": mandate.get("mode"),
+            "reference": mandate.get("mandate_reference"), "umrn": mandate.get("umrn"),
+            "fallback": fallback.get("mode") if fallback.get("status") == "APPROVED" else None}
+        # Do not invent UMRN for a test mandate.
+        if mandate.get("mode") == "MOCK":
+            mandate_summary["umrn"] = None
+        source_id = record.get("sourcing_employee_id") or record.get("sourced_by_user_id")
+        source = employee_snapshot(user,record["branch_id"],source_id) if source_id else None
+        branch = branch_snapshot(user,record["branch_id"])
+        suffix = result["idempotency_key"]
+        accounts = AccountsDisbursementPostedV1(**base,event_id=f"{suffix}:accounts",
+            gross_sanctioned_amount=gross, fee_lines=fee.get("charges",[]),
+            total_fees=str(fee.get("total_fees",fee.get("total_charges"))),total_gst=gst,
+            net_disbursal=net,utr=result["utr"])
+        completed=DisbursementCompletedV1(**base,**product,event_id=f"{suffix}:disbursement",
+            branch_name=(branch or {}).get("name"), sourcing_employee_id=source_id,
+            sourcing_employee_name=(source or {}).get("full_name"),
+            sourcing_employee_role=",".join(sorted(role_codes(source_id,record["branch_id"]))) if source_id else None,
+            product_name=record["product"].get("product_name"), tenure_months=int(state["sanction"]["tenure_months"]),
+            annual_interest_rate=str(state["sanction"]["annual_interest_rate"]), repayment_schedule=schedule.get("schedule",[]),
+            gross_sanctioned_amount=gross,fee_lines=fee.get("charges",[]),total_gst=gst,net_disbursal=net,
+            utr=result["utr"],bank_details_reference=hashlib.sha256(proposal["account_reference"].encode()).hexdigest(),
+            beneficiary_name=proposal["beneficiary_name"],disbursement_date=proposal["disbursement_date"],
+            parties=parties,mandate=mandate_summary)
+        boarding=LoanReadyForBoardingV1(**base,**product,event_id=f"{suffix}:boarding",parties=parties,mandate=mandate_summary)
+        return [{"name":name,"version":version,"payload":payload.model_dump(mode="json"),"status":"PENDING"}
+                for name,version,payload in ((ACCOUNTS_DISBURSEMENT_POSTED,ACCOUNTS_DISBURSEMENT_POSTED_VERSION,accounts),
+                    (DISBURSEMENT_COMPLETED,DISBURSEMENT_COMPLETED_VERSION,completed),
+                    (LOAN_READY_FOR_BOARDING,LOAN_READY_FOR_BOARDING_VERSION,boarding))]
+
+    def generate_payout_documents(record, user):
+        application_id = record["id"]
+        state = read_state(application_id) or {}
+        payout = state.get("payout") or {}
+        if payout.get("status") != "SUCCESS":
+            raise HTTPException(409, "Successful payout is required before issuing post-disbursement documents.")
+        if payout.get("post_documents"):
+            return payout["post_documents"]
+        from app.modules.los.public import load_document_context
+        context = load_document_context(application_id, user)
+        language = (state.get("sanction") or {}).get("customer_acceptance", {}).get("document_language")
+        if language not in ("English", "Telugu"):
+            raise ValueError("Accepted customer document language is missing.")
+        schedule = payout["final_schedule"]
+        values = dict(context.get("template_values") or {})
+        values.update(schedule=schedule, disbursement={"utr": payout["utr"], "date": payout["disbursement_date"],
+            "net_amount": payout["net_disbursal"], "mode": "MOCK"})
+        context = dict(context, schedule=schedule, template_values=values)
+        rendered = render_post_disbursal(context, "EN" if language == "English" else "TE")
+        if not rendered or len({hashlib.sha256(content).hexdigest() for _,content in rendered}) != len(rendered):
+            raise ValueError("Post-disbursement document configuration contains missing or duplicate PDFs.")
+        docs = table("los", "application_documents")
+        issued = []
+        with database("los").begin() as connection:
+            current = ensure_state(connection, record, user)
+            prior = current.get("payout") or {}
+            if prior.get("post_documents"):
+                return prior["post_documents"]
+            if prior.get("idempotency_key") != payout.get("idempotency_key") or prior.get("status") != "SUCCESS":
+                raise HTTPException(409, "Payout changed; refresh.")
+            for template, content in rendered:
+                verify_source(content, hashlib.sha256(content).hexdigest())
+                content = mock_payout_pdf(content)
+                digest = hashlib.sha256(content).hexdigest()
+                verify_source(content, digest)
+                filename = f"{record['application_number']}-{template['doc_code'].replace('/', '-')}-{language}-{digest[:10]}.pdf"
+                key = put_private_object(f"application/{application_id}/post-disbursement/{uuid.uuid4().hex}_{filename}", content, "application/pdf")
+                inserted = connection.execute(docs.insert().values(application_id=application_id, stage="Disbursal",
+                    sub_stage="Payout (UTR)", category="POST_DISBURSEMENT",file_name=filename,storage_key=key,
+                    mime_type="application/pdf",size_bytes=len(content),sha256=digest,review_status="VERIFIED",
+                    uploaded_by=user,uploaded_at=now(),reviewed_by=user,reviewed_at=now(),
+                    review_remarks="Generated from approved unsigned post-disbursement template; test payout"))
+                issued.append({"id":inserted.inserted_primary_key[0],"category":"POST_DISBURSEMENT","title":template["title"],
+                    "doc_code":template["doc_code"],"file_name":filename,"sha256":digest,"language":language,
+                    "template_version_id":template["id"],"workflow_configuration_id":template["workflow_configuration_id"],
+                    "workflow_configuration_version":template["workflow_configuration_version"],"signing_method":"NONE"})
+            connection.execute(state_table().update().where(state_table().c.application_id==application_id).values(
+                payout=dict(prior,post_documents=issued,document_status="ISSUED",document_error=None),
+                documents=[*(current.get("documents") or []),*issued],updated_by=user,updated_at=now()))
+        return issued
+
+    def finalize_payout_outputs(record, user):
+        """Durable event intent; publishing is at-least-once using stable event IDs."""
+        try:
+            generate_payout_documents(record,user)
+        except (ValueError, PDFRendererUnavailable, HTTPException, OSError) as exc:
+            message = exc.detail if isinstance(exc, HTTPException) else str(exc)
+            with database("los").begin() as connection:
+                current = ensure_state(connection,record,user)
+                payout = current["payout"]
+                if not payout.get("post_documents"):
+                    connection.execute(state_table().update().where(state_table().c.application_id==record["id"]).values(
+                        payout=dict(payout,document_status="PENDING",document_error=message),updated_at=now(),updated_by=user))
+        models = {ACCOUNTS_DISBURSEMENT_POSTED:AccountsDisbursementPostedV1,
+            DISBURSEMENT_COMPLETED:DisbursementCompletedV1,LOAN_READY_FOR_BOARDING:LoanReadyForBoardingV1}
+        with database("los").begin() as connection:
+            current = ensure_state(connection, record, user)
+            payout = dict(current["payout"])
+            events = [dict(item) for item in payout.get("events",[])]
+            for item in events:
+                if item["status"] == "PUBLISHED" or (item["name"] == LOAN_READY_FOR_BOARDING and not payout.get("post_documents")):
+                    continue
+                try:
+                    event_bus.publish(item["name"],item["version"],models[item["name"]].model_validate(item["payload"]))
+                except Exception:
+                    item["status"] = "PENDING"
+                    break
+                item["status"] = "PUBLISHED"
+            payout["events"] = events
+            connection.execute(state_table().update().where(state_table().c.application_id==record["id"]).values(
+                payout=payout,updated_at=now(),updated_by=user))
+        return payout
+
+    @router.post("/cases/{application_id}/payout/outputs")
+    def retry_payout_outputs(application_id:int,request:Request,user:int=Depends(actor_dependency)):
+        record=case_record(application_id,user);require_payout_read_access(record,user)
+        if not payout_mock_ready() or ((read_state(application_id) or {}).get("payout") or {}).get("status") != "SUCCESS":
+            raise HTTPException(409,"Only a successful test payout can issue its pending output documents.")
+        result=finalize_payout_outputs(record,user)
+        audit_action(user,record,"PAYOUT_OUTPUTS_RETRIED",request,new={"document_status":result.get("document_status")})
+        return result
+
     @router.post("/cases/{application_id}/payout")
     def payout(application_id:int,data:PayoutInput,request:Request,user:int=Depends(actor_dependency)):
-        record=case_record(application_id,user);guard(record,user,"Payout (UTR)")
-        state=read_state(application_id) or {};approval=state.get("disbursement_approval") or {}
+        record=case_record(application_id,user)
+        require_payout_read_access(record,user)
+        state=read_state(application_id) or {}
+        prior = state.get("payout") or {}
+        if prior.get("status") in {"SUCCESS","PENDING","TIMEOUT"}:
+            return dict(prior,replayed=True)
+        guard(record,user,"Payout (UTR)")
+        if not payout_mock_ready():
+            raise HTTPException(409,"Payout is disabled outside explicitly configured non-production MOCK mode.")
+        approval=state.get("disbursement_approval") or {}
         proposal=state.get("disbursement_request") or {}
-        if approval.get("status")!="APPROVED":raise HTTPException(409,"Approved disbursement request is required")
-        if state.get("payout",{}).get("status")=="SUCCESS":return state["payout"]
+        if approval.get("status")!="APPROVED":
+            raise HTTPException(409,"Approved disbursement request is required")
         key=state.get("payout_idempotency_key")
-        if not key:raise HTTPException(409,"Payout idempotency key is missing")
-        try:require_net_payout(proposal["fee_breakup"],proposal["amount"])
-        except ValueError as exc:raise HTTPException(409,str(exc)) from exc
+        proposal_hash=hashlib.sha256(json.dumps(proposal,sort_keys=True).encode()).hexdigest()
+        if not key or proposal.get("idempotency_key")!=key or approval.get("proposal_hash")!=proposal_hash:
+            raise HTTPException(409,"Approved payout details are missing or changed. Request independent re-approval.")
+        check_payout_terms(record,state,proposal)
+        from app.modules.los.public import load_document_context
+        context = load_document_context(application_id,user)
+        schedule = context.get("schedule") or {}
+        if not schedule.get("schedule"):
+            raise HTTPException(409,"A final repayment schedule is required before payout.")
         outcome=(record["product_configuration"].get("integration_mock") or {}).get("payout","success")
-        result=submit_payout({"amount":proposal["amount"],"beneficiary_name":proposal["beneficiary_name"],
-            "account_reference":proposal["account_reference"],"payment_mode":proposal["payment_mode"]},key,outcome=outcome)
-        attempts=int(state.get("payout_attempts") or 0)+1
-        state_steps=dict(state.get("step_state") or {})
-        if result["status"]=="SUCCESS":
-            fee=proposal["fee_breakup"];schedule=calculate_schedule(record["product_fields"]["sanctioned_amount"],
-                record["product_fields"]["annual_interest_rate"],record["product_fields"]["sanctioned_tenure_months"],
-                application=fee_input(record,record["product_fields"]["sanctioned_amount"],record["product_fields"]["sanctioned_tenure_months"],record["product_fields"]["annual_interest_rate"]),actor_id=user)
-            result.update({"gross_sanctioned_amount":fee["gross_sanctioned_amount"],"fee_lines":fee.get("charges",[]),
-                "total_fees":fee.get("total_fees",fee.get("total_charges")),"net_disbursal":fee["net_disbursal"],
-                "disbursement_date":proposal["disbursement_date"],"reconciliation_status":"PENDING"})
-            state_steps["Payout (UTR)"]="Completed"
-            with database("los").begin() as connection:
+        with database("los").begin() as connection:
+            current = ensure_state(connection,record,user)
+            prior = current.get("payout") or {}
+            if prior.get("status") in {"SUCCESS","PENDING","TIMEOUT"}:
+                return dict(prior,replayed=True)
+            if current.get("disbursement_approval")!=approval or current.get("disbursement_request")!=proposal or current.get("payout_idempotency_key")!=key:
+                raise HTTPException(409,"Payout approval changed; refresh.")
+            check_payout_terms(record,current,proposal)
+            try:
+                result=submit_payout({"amount":proposal["amount"],"beneficiary_name":proposal["beneficiary_name"],
+                    "account_reference":proposal["account_reference"],"payment_mode":proposal["payment_mode"]},key,outcome=outcome)
+            except (ValueError,RuntimeError) as exc:
+                raise HTTPException(409,"Test payout adapter unavailable; retry after reviewing configuration.") from exc
+            attempts=int(current.get("payout_attempts") or 0)+1
+            steps=dict(current.get("step_state") or {})
+            common={"payout_attempts":attempts,"updated_by":user,"updated_at":now()}
+            if result["status"]=="SUCCESS":
+                fee=proposal["fee_breakup"]
+                result.update({"gross_sanctioned_amount":fee["gross_sanctioned_amount"],"fee_lines":fee.get("charges",[]),
+                    "total_fees":fee.get("total_fees",fee.get("total_charges")),"net_disbursal":fee["net_disbursal"],
+                    "disbursement_date":proposal["disbursement_date"],"reconciliation_status":"PENDING","final_schedule":schedule,
+                    "document_status":"PENDING"})
+                result["events"]=build_payout_events(record,user,current,proposal,result,schedule,context)
+                steps["Payout (UTR)"]="Completed"
                 transition(connection,record,user,"Disbursal","Payout (UTR)","Completed",data.remarks)
                 connection.execute(state_table().update().where(state_table().c.application_id==application_id).values(
-                    payout=result,payout_attempts=attempts,reconciliation_status="PENDING",step_state=state_steps,
-                    updated_by=user,updated_at=now()))
-            total_gst=sum((Decimal(str(line.get("gst",0))) for line in fee.get("charges",[])),Decimal("0.00"))
-            event_bus.publish(ACCOUNTS_DISBURSEMENT_POSTED,ACCOUNTS_DISBURSEMENT_POSTED_VERSION,
-                AccountsDisbursementPostedV1(application_id=application_id,application_number=record["application_number"],
-                    branch_id=record["branch_id"],gross_sanctioned_amount=fee["gross_sanctioned_amount"],
-                    fee_lines=fee.get("charges",[]),total_fees=str(fee.get("total_fees",fee.get("total_charges"))),
-                    total_gst=str(total_gst),net_disbursal=fee["net_disbursal"],utr=result["utr"],occurred_at=now().isoformat()))
-            bank_ref=hashlib.sha256(proposal["account_reference"].encode()).hexdigest()
-            final_credit,terms=approved_credit(record)
-            schedule_data=schedule.get("schedule",[])
-            source_id=record.get("sourcing_employee_id") or record.get("sourced_by_user_id")
-            source_snapshot=employee_snapshot(user,record["branch_id"],source_id) if source_id else None
-            branch_details=branch_snapshot(user,record["branch_id"])
-            event_bus.publish(DISBURSEMENT_COMPLETED,DISBURSEMENT_COMPLETED_VERSION,
-                DisbursementCompletedV1(application_id=application_id,application_number=record["application_number"],
-                    branch_id=record["branch_id"],branch_name=(branch_details or {}).get("name"),
-                    sourcing_employee_id=source_id,sourcing_employee_name=(source_snapshot or {}).get("full_name"),
-                    sourcing_employee_role=",".join(sorted(role_codes(source_id,record["branch_id"]))) if source_id else None,
-                    product_code=record["product_code"],product_name=record["product"].get("product_name"),
-                    sub_product_code=record["sub_product_code"] or "STANDARD",tenure_months=int(terms["tenure_months"]),
-                    annual_interest_rate=terms["annual_interest_rate"],repayment_schedule=schedule_data,
-                    gross_sanctioned_amount=fee["gross_sanctioned_amount"],fee_lines=fee.get("charges",[]),
-                    total_gst=str(total_gst),net_disbursal=fee["net_disbursal"],utr=result["utr"],
-                    bank_details_reference=bank_ref,beneficiary_name=proposal["beneficiary_name"],
-                    disbursement_date=proposal["disbursement_date"],occurred_at=now().isoformat()))
-            event_bus.publish(LOAN_READY_FOR_BOARDING,LOAN_READY_FOR_BOARDING_VERSION,
-                LoanReadyForBoardingV1(application_id=application_id,application_number=record["application_number"],
-                    branch_id=record["branch_id"],product_code=record["product_code"],
-                    sub_product_code=record["sub_product_code"] or "STANDARD",occurred_at=now().isoformat()))
-        elif result["status"] == "FAILURE":
-            state_steps["Payout (UTR)"]="In Progress";state_steps["Disbursement Request"]="In Progress"
-            with database("los").begin() as connection:
+                    payout=result,reconciliation_status="PENDING",step_state=steps,**common))
+            elif result["status"]=="FAILURE":
+                steps["Payout (UTR)"]="Pending";steps["Disbursement Approval"]="Pending";steps["Disbursement Request"]="In Progress"
                 transition(connection,record,user,"Disbursal","Disbursement Request","Payout Failed",data.remarks)
                 connection.execute(state_table().update().where(state_table().c.application_id==application_id).values(
-                    payout=dict(result,reason=data.remarks),payout_attempts=attempts,reconciliation_status=result["status"],
-                    payout_idempotency_key=None,step_state=state_steps,updated_by=user,updated_at=now()))
-        else:
-            result["reconciliation_status"] = "PENDING_RECONCILIATION"
-            with database("los").begin() as connection:
+                    payout=dict(result,reason=data.remarks),reconciliation_status="FAILURE",payout_idempotency_key=None,
+                    disbursement_approval=None,step_state=steps,**common))
+            else:
+                result["reconciliation_status"]="PENDING_RECONCILIATION"
                 connection.execute(state_table().update().where(state_table().c.application_id==application_id).values(
-                    payout={**result,"reason":data.remarks},payout_attempts=attempts,
-                    reconciliation_status="PENDING_RECONCILIATION",updated_by=user,updated_at=now()))
-        audit_action(user,record,"PAYOUT_"+result["status"],request,new={key:value for key,value in result.items() if key!="signed_document"},reason=data.remarks)
+                    payout=dict(result,reason=data.remarks),reconciliation_status="PENDING_RECONCILIATION",**common))
+        audit_action(user,record,"PAYOUT_"+result["status"],request,new={"status":result["status"],"utr":result.get("utr"),"attempts":attempts},reason=data.remarks)
+        if result["status"]=="SUCCESS":
+            result=finalize_payout_outputs(record,user)
         return result
 
     return router

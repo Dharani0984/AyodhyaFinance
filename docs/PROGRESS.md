@@ -260,3 +260,23 @@ Use the existing local demo password. Sign out between accounts. Do not reset da
 - Playwright attempt: 0 passed, 1 failed at launch, 1 interrupted, 15 not run (Chromium absent).
   Live MySQL, provider and viewport tests unverified. Part C partial; see DOC-C-01 to DOC-C-06.
   Part D not started. No UAT or production deployment.
+
+## Document workflow — Part D (QC and Disbursal)
+
+- Pinned the Sanction/Post-Ops owner across stage entries with branch/team eligibility,
+  independent QC assignment and same-owner return when eligible. No silent substitute.
+- QC combines configured checks with party requirements; rework archives evidence,
+  invalidates downstream progress and requires fresh independent approval.
+- Explicit non-production MOCK bank verification and payout; enforce locked net amount,
+  beneficiary and independently approved proposal. Known failure requires fresh approval;
+  success/uncertain replay does not call the adapter again. Persist unsigned approved
+  outputs and event publication intent separately; retry outputs without another payout.
+  All mock output pages are visibly marked. No fabricated UMRN or production transport.
+- Verification: final backend 409 passed, 8 subtests passed, 9 warnings; frontend 180
+  passed in 38 files; production build passed with existing chunk-size warning.
+  Ruff F821/F401, compileall and staged source checks passed. Playwright attempted:
+  0 passed, 1 failed at browser launch, 1 interrupted, 15 not run (Chromium absent).
+  The API scenario uses isolated SQLite, synthetic PDFs, simulated owner allocation and
+  mock adapters; actual Credit-to-payout on MySQL, provider, viewport and live boarding
+  remain unverified. Part D remains partial; see DOC-D-01 through DOC-D-05.
+  No UAT or production deployment.

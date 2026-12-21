@@ -415,3 +415,14 @@ it('keeps a pending eNACH fallback read-only for its maker',async()=>{
   expect(screen.getByRole('button',{name:'Approve fallback'}).disabled).toBe(true);
   expect(screen.getByRole('button',{name:'Reject fallback'}).disabled).toBe(true);
 });
+
+it('never offers another payout when the existing test payout is uncertain',async()=>{
+  const record={...base,actor_id:8,assignee_user_id:8,stage:'Disbursal',sub_stage:'Payout (UTR)',roles:['POSTOPS'],
+    flow:{stages:[{label:'Disbursal',steps:[{label:'Payout (UTR)',owner_role:'POSTOPS'}]}]},
+    state:{sanction:{workflow_owner_id:8},payout:{status:'TIMEOUT'},disbursement_request:{amount:9900,payment_mode:'NEFT'}},
+    payout_configuration:{mock_ready:true}};
+  const request=vi.fn(async path=>path.endsWith('/options')?{}:record);
+  render(<PostSanctionWorkspace request={request} applicationId={13} stage="Disbursal" step="Payout (UTR)" session={{role_codes:['POSTOPS']}}/>);
+  expect((await screen.findByRole('button',{name:'Execute test payout'})).disabled).toBe(true);
+  expect(screen.getByText(/Reconciliation is required/)).toBeTruthy();
+});

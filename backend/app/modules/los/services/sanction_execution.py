@@ -80,13 +80,22 @@ def mock_stamp_pdf(content, reference):
 
 def mock_sign_pdf(content, reference):
     """Mark every page with an unmistakable simulation watermark."""
+    return _mock_watermark(content, f"MOCK ESIGN - NOT LEGALLY SIGNED | {reference}")
+
+
+def mock_payout_pdf(content):
+    """Prevent simulated payout documents from being mistaken for actual disbursal."""
+    return _mock_watermark(content, "MOCK PAYOUT - NOT A REAL DISBURSEMENT")
+
+
+def _mock_watermark(content, message):
     writer = PdfWriter()
     for source in PdfReader(BytesIO(content)).pages:
         page = writer.add_page(source)
         output = BytesIO()
         pdf = canvas.Canvas(output, pagesize=(float(page.mediabox.width), float(page.mediabox.height)))
         pdf.setFont("Helvetica-Bold", 8)
-        pdf.drawString(25, 15, f"MOCK ESIGN - NOT LEGALLY SIGNED | {reference}")
+        pdf.drawString(25, 15, message)
         pdf.save()
         page.merge_page(PdfReader(BytesIO(output.getvalue())).pages[0])
     output = BytesIO()

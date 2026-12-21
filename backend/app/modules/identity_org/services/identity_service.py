@@ -196,7 +196,7 @@ def allocation_stage_team(stage_code: str, on_date=None, *, branch_id=None):
 
 
 def reserve_allocation_member(team_map, branch_id: int, excluded_user_ids, workload_loader,
-                              reservation_writer=None, preferred_user_id=None, on_date=None):
+                              reservation_writer=None, preferred_user_id=None, on_date=None, required_user_id=None):
     """Lock eligible team members, pick the least-loaded within cap, and stamp last assignment.
 
     ``workload_loader`` is supplied by LOS through the public boundary so identity
@@ -234,6 +234,8 @@ def reserve_allocation_member(team_map, branch_id: int, excluded_user_ids, workl
         eligible = []
         allowed_levels = set((team_map.get("conflict_rules") or {}).get("eligible_levels") or [])
         for row in rows:
+            if required_user_id is not None and int(row["user_id"]) != int(required_user_id):
+                continue
             if row["user_id"] not in branch_users or (allowed_levels and row["level"] not in allowed_levels):
                 continue
             candidate = dict(row)
@@ -245,7 +247,7 @@ def reserve_allocation_member(team_map, branch_id: int, excluded_user_ids, workl
             load = Decimal(str(loads.get(candidate["user_id"], 0)))
             candidate["weighted_open_cases"] = float(load)
             candidate["eligible"] = load < Decimal(str(candidate["capacity_cap"]))
-        selected = choose_allocation_member(eligible, preferred_user_id)
+        selected = choose_allocation_member(eligible, preferred_user_id, required_user_id)
         if selected:
             if reservation_writer:
                 reservation_writer(selected)

@@ -90,3 +90,13 @@ def test_allocation_branch_role_matches_stage():
     assert not stage_role_matches("Pre-Ops", {"BM"})
     assert stage_role_matches("Credit", {"CREDIT_ANALYST"})
     assert not stage_role_matches("QC", {"POSTOPS"})
+
+def test_pinned_owner_never_falls_back_to_a_different_employee():
+    candidates = [
+        {"user_id": 1, "eligible": True, "weighted_open_cases": 9},
+        {"user_id": 2, "eligible": True, "weighted_open_cases": 0},
+    ]
+    assert choose_allocation_member(candidates, required_user_id=1)["user_id"] == 1
+    candidates[0]["eligible"] = False
+    assert choose_allocation_member(candidates, required_user_id=1) is None
+    assert choose_allocation_member(candidates, required_user_id=3) is None

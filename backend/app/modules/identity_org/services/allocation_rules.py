@@ -59,9 +59,11 @@ def candidate_is_available(candidate, on_date: date, excluded_user_ids=(), branc
     return True
 
 
-def choose_allocation_member(candidates, preferred_user_id=None):
+def choose_allocation_member(candidates, preferred_user_id=None, required_user_id=None):
     """Pick the least weighted load; preserve a valid previous owner on send-back."""
     available = [item for item in candidates if item.get("eligible", True)]
+    if required_user_id is not None:
+        return next((item for item in available if int(item["user_id"]) == int(required_user_id)), None)
     if preferred_user_id is not None:
         sticky = next((item for item in available if int(item["user_id"]) == int(preferred_user_id)), None)
         if sticky is not None:
