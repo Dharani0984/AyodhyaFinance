@@ -38,6 +38,7 @@ const FIELDS = [
   ['insurance.nominee.address','Insurance nominee address','Insurance'],
 ];
 
+const hasContent = row => Boolean(row.condition_json?.template_format==='PDF_FORM'?row.condition_json.pdf_base64:String(row.html_body||'').trim());
 const workflowStage = row => row.stage==='POST_DISBURSAL'?'POST_DISBURSAL':row.execution_stage||
   row.condition_json?.execution_stage||(['ABFPL/PL/LD-01','ABFPL/PL/LD-02'].includes(row.doc_code)?'SANCTION':
   ['ABFPL/PL/LD-10','ABFPL/PL/LD-14'].includes(row.doc_code)?'POST_OPS':'UNASSIGNED');
@@ -45,7 +46,7 @@ const stageLabel = value => ({SANCTION:'Sanction',POST_OPS:'Post-Ops',UNASSIGNED
 const blankTemplate = (productCode='PERSONAL_EMPLOYEE') => ({
   id:null,doc_code:'',title:'',product_code:productCode,stage:'PRE_DISBURSAL',language:'EN',
   signers:'borrower',required:true,customer_facing:true,include_in_pack:true,
-  condition_json:'{}',execution_stage:'',sort_order:'10',required_fields:'[]',html_body:'',
+  condition_json:'{}',pdf_base64:'',pdf_field_map:'{}',template_format:'HTML',active:true,execution_stage:'',sort_order:'10',required_fields:'[]',html_body:'',
   change_reason:'Configure product document template',
 });
 const parseJson = (value,label) => {
@@ -60,6 +61,7 @@ const previewHtml = body => {
 export default function DocumentTemplateStudio({request,products=[],session,initialProductCode='*'}) {
   const [rows,setRows]=useState([]);const [productCode,setProductCode]=useState(initialProductCode||'*');
   const [editor,setEditor]=useState(null);const [busy,setBusy]=useState(false);const [error,setError]=useState('');const [notice,setNotice]=useState('');
+  const [caseId,setCaseId]=useState(''),[preview,setPreview]=useState(null);
   const [customPath,setCustomPath]=useState('credit.');
   const bodyRef=useRef(null);
   const productCodes=useMemo(()=>['*',...new Set(products.filter(row=>row.is_active!==false).map(row=>row.product_code).filter(Boolean))],[products]);
@@ -72,7 +74,7 @@ export default function DocumentTemplateStudio({request,products=[],session,init
   function openEditor(row=null, editCurrent=false) {
     setError('');setNotice('');
     if(!row){setEditor(blankTemplate(productCode==='*'?(productCodes[1]||'PERSONAL_EMPLOYEE'):productCode));return;}
-    setEditor({...row,execution_stage:workflowStage(row),id:editCurrent?row.id:null,signers:(row.signers||[]).join(', '),condition_json:JSON.stringify(row.condition_json||{},null,2),
+    setEditor({...row,template_format:row.condition_json?.template_format||'HTML',pdf_base64:row.condition_json?.pdf_base64||'',pdf_field_map:JSON.stringify(row.condition_json?.pdf_field_map||{},null,2),active:row.condition_json?.active!==false,execution_stage:workflowStage(row),id:editCurrent?row.id:null,signers:(row.signers||[]).join(', '),condition_json:JSON.stringify(Object.fromEntries(Object.entries(row.condition_json||{}).filter(([key])=>!['pdf_base64','pdf_field_map','template_format','active'].includes(key))),null,2),
       required_fields:JSON.stringify(row.required_fields||[],null,2),sort_order:String(row.sort_order||10),
       change_reason:editCurrent?'Update current draft wording':`Create new version from ${row.doc_code} v${row.version}`});
   }
@@ -105,13 +107,19 @@ export default function DocumentTemplateStudio({request,products=[],session,init
       if(condition.execution_stage==='SANCTION'&&!pair)throw new Error('Only the Sanction Order (LD-01) and KFS (LD-02) can be assigned to Sanction.');
       if(condition.execution_stage==='POST_OPS'&&pair)throw new Error('Sanction Order and KFS cannot be assigned to Post-Ops.');
       if(!Array.isArray(requiredFields))throw new Error('Required fields must be a JSON array of variable names.');
-      if(!editor.html_body.trim())throw new Error('Paste the approved HTML document content before saving.');
+      if(editor.active===false)condition.active=false;else delete condition.active;
+      if(editor.template_format==='PDF_FORM'){
+        condition.template_format='PDF_FORM';
+        if(!editor.pdf_base64)throw new Error('Choose a fillable PDF file.');
+        condition.pdf_base64=editor.pdf_base64;
+        condition.pdf_field_map=parseJson(editor.pdf_field_map,'PDF field mapping');
+      }else if(!editor.html_body.trim())throw new Error('Paste the approved HTML document content before saving.');
       const customFields=[...editor.html_body.matchAll(/{{\s*((?:preops|credit)\.[a-zA-Z0-9_.-]+)\s*}}/g)].map(match=>match[1]);
       requiredFields=[...new Set([...requiredFields,...customFields])];
       const payload={doc_code:editor.doc_code.trim(),title:editor.title.trim(),product_code:editor.product_code.trim(),stage:editor.stage,
         language:editor.language,signers,required:Boolean(editor.required),customer_facing:Boolean(editor.customer_facing),
         include_in_pack:Boolean(editor.include_in_pack),condition_json:condition,sort_order:Number(editor.sort_order),
-        required_fields:requiredFields,html_body:editor.html_body,change_reason:editor.change_reason.trim()};
+        required_fields:requiredFields,html_body:condition.template_format==='PDF_FORM'?'':editor.html_body,change_reason:editor.change_reason.trim()};
       const editing=Boolean(editor.id);
       if(editing)await request(`/documents/templates/${editor.id}`,{...payload,expected_revision:editor.draft_revision},'PUT');
       else await request('/documents/templates',payload,'POST');
@@ -124,15 +132,21 @@ export default function DocumentTemplateStudio({request,products=[],session,init
     try {await request(`/documents/templates/${row.id}/approve`,{expected_revision:row.draft_revision},'POST');setNotice(`${row.title} v${row.version} approved.`);await reload();}
     catch(failure) {setError(failure.message);} finally {setBusy(false);}
   }
+  async function previewCase(row){
+    setBusy(true);setError('');setPreview(null);
+    try{const result=await request('/documents/templates/'+row.id+'/preview?application_id='+encodeURIComponent(caseId));setPreview(result);}
+    catch(e){setError(e.message);}finally{setBusy(false);}
+  }
   const codeChoices=productCodes.filter(code=>code!=='*');
   return <section className="document-template-studio">
     <section className="panel document-template-intro">
-      <div><span className="eyebrow">PRODUCT DOCUMENTS · HTML TO PDF</span><h2>Document templates</h2>
-        <p>Assign each document to its product, workflow step and language. Sanction uses only LD-01 and LD-02. Post-Ops uses its assigned approved templates; not-assigned documents are excluded from workflow generation. Import or paste HTML, then insert values from Application, Pre-Ops, Credit and Insurance data. PDF or Word samples must first be converted to HTML; review and preserve approved legal wording.</p></div>
+      <div><span className="eyebrow">DOCUMENT TEMPLATE MASTER</span><h2>Document templates</h2>
+        <p>Upload approved HTML wording or a fillable PDF. Assign templates separately in Product document configuration. Legacy execution assignments remain until Part B.</p></div>
       <label>Product filter<select value={productCode} onChange={event=>setProductCode(event.target.value)}>{productCodes.map(code=><option key={code} value={code}>{code==='*'?'All products':code}</option>)}</select></label>
       <button className="accent" type="button" disabled={!isAdmin} onClick={()=>openEditor()}>New HTML template</button>
     </section>
     {error&&<p className="policy-error" role="alert">{error}</p>}{notice&&<p className="catalog-notice" role="status">{notice}</p>}
+    <section className="panel entry"><h3>Data dictionary</h3><details><summary>Available standard data keys and sample values</summary><div className="table-scroll"><table><thead><tr><th>Placeholder</th><th>Source</th><th>Sample</th></tr></thead><tbody>{FIELDS.map(([key,name,source])=><tr key={key}><td><code>{key}</code></td><td>{source}</td><td>{name==='Borrower name'?'Example Borrower':name.includes('amount')?'200000':name==='APR'?'30.5':'Example '+name.toLowerCase()}</td></tr>)}</tbody></table></div></details><label>Real case internal ID<input type="number" min="1" value={caseId} onChange={e=>setCaseId(e.target.value)}/></label>{preview?.missing_fields?.length>0&&<div role="alert">{preview.readiness.map(r=><p key={r.owner_step}>{r.owner_stage} / {r.owner_step}: {r.missing_fields.join(', ')}</p>)}</div>}{preview?.pdf_base64&&<iframe title="Real case preview" style={{width:'100%',height:500}} src={'data:application/pdf;base64,'+preview.pdf_base64}/>}</section>
     <section className="panel document-template-help"><strong>Dynamic values</strong><span>Use the exact token shown, for example <code>{'{{borrower.full_name}}'}</code>. Values are read from the saved application, Credit decision and insurance election. A missing mandatory value blocks generation and is reported by field name.</span></section>
     <section className="panel catalog-table"><div className="section-title"><div><span className="eyebrow">VERSIONED CONTENT</span><h2>{rows.length} template versions</h2></div><small>Edit drafts in place; approved versions remain unchanged. Drafts never enter a generated pack.</small></div>
       <DataTable rows={rows} initialSortKey="sort_order" columns={[
@@ -141,7 +155,7 @@ export default function DocumentTemplateStudio({request,products=[],session,init
         {key:'language',label:'Language'},
         {key:'version',label:'Version',render:row=>`v${row.version}`},
         {key:'approval_status',label:'Status',render:row=><StatusChip value={row.approval_status}/>},
-        {key:'actions',label:'Actions',render:row=><span className="document-template-actions">{isAdmin&&row.approval_status==='DRAFT'&&<button type="button" className="secondary" disabled={busy} onClick={()=>openEditor(row,true)}>Edit draft</button>}<button type="button" className="secondary" disabled={busy||!isAdmin} onClick={()=>openEditor(row)}>New version</button>{isAdmin&&row.approval_status==='DRAFT'&&<><button type="button" className="accent" disabled={busy||!String(row.html_body||'').trim()||Number(row.maker_id)===Number(session?.employee_id)} title={!String(row.html_body||'').trim()?'Import the approved HTML wording using Edit draft first':Number(row.maker_id)===Number(session?.employee_id)?'A different Admin must approve this template':''} onClick={()=>approve(row)}>Approve</button>{!String(row.html_body||'').trim()&&<small role="note">Import approved HTML wording before approval using Edit draft.</small>}</>}</span>},
+        {key:'actions',label:'Actions',render:row=><span className="document-template-actions"><button type="button" disabled={busy||!caseId||!isAdmin} title={!caseId?'Enter a real case internal ID first':busy?'Please wait':''} onClick={()=>previewCase(row)}>Preview with a real case</button>{isAdmin&&row.approval_status==='DRAFT'&&<button type="button" className="secondary" disabled={busy} onClick={()=>openEditor(row,true)}>Edit draft</button>}<button type="button" className="secondary" disabled={busy||!isAdmin} onClick={()=>openEditor(row)}>New version</button>{isAdmin&&row.approval_status==='DRAFT'&&<><button type="button" className="accent" disabled={busy||!hasContent(row)||Number(row.maker_id)===Number(session?.employee_id)} title={!hasContent(row)?'Import the approved HTML wording using Edit draft first':Number(row.maker_id)===Number(session?.employee_id)?'A different Admin must approve this template':''} onClick={()=>approve(row)}>Approve</button>{!hasContent(row)&&<small role="note">Import approved HTML wording before approval using Edit draft.</small>}</>}</span>},
       ]} pageSize={10} emptyText="No HTML templates are configured for this product yet."/>
     </section>
     {editor&&<div className="master-editor-backdrop document-template-backdrop" role="presentation" onMouseDown={event=>event.target===event.currentTarget&&setEditor(null)}>
@@ -149,6 +163,8 @@ export default function DocumentTemplateStudio({request,products=[],session,init
         <div className="section-title"><div><span className="eyebrow">{editor.id?`EDIT DRAFT · v${editor.version}`:'NEW VERSION · MAKER-CHECKER'}</span><h2 id="template-editor-title">{editor.id?`Edit ${editor.title} · v${editor.version}`:'Configure HTML template'}</h2></div><button type="button" className="secondary" onClick={()=>setEditor(null)}>Close</button></div>
         {(error||notice)&&<p className={error?'policy-error':'catalog-notice'} role={error?'alert':'status'}>{error||notice}</p>}
         <div className="document-template-fields">
+          <label>Template format<select value={editor.template_format||'HTML'} onChange={e=>setEditor({...editor,template_format:e.target.value})}><option value="HTML">HTML</option><option value="PDF_FORM">Fillable PDF</option></select></label>
+          <label><input type="checkbox" checked={editor.active!==false} onChange={e=>setEditor({...editor,active:e.target.checked})}/> Active</label>
           <label>Document code<input readOnly={Boolean(editor.id)} required minLength="5" maxLength="48" pattern="[A-Za-z0-9/_-]+" value={editor.doc_code} onChange={event=>setEditor({...editor,doc_code:event.target.value})} placeholder="ABFPL/PL/LD-01"/></label>
           <label>Document title<input required minLength="2" maxLength="180" value={editor.title} onChange={event=>setEditor({...editor,title:event.target.value})} placeholder="Sanction Letter"/></label>
           <label>Product<select disabled={Boolean(editor.id)} value={editor.product_code} onChange={event=>setEditor({...editor,product_code:event.target.value})}>{codeChoices.map(code=><option key={code}>{code}</option>)}<option value="*">All products</option></select></label>
@@ -159,10 +175,12 @@ export default function DocumentTemplateStudio({request,products=[],session,init
           <label>Signer roles<input value={editor.signers} onChange={event=>setEditor({...editor,signers:event.target.value})} placeholder="borrower, guarantor, company"/><small>Comma-separated: borrower, co_borrower, guarantor, company</small></label>
           <label>Condition JSON<input value={editor.condition_json} onChange={event=>setEditor({...editor,condition_json:event.target.value})} placeholder="{}"/><small>Optional condition, e.g. insurance_elected (opt-in only) or insurance_offered (offer/election form).</small></label>
           <label className="document-template-wide">Required fields JSON<input value={editor.required_fields} onChange={event=>setEditor({...editor,required_fields:event.target.value})} placeholder={'["borrower.full_name"]'}/></label>
+          {editor.template_format==='PDF_FORM'?<><label className="document-template-wide">Fillable PDF (max 3 MB)<input type="file" accept="application/pdf" onChange={async e=>{const file=e.target.files?.[0];if(!file)return;if(file.size>3*1024*1024){setError('Choose a PDF no larger than 3 MB.');return;}const reader=new FileReader();reader.onload=()=>setEditor(current=>({...current,pdf_base64:String(reader.result).split(',')[1]}));reader.onerror=()=>setError('Could not read the PDF.');reader.readAsDataURL(file);}}/><small>{editor.pdf_base64?'PDF selected.':'Select approved fillable PDF.'}</small></label><label className="document-template-wide">PDF field mapping<textarea rows="8" value={editor.pdf_field_map} onChange={e=>setEditor({...editor,pdf_field_map:e.target.value})}/><small>Exact PDF field names mapped to data keys. Null leaves a field blank.</small></label></>:<>
           <div className="document-template-wide document-variable-picker"><strong>Insert dynamic value</strong><div>{FIELDS.map(([key,label,source])=><button key={key} type="button" className="secondary" title={`${source} · {{${key}}}`} onClick={()=>insertField(key)}>{label}</button>)}</div><label className="document-custom-variable">Add a custom Pre-Ops/Credit field path<input value={customPath} onChange={event=>setCustomPath(event.target.value)} placeholder="credit.employer_reference"/><button type="button" className="secondary" disabled={!/^(preops|credit)\.[A-Za-z0-9_.-]+$/.test(customPath)} onClick={()=>{try{insertCustomField();}catch(failure){setError(failure.message);}}}>Insert and collect this field</button><small>Fields under <code>preops.*</code> appear in Pre-Ops; <code>credit.*</code> appear in Credit. They are required and saved against the application.</small></label></div>
           <label className="document-template-wide">Import HTML file<input type="file" accept=".html,.htm,text/html" onChange={async event=>{const file=event.target.files?.[0];if(!file)return;try{const body=await file.text();setEditor(current=>({...current,html_body:body}));setError('');}catch{setError('Could not read the selected HTML file.');}event.target.value='';}}/><small>Choose a locally saved .html or .htm template. Uploading a PDF or Word sample is not supported here.</small></label>
           <label className="document-template-wide">HTML body<textarea ref={bodyRef} required rows="14" spellCheck="false" value={editor.html_body} onChange={event=>setEditor({...editor,html_body:event.target.value})} placeholder="Paste the approved document HTML here. Insert placeholders from the list above."/></label>
           <div className="document-template-wide"><strong>Preview with sample values</strong><iframe className="document-template-preview" title="Template preview" sandbox="" srcDoc={previewHtml(editor.html_body)}/></div>
+          </>}
           <label>Change reason<input required minLength="5" maxLength="500" value={editor.change_reason} onChange={event=>setEditor({...editor,change_reason:event.target.value})}/></label>
           <label className="document-template-check"><input type="checkbox" checked={editor.required} onChange={event=>setEditor({...editor,required:event.target.checked})}/> Required document</label>
           <label className="document-template-check"><input type="checkbox" checked={editor.customer_facing} onChange={event=>setEditor({...editor,customer_facing:event.target.checked})}/> Customer-facing</label>

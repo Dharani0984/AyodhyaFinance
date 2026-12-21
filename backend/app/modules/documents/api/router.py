@@ -7,7 +7,7 @@ from pathlib import Path
 import os
 import secrets
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select
@@ -19,6 +19,9 @@ from app.modules.integration_adapter.public import (
     create_pack_signing_session, request_estamp, send_sign_link,
 )
 from app.modules.documents.services.document_service import add_mock_signature_stamps, merge_html_templates, validate_document_pack, PDFRendererUnavailable
+from app.modules.documents.services.workflow_configuration import WorkflowConfigurationInput, personal_defaults, validate_rules
+from app.modules.documents.services.pdf_form import is_pdf_form, read_form
+from app.modules.documents.services.document_service import missing_template_data
 from app.modules.documents.services.document_access import can_generate_pack
 from app.modules.documents.services.pack_diagnostics import build_pack_diagnostics
 
@@ -269,6 +272,91 @@ def create_router(actor_dependency, identify, context_loader):
         audit(user, 0, "EXECUTION_MAPPING_APPROVED", request, {"id": mapping_id})
         return {"id": mapping_id, "approval_status": "APPROVED"}
 
+    def configuration_scope(target, row):
+        return (target.c.product_code == row["product_code"], target.c.sub_product_code == row["sub_product_code"],
+                target.c.language == row["language"])
+
+    @router.get("/workflow-configurations")
+    def list_workflow_configurations(product_code: str, sub_product_code: str, language: str, user: int = Depends(actor_dependency)):
+        require_admin(user)
+        target = table("documents", "workflow_configurations")
+        with database("documents").connect() as conn:
+            rows = conn.execute(select(target).where(*configuration_scope(target, {
+                "product_code": product_code, "sub_product_code": sub_product_code, "language": language
+            })).order_by(target.c.version.desc())).mappings().all()
+        return {"items": [dict(row) for row in rows],
+                "suggested_rules": personal_defaults() if product_code == "PERSONAL_EMPLOYEE" and not rows else []}
+
+    @router.get("/applications/{application_id}/workflow-configuration")
+    def application_workflow_configuration(application_id: int, language: str = "EN", user: int = Depends(actor_dependency)):
+        if language not in ("EN", "TE"):
+            raise HTTPException(422, "Choose English or Telugu.")
+        try:
+            context = context_loader(application_id, user)
+        except (LookupError, PermissionError) as exc:
+            raise HTTPException(404 if isinstance(exc, LookupError) else 403, "This case is unavailable.") from exc
+        target = table("documents", "workflow_configurations")
+        with database("documents").connect() as conn:
+            row = conn.execute(select(target).where(*configuration_scope(target, {
+                "product_code": context.get("product_code"),
+                "sub_product_code": context.get("sub_product_code") or "STANDARD", "language": language}),
+                target.c.approval_status == "APPROVED").order_by(target.c.version.desc()).limit(1)).mappings().one_or_none()
+        if not row:
+            return {"version": None, "rules": [], "message": "No approved document configuration for this product, sub-product and language."}
+        rules = []
+        for rule in row["rules"]:
+            applies = (rule["condition"] == "ALWAYS"
+                       or rule["condition"] == "INSURANCE_OPTED" and context.get("insurance_election") == "OPT_IN"
+                       or rule["condition"] == "GUARANTOR_EXISTS" and bool(context.get("guarantor")))
+            rules.append(dict(rule, applicable=applies))
+        return {"version": row["version"], "rules": rules,
+                "message": "Approved policy. Execution status remains in the existing workflow until Part B."}
+
+    @router.post("/workflow-configurations", status_code=201)
+    def create_workflow_configuration(data: WorkflowConfigurationInput, request: Request, user: int = Depends(actor_dependency)):
+        require_admin(user)
+        from sqlalchemy.exc import IntegrityError
+        target = table("documents", "workflow_configurations")
+        values = data.model_dump(exclude={"expected_version"})
+        try:
+            with database("documents").begin() as conn:
+                latest = conn.execute(select(target.c.version).where(*configuration_scope(target, values))
+                    .order_by(target.c.version.desc()).limit(1).with_for_update()).scalar_one_or_none() or 0
+                if latest != data.expected_version:
+                    raise HTTPException(409, "Configuration changed; reload before saving.")
+                ident = conn.execute(target.insert().values(**values, version=latest+1, approval_status="DRAFT",
+                    maker_id=user, created_at=datetime.now(timezone.utc).replace(tzinfo=None))).inserted_primary_key[0]
+        except IntegrityError as exc:
+            raise HTTPException(409, "Configuration changed; reload before saving.") from exc
+        audit(user, 0, "WORKFLOW_DOCUMENT_CONFIG_DRAFTED", request, {"id": ident, **values})
+        return {"id": ident, "version": latest+1, "approval_status": "DRAFT"}
+
+    @router.post("/workflow-configurations/{config_id}/approve")
+    def approve_workflow_configuration(config_id: int, request: Request, user: int = Depends(actor_dependency)):
+        require_admin(user)
+        target = table("documents", "workflow_configurations")
+        templates = table("documents", "template_versions")
+        with database("documents").begin() as conn:
+            row = conn.execute(select(target).where(target.c.id == config_id).with_for_update()).mappings().one_or_none()
+            if not row:
+                raise HTTPException(404, "Configuration not found.")
+            if row["approval_status"] != "DRAFT" or row["maker_id"] == user:
+                raise HTTPException(409, "A different Admin must approve the draft.")
+            latest = conn.execute(select(target.c.version).where(*configuration_scope(target, row))
+                .order_by(target.c.version.desc()).limit(1).with_for_update()).scalar_one()
+            if row["version"] != latest:
+                raise HTTPException(409, "Only the latest draft can be approved.")
+            options = conn.execute(select(templates).where(templates.c.id.in_(
+                [rule["template_id"] for rule in row["rules"] if rule["template_id"]]))).mappings().all()
+            try:
+                validate_rules(row["rules"], {item["id"]: item for item in options}, row["product_code"], row["language"])
+            except ValueError as exc:
+                raise HTTPException(422, str(exc)) from exc
+            conn.execute(target.update().where(target.c.id == config_id).values(approval_status="APPROVED",
+                checker_id=user, approved_at=datetime.now(timezone.utc).replace(tzinfo=None)))
+        audit(user, 0, "WORKFLOW_DOCUMENT_CONFIG_APPROVED", request, {"id": config_id})
+        return {"id": config_id, "approval_status": "APPROVED"}
+
     @router.get("/templates")
     def list_templates(user: int = Depends(actor_dependency), product_code: str | None = None):
         target = table("documents", "template_versions")
@@ -291,10 +379,49 @@ def create_router(actor_dependency, identify, context_loader):
         return {"items": [dict(row, draft_revision=draft_revision(row), execution_stage=document_execution_stage(row),
                                effective_for_product=row["id"] in active_ids if product_code else None) for row in rows]}
 
+    def validate_form_content(row):
+        if is_pdf_form(row):
+            try:
+                read_form(row)
+            except ValueError as exc:
+                raise HTTPException(422, str(exc)) from exc
+
+    @router.get("/templates/{template_id}/preview")
+    def preview_template(template_id: int, application_id: int, response: Response, user: int = Depends(actor_dependency)):
+        require_admin(user)
+        response.headers["Cache-Control"] = "no-store"
+        target = table("documents", "template_versions")
+        try:
+            context = context_loader(application_id, user)
+        except (LookupError, PermissionError) as exc:
+            raise HTTPException(404 if isinstance(exc, LookupError) else 403, "This case is unavailable.") from exc
+        with database("documents").connect() as conn:
+            row = conn.execute(select(target).where(target.c.id == template_id)).mappings().one_or_none()
+            if not row or row["product_code"] not in ("*", context.get("product_code")):
+                raise HTTPException(404, "Template not available for this case.")
+            values = dict(context.get("template_values") or {})
+            custom = table("documents", "application_template_values")
+            for saved in conn.execute(select(custom.c.values_json).where(custom.c.application_id == application_id)).scalars():
+                values.update(saved or {})
+        missing = missing_template_data(row, values)
+        if missing:
+            failures = [{"code": "MANDATORY_FIELD_BLANK", "field": key, "message": "Complete this field."} for key in missing]
+            return {"missing_fields": missing, "readiness": pack_readiness_items(failures)}
+        validate_form_content(row)
+        if not is_pdf_form(row) and not (row["html_body"] or "").strip():
+            raise HTTPException(422, "Import template content before previewing.")
+        try:
+            result = merge_html_templates([dict(row)], values)
+        except (ValueError, PDFRendererUnavailable) as exc:
+            raise HTTPException(422, str(exc)) from exc
+        import base64
+        return {"pdf_base64": base64.b64encode(result["pdf"]).decode("ascii"), "missing_fields": [], "readiness": []}
+
     @router.post("/templates", status_code=201)
     def create_template(data: TemplateInput, request: Request, user: int = Depends(actor_dependency)):
         require_admin(user)
         validate_execution_assignment(data.model_dump())
+        validate_form_content(data.model_dump())
         target = table("documents", "template_versions")
         now = datetime.now(timezone.utc).replace(tzinfo=None)
         with database("documents").begin() as conn:
@@ -314,6 +441,7 @@ def create_router(actor_dependency, identify, context_loader):
                               user: int = Depends(actor_dependency)):
         require_admin(user)
         validate_execution_assignment(data.model_dump())
+        validate_form_content(data.model_dump())
         target = table("documents", "template_versions")
         with database("documents").begin() as conn:
             row = conn.execute(select(target).where(target.c.id == template_id).with_for_update()).mappings().one_or_none()
@@ -326,7 +454,7 @@ def create_router(actor_dependency, identify, context_loader):
                 raise HTTPException(409, "Draft changed since you opened it; refresh and reopen before saving")
             if any(getattr(data, field) != row[field] for field in ("doc_code", "product_code", "language")):
                 raise HTTPException(422, "Document code, product and language identify this version; use New version to change them")
-            if not data.html_body.strip():
+            if not is_pdf_form(data.model_dump()) and not data.html_body.strip():
                 raise HTTPException(422, "Import or paste the document HTML before saving")
             if len(data.change_reason.strip()) < 5:
                 raise HTTPException(422, "Enter a change reason of at least 5 characters")
@@ -360,7 +488,8 @@ def create_router(actor_dependency, identify, context_loader):
                 raise HTTPException(409, "Only a draft document template can be approved")
             if data and data.expected_revision and data.expected_revision != draft_revision(row):
                 raise HTTPException(409, "Draft changed since you opened it; refresh and review before approval")
-            if not (row["html_body"] or "").strip():
+            validate_form_content(row)
+            if not is_pdf_form(row) and not (row["html_body"] or "").strip():
                 raise HTTPException(422, {
                     "message": "This draft has no HTML document content. Edit the current draft or create a new version, import the approved legal wording, save it, then ask a different Admin to approve it.",
                     "template_id": template_id,
@@ -929,6 +1058,7 @@ def _next_pack_version(application_id):
 
 
 def _condition_matches(condition, context):
+    if condition.get("active") is False: return False
     if condition.get("internal_only"): return False
     if condition.get("guarantor_exists") and not context.get("guarantor"): return False
     if condition.get("insurance_offered") and not context.get("insurance_offered"): return False

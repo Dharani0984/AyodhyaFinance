@@ -92,3 +92,14 @@ Reported means the scenario is recorded but has not been reproduced on a seeded 
 | MASTER-GET | Unverified | Reported cases and workflow-master GET 500 in browser console without a corresponding traceback. | Both endpoints returned 200 for all seeded branches in the isolated MySQL regression. Existing Windows data not accessed; a separate server traceback is required if reproduced. |
 
 | AUTH-RESTORE | Medium | Reload with cached employee profile after cookie expiry; protected branch cases and workflow endpoints return 401 concurrently. | Validate cached session using the server session endpoint before mounting protected workspaces; clear stale cache and show sign-in notice on 401. Existing authorization and expiry remain unchanged. |
+
+## Document workflow Part A — open acceptance gaps
+
+| ID | Severity | Status / reproduction |
+|---|---|---|
+| DOC-A-01 | High | Open: new policy is not consumed by the existing execution workflow; approved policy is visible but current generation remains legacy until B/C. |
+| DOC-A-02 | High | Open: actual Kotak form not tested. Implemented static text-field AcroForms only; checkboxes, radio fields, XFA, scripts, non-text controls rejected rather than silently misfilled. Telugu font appearance not verified against the real form. |
+| DOC-A-03 | High | Open: per-party file metadata/filter, generated/signed status by policy document version, universal query inbox and cross-stage query/TAT gating are not implemented. Existing query responder/clear permissions are unchanged. |
+| DOC-A-04 | Medium | Open: dictionary covers the standard UI keys, not all dynamically collected keys; real-case preview reports owner step but no direct Go to link from master. |
+| DOC-A-05 | Medium | Open: live MySQL migration, real Windows browser and 1366/1536/1920 widths unverified; Playwright browser binary unavailable in execution environment. Global field-specific errors/toast and all legacy disabled controls not audited. |
+| DOC-A-06 | Medium | Open: suggested Personal/Employee rules are idempotent read-time defaults, deliberately unapproved/unbound to legal templates; users select approved versions and save a draft before checker approval. |

@@ -207,3 +207,22 @@ Use the existing local demo password. Sign out between accounts. Do not reset da
 - Credit CAM still denies unassigned or different analysts. The UI displays the server's access explanation instead of a generic retry message. CAM draft reads also enforce assigned-case access.
 - Pre-Ops can review saved borrower, parties, financial, bureau and bank summary records without editing them. PAN/DOB and available identity/address/bank values prefill KYC fields; document previews stay tied to the selected checklist group.
 - Verification: 146 LOS/identity backend tests passed (6 subtests), 138 frontend unit tests passed, production build passed, and the mocked browser Pre-Ops workflow including saved PAN/DOB and co-applicant checks passed. The user's existing Windows/MySQL dataset and the full live Credit handoff were not accessed; a genuinely different analyst assignment still requires manager reassignment.
+
+## Document workflow — Part A foundation (2026-12-21)
+
+- Added independent versioned product/sub-product/language policy with all nine stages, conditional
+  requirements, generation/verification stage, signer roles, signing method, stamping and ordering.
+  Personal/Employee rules are repeatable unapproved suggestions; no invented approved templates.
+- Template master supports static text-field fillable PDF mapping and flattening without an added
+  footer, HTML draft edit/version workflow, active flag, standard data dictionary and read-only
+  real-case preview with missing fields grouped by owner. Same-maker approval denied; original
+  template and issued/signed record history unchanged.
+- Added universal Documents navigation fallback, Query badge, stage policy display and a document
+  request form (party, reason, due date) using the existing query API.
+- Part A remains **partial**: see DOC-A-01 through DOC-A-06. Parts B, C and D have not started.
+- Tests: frontend 176 passed in 38 files; build passed (existing chunk-size warning).
+  Playwright attempted twice; first run had one launch failure, one interrupted and 15 not run;
+  system Chromium retry had one launch failure and 16 not run (browser executable missing).
+  No successful browser test or viewport validation. SQLite migration idempotency tested.
+- Final backend run: 390 passed, 8 subtests passed, 9 warnings; pinned pypdf 7.4.0.
+  Preview API, independent checker, stale revision, PDF flattening and migration regressions passed.

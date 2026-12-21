@@ -1,3 +1,4 @@
+import CaseDocumentPolicy from './CaseDocumentPolicy';
 import {FeedbackProvider, LoadState, useToast} from './WorkflowUI.jsx';
 import React, {useEffect, useState} from 'react';
 import {createRoot} from 'react-dom/client';
@@ -965,7 +966,7 @@ function App() {
   const activeCustomSubmenu=visibleCustomSubmenus.find(item=>item.code===customSubTab)||visibleCustomSubmenus[0]||null;
   const selectedMenuSubmenu=selectedDetailMenu&&getConfiguredMenuSubmenus(selectedDetailMenu).find(item=>
     selectedDetailMenu.screen_key==='PSR'?item.code===psrSubTab:selectedDetailMenu.screen_key==='Custom'?item.code===customSubTab:false);
-  const caseSectionActiveId=detailTab==='Query'&&!visibleStageMenus.some(menu=>menu.screen_key==='Query')?'case-query':selectedDetailMenu
+  const caseSectionActiveId=detailTab==='Documents'&&!visibleStageMenus.some(menu=>menu.screen_key==='Documents')?'case-documents':detailTab==='Query'&&!visibleStageMenus.some(menu=>menu.screen_key==='Query')?'case-query':selectedDetailMenu
     ? selectedMenuSubmenu?`case-menu-${selectedDetailMenu.code}-${selectedMenuSubmenu.code}`:`case-menu-${selectedDetailMenu.code}`
     : 'applications';
   const caseSectionChildren=visibleStageMenus.flatMap(menu=>{
@@ -988,10 +989,13 @@ function App() {
       icon:submenu.icon||icon,
       onSelect:selectMenu(submenu),
     }));
-    return [{id:`case-menu-${menu.code}`,label:menu.label,icon,onSelect:selectMenu(null)}];
+    return [{id:`case-menu-${menu.code}`,label:screen==='Query'?menu.label+' ('+queries.filter(q=>q.status!=='CLEARED').length+')':menu.label,icon,onSelect:selectMenu(null)}];
   });
+  if(!visibleStageMenus.some(menu=>menu.screen_key==='Documents')){
+    caseSectionChildren.push({id:'case-documents',label:'Documents',icon:'documents',onSelect:()=>setDetailTab('Documents')});
+  }
   if(!visibleStageMenus.some(menu=>menu.screen_key==='Query')){
-    caseSectionChildren.push({id:'case-query',label:'Query',icon:'query',onSelect:()=>setDetailTab(resolveCaseScreen('Query'))});
+    caseSectionChildren.push({id:'case-query',label:'Query ('+queries.filter(q=>q.status!=='CLEARED').length+')',icon:'query',onSelect:()=>setDetailTab(resolveCaseScreen('Query'))});
   }
   useEffect(()=>{
     if(!number||!detail)return;
@@ -1574,7 +1578,8 @@ function App() {
         {detailTab === 'Rejected Docs' && <section className="panel register"><div className="section-title"><div><span className="eyebrow">DOCUMENT REVIEW</span><h2>Rejected documents</h2></div></div><div className="table-scroll"><table><thead><tr><th>File</th><th>Stage / sub-stage</th><th>Category</th><th>Reviewer note</th><th>Updated</th></tr></thead><tbody>{documents.filter(file=>file.review_status==='REJECTED').map(file=><tr key={file.id}><td>{file.file_name}</td><td>{file.stage} / {file.sub_stage}</td><td>{file.category}</td><td>{file.review_remarks||'Please upload a replacement.'}</td><td>{formatDate(file.reviewed_at)}</td></tr>)}</tbody></table></div>{!documents.some(file=>file.review_status==='REJECTED')&&<p className="empty">No rejected documents for this application.</p>}</section>}
         {detailTab === 'TAT' && <section className="panel register"><div className="section-title"><div><span className="eyebrow">TURNAROUND TIME</span><h2>Stage movement and TAT</h2></div></div><div className="table-scroll"><table><thead><tr><th>From stage</th><th>To stage</th><th>Elapsed</th><th>Actor ID</th><th>Remarks</th><th>Moved at</th></tr></thead><tbody>{history.map(item=><tr key={item.id}><td>{item.from_stage}</td><td>{item.to_stage}</td><td>{Math.floor(item.elapsed_seconds/86400)}d {Math.floor(item.elapsed_seconds%86400/3600)}h {Math.floor(item.elapsed_seconds%3600/60)}m</td><td>{item.actor_id}</td><td>{item.remarks||'—'}</td><td>{formatDate(item.created_at)}</td></tr>)}</tbody></table></div>{!history.length&&<p className="empty">TAT starts when the application moves from its current draft.</p>}</section>}
         {detailTab === 'PSR' && psrSubTab === 'log' && <section className="panel register"><div className="section-title"><div><span className="eyebrow">PSR VISIT HISTORY</span><h2>PSR log</h2></div></div><div className="table-scroll"><table><thead><tr><th>Sub-stage</th><th>File</th><th>Category</th><th>Uploaded at</th><th>Review status</th><th>Remarks</th></tr></thead><tbody>{documents.filter(file=>file.stage==='PSR').map(file=><tr key={file.id}><td>{file.sub_stage}</td><td>{file.file_name}</td><td>{file.category}</td><td>{formatDate(file.uploaded_at)}</td><td>{file.review_status}</td><td>{file.review_remarks||'—'}</td></tr>)}</tbody></table></div>{!documents.some(file=>file.stage==='PSR')&&<p className="empty">No PSR photos or documents have been logged yet.</p>}</section>}
-        {(detailTab === 'Evidence' || detailTab === 'Documents' || detailTab === 'PSR' && psrSubTab === 'images') && <section className="panel register evidence-panel"><div className="section-title"><div><span className="eyebrow">{detailTab==='Evidence'?'QUERY':'DOCUMENTS & PHOTOS'}</span><h2>{detailTab==='Evidence'?'Query · Application evidence':detailTab==='PSR'?'PSR images':detailTab==='Documents'?'Application documents':'Application evidence'}</h2></div><div className="button-row"><span className="status-pill">{visibleEvidence.length} files</span>{detailTab==='Documents'&&<label className="document-filter">Document filter<select value={documentFilter} onChange={event=>setDocumentFilter(event.target.value)}><option value="ALL">All documents</option><option value="REJECTED">Rejected Docs</option></select></label>}</div></div>
+        {(detailTab === 'Evidence' || detailTab === 'Documents' || detailTab === 'PSR' && psrSubTab === 'images') && <section className="panel register evidence-panel"><div className="section-title"><div><span className="eyebrow">{detailTab==='Evidence'?'QUERY':'DOCUMENTS & PHOTOS'}</span><h2>{detailTab==='Evidence'?'Query · Application evidence':detailTab==='PSR'?'PSR images':detailTab==='Documents'?viewedStage+' · Documents':'Application evidence'}</h2></div><div className="button-row"><span className="status-pill">{visibleEvidence.length} files</span>{detailTab==='Documents'&&<label className="document-filter">Document filter<select value={documentFilter} onChange={event=>setDocumentFilter(event.target.value)}><option value="ALL">All documents</option><option value="REJECTED">Rejected Docs</option></select></label>}</div></div>
+          {detailTab==='Documents'&&<CaseDocumentPolicy request={request} applicationId={detail.id} stage={viewedStage} onQuery={()=>setDetailTab('Query')} onRequest={async payload=>{await request(base+'/cases/'+encodeURIComponent(number)+'/queries',payload);await load();}}/>}
           <form className="form-grid evidence-upload" onSubmit={uploadEvidence}>
             {detailTab==='PSR' ? <><input type="hidden" name="stage" value="PSR" /><input type="hidden" name="sub_stage" value={psrFormTab} /></> : <>
               <label>Workflow stage<select name="stage" value={activeDocumentStage} onChange={event=>{setDocumentStage(event.target.value);setDocumentSubstage('');}}><option>PSR</option>{stages.map(value=><option key={value}>{value}</option>)}<option>Guarantor</option></select></label>

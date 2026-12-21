@@ -6,7 +6,7 @@ from sqlalchemy.pool import StaticPool
 from app.modules.documents.api import router as documents_api
 
 
-def _client(monkeypatch, *, body="", status="DRAFT", maker_id=11, user_id=12, audit_events=None):
+def _client(monkeypatch, *, body="", status="DRAFT", maker_id=11, user_id=12, audit_events=None, context=None):
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     metadata = MetaData()
     templates = Table("documents_template_versions", metadata,
@@ -23,6 +23,13 @@ def _client(monkeypatch, *, body="", status="DRAFT", maker_id=11, user_id=12, au
         Column("language", String), Column("version", Integer), Column("approval_status", String),
         Column("template_ids", JSON), Column("maker_id", Integer), Column("checker_id", Integer),
         Column("change_reason", String), Column("created_at", DateTime), Column("approved_at", DateTime))
+    configurations = Table("documents_workflow_configurations", metadata,
+        Column("id", Integer, primary_key=True), Column("product_code", String), Column("sub_product_code", String),
+        Column("language", String), Column("version", Integer), Column("approval_status", String),
+        Column("rules", JSON), Column("maker_id", Integer), Column("checker_id", Integer),
+        Column("change_reason", String), Column("created_at", DateTime), Column("approved_at", DateTime))
+    values = Table("documents_application_template_values", metadata,
+        Column("id", Integer, primary_key=True), Column("application_id", Integer), Column("values_json", JSON))
     metadata.create_all(engine)
     with engine.begin() as conn:
         conn.execute(templates.insert().values(id=1, maker_id=maker_id, html_body=body,
@@ -31,14 +38,14 @@ def _client(monkeypatch, *, body="", status="DRAFT", maker_id=11, user_id=12, au
             customer_facing=True, include_in_pack=True, condition_json={}, sort_order=20,
             required_fields=[], change_reason="Initial catalogue"))
     monkeypatch.setattr(documents_api, "database", lambda _service: engine)
-    monkeypatch.setattr(documents_api, "table", lambda _service, name: mappings if name == "execution_mappings" else templates)
+    monkeypatch.setattr(documents_api, "table", lambda _service, name: {"execution_mappings": mappings, "workflow_configurations": configurations, "application_template_values": values}.get(name, templates))
     monkeypatch.setattr(documents_api, "make_event", lambda **kwargs: kwargs)
     monkeypatch.setattr(documents_api, "publish_event", lambda event: audit_events.append(event) if audit_events is not None else None)
     app = FastAPI()
     def actor(x_user: int = Header(default=user_id)):
         return x_user
     app.include_router(documents_api.create_router(
-        actor, lambda user: [{"code": "ADMIN" if user != 99 else "SANCTION"}], lambda *_args: {}))
+        actor, lambda user: [{"code": "ADMIN" if user != 99 else "SANCTION"}], lambda *_args: context or {}))
     return TestClient(app), engine, templates
 
 
@@ -168,3 +175,55 @@ def test_independent_mapping_requires_approved_template_and_separate_checker(mon
         assert result[0]["mapping_revision_id"] == ident
         assert mapped_templates(conn,api.table("documents","execution_mappings"),rows,
             {"product_code":"OTHER"},"EN","POST_OPS") is None
+
+def test_workflow_configuration_requires_distinct_checker_and_current_revision(monkeypatch):
+    from app.modules.documents.services.workflow_configuration import personal_defaults
+    client, _, _ = _client(monkeypatch, body="<p>KFS wording</p>", status="APPROVED")
+    base = "/api/documents/workflow-configurations"
+    scope = {"product_code": "PERSONAL_EMPLOYEE", "sub_product_code": "STANDARD", "language": "EN"}
+    query = client.get(base, params=scope)
+    assert query.status_code == 200
+    assert len(query.json()["suggested_rules"]) == 6
+    assert query.json()["items"] == []
+    rule = dict(personal_defaults()[0], template_id=1)
+    payload = dict(scope, rules=[rule], change_reason="Configure documents", expected_version=0)
+    assert client.post(base, json=payload, headers={"X-User": "99"}).status_code == 403
+    first = client.post(base, json=payload)
+    assert first.status_code == 201, first.text
+    ident = first.json()["id"]
+    assert client.post(base, json=payload).status_code == 409
+    assert client.post(f"{base}/{ident}/approve").status_code == 409
+    second = client.post(base, json=dict(payload, expected_version=1))
+    assert second.status_code == 201
+    assert client.post(f"{base}/{ident}/approve", headers={"X-User": "11"}).status_code == 409
+    assert client.post(f"{base}/{second.json()['id']}/approve", headers={"X-User": "11"}).status_code == 200
+    assert client.get(base, params=scope).json()["items"][0]["approval_status"] == "APPROVED"
+
+
+def test_pdf_form_draft_approval_requires_valid_mapping(monkeypatch):
+    from app.modules.documents.tests.test_workflow_configuration import form_template
+    client, engine, templates = _client(monkeypatch)
+    config = form_template()["condition_json"]
+    with engine.begin() as conn:
+        conn.execute(templates.update().values(condition_json=config))
+    assert client.post("/api/documents/templates/1/approve").status_code == 200
+
+def test_pdf_preview_is_read_only_and_reports_missing_data(monkeypatch):
+    from app.modules.documents.tests.test_workflow_configuration import form_template
+    context = {"product_code": "PERSONAL_EMPLOYEE", "template_values": {}}
+    client, engine, templates = _client(monkeypatch, context=context)
+    with engine.begin() as conn:
+        conn.execute(templates.update().values(condition_json=form_template()["condition_json"]))
+    url = "/api/documents/templates/1/preview?application_id=13"
+    assert client.get(url, headers={"X-User": "99"}).status_code == 403
+    missing = client.get(url)
+    assert missing.status_code == 200
+    assert missing.json()["missing_fields"] == ["borrower.full_name"]
+    assert missing.json()["readiness"][0]["owner_stage"] == "Pre-Ops"
+    context["template_values"]["borrower"] = {"full_name": "Sample Person"}
+    preview = client.get(url)
+    assert preview.status_code == 200
+    assert preview.headers["cache-control"] == "no-store"
+    assert preview.json()["pdf_base64"].startswith("JVBER")
+    with engine.connect() as conn:
+        assert conn.execute(templates.select()).mappings().one()["approval_status"] == "DRAFT"

@@ -210,6 +210,7 @@ def load_document_context(application_id, user_id):
         "locked_fee_breakup": fee, "approved_fee_breakup": product_fields.get("sanction_fee_breakup") or fee,
         "fee_breakup_locked": sanction_fee_is_locked(fee, sanction, product_fields),
         "schedule": schedule, "kyc": kyc, "product": product, "product_code": record["product_code"],
+        "sub_product_code": record.get("sub_product_code") or "STANDARD",
         "execution_state": execution_state, "borrower_age": borrower_age,
         "approved_deviation": bool(approved_payload.get("approved_deviation")),
         "application_nominee": application_nominee,

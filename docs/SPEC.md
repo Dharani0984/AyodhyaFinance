@@ -258,3 +258,38 @@ Legacy case visibility: where an active, effective approved product configuratio
 - One canonical category per mapping is allowed, with valid document master IDs, approved status and effective dates/upload limits at approval. Stale maker submissions and self-approval fail closed. Initial products still need approved terms; draft terms publication retains charge and mandatory-document checks. Historical mapping revisions record before/after items, maker/checker, reasons and dates.
 - Masters > Products > Documents shows product names, variant, terms version and effective upload availability. Open product document mapping directly from an approved product, not a new terms draft. The LOS migration adds an independent revision table; no business data reset or auto-approval.
 - Existing Application cases can refresh the checklist after approval; uploaded documents are retained and their review status is separate from upload completeness.
+
+## Section 18 superseding requirements — confirmed document workflow (2026-12-21)
+
+This section takes precedence over earlier document scope and signing assignments. Deliver only one
+part at a time; report executable test results, unverified items and manual tests, then stop.
+
+- A: separate template master (HTML and fillable PDF, field maps, EN/TE, versioning, draft edits,
+  independent approval, immutable issue history, data dictionary and real-case preview) from
+  product/sub-product/language stage policy (mandatory/optional/conditional, generation and
+  verification stage, signing method, stamp, signers and order). One case document repository and
+  Documents and Query tabs in every stage. Reuse customer documents; additional document requests
+  record party, reason, due date and query. Queries block progress and pause TAT.
+- Personal/Employee Loan: Sanction KFS (borrower and co-applicants, digital, no stamp), insurance
+  when opted (borrower and joint-life co-applicant, digital). Post-Ops consolidated application,
+  sanction letter, loan agreement and repayment schedule annexure (manual or digital, stamp,
+  all applicable parties and company); deed of guarantee per guarantor when present.
+  Post-disbursement welcome letter and repayment schedule are unsigned. Avoid duplicate standalone
+  documents whose contents are included in the consolidated document.
+- B: issue Sanction Decision locks fee breakup; generate configured Sanction documents using approved
+  templates and complete case data. Validate approved fee snapshot, APR and corridor. Vendor signing
+  links per required signer, manual sharing, status refresh, verified signing artifacts; manual
+  upload and verification independent of vendor readiness. KFS acceptance is configurable as customer
+  acceptance. Transition to Post-Ops only after required signers complete.
+- C: distinct Post-Ops agreement generation, verification, stamping/signing, eNACH and clearance
+  screens. Easebuzz mandate based on approved EMI; require_mandate_before_approval OFF; retry and
+  maker-checker fallback. Clear all required conditions before QC.
+- D: same Post-Ops owner for Sanction, Post-Ops and Disbursal; QC handoff and return to owner.
+  Independent Disbursal approver (not Super Admin), net payout, penny-drop and idempotent payout
+  adapter, UTR, post-disbursal outputs and boarding events; full end-to-end regression.
+- Compliance must review the approved template wording, statutory KFS fields, APR, fees and
+  product-specific signature/stamp requirements. Do not fabricate template content or stamp rules.
+
+Part A implementation boundary: the independent workflow configuration is stored separately from
+the legacy execution mapping. The legacy execution rules are deliberately not changed until B/C
+so that new editable policy cannot bypass the existing signature and fee gates.

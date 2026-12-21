@@ -15,6 +15,8 @@ import shutil
 import sys
 import base64
 
+from app.modules.documents.services.pdf_form import is_pdf_form, render_form
+
 PLACEHOLDER = re.compile(r"{{\s*([a-zA-Z0-9_.-]+)\s*}}")
 
 
@@ -34,6 +36,20 @@ def _path(source, path):
             return None
         current = current[part]
     return current
+
+
+def template_data_keys(template):
+    keys = set(template.get("required_fields") or [])
+    if is_pdf_form(template):
+        keys.update(key for key in (template.get("condition_json") or {}).get("pdf_field_map", {}).values() if key)
+    else:
+        keys.update(PLACEHOLDER.findall(template.get("html_body") or ""))
+    return sorted(keys)
+
+
+def missing_template_data(template, values):
+    return [key for key in template_data_keys(template)
+            if _path(values, key) is None or isinstance(_path(values, key), str) and not _path(values, key).strip()]
 
 
 def validate_document_pack(context: dict, templates: list[dict]) -> list[dict]:
@@ -57,7 +73,7 @@ def validate_document_pack(context: dict, templates: list[dict]) -> list[dict]:
             fail("TEMPLATE_NOT_APPROVED", f"Template {template.get('doc_code')} is not approved.", template.get("doc_code"))
         body = template.get("html_body") or ""
         values = context.get("template_values") or {}
-        missing = sorted(key for key in set(PLACEHOLDER.findall(body)) if _path(values, key) is None)
+        missing = missing_template_data(template, values)
         if missing:
             fail("PLACEHOLDER_UNRESOLVED", f"Template {template.get('doc_code')} contains unresolved fields: {', '.join(missing)}.", template.get("doc_code"))
         required_fields = template.get("required_fields") or []
@@ -177,7 +193,7 @@ def merge_html_templates(templates: list[dict], template_values: dict, *, font_p
     if not templates:
         raise ValueError("At least one approved template is required")
     font_path = font_path or os.getenv("DOCUMENT_TELUGU_FONT_PATH")
-    if pdf_renderer is None:
+    if pdf_renderer is None and any(not is_pdf_form(template) for template in templates):
         pdf_renderer = select_pdf_renderer()
 
     from pypdf import PdfReader, PdfWriter
@@ -187,6 +203,9 @@ def merge_html_templates(templates: list[dict], template_values: dict, *, font_p
 
     rendered = []
     for template in templates:
+        if is_pdf_form(template):
+            rendered.append((template, render_form(template, template_values, _path)))
+            continue
         body = template.get("html_body") or ""
         def replace(match):
             value = _path(template_values, match.group(1))
@@ -198,11 +217,14 @@ def merge_html_templates(templates: list[dict], template_values: dict, *, font_p
 
     writer = PdfWriter()
     sections = []
+    untouched_pages = set()
     for template, payload in rendered:
         reader = PdfReader(BytesIO(payload))
         first = len(writer.pages)
         for page in reader.pages:
             writer.add_page(page)
+        if is_pdf_form(template):
+            untouched_pages.update(range(first + 1, len(writer.pages) + 1))
         writer.add_outline_item(title=str(template.get("title") or template.get("doc_code")), page_number=first)
         sections.append({"doc_code": template.get("doc_code"), "title": template.get("title"),
                          "first_page": first + 1, "page_count": len(reader.pages), "template_version_id": template.get("id")})
@@ -221,6 +243,8 @@ def merge_html_templates(templates: list[dict], template_values: dict, *, font_p
         for page_number in range(section["first_page"], section["first_page"] + section["page_count"]):
             section_by_page[page_number] = section["doc_code"]
     for page_number, page in enumerate(writer.pages, 1):
+        if page_number in untouched_pages:
+            continue
         media = page.mediabox
         width, height = float(media.width), float(media.height)
         overlay_bytes = BytesIO()
