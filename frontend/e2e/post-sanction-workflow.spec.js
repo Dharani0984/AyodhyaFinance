@@ -1,6 +1,7 @@
 import {test,expect} from '@playwright/test';
 
-test('Sanction case opens its configured maker-checker workspace',async({page})=>{
+for (const postOps of [false,true]) test(postOps?'Post-Ops readiness blocker and agreement verification at three widths':'Sanction case opens its configured maker-checker workspace',async({page})=>{
+  let ready=false;
   const labels=['Application','Pre-Ops','Credit','Pre-Sanction','Sanction','Post-Ops','QC','Disbursal'];
   const stageSteps={
     Application:['Lead Registration','Application Entry','Documents Upload','PSR Upload','Sales Submission'],
@@ -15,6 +16,10 @@ test('Sanction case opens its configured maker-checker workspace',async({page})=
   const stages=labels.map((label,index)=>({code:label,label,sort_order:index+1,steps:stageSteps[label].map((name,order)=>({code:name.toLowerCase().replaceAll(/[^a-z0-9]+/g,'_'),label:name,sort_order:order+1,owner_role:label==='Sanction'?'SANCTION':label==='Post-Ops'?'POSTOPS':label==='QC'?'QC':'DISBURSEMENT'}))}));
   const session={employee_id:41,user_id:41,full_name:'Sanction Maker',role_codes:['SANCTION'],permissions:[],branches:[1],review_roles:[[1,'SANCTION']]};
   const record={id:3,application_number:'APP-DEMO-003',branch_id:1,branch_name:'Branch 1',product_code:'PERSONAL_EMPLOYEE',product_name:'Personal / Employee Loan',sub_product_code:'STANDARD',requested_amount:'300000',tenure_months:17,stage:'Sanction',sub_stage:'Sanction Decision',status:'Awaiting Decision',created_at:'2026-12-11T10:00:00Z',step_state:{}};
+  if(postOps){
+    Object.assign(session,{role_codes:['POSTOPS'],full_name:'Post-Ops Owner',review_roles:[[1,'POSTOPS']]});
+    Object.assign(record,{stage:'Post-Ops',sub_stage:'Agreement Generation',status:'In Progress'});
+  }
   const flow={stages,post_sanction_workflow:{enabled:true}};
   await page.addInitScript(value=>localStorage.setItem('employee',JSON.stringify(value)),session);
   await page.route('**/api/**',async route=>{
@@ -24,16 +29,39 @@ test('Sanction case opens its configured maker-checker workspace',async({page})=
     else if(path==='/api/workflow-master')body={configuration:{stages,products:{PERSONAL_EMPLOYEE:{...flow,tabs:['Summary','Borrower','Financial','Bureau','Bank Summary','Deviation','Query','Fees','TAT','Timeline']}}},menu_catalog:[],revision:3};
     else if(path==='/api/branches/1/cases/APP-DEMO-003')body=record;
     else if(path==='/api/branches/1/cases/APP-DEMO-003/history'||path==='/api/branches/1/cases/APP-DEMO-003/sections'||path==='/api/branches/1/cases/APP-DEMO-003/documents'||path==='/api/branches/1/cases/APP-DEMO-003/queries')body=[];
-    else if(path==='/api/los/post-sanction/cases/3')body={application_id:3,application_number:record.application_number,stage:record.stage,sub_stage:record.sub_stage,status:record.status,flow,settings:flow.post_sanction_workflow,roles:['SANCTION'],state:{step_state:{'Sanction Decision':'Pending'},documents:[],conditions:[],approvals:[]},conditions:[],documents:[],templates:{}};
+    else if(path.endsWith('/agreement/readiness'))body=ready?{ready:true,language:'English',templates:[{id:1,title:'Consolidated loan document',version:1}]}:{ready:false,message:'Approve the Post-Ops document mapping first.'};
+    else if(path.endsWith('/agreement/generate')){record.sub_stage='Agreement Verification';body={next_step:'Agreement Verification'};}
+    else if(path==='/api/los/post-sanction/cases/3')body={application_id:3,application_number:record.application_number,stage:record.stage,sub_stage:record.sub_stage,status:record.status,flow,settings:flow.post_sanction_workflow,roles:session.role_codes,actor_id:41,branch_id:1,assignee_user_id:41,approved_credit_terms:{amount:'300000',tenure_months:17,annual_interest_rate:'24'},state:{step_state:{'Sanction Decision':'Pending'},documents:[],conditions:[],approvals:[],...(postOps?{sanction:{workflow_owner_id:41,customer_acceptance:{document_language:'English'}},agreement:record.sub_stage==='Agreement Verification'?{configured_documents:[{id:18,title:'Consolidated loan document'}]}:{}}:{})},conditions:[],documents:[],templates:{}};
     else if(path==='/api/los/post-sanction/cases/3/options')body={qc_reasons:[],sanction_validity_days:null,payment_mode_rules:[]};
     await route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(body)});
   });
   await page.goto('/?branch=1&case=APP-DEMO-003');
   await expect(page.getByLabel('Page breadcrumb')).toContainText('APP-DEMO-003');
   await page.getByRole('button',{name:'Expand stage panel'}).click();
+  if(postOps){
+    await expect(page.getByText('Approve the Post-Ops document mapping first.')).toBeVisible();
+    await expect(page.getByRole('button',{name:'Generate agreement PDF'})).toBeDisabled();
+    ready=true;
+    await page.getByRole('button',{name:'Refresh readiness'}).click();
+    await expect(page.getByRole('button',{name:'Generate agreement PDF'})).toBeEnabled();
+    await page.getByRole('button',{name:'Generate agreement PDF'}).click();
+    await page.getByRole('button',{name:'Agreement Verification',exact:true}).click();
+    await expect(page.getByRole('checkbox',{name:'Accepted Sanction evidence verified'})).toBeEnabled();
+    await expect(page.getByRole('checkbox',{name:'Required signatures verified'})).toHaveCount(0);
+    for(const width of [1366,1536,1920]){
+      await page.setViewportSize({width,height:900});
+      await expect(page.getByRole('heading',{name:'Agreement verification checklist'})).toBeVisible();
+      expect(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth)).toBe(true);
+      await expect(page.getByRole('navigation',{name:'Case workflow stages'}).locator('[aria-current="page"]')).toHaveCount(1);
+    }
+    await expect(page.getByRole('button',{name:'Verify agreement'})).toBeDisabled();
+    for(const checkbox of await page.locator('.agreement-verification-panel input[type=checkbox]').all())await checkbox.check();
+    await expect(page.getByRole('button',{name:'Verify agreement'})).toBeEnabled();
+    return;
+  }
   const stageToggle=page.getByRole('button',{name:'Sanction',exact:true});
   if(await stageToggle.getAttribute('aria-expanded')!=='true') await stageToggle.click();
   await page.getByRole('button',{name:'Sanction Decision',exact:true}).click();
-  await expect(page.getByRole('heading',{name:'Approved Credit decision'})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'Final Credit-approved terms'})).toBeVisible();
   await expect(page.getByRole('button',{name:'Submit sanction for checker'})).toBeVisible();
 });

@@ -348,3 +348,15 @@ persisted, including party roles/names and mandate reference; mock UMRN remains 
 Output retry never calls payout. Boarding waits for post-disbursement output documents.
 Events are at-least-once intent, not a guarantee of downstream delivery or deduplication.
 Compliance review required for actual KFS, APR, fee and consolidated legal wording.
+
+### A–D audit clarification
+
+The current-stage Agreement Verification checklist verifies already accepted Sanction evidence,
+not signatures on an agreement which has yet to be signed. Approved configured agreements also
+require party and schedule verification. Historical verification records remain unchanged.
+Readiness and preview schedule calculations are read-only with respect to policy decision history;
+the public schedule calculation retains recording by default. Missing schema or approved product
+configuration must block generation with an actionable non-secret diagnostic. The consolidated
+agreement must contain the approved legal text, not fabricated text or duplicate standalone
+documents. The compliance team must verify KFS, APR, fees, and the approved consolidated wording.
+See [LOS document workflow audit](LOS_DOCUMENT_WORKFLOW_AUDIT.md) for the detailed A–D acceptance gaps.

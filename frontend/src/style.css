@@ -878,3 +878,8 @@ button,input,select{border-radius:6px}
 .signdesk-config-checks code{font-size:12px;overflow-wrap:anywhere;max-width:100%}
 .signdesk-config-checks small{color:#526175;line-height:1.4}
 .signdesk-config-checks .signdesk-config-blocker{background:#fff1e5;color:#a13c0a}
+
+/* Agreement verification is a compact checklist, not a form of full-height inputs. */
+.agreement-verification-panel .check-row {padding:5px 0;margin:0;min-height:0;gap:9px}
+.agreement-verification-panel .check-row input {min-height:0;width:16px;height:16px;flex:0 0 16px;margin:0}
+.agreement-verification-panel {align-content:start}

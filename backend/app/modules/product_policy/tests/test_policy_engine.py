@@ -176,3 +176,17 @@ def test_two_month_tenure_and_yes_employment_are_not_policy_passes(monkeypatch):
     rules = {row["rule_code"]:row for row in result["rules"]}
     assert not rules["EMPLOYMENT_TYPE"]["passed"]
     assert not rules["EMPLOYER_TENURE_MIN"]["passed"]
+
+
+def test_document_preview_schedule_does_not_record_decision(monkeypatch):
+    from app.modules.product_policy import public
+
+    decisions = []
+    monkeypatch.setattr(public, "record_decision", lambda *args: decisions.append(args))
+    application = {"application_id": 13}
+    preview = public.calculate_schedule(20000, 24, 12, application=application, record=False)
+    assert decisions == []
+    issued = public.calculate_schedule(20000, 24, 12, application=application)
+    assert issued == preview
+    assert len(decisions) == 1
+    assert decisions[0][1] == "SCHEDULE"

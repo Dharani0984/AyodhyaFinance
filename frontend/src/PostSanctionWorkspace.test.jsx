@@ -329,7 +329,7 @@ describe('Post-Ops step-specific views',()=>{
     for(let i=1;i<steps.length;i++){
       rerender(<PostSanctionWorkspace {...props} step={steps[i]}/>);
       await screen.findByRole('heading',{name:headings[i-1]});
-      expect(screen.queryByText('Accepted Sanction Order and KFS')).toBeNull();
+      expect(screen.queryByText('Accepted Sanction documents')).toBeNull();
       expect(screen.queryByRole('button',{name:'Register mandate'})).toBeNull();
     }
   });
@@ -425,4 +425,18 @@ it('never offers another payout when the existing test payout is uncertain',asyn
   render(<PostSanctionWorkspace request={request} applicationId={13} stage="Disbursal" step="Payout (UTR)" session={{role_codes:['POSTOPS']}}/>);
   expect((await screen.findByRole('button',{name:'Execute test payout'})).disabled).toBe(true);
   expect(screen.getByText(/Reconciliation is required/)).toBeTruthy();
+});
+
+
+it('shows accepted sanction evidence and does not ask for agreement signatures before signing',async()=>{
+  const record={...base,stage:'Post-Ops',sub_stage:'Agreement Verification',roles:['POSTOPS'],
+    flow:{stages:[{label:'Post-Ops',steps:[{label:'Agreement Verification',owner_role:'POSTOPS'}]}]},
+    settings:{agreement_verification_checks:['sanction_terms','signatures']},
+    state:{agreement:{document:{id:55},configured_documents:[{id:55,title:'Agreement'}]}}};
+  const request=vi.fn(async path=>path.endsWith('/options')?{}:record);
+  render(<PostSanctionWorkspace request={request} applicationId={13} stage="Post-Ops" step="Agreement Verification" session={{role_codes:['POSTOPS']}}/>);
+  await screen.findByRole('checkbox',{name:'Accepted Sanction evidence verified'});
+  expect(screen.queryByText('Required signatures verified')).toBeNull();
+  expect(screen.getByRole('checkbox',{name:'All parties match'})).toBeTruthy();
+  expect(screen.getByRole('checkbox',{name:'Repayment schedule matches'})).toBeTruthy();
 });

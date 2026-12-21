@@ -102,7 +102,7 @@ export default function AccordionSidebar({items = [], collapsed = false, ariaLab
   const renderChild = (child, parent, flyout = false) => {
     const disabled = child.disabled || child.locked;
     const disabledReason = disabled ? (child.disabledReason || 'Complete the required earlier steps before opening this step.') : '';
-    const current = child.id === activeId || child.active;
+    const current = activeId ? child.id === activeId : child.active;
     return <button ref={element => buttonRefs.current.set(child.id, element)} key={child.id} type="button"
       className={`accordion-child ${current ? 'active' : ''} ${child.status ? `state-${String(child.status).toLowerCase().replaceAll(' ', '-')}` : ''} ${disabled ? 'locked' : ''}`}
       aria-current={current ? 'page' : undefined} aria-disabled={disabled || undefined} disabled={disabled}

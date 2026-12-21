@@ -48,6 +48,7 @@ test('SM completes Personal Loan Application stage from lead to Sales Submission
     if(path==='/api/los/application/case-header')return json({application_stage_case_id:10});
 
     if(path==='/api/login'&&method==='POST')return json(session);
+    if(path==='/api/session'&&method==='GET')return json(session);
     if(path==='/api/workflow-master')return json({configuration:{stages:workflow,products:{PERSONAL_LOAN:{stages:workflow}}},menu_catalog:[],revision:1,can_edit:false});
     if(path==='/api/los/application/options')return json({branches:[{id:1,name:'Branch 1',branch_code:'BR1'}],
       employees:[{id:7,full_name:'Sample SM',employee_code:'SM007',role_code:'SM'}],

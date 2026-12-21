@@ -139,3 +139,12 @@ def sanction_documents_reviewed(state):
         return False
     review = (state.get("sanction") or {}).get("document_review") or {}
     return bool(review.get("reviewed_by") and review.get("documents") == manifest)
+
+
+def agreement_verification_requirements(settings, agreement):
+    """Legacy 'signatures' means the already accepted Sanction, never later agreement signing."""
+    checks = settings.get("agreement_verification_checks") or ["sanction_terms", "kfs", "fee_breakup", "signatures"]
+    checks = ["sanction_acceptance" if key == "signatures" else key for key in checks]
+    if agreement.get("configured_documents"):
+        checks.extend(["parties", "schedule"])
+    return list(dict.fromkeys(checks))

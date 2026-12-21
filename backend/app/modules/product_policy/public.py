@@ -33,7 +33,7 @@ def calculate_application_fees(application, test_mode=False, actor_id=None):
     record_decision(application, "FEES", result, actor_id)
     return result
 
-def calculate_schedule(principal, annual_rate_pct, tenure_months, repayment_type="EMI", application=None, actor_id=None):
+def calculate_schedule(principal, annual_rate_pct, tenure_months, repayment_type="EMI", application=None, actor_id=None, *, record=True):
     policies = {}
     product = None
     if application is not None:
@@ -57,7 +57,7 @@ def calculate_schedule(principal, annual_rate_pct, tenure_months, repayment_type
     if product:
         result["policy_versions"] = {"product": product["version"], **{key: row["version"] for key, row in policies.items()}}
         result["is_draft"] = product["approval_status"] != "APPROVED" or any(row["status"] != "APPROVED" for row in policies.values())
-    if application is not None:
+    if application is not None and record:
         record_decision(application, "SCHEDULE", result, actor_id)
     return result
 

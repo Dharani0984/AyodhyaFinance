@@ -9,6 +9,7 @@ from decimal import Decimal, InvalidOperation
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, UploadFile, File, Form
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
+from sqlalchemy.exc import NoSuchTableError, OperationalError, ProgrammingError
 
 from app.modules.identity_org.public import (branch_access, branch_employees_by_roles,
     branch_snapshot, employee_snapshot, role_codes, sanction_permissions)
@@ -24,7 +25,7 @@ from app.modules.masters.public import (
     add_working_hours, get_reason_code, is_working_day, list_reason_codes, list_workflow_templates,
 )
 from app.modules.product_policy.public import (
-    calculate_fee_breakup, calculate_schedule, fee_breakups_match, get_application_product,
+    calculate_fee_breakup, calculate_schedule, fee_breakups_match, get_application_product, ProductUnavailable,
 )
 from app.shared.db import database, table
 from app.shared.events.bus import event_bus
@@ -38,7 +39,7 @@ from app.shared.events.contracts import (
 )
 from app.modules.los.services.post_sanction_rules import (
     lock_issued_sanction_snapshot, require_different_employee, require_locked_fee_match, require_net_payout, sanction_approval_mode,
-    issued_sanction_documents, sanction_document_manifest, sanction_documents_reviewed, sanction_workflow_owner_fix,
+    issued_sanction_documents, sanction_document_manifest, sanction_documents_reviewed, sanction_workflow_owner_fix, agreement_verification_requirements,
 )
 from app.modules.los.services.loan_number_service import (
     get_loan_number, void_expired_sanction_number, void_loan_number_for_application,
@@ -440,7 +441,8 @@ def create_post_sanction_router(actor_dependency):
             "sanction_access": sanction_access(record, user, "Customer Acceptance" if record["sub_stage"] == "Customer Acceptance" else "Sanction Decision"),
             "stage": record["stage"], "sub_stage": record["sub_stage"], "status": record["status"],
             "loan_number": get_loan_number(application_id),
-            "flow": record["flow"], "settings": record["settings"], "roles": sorted(record["roles"]), "assignee_user_id": record.get("assignee_user_id"),
+            "flow": record["flow"], "settings": record["settings"],
+            "agreement_verification_checks": agreement_verification_requirements(record["settings"], state.get("agreement") or {}), "roles": sorted(record["roles"]), "assignee_user_id": record.get("assignee_user_id"),
             "qc_checks": qc_requirements(record, state) if record["stage"] == "QC" else [],
             "state": state, "issued_sanction_documents": issued_sanction_documents(state),
             "sanction_documents_reviewed": sanction_documents_reviewed(state),
@@ -1354,6 +1356,19 @@ def create_post_sanction_router(actor_dependency):
         notify_step(user, record, "Agreement Generation")
         return {"accepted":True,"mode":data.mode,"fee_breakup_locked":True,"next_stage":"Post-Ops"}
 
+    def agreement_configuration_error(exc):
+        # Distinguish missing/outdated schema from business readiness. Never expose
+        # SQL, connection strings, file paths, or credentials in the case UI.
+        if isinstance(exc, NoSuchTableError) or (
+                isinstance(exc, (OperationalError, ProgrammingError))
+                and getattr(exc.orig, "args", ()) and exc.orig.args[0] in (1054, 1146)):
+            return "Document or policy database schema is outdated. Ask the administrator to apply the repository migrations, then refresh."
+        if isinstance(exc, RuntimeError) and str(exc).endswith("_DATABASE_URL is not configured"):
+            return "A required database connection is not configured. Ask the administrator to check the local backend environment."
+        if isinstance(exc, ProductUnavailable):
+            return "An effective approved product policy is required. Ask the product administrator to review the configuration."
+        return None
+
     @router.get("/cases/{application_id}/agreement/readiness")
     def agreement_readiness(application_id: int, user: int = Depends(actor_dependency)):
         record = case_record(application_id, user)
@@ -1376,6 +1391,12 @@ def create_post_sanction_router(actor_dependency):
         except ValueError as exc:
             return {"ready": False, "message": str(exc), "templates": [], "language": language,
                     "product_code": record["product_code"]}
+        except (NoSuchTableError, OperationalError, ProgrammingError, RuntimeError, ProductUnavailable) as exc:
+            message = agreement_configuration_error(exc)
+            if message is None:
+                raise
+            return {"ready": False, "message": message, "templates": [], "language": language,
+                    "product_code": record["product_code"], "code": "CONFIGURATION_UNAVAILABLE"}
         return {"ready": True, "language": language, "product_code": record["product_code"],
                 "templates": [{"id": row["id"], "title": row["title"], "doc_code": row["doc_code"],
                     "version": row["version"], "mapping_revision_id": row.get("mapping_revision_id")} for row in templates]}
@@ -1407,6 +1428,11 @@ def create_post_sanction_router(actor_dependency):
             raise HTTPException(422, "Post-Ops document readiness: " + str(exc)) from exc
         except PDFRendererUnavailable as exc:
             raise HTTPException(503, str(exc)) from exc
+        except (NoSuchTableError, OperationalError, ProgrammingError, RuntimeError, ProductUnavailable) as exc:
+            message = agreement_configuration_error(exc)
+            if message is None:
+                raise
+            raise HTTPException(503, message) from exc
         if not rendered:
             raise HTTPException(409, "No approved Post-Ops agreement templates")
         if configured:
@@ -1504,9 +1530,11 @@ def create_post_sanction_router(actor_dependency):
     def verify_agreement(application_id: int, data: ChecklistInput, request: Request, user: int = Depends(actor_dependency)):
         record=case_record(application_id,user);guard(record,user,"Agreement Verification")
         state=read_state(application_id) or {};agreement=dict(state.get("agreement") or {})
-        configured=record["settings"].get("agreement_verification_checks") or ["sanction_terms","kfs","fee_breakup","signatures"]
-        if agreement.get("configured_documents"):
-            configured = list(dict.fromkeys([*configured, "parties", "schedule"]))
+        configured=agreement_verification_requirements(record["settings"], agreement)
+        # Historical checklists are not rewritten. New verification must confirm
+        # the actual Sanction acceptance, not claim an as-yet unsigned agreement.
+        if not (state.get("sanction") or {}).get("customer_acceptance"):
+            raise HTTPException(409, "Customer acceptance must be recorded before agreement verification.")
         missing=[key for key in configured if data.checks.get(key) is not True]
         if missing:raise HTTPException(422,{"message":"Agreement verification checks are incomplete","missing":missing})
         agreement.update({"verified_source_sha256":(agreement.get("document") or {}).get("sha256"),"verified_by":user,"verified_at":now().isoformat(),"checks":data.checks,"remarks":data.remarks})

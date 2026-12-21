@@ -280,3 +280,27 @@ Use the existing local demo password. Sign out between accounts. Do not reset da
   mock adapters; actual Credit-to-payout on MySQL, provider, viewport and live boarding
   remain unverified. Part D remains partial; see DOC-D-01 through DOC-D-05.
   No UAT or production deployment.
+
+## A–D audit and corrective regression
+
+- Canonical repository `Dharani0984/AyodhyaFinance`, development parent `4e9376f`; all
+  four preceding A–D commit SHAs and per-requirement findings are recorded in
+  [LOS_DOCUMENT_WORKFLOW_AUDIT.md](LOS_DOCUMENT_WORKFLOW_AUDIT.md).
+- Agreement readiness now reports missing schema/connection or ineffective product configuration
+  without exposing SQL or secrets; server-side guard still blocks generation. The exact error
+  reference from the existing Windows case has not been reproduced.
+- Agreement verification confirms recorded Sanction acceptance rather than checking a future
+  signature, and current navigation highlights one step. Old signed PDFs and audit evidence
+  are not rewritten. Read-only document context does not persist schedule decisions.
+- Actual backend: 411 passed, 8 subtests passed, 9 warnings. Actual frontend: 182 passed across
+  38 files. Vite production build passed (existing large-chunk warning).
+- Playwright Chromium: 15 passed, 3 skipped with fixture routes; with isolated MySQL enabled,
+  36 passed, zero failed/skipped (includes fixture-routed tests and live login, access, master
+  and session tests). All service migrations and two seed runs completed in isolated schemas.
+  The new Post-Ops readiness/verification test uses mocked API responses and checks viewport
+  overflow/one active step at 1366, 1536 and 1920 px; it is not a real payout E2E.
+- Direct isolated MySQL document-context probe: six seeded Personal/Employee cases loaded;
+  five legacy LAP cases correctly had no effective approved product policy. None had a
+  complete signed Sanction or schedule. The probe did not exercise live agreement generation.
+- All A–D functional gaps are listed in the audit; not a production-ready sign-off.
+  No UAT/production deploy, no user database access or destructive migration.

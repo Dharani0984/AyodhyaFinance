@@ -119,3 +119,11 @@ def test_legacy_sanction_review_uses_latest_order_and_kfs_only():
     from app.modules.los.services.post_sanction_rules import sanction_document_manifest
     docs = [{"id": i, "sha256": str(i), "category": "SANCTION_ORDER" if i % 4 < 2 else "KFS"} for i in range(8)]
     assert set(sanction_document_manifest({"sanction": {"approved_at": "2026-12-18"}, "documents": docs})) == {"4", "5", "6", "7"}
+
+
+def test_agreement_verification_recognizes_only_prior_sanction_acceptance():
+    from app.modules.los.services.post_sanction_rules import agreement_verification_requirements
+    settings = {"agreement_verification_checks": ["signatures", "sanction_terms", "custom_review"]}
+    assert agreement_verification_requirements(settings, {"configured_documents": [{"id": 1}]}) == [
+        "sanction_acceptance", "sanction_terms", "custom_review", "parties", "schedule"]
+    assert settings["agreement_verification_checks"][0] == "signatures"

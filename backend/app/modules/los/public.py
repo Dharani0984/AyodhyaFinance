@@ -137,7 +137,7 @@ def load_document_context(application_id, user_id):
             "sanctioned_amount": str(amount), "tenure_months": tenure, "annual_interest_rate": str(rate),
             "selected_options": (record.get("product_fields") or {}).get("selected_fee_options", []),
             "actuals": (record.get("product_fields") or {}).get("fee_actuals", {})}
-        schedule = calculate_schedule(amount, rate, tenure, application=fee_input)
+        schedule = calculate_schedule(amount, rate, tenure, application=fee_input, record=False)
         schedule["amount"] = str(amount)
         schedule["tenure_months"] = tenure
         schedule["total_repayment"] = str(sum((Decimal(str(row["payment"])) for row in schedule.get("schedule", [])), Decimal("0")))

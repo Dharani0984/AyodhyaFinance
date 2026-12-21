@@ -66,3 +66,11 @@ describe('AccordionSidebar',()=>{
     expect(lockedStep.textContent).toContain('Complete the required earlier steps before opening this step.');
   });
 });
+
+
+it('highlights only the viewed step when the workflow current step differs',()=>{
+  const items=[{id:'postops',label:'Post-Ops',children:[{id:'generation',label:'Generation',active:true,status:'In Progress'},{id:'verification',label:'Verification',status:'Pending'}]}];
+  render(<AccordionSidebar items={items} activeId="verification"/>);
+  expect(screen.getByRole('button',{name:'Generation'}).getAttribute('aria-current')).toBeNull();
+  expect(screen.getByRole('button',{name:'Verification'}).getAttribute('aria-current')).toBe('page');
+});

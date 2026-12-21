@@ -60,11 +60,11 @@ test('Credit application opens the configured allocation workspace',async({page}
   ]){
     currentStep=step;
     await page.getByRole('button',{name:step,exact:true}).click();
-    await expect(page.getByRole('heading',{name:heading,exact:true,...(step==='Recommendation'?{level:2}:{})})).toBeVisible();
+    await expect(page.getByRole('heading',{name:heading,exact:true,...(['Recommendation','Deviations'].includes(step)?{level:2}:{})})).toBeVisible();
     if(step!=='Credit Allocation'){
       await expect(page.getByLabel('CIBIL score')).toHaveCount(0);
       if(step==='Credit Approval') await expect(page.getByRole('heading',{name:'Required approval levels'})).toBeVisible();
-      else if(step==='Deviations') await expect(page.getByText('No policy deviations were found.')).toBeVisible();
+      else if(step==='Deviations') await expect(page.getByText('No pending deviations. Review the results before continuing.')).toBeVisible();
       else if(step==='Recommendation') await expect(page.getByRole('heading',{name:'Recommendation',exact:true,level:3})).toBeVisible();
     }
   }

@@ -134,3 +134,13 @@ Reported means the scenario is recorded but has not been reproduced on a seeded 
 | DOC-D-03 | High | Post-disbursement output retries use approved mapping and stable event IDs. Event publication is at least once; external Accounts/LMS deduplication, actual boarding and UMRN are unverified. No live provider or legal document transport. |
 | DOC-D-04 | High | Isolated API coverage starts at Sanction using synthetic data and simulated allocation. Full Credit-to-payout browser path across insurance, multiple guarantors, manual/digital and mandate failure variants is not verified. Existing Part A/B/C gaps persist. |
 | DOC-D-05 | Medium | Browser executable unavailable; 1366/1536/1920 widths, universal field-level errors/toasts, all disabled reasons and real Windows data not verified. Rework preserves history but replacement agreement policy/approved document recovery still requires review. |
+
+## A–D follow-up audit
+
+| ID | Severity | Result |
+|---|---|---|
+| DOC-AUDIT-01 | High | Agreement readiness can surface a generic server failure on missing schema or product configuration. Recognized schema/configuration errors now block readiness/generation with safe instructions; the reported Windows error itself remains unverified without its traceback. |
+| DOC-AUDIT-02 | High | Agreement Verification previously requested signature verification before the signing step. New verification confirms actual recorded Sanction acceptance, retaining configured checks and party/schedule checks. Historical evidence untouched. |
+| DOC-AUDIT-03 | Medium | Opening another substep could highlight both it and the actual step; scoped checklist spacing was excessive. Active navigation and compact checklist corrected. |
+| DOC-AUDIT-04 | Medium | Read-only document context invoked a schedule calculation that persisted policy decisions. Preview/readiness uses non-recording calculation; normal schedule decision recording remains unchanged. |
+| DOC-AUDIT-05 | High | A–D are not complete: see the requirement-by-requirement audit. Prior descriptions of browser unavailability are historical; current runs are recorded in PROGRESS. Real Credit-to-payout, insurance/guarantor variants and live vendor execution remain open. |

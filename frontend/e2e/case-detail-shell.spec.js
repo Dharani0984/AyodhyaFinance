@@ -78,7 +78,7 @@ test('application case opens with compact ribbon, summary and configured workflo
   await expect(page.getByRole('heading',{name:'Employment & Income'})).toBeVisible();
   await expect(page.getByLabel('Employer name')).toBeVisible();
   await page.getByRole('button',{name:'Documents Upload'}).click();
-  await expect(page.getByRole('heading',{name:'Application documents'})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'Application · Documents'})).toBeVisible();
   await expect(page.getByRole('heading',{name:'Borrower'})).toHaveCount(0);
   await expect(page.locator('.pack-management')).toHaveCount(0);
   const documentCategory=page.getByLabel('Document category');
@@ -92,7 +92,8 @@ test('application case opens with compact ribbon, summary and configured workflo
   await page.getByRole('button',{name:'Verify'}).click();
   await expect(page.getByText('VERIFIED')).toBeVisible();
   await page.getByRole('button',{name:'Sanction',exact:true}).click();
-  await expect(page.locator('.pack-management')).toBeVisible();
+  await expect(page.getByRole('button',{name:/Sanction review/})).toBeDisabled();
+  await expect(page.locator('.pack-management')).toHaveCount(0);
   await page.getByRole('button',{name:'Pre-Ops',exact:true}).click();
   await expect(page.getByRole('heading',{name:'Document Scrutiny'})).toBeVisible();
   expect(pageErrors).toEqual([]);

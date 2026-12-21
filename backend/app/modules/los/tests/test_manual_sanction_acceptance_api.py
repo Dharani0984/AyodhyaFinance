@@ -361,6 +361,32 @@ def test_manual_signed_copies_and_stage_transition(monkeypatch, tmp_path, agreem
         c.execute(summary.update().values(assignee_user_id=5))
     assert client.post(base+"/agreement/generate",headers={"X-User":"8"}).status_code == 403
     headers={"X-User":"5"}
+    # Real HTTP readiness and generation guards give a safe blocker when the
+    # local documents migration has not been applied, never a generic 500.
+    from sqlalchemy.exc import NoSuchTableError
+    def missing_schema(*args, **kwargs):
+        raise NoSuchTableError("documents_workflow_configurations")
+    with monkeypatch.context() as patch:
+        patch.setattr(api, "has_approved_postops_policy", missing_schema)
+        patch.setattr(api, "prepare_configured_postops", missing_schema)
+        patch.setattr(api, "render_configured_postops", missing_schema)
+        blocked = client.get(base+"/agreement/readiness", headers=headers)
+        assert blocked.status_code == 200
+        assert blocked.json()["ready"] is False
+        assert blocked.json()["code"] == "CONFIGURATION_UNAVAILABLE"
+        assert "documents_workflow_configurations" not in blocked.text
+        assert client.post(base+"/agreement/generate", headers=headers).status_code == 503
+        with engine.connect() as c:
+            assert c.execute(select(state.c.agreement)).scalar_one() is None
+    # Successful readiness needs the same approved template metadata as generation.
+    from app.modules.documents import public as doc_public
+    ready_template = [{"id":9,"doc_code":"TEST-AGREEMENT","title":"Test agreement","version":1}]
+    with monkeypatch.context() as patch:
+        patch.setattr(api, "prepare_configured_postops", lambda *args: ({}, ready_template))
+        patch.setattr(doc_public, "prepare_workflow_documents", lambda *args: ({}, ready_template))
+        readiness=client.get(base+"/agreement/readiness",headers=headers)
+        assert readiness.status_code==200 and readiness.json()["ready"] is True
+        assert readiness.json()["templates"][0]["id"]==9
     generated=client.post(base+"/agreement/generate",headers=headers)
     assert generated.status_code==200, generated.text
     agreement=generated.json()["documents"][0]
@@ -370,7 +396,7 @@ def test_manual_signed_copies_and_stage_transition(monkeypatch, tmp_path, agreem
         assert client.post(base+"/agreement/generate",headers=headers).status_code == 409
     else:
         assert agreement["templates"][0]["id"]==9
-    checks = {key: True for key in ("sanction_terms","kfs","fee_breakup","signatures")}
+    checks = {key: True for key in ("sanction_terms","kfs","fee_breakup","sanction_acceptance")}
     if configured_postops:
         assert client.post(base+"/agreement/verify",headers=headers,json={"checks":checks,"remarks":"Reviewed"}).status_code == 422
         checks.update(parties=True,schedule=True)
