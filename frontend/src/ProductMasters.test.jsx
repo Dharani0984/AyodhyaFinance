@@ -145,3 +145,18 @@ it('offers deviation and company fields using the existing current policy master
   expect(screen.getByLabelText('Scope').value).toBe('GLOBAL_DEFAULT');
   expect(screen.queryByLabelText('Effective from')).toBeNull();
 });
+
+it('saves current checklist mapping as admin without a new loan terms version',async()=>{
+  const {default:ProductDocumentMapping}=await import('./ProductDocumentMapping');
+  const request=vi.fn(async(path,payload,method)=>{
+    if(method==='POST')return {id:2};
+    return {product_version_id:10,product_version:1,required_codes:['aadhaar'],active_items:[{document_version_id:1,mandatory:true,needs_review:false}],history:[]};
+  });
+  render(<ProductDocumentMapping request={request} session={{employee_id:4,role_codes:['ADMIN']}} products={[approved]} documents={catalogue} initialProductId={10}/>);
+  await screen.findByText('Loan terms unchanged');
+  fireEvent.click(screen.getByRole('checkbox',{name:'Include PAN v1'}));
+  fireEvent.change(screen.getByLabelText('Change reason'),{target:{value:'Add PAN as approved'}});
+  fireEvent.click(screen.getByRole('button',{name:'Save current mapping'}));
+  await waitFor(()=>expect(request).toHaveBeenCalledWith('/masters/document-mappings/PERSONAL_EMPLOYEE/STANDARD?direct=true',expect.objectContaining({product_version_id:10,expected_active_id:null,expected_pending_id:null,items:[{document_version_id:1,mandatory:true,needs_review:false},{document_version_id:2,mandatory:true,needs_review:false}]}),'POST'));
+  expect(screen.queryByRole('button',{name:'Submit mapping for approval'})).toBeNull();
+});

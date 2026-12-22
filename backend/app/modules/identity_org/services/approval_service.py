@@ -153,6 +153,13 @@ def apply_identity_change(change, checker_id, reason):
                 prior = connection.execute(select(target).where(target.c.id == record_id).with_for_update()).mappings().one_or_none()
                 if not prior:
                     raise ValueError("Allocation master record no longer exists")
+                if resource == "team" and "name" in values:
+                    original_name = (change.get("old_value") or {}).get("name")
+                    if original_name is not None and prior["name"] != original_name:
+                        if values["name"] != original_name:
+                            raise ValueError("Team name changed since submission. Review and submit the request again")
+                        # A routing-only request must not revert a later metadata edit.
+                        values["name"] = prior["name"]
                 if values.get("effective_from") and values["effective_from"] > prior["effective_from"]:
                     end_date = values["effective_from"] - timedelta(days=1)
                     connection.execute(target.update().where(target.c.id == record_id).values(

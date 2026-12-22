@@ -8,7 +8,7 @@ import uuid
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from fastapi.responses import StreamingResponse
 from openpyxl import Workbook, load_workbook
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import or_, select
 
 from app.modules.identity_org.events.branch_events import (
@@ -55,12 +55,12 @@ def create_org_router(database, table, actor_dependency, identify, password_hash
         roles = sorted(role_codes(user_id))
         return name or f"Employee {user_id}", ",".join(roles) or "UNKNOWN"
 
-    def audit_change(user_id, entity, entity_id, action, branch_id=None, old_value=None, new_value=None):
+    def audit_change(user_id, entity, entity_id, action, branch_id=None, old_value=None, new_value=None, reason=None):
         name, roles = maker_context(user_id)
         publish_event(make_event(event_id=str(uuid.uuid4()), actor_id=user_id, actor_name=name,
             actor_role=roles, branch_id=branch_id, occurred_at=datetime.now(timezone.utc).isoformat(),
             module="identity_org", entity=entity, entity_id=str(entity_id), action=action,
-            old_value=old_value, new_value=new_value))
+            old_value=old_value, new_value=new_value, reason=reason))
 
     def branch_assignment(user_id, branch_id):
         if "SUPER_ADMIN" in role_codes(user_id):
@@ -403,7 +403,49 @@ def create_org_router(database, table, actor_dependency, identify, password_hash
             access_by_user.setdefault(row["user_id"], []).append(dict(row))
         return {"teams": [dict(row) for row in team_rows], "members": [{**dict(row), "branch_roles": access_by_user.get(row["user_id"], [])} for row in member_rows],
                 "stage_maps": [dict(row) for row in map_rows], "employees": [{**dict(row), "branch_roles": access_by_user.get(row["id"], [])} for row in staff],
-                "branches": list_branches(user)["items"], "can_grant_branch_role": "SUPER_ADMIN" in role_codes(user)}
+                "branches": list_branches(user)["items"], "can_grant_branch_role": "SUPER_ADMIN" in role_codes(user),
+                "can_edit_team_name": bool(role_codes(user) & {"ADMIN", "SUPER_ADMIN"}) and has_permission(user, "org.employee.manage")}
+
+    class TeamNameInput(BaseModel):
+        model_config = ConfigDict(extra="forbid")
+        name: str = Field(min_length=2, max_length=120)
+        expected_name: str = Field(min_length=1, max_length=120)
+        change_reason: str = Field(min_length=5, max_length=500)
+
+    def require_team_admin(user):
+        require_permission(user, "org.employee.manage")
+        if not role_codes(user) & {"ADMIN", "SUPER_ADMIN"}:
+            raise HTTPException(403, "Only an administrator can edit the team name")
+
+    @router.put("/allocation-masters/team/{team_id}/name")
+    def save_team_name(team_id: int, data: TeamNameInput, user: int = Depends(actor_dependency)):
+        require_team_admin(user)
+        new_name, reason = data.name.strip(), data.change_reason.strip()
+        if len(new_name) < 2 or len(reason) < 5:
+            raise HTTPException(422, "Enter a team name and a change reason of at least five characters")
+        teams = table("identity", "allocation_teams")
+        with database("identity").begin() as connection:
+            row = connection.execute(select(teams).where(teams.c.id == team_id).with_for_update()).mappings().one_or_none()
+            if row is None:
+                raise HTTPException(404, "Team not found")
+            if row["status"] != "ACTIVE" or row["effective_from"] > today() or (row["effective_to"] and row["effective_to"] < today()):
+                raise HTTPException(409, "Only a currently active team can be renamed")
+            if row["name"] != data.expected_name:
+                raise HTTPException(409, "The team name changed. Refresh and try again.")
+            if row["name"] == new_name:
+                raise HTTPException(422, "Enter a different team name")
+            connection.execute(teams.update().where(teams.c.id == team_id).values(
+                name=new_name, updated_by=user, updated_at=now()))
+        audit_change(user, "allocation_team_name", team_id, "UPDATE", old_value={"name": row["name"]},
+                     new_value={"name": new_name}, reason=reason)
+        return {"id": team_id, "name": new_name}
+
+    @router.get("/allocation-masters/team/{team_id}/history")
+    def team_name_history(team_id: int, user: int = Depends(actor_dependency)):
+        require_team_admin(user)
+        rows, total = list_events({"module": "identity_org", "entity": "allocation_team_name",
+                                   "entity_id": str(team_id)})
+        return {"items": rows, "total": total}
 
     @router.post("/allocation-masters/{resource}")
     def request_allocation_master_change(resource: str, payload: dict, user: int = Depends(actor_dependency)):

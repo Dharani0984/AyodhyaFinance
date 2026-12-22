@@ -310,3 +310,41 @@ def test_direct_deviation_and_company_profile(tmp_path, monkeypatch):
     assert client.get("/api/policies/effective/TEST_LOAN", headers=admin).json()["policies"]["company_profile"] == profile
     for engine in engines.values():
         engine.dispose()
+
+
+def test_admin_current_mapping_keeps_history_and_pending_checker(tmp_path, monkeypatch):
+    from app.modules.product_policy import public
+    client, engines, table = master_client(tmp_path, monkeypatch)
+    monkeypatch.setattr(public, "database", lambda service: engines[service])
+    monkeypatch.setattr(public, "table", table)
+    admin, maker, checker = ({"X-Test-User": str(user)} for user in (4, 2, 3))
+    product = next(row for row in client.get("/api/masters/products", headers=admin).json()["items"]
+                   if row["product_code"] == "PERSONAL_EMPLOYEE" and row["sub_product_code"] == "STANDARD")
+    with engines["los"].begin() as conn:
+        p = table("los", "product_versions")
+        d = table("los", "document_checklist_versions")
+        conn.execute(p.update().where(p.c.id == product["id"]).values(approval_status="APPROVED", published_at=datetime.now()))
+        conn.execute(d.update().values(status="APPROVED"))
+    url = "/api/masters/document-mappings/PERSONAL_EMPLOYEE/STANDARD"
+    state = client.get(url, headers=admin).json()
+    before = state["active_items"]
+    items = [{**row, "needs_review": not row["needs_review"]} for row in before]
+    payload = {"product_version_id": product["id"], "expected_active_id": None, "expected_pending_id": None,
+               "change_reason": "Review checklist requirements", "items": items}
+    assert client.post(url+"?direct=true", headers=maker, json=payload).status_code == 403
+    assert client.post(url+"?direct=true", headers=admin, json={**payload, "items": items[:1]}).status_code == 422
+    approved = client.post(url+"?direct=true", headers=admin, json=payload)
+    assert approved.status_code == 201, approved.text
+    row = approved.json()
+    assert row["status"] == "APPROVED" and row["previous_items"] == before
+    assert client.post(url+"?direct=true", headers=admin, json=payload).status_code == 409
+    current = client.get(url, headers=admin).json()
+    assert current["active_revision"]["id"] == row["id"] and current["active_items"] == items
+    second = {**payload, "expected_active_id": row["id"], "items": before}
+    pending = client.post(url, headers=maker, json=second)
+    assert pending.status_code == 201, pending.text
+    assert client.post(url+"?direct=true", headers=admin, json={**second, "expected_pending_id": pending.json()["id"]}).status_code == 409
+    assert client.post(f"{url}/{pending.json()['id']}/reject", headers=checker, json={"remarks": "Retain current mapping"}).status_code == 200
+    assert client.get(url, headers=admin).json()["active_revision"]["id"] == row["id"]
+    for engine in engines.values():
+        engine.dispose()

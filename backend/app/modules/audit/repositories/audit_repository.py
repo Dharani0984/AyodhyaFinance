@@ -76,7 +76,7 @@ def list_pending_changes(filters, page, page_size):
 def query_events(filters, page=None, page_size=None):
     target = table("audit", "events")
     conditions = []
-    for key, column in (("user_id", target.c.actor_id), ("branch_id", target.c.branch_id), ("module", target.c.module), ("entity", target.c.entity), ("action", target.c.action)):
+    for key, column in (("user_id", target.c.actor_id), ("branch_id", target.c.branch_id), ("module", target.c.module), ("entity", target.c.entity), ("entity_id", target.c.entity_id), ("action", target.c.action)):
         if filters.get(key) is not None:
             conditions.append(column == filters[key])
     if filters.get("date_from"):

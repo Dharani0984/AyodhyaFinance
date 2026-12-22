@@ -3,7 +3,7 @@ import io
 import os
 import tempfile
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Header
 from fastapi.testclient import TestClient
 from openpyxl import Workbook
 from sqlalchemy import BigInteger, Boolean, Column, Date, DateTime, Integer, JSON, MetaData, String, Table, create_engine, select
@@ -35,6 +35,10 @@ def org_client():
     assignments = Table("user_branch_roles", metadata, Column("user_id", Integer, primary_key=True), Column("branch_id", Integer, primary_key=True), Column("role_id", Integer, primary_key=True))
     permissions = Table("role_permission", metadata, Column("role_id", Integer, primary_key=True), Column("permission_code", String, primary_key=True), Column("is_allowed", Boolean), Column("updated_by", Integer), Column("updated_at", DateTime))
     imports = Table("org_bulk_imports", metadata, Column("id", Integer, primary_key=True), Column("batch_id", String, unique=True), Column("entity_type", String), Column("rows_payload", JSON), Column("row_errors", JSON), Column("status", String), Column("created_by", Integer), Column("created_at", DateTime), Column("committed_by", Integer), Column("committed_at", DateTime))
+    teams = Table("allocation_teams", metadata, Column("id", Integer, primary_key=True), Column("team_code", String),
+        Column("name", String), Column("manager_user_id", Integer), Column("scope_type", String),
+        Column("scope_id", Integer), Column("status", String), Column("effective_from", Date),
+        Column("effective_to", Date), Column("created_by", Integer), Column("updated_by", Integer), Column("updated_at", DateTime))
     metadata.create_all(identity)
     los_meta = MetaData()
     refs = Table("branch_references", los_meta, Column("branch_id", Integer, primary_key=True), Column("branch_code", String, unique=True), Column("name", String), Column("status", String))
@@ -60,18 +64,22 @@ def org_client():
             {"id": 2, "employee_code": "BM001", "full_name": "Branch Manager", "email": "bm@example.test", "mobile": "+910000000001", "password_hash": "x", "status": "active", "joining_date": date.today()},
         ])
         db.execute(assignments.insert(), [{"user_id": 1, "branch_id": 1, "role_id": 1}, {"user_id": 2, "branch_id": 1, "role_id": 2}])
+        db.execute(teams.insert().values(id=1, team_code="CREDIT", name="Credit team", manager_user_id=2,
+            scope_type="GLOBAL", status="ACTIVE", effective_from=date.today(), created_by=1))
         db.execute(permissions.insert().values(role_id=1, permission_code="org.bulk.manage", is_allowed=True, updated_at=datetime.now()))
 
     def identify(user_id, branch_id=None):
         return [{"branch_id": branch_id or 1, "code": "SUPER_ADMIN" if user_id == 1 else "BM"}]
     def table(service, name):
         return {"branches": branches, "users": users, "roles": roles, "user_branch_roles": assignments,
-                "role_permission": permissions, "org_bulk_imports": imports, "branch_references": refs}[name]
+                "role_permission": permissions, "org_bulk_imports": imports, "branch_references": refs, "allocation_teams": teams}[name]
     app = FastAPI()
+    def actor(x_test_user: int = Header(default=1)):
+        return x_test_user
     app.include_router(create_org_router(lambda service: identity if service == "identity" else los,
-        table, lambda: 1, identify, lambda value: "salt:" + value))
+        table, actor, identify, lambda value: "salt:" + value))
     return TestClient(app), identity, los, {"branches": branches, "users": users, "roles": roles,
-        "assignments": assignments, "permissions": permissions, "refs": refs, "imports": imports}
+        "assignments": assignments, "permissions": permissions, "refs": refs, "imports": imports, "allocation_teams": teams}
 
 
 def test_source_users_role_permission_and_employee_manager_rule(monkeypatch):
@@ -138,3 +146,46 @@ def test_branch_bulk_row_errors_are_reported_without_commit():
     commit=client.post("/api/org/bulk/branch/commit",json={"batch_id":dry.json()["batch_id"]})
     assert commit.status_code==409
     identity.dispose(); los.dispose()
+
+
+def test_admin_team_name_edit_preserves_access_routing_and_history(monkeypatch):
+    from app.modules.audit.public import subscribe_audit_consumer
+    from app.modules.identity_org.services import approval_service
+    client, identity, los, tables = org_client()
+    subscribe_audit_consumer()
+    target = tables["allocation_teams"]
+    url = "/api/org/allocation-masters/team/1/name"
+    history = "/api/org/allocation-masters/team/1/history"
+    body = {"name": "Credit operations", "expected_name": "Credit team", "change_reason": "Clarify display name"}
+    assert client.put(url, json=body, headers={"X-Test-User": "2"}).status_code == 403
+    assert client.get(history, headers={"X-Test-User": "2"}).status_code == 403
+    assert client.put(url, json={**body, "manager_user_id": 1}).status_code == 422
+    assert client.put(url, json={**body, "name": "   "}).status_code == 422
+    saved = client.put(url, json=body)
+    assert saved.status_code == 200, saved.text
+    assert client.put(url, json=body).status_code == 409
+    with identity.connect() as conn:
+        row = conn.execute(select(target)).mappings().one()
+        assert row["name"] == "Credit operations"
+        assert (row["team_code"], row["manager_user_id"], row["scope_type"]) == ("CREDIT", 2, "GLOBAL")
+    events = client.get(history).json()["items"]
+    assert len(events) == 1
+    assert events[0]["old_value"] == {"name": "Credit team"}
+    assert events[0]["new_value"] == {"name": "Credit operations"}
+    assert events[0]["reason"] == body["change_reason"]
+    assert client.get("/api/org/allocation-masters/team/2/history").json()["items"] == []
+    # A previously queued routing-only request must not undo the rename.
+    monkeypatch.setattr(approval_service, "database", lambda service: identity)
+    monkeypatch.setattr(approval_service, "table", lambda service, name: tables[name])
+    pending = {"entity": "allocation_master", "maker_id": 2, "old_value": {"name": "Credit team"},
+               "request_data": {"resource": "team", "id": 1, "values": {"name": "Credit team", "manager_user_id": 1}}}
+    approval_service.apply_identity_change(pending, 1, "Approved routing change")
+    with identity.connect() as conn:
+        row = conn.execute(select(target)).mappings().one()
+        assert row["name"] == "Credit operations" and row["manager_user_id"] == 1
+    import pytest
+    pending["request_data"]["values"]["name"] = "Stale rename"
+    with pytest.raises(ValueError, match="Team name changed"):
+        approval_service.apply_identity_change(pending, 1, "Approve stale rename")
+    identity.dispose()
+    los.dispose()

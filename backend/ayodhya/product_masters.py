@@ -501,8 +501,10 @@ def create_product_master_router(database, table, actor_dependency, identify):
             return independent_mapping_state(connection, current_product(connection, product_code, sub_product_code))
 
     @router.post("/document-mappings/{product_code}/{sub_product_code}", status_code=201)
-    def submit_mapping(product_code: str, sub_product_code: str, data: MappingRevisionInput, user: int = Depends(actor_dependency)):
-        require_role(user, MAKERS)
+    def submit_mapping(product_code: str, sub_product_code: str, data: MappingRevisionInput, user: int = Depends(actor_dependency), direct: bool = False):
+        require_role(user, MASTER_ADMINS if direct else MAKERS)
+        if direct and len(data.change_reason.strip()) < 5:
+            raise HTTPException(422, "Enter a change reason of at least five characters")
         revisions = read_table("product_document_mapping_revisions")
         with database("los").begin() as connection:
             product = current_product(connection, product_code, sub_product_code, lock=True)
@@ -511,20 +513,24 @@ def create_product_master_router(database, table, actor_dependency, identify):
             if (product["id"] != data.product_version_id or (active or {}).get("id") != data.expected_active_id
                     or (pending or {}).get("id") != data.expected_pending_id):
                 raise HTTPException(409, "Mapping changed. Reload the product document mapping and review again")
+            if direct and pending:
+                raise HTTPException(409, "A pending mapping must be decided independently before saving the current mapping")
             if pending and pending["maker_id"] != user:
                 raise HTTPException(409, "Another maker has a pending revision. Ask the checker to decide it first")
             items = [item.model_dump() for item in data.items]
-            validate_mapping_items(connection, product, items)
+            validate_mapping_items(connection, product, items, approving=direct)
             version = connection.scalar(select(func.max(revisions.c.revision)).where(
                 revisions.c.product_code == product_code, revisions.c.sub_product_code == sub_product_code)) or 0
             if pending:
                 connection.execute(revisions.update().where(revisions.c.id == pending["id"]).values(
                     status=SUPERSEDED, decided_at=now(), decision_reason="Replaced by maker revision"))
             result = connection.execute(revisions.insert().values(product_code=product_code, sub_product_code=sub_product_code,
-                revision=version + 1, source_product_version_id=product["id"], status=DRAFT, items=items,
-                previous_items=state["active_items"], maker_id=user, change_reason=data.change_reason, created_at=now()))
+                revision=version + 1, source_product_version_id=product["id"], status=APPROVED if direct else DRAFT, items=items,
+                previous_items=state["active_items"], maker_id=user, change_reason=data.change_reason, created_at=now(),
+                **({"checker_id": user, "decided_at": now(), "effective_from": date.today(), "decision_reason": data.change_reason} if direct else {})))
             saved = row_dict(connection.execute(select(revisions).where(revisions.c.id == result.inserted_primary_key[0])).mappings().one())
-        audit_master(user, "document_mapping_revision", saved["id"], "SUBMIT", new_value=saved)
+        audit_master(user, "document_mapping_revision", saved["id"], "SAVE_CURRENT" if direct else "SUBMIT",
+                     old_value=active, new_value=saved)
         return saved
 
     @router.post("/document-mappings/{product_code}/{sub_product_code}/{revision_id}/{decision}")

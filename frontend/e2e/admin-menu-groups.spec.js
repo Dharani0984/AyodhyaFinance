@@ -166,3 +166,32 @@ test('stamping rule editor fits the three desktop widths',async({page})=>{
     expect(await editor.evaluate(node=>node.scrollWidth<=node.clientWidth+1)).toBeTruthy();
   }
 });
+
+test('admin team rename and current checklist mapping fit desktop widths',async({page})=>{
+  await openAdmin(page);
+  await page.route('**/api/org/allocation-masters',route=>route.fulfill({json:{can_edit_team_name:true,teams:[{id:5,team_code:'CREDIT',name:'Credit team',scope_type:'GLOBAL',status:'ACTIVE'}],members:[],stage_maps:[],employees:[],branches:[]}}));
+  await page.route('**/api/masters/products',route=>route.fulfill({json:{items:[{id:1,product_code:'PERSONAL_EMPLOYEE',sub_product_code:'STANDARD',product_name:'Personal / Employee Loan',version:1,is_effective:true,is_active:true,approval_status:'APPROVED'}]}}));
+  await page.route('**/api/masters/documents',route=>route.fulfill({json:{items:[{id:1,name:'Aadhaar',document_type:'AADHAAR',version:1,status:'APPROVED',mandatory:true,allowed_formats:['pdf'],max_size_mb:10}]}}));
+  await page.route('**/api/masters/document-mappings/PERSONAL_EMPLOYEE/STANDARD',route=>route.fulfill({json:{product_version_id:1,product_version:1,required_codes:['aadhaar'],active_items:[{document_version_id:1,mandatory:true,needs_review:false}],history:[]}}));
+  await page.getByRole('button',{name:'Masters',exact:true}).click();
+  await page.getByRole('button',{name:'Teams',exact:true}).click();
+  await page.getByRole('button',{name:'Edit name',exact:true}).click();
+  const dialog=page.getByRole('dialog',{name:'Edit team name'});
+  await expect(dialog.getByRole('button',{name:'Save team name'})).toBeDisabled();
+  for(const width of [1366,1536,1920]){
+    await page.setViewportSize({width,height:900});
+    const box=await dialog.boundingBox();
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x+box.width).toBeLessThanOrEqual(width);
+    expect(await dialog.evaluate(node=>node.scrollWidth<=node.clientWidth+1)).toBeTruthy();
+  }
+  await dialog.getByRole('button',{name:'Close drawer'}).click();
+  await page.getByRole('button',{name:'Products',exact:true}).click();
+  await page.getByRole('button',{name:'Customer document checklist',exact:true}).click();
+  await page.getByLabel('Product / loan variant').selectOption('PERSONAL_EMPLOYEE/STANDARD');
+  await expect(page.getByRole('button',{name:'Save current mapping'})).toBeDisabled();
+  for(const width of [1366,1536,1920]){
+    await page.setViewportSize({width,height:900});
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth)).toBeTruthy();
+  }
+});

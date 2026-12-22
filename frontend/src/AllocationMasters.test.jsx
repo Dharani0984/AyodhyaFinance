@@ -39,3 +39,23 @@ it('shows approved branch access separately from membership and submits an expli
  fireEvent.click(screen.getByRole('button',{name:'Submit for approval'}));
  await waitFor(()=>expect(request).toHaveBeenCalledWith('/org/allocation-masters/team_member',expect.objectContaining({id:19,scope_id:5,grant_branch_role_id:9}),'POST'));
 });
+
+it('directly saves the team display name without changing routing and opens audit history',async()=>{
+ const data={can_edit_team_name:true,teams:[{id:5,team_code:'CREDIT',name:'Credit team',scope_type:'GLOBAL',status:'ACTIVE'}],members:[],stage_maps:[],employees:[],branches:[]};
+ const request=vi.fn(async(path,payload,method)=>{
+   if(method==='PUT'){data.teams[0]={...data.teams[0],name:payload.name};return {id:5,name:payload.name};}
+   if(path.endsWith('/history'))return {items:[{id:1,actor_name:'Admin',reason:'Display correction',old_value:{name:'Credit team'},new_value:{name:'Credit operations'}}]};
+   return data;
+ });
+ render(<AllocationMasters request={request}/>);
+ fireEvent.click(await screen.findByRole('button',{name:'Edit name'}));
+ expect(screen.getByRole('button',{name:'Save team name'}).disabled).toBe(true);
+ fireEvent.change(screen.getByLabelText('Team display name'),{target:{value:'Credit operations'}});
+ fireEvent.change(screen.getByLabelText('Change reason'),{target:{value:'Display correction'}});
+ fireEvent.click(screen.getByRole('button',{name:'Save team name'}));
+ await waitFor(()=>expect(request).toHaveBeenCalledWith('/org/allocation-masters/team/5/name',{name:'Credit operations',expected_name:'Credit team',change_reason:'Display correction'},'PUT'));
+ await waitFor(()=>expect(screen.queryByRole('dialog')).toBeNull());
+ fireEvent.click(screen.getByRole('button',{name:'View history'}));
+ expect(await screen.findByRole('dialog',{name:'Team name history'})).toBeTruthy();
+ expect(screen.getByRole('button',{name:'Change access / routing'})).toBeTruthy();
+});

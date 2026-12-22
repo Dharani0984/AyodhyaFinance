@@ -219,3 +219,9 @@ Step 3 remains untouched.
 
 - S2-03 (partial): deviation authority and global company profile are now supported by the existing current policy API. Stamping rules now have a current administrator editor and retained history; completed stamp requests are blocked from re-issue through the existing pack endpoint. No production rate or legal identity is assumed. Team metadata/routing master changes and independent mapping consolidation remain open.
 - S2-06 remains open: live MySQL row-lock/concurrent initial stamp-rule creation, in-flight vendor stamping, all actual case snapshot and document combinations, Windows and all master screen viewport coverage. Company profile is not yet a document data source. Existing full Ruff baseline is not resolved.
+
+### Step 2 continuation — team and customer mapping
+
+- S2-02: current customer checklist can now be saved directly by authorized admins without changing terms; pending legacy mapping must still be decided independently. Separate PDF and customer checklist configuration screens remain until Step 3. Existing historical IDs are retained.
+- S2-03: team name-only direct editor and audit History implemented; manager, scope, membership, team creation and stage routing continue to require maker-checker to protect access. Existing version/effective-date data is intentionally retained and current views select live records; no bulk conversion has been executed.
+- S2-06 remains open for live MySQL/concurrency, Windows and complete frozen-case verification and all screens. Structured policy editing and blanket field-level/disabled-control UX across every legacy master are not complete. Full Ruff baseline remains 632 findings. No UAT/production deployment.
