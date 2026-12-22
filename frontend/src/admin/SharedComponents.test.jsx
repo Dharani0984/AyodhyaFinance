@@ -37,3 +37,11 @@ describe('shared admin components',()=>{
     expect(onClose).not.toHaveBeenCalled();
   });
 });
+
+it('filters current references by type without exposing a draft filter',()=>{
+  render(<DataTable currentOnly rows={[{id:1,name:'Bank One',kind:'BANK'},{id:2,name:'Partner Two',kind:'PARTNER'}]} columns={[{key:'name',label:'Name'}]} facets={[{key:'kind',label:'Type'}]}/>);
+  expect(screen.queryByRole('option',{name:'Draft / pending approval'})).toBeNull();
+  fireEvent.change(screen.getByLabelText('Filter by Type'),{target:{value:'PARTNER'}});
+  expect(screen.queryByText('Bank One')).toBeNull();
+  expect(screen.getByText('Partner Two')).toBeTruthy();
+});

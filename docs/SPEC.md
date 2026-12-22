@@ -457,3 +457,15 @@ and still need conversion to the shared file client; forms without matching name
 still rely on their existing inline validation. Individual endpoint/screen action coverage,
 every disabled-control explanation and actual browser layout must be verified before a
 complete Step 1 sign-off. No master or signing workflow changes are included.
+
+## Latest 10-step specification — Step 2 (masters without visible versions)
+
+Requested target: authorized administrators directly edit the current master, while previous values remain available through History. Existing case CAM, accepted fee breakup, sanction terms and issued or signed documents must remain immutable. Lending approvals and maker-checker controls are not removed by this requirement.
+
+Implemented in this increment:
+- Reference masters (vendors, banks, lenders, states, cities, pincodes, serviceability, reason codes) reuse their existing admin CRUD API; the editors no longer ask for technical effective dates or display a version/draft state. Legacy date columns remain compatible; actual vendor empanelment and lender contract dates remain business fields.
+- Calendar records retain scheduling date controls because those dates govern TAT; migration of historical calendars is not implemented in this increment.
+- Record-scoped History uses the local master audit table, with actor, timestamp and old/new values for new create/update/deactivation events, including masked rather than encrypted or plaintext vendor bank details. Old events lacking snapshots are identified explicitly instead of fabricating values.
+- Reference lists load all API pages and provide search, status and applicable type/scope/relationship filters, sorting, pagination and CSV export. The products landing list shows searchable product names and opens the existing editor.
+
+Not implemented: direct current revision writes and safe migration for products/charges/policies/checklist/document and notification templates, teams, deviations, company profile and stamping rules; migration of historical effective date semantics; product detail tabs; complete cross-master filtering/history and case snapshot verification. This increment retains existing version-oriented workflows for those master families. Do not treat this as completion of Step 2 or proceed to Step 3 automatically.

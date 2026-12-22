@@ -5,7 +5,7 @@ import json
 from alembic import command
 from alembic.config import Config
 from cryptography.fernet import Fernet
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from openpyxl import Workbook
 from sqlalchemy import inspect, text
@@ -179,5 +179,48 @@ def test_reference_master_blank_dates_and_partial_ranges(tmp_path, monkeypatch):
     holiday = client.post("/api/masters/holidays", json={"name": "Test holiday", "scope": "NATIONAL", "holiday_date": "2026-12-25"})
     assert holiday.status_code == 201, holiday.text
     assert client.put(f"/api/masters/holidays/{holiday.json()['id']}", json={"holiday_date": ""}).status_code == 422
+    database.cache_clear()
+    table.cache_clear()
+
+
+def test_record_history_is_filtered_and_contains_masked_before_after(tmp_path, monkeypatch):
+    client, actor, _, _ = make_client(tmp_path, monkeypatch)
+    created = client.post("/api/masters/vendors", json={
+        "name": "Original", "vendor_type": "VALUER",
+        "bank_details": {"account_number": "123456789012", "ifsc": "ABCD0001234"},
+    })
+    assert created.status_code == 201
+    record_id = created.json()["id"]
+    bank = client.post("/api/masters/banks", json={"name": "Bank", "ifsc_prefix": "ABCD"})
+    assert bank.status_code == 201
+    actor["user"] = 2
+    assert client.put(f"/api/masters/vendors/{record_id}", json={"name": "Updated"}).status_code == 200
+    assert client.delete(f"/api/masters/vendors/{record_id}").status_code == 200
+    params = {"entity": "vendors", "entity_id": record_id, "page_size": 2}
+    response = client.get("/api/masters/audit-events", params=params)
+    assert response.status_code == 200
+    result = response.json()
+    assert result["total"] == 3
+    deleted, updated = result["items"]
+    assert deleted["action"] == "SOFT_DELETE"
+    assert deleted["payload"]["new_value"]["status"] == "INACTIVE"
+    assert updated["actor_id"] == 2 and updated["occurred_at"]
+    assert updated["payload"]["old_value"]["name"] == "Original"
+    assert updated["payload"]["new_value"]["name"] == "Updated"
+    assert updated["payload"]["new_value"]["bank_details_masked"]["account_number"] == "********9012"
+    assert "123456789012" not in response.text
+    assert "bank_details_encrypted" not in response.text
+    created = client.get("/api/masters/audit-events", params={**params, "page": 2}).json()["items"][0]
+    assert created["action"] == "CREATE"
+    assert created["payload"]["old_value"] is None
+    assert created["payload"]["new_value"]["name"] == "Original"
+    import app.modules.masters.api.router as master_api
+
+    def deny(_user, _roles):
+        raise HTTPException(403, "Access denied")
+
+    monkeypatch.setattr(master_api, "require_master_role", deny)
+    assert client.get("/api/masters/audit-events", params=params).status_code == 403
+    assert client.put(f"/api/masters/vendors/{record_id}", json={"name": "Unauthorized"}).status_code == 403
     database.cache_clear()
     table.cache_clear()

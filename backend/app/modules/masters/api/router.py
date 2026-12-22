@@ -7,7 +7,7 @@ import uuid
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from fastapi.responses import StreamingResponse
 from openpyxl import Workbook, load_workbook
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from app.modules.identity_org.public import require_master_role
 from app.modules.masters.services.calendar_service import add_working_hours, is_working_day
@@ -56,14 +56,20 @@ def create_router(actor_dependency):
 
     @router.get("/audit-events")
     def audit_events(page: int = Query(default=1, ge=1), page_size: int = Query(default=50, ge=1, le=200),
+                     entity: str | None = None, entity_id: int | None = Query(default=None, gt=0),
                      user: int = Depends(actor_dependency)):
         authorize(user)
         target = table("masters", "audit_events")
+        predicates = []
+        if entity is not None:
+            predicates.append(target.c.entity == entity)
+        if entity_id is not None:
+            predicates.append(target.c.entity_id == entity_id)
         with database("masters").connect() as connection:
-            total = connection.execute(select(target.c.id)).all()
-            rows = connection.execute(select(target).order_by(target.c.id.desc()).offset((page - 1) * page_size)
-                                      .limit(page_size)).mappings().all()
-        return {"items": [dict(row) for row in rows], "total": len(total), "page": page, "page_size": page_size}
+            total = connection.scalar(select(func.count()).select_from(target).where(*predicates)) or 0
+            rows = connection.execute(select(target).where(*predicates).order_by(target.c.id.desc())
+                                      .offset((page - 1) * page_size).limit(page_size)).mappings().all()
+        return {"items": [dict(row) for row in rows], "total": total, "page": page, "page_size": page_size}
 
     @router.get("/bulk/{resource}/template.xlsx")
     def bulk_template(resource: str, user: int = Depends(actor_dependency)):

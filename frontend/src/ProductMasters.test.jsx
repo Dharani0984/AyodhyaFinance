@@ -52,3 +52,17 @@ describe('Product document mapping',()=>{
     expect(screen.getByRole('checkbox',{name:'Include PAN v1'}).disabled).toBe(true);
   });
 });
+
+it('shows searchable product names and opens the existing product editor',async()=>{
+  const request=vi.fn(async path=>{
+    if(path==='/masters/products')return {items:[approved,{...approved,id:12,product_code:'HOUSING',product_name:'Housing Loan'}]};
+    if(path.endsWith('/mappings'))return {charges:[],documents:[]};
+    return {items:[]};
+  });
+  render(<ProductMasters request={request} session={{access_admin:true}}/>);
+  expect(await screen.findByRole('button',{name:'Personal / Employee Loan',exact:true})).toBeTruthy();
+  fireEvent.change(screen.getByRole('searchbox',{name:'Search products'}),{target:{value:'housing'}});
+  expect(screen.queryByRole('button',{name:'Personal / Employee Loan',exact:true})).toBeNull();
+  fireEvent.click(screen.getByRole('button',{name:'Housing Loan',exact:true}));
+  expect(await screen.findByRole('dialog',{name:'Product details and approval'})).toBeTruthy();
+});

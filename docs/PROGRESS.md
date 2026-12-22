@@ -425,3 +425,9 @@ classification and test fixture import issues; corrected, full suites rerun. No 
 database or live vendor tests; native file links/iframe previews, individual screen-action
 coverage, unnamed field hints and exhaustive disabled-control explanations remain open.
 No deployment. Stop here until the user confirms next.
+
+## 22 Dec 2026 — latest specification, Step 2 (partial)
+
+Baseline: remote development abce974e76730abd058e88470f0f2f260bc14bf4; verified local tree a35d5c73b4ec94b9427049c8b3782433d51b3d3b. Existing reference master CRUD retained; added record history snapshots and filtered pagination, simple reference forms/list filters, searchable product-name landing list. No data migration or destructive operations. Other versioned masters remain unchanged.
+
+Verification in Linux: pytest 422 passed, 8 subtests passed, 13 warnings. Vitest 204 passed / 43 files on the final frontend code; build passed with existing large-chunk / dependency warnings. Ruff F821/F401 and compileall passed; full Ruff failed: baseline 633 findings, changed tree 632. Initial Playwright launch failed (system Chromium missing); reused available Chromium 158 binary and reran all fixture specs: 18 passed, 4 live MySQL tests skipped, 0 failed. New reference master history/product list bounds passed at 1366/1536/1920; fixed a discovered header/drawer button overlap. Real MySQL, Windows and exhaustive visual checks of all screens remain unverified. Do not claim full Step 2 completion.

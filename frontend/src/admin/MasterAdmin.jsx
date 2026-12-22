@@ -1,4 +1,4 @@
-import React,{useEffect,useMemo,useState} from 'react';
+import React,{useEffect,useMemo,useRef,useState} from 'react';
 import {ConfirmDialog,DataTable,DiffViewer,FileUploader,FormDrawer,StatusChip} from './SharedComponents';
 
 const today=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kolkata'}).format(new Date());
@@ -60,38 +60,53 @@ function validateField(key,label,type,value){
 function MasterForm({resource,schema,form,setForm,lookups,disabled=false}){
   return <div className="admin-form-grid">{schema.fields.map(([key,label,type,choices,required])=>{
     const value=form[key]??'';const update=next=>setForm(current=>({...current,[key]:next}));
-    if(type==='checkbox')return <label className="admin-check" key={key}><input type="checkbox" checked={Boolean(value)} onChange={event=>update(event.target.checked)}/>{label}</label>;
+    if(type==='checkbox')return <label className="admin-check" key={key}><input name={key} type="checkbox" checked={Boolean(value)} disabled={disabled} title={disabled?"Only an authorized administrator can edit this record.":undefined} onChange={event=>update(event.target.checked)}/>{label}</label>;
     if(type==='select'||type==='multi'){
       const list=Array.isArray(choices)?options(choices):(lookups[choices]||[]).map(item=>({value:String(item.id),label:item.name||item.branch_code||item.pincode||item.code||`#${item.id}`}));
-      return <label key={key}>{label}{type==='multi'?<select disabled={disabled} multiple required={required} value={value} onChange={event=>update([...event.target.selectedOptions].map(option=>option.value))}>{list.map(option=><option key={option.value} value={option.value}>{option.label}</option>)}</select>:<select disabled={disabled} required={required} value={value} onChange={event=>update(event.target.value)}><option value="">Select…</option>{list.map(option=><option key={option.value} value={option.value}>{option.label}</option>)}</select>}{type==='multi'&&<small>Use Ctrl/Cmd to select multiple.</small>}</label>;
+      return <label key={key}>{label}{type==='multi'?<select name={key} disabled={disabled} title={disabled?"Only an authorized administrator can edit this record.":undefined} multiple required={required} value={value} onChange={event=>update([...event.target.selectedOptions].map(option=>option.value))}>{list.map(option=><option key={option.value} value={option.value}>{option.label}</option>)}</select>:<select name={key} disabled={disabled} title={disabled?"Only an authorized administrator can edit this record.":undefined} required={required} value={value} onChange={event=>update(event.target.value)}><option value="">Select…</option>{list.map(option=><option key={option.value} value={option.value}>{option.label}</option>)}</select>}{type==='multi'&&<small>Use Ctrl/Cmd to select multiple.</small>}</label>;
     }
-    const control=type==='json'||type==='textarea'?<textarea disabled={disabled} rows={type==='json'?6:4} required={required} value={value} onChange={event=>update(event.target.value)} />:<input disabled={disabled} type={['date','time','number','email','tel'].includes(type)?type:'text'} required={required} min={type==='number'?0:undefined} maxLength={type==='text'?500:undefined} pattern={key==='pincode'?'[0-9]{6}':key==='pan_number'?'[A-Za-z]{5}[0-9]{4}[A-Za-z]':key==='ifsc_prefix'?'[A-Za-z]{4}':undefined} value={value} onChange={event=>update(type==='number'&&event.target.value!==''?Number(event.target.value):event.target.value)} />;
+    const control=type==='json'||type==='textarea'?<textarea name={key} disabled={disabled} title={disabled?"Only an authorized administrator can edit this record.":undefined} rows={type==='json'?6:4} required={required} value={value} onChange={event=>update(event.target.value)} />:<input name={key} disabled={disabled} title={disabled?"Only an authorized administrator can edit this record.":undefined} type={['date','time','number','email','tel'].includes(type)?type:'text'} required={required} min={type==='number'?0:undefined} maxLength={type==='text'?500:undefined} pattern={key==='pincode'?'[0-9]{6}':key==='pan_number'?'[A-Za-z]{5}[0-9]{4}[A-Za-z]':key==='ifsc_prefix'?'[A-Za-z]{4}':undefined} value={value} onChange={event=>update(type==='number'&&event.target.value!==''?Number(event.target.value):event.target.value)} />;
     return <label className={type==='json'||type==='textarea'?'admin-field-wide':''} key={key}>{label}{control}{key==='bank_account_number'&&<small>Stored encrypted; only the masked value is shown after saving.</small>}</label>;
   })}</div>;
 }
 
 export default function MasterAdmin({screen,request,session,branch}){
-  const resourceSchema=common()[screen];const isTemplate=screen==='notification_templates';
+  const sourceSchema=common()[screen];
+  const calendar=['holidays','weekly_offs','working_hours'].includes(screen);
+  const resourceSchema=sourceSchema&&{...sourceSchema,fields:sourceSchema.fields.filter(([key])=>calendar||!['effective_from','effective_to'].includes(key))};const isTemplate=screen==='notification_templates';
   const schema=isTemplate?{title:'Notification templates',route:'/notification/templates',fields:[['template_code','Template code','text',null,true],['channel','Channel','select',['SMS','WHATSAPP','EMAIL'],true],['event_name','Event name','text',null,true],['language','Language','select',['English','Telugu'],true],['variables','Variables · comma separated','text'],['subject','Subject','text'],['body','Message body · use {variable}','textarea',null,true],['effective_from','Effective from','date'],['effective_to','Effective to','date']]}:resourceSchema;
-  const [rows,setRows]=useState([]);const [lookups,setLookups]=useState({});const [loading,setLoading]=useState(true);const [saving,setSaving]=useState(false);const [error,setError]=useState('');const [search,setSearch]=useState('');const [status,setStatus]=useState('');const [drawer,setDrawer]=useState(false);const [selected,setSelected]=useState(null);const [form,setForm]=useState({});const [confirm,setConfirm]=useState(null);const [reason,setReason]=useState('');const [history,setHistory]=useState([]);const [uploadFile,setUploadFile]=useState(null);const [bulk,setBulk]=useState(null);const [bulkOpen,setBulkOpen]=useState(false);
+  const [rows,setRows]=useState([]);const [lookups,setLookups]=useState({});const [loading,setLoading]=useState(true);const [saving,setSaving]=useState(false);const [error,setError]=useState('');const [search,setSearch]=useState('');const [status,setStatus]=useState('');const [drawer,setDrawer]=useState(false);const [selected,setSelected]=useState(null);const [form,setForm]=useState({});const [confirm,setConfirm]=useState(null);const [reason,setReason]=useState('');const [history,setHistory]=useState([]);const [historyOpen,setHistoryOpen]=useState(false);const [historyLoading,setHistoryLoading]=useState(false);const [historyError,setHistoryError]=useState('');const [uploadFile,setUploadFile]=useState(null);const [bulk,setBulk]=useState(null);const [bulkOpen,setBulkOpen]=useState(false);
   const checker=Boolean(session?.can_approve_policy||session?.access_admin);
-  const maker=Boolean(session?.access_admin||session?.can_edit_policy);
+  const maker=Boolean(session?.access_admin||(isTemplate&&session?.can_edit_policy));
   const pageTitle=schema?.title||'Master';
-  async function reload(){setLoading(true);setError('');try{const params=new URLSearchParams({page:'1',page_size:'200'});if(search)params.set('search',search);let result;
-      if(isTemplate)result=await request(`${schema.route}?${params.toString()}`);
-      else result=await request(`${schema.route}?${params.toString()}`);
-      setRows(result.items||[]);
-    }catch(failure){setError(failure.message);setRows([]);}finally{setLoading(false);}}
+  const historyRequest=useRef(0);const listRequest=useRef(0);
+  async function allPages(route,params={}) {
+    const records=[];let page=1;
+    for(;;page++){
+      const result=await request(route+'?'+new URLSearchParams({...params,page:String(page),page_size:'200'}));
+      const items=result.items||[];records.push(...items);
+      if(items.length<200||records.length>=Number(result.total??Infinity))return records;
+    }
+  }
+  async function reload(){const token=++listRequest.current;setLoading(true);setError('');try{const result=await allPages(schema.route);if(token===listRequest.current)setRows(result);}
+    catch(failure){if(token===listRequest.current){setError(failure.message);setRows([]);}}finally{if(token===listRequest.current)setLoading(false);}}
   useEffect(()=>{let active=true;(async()=>{setLoading(true);try{
-    const resources=['states','cities','pincodes'];const calls=resources.map(async name=>{try{const result=await request(`/masters/${name}?page=1&page_size=200`);return[name,result.items||[]];}catch{return[name,[]];}});
-    try{const result=await request('/org/branches');calls.push(Promise.resolve(['branches',result.items||[]]));}catch{calls.push(Promise.resolve(['branches',[]]));}
+    const resources=[...new Set((schema?.fields||[]).map(([, , ,choices])=>choices).filter(choices=>['states','cities','pincodes'].includes(choices)))];const calls=resources.map(async name=>{try{return[name,await allPages(`/masters/${name}`)];}catch{return[name,[]];}});
+    if((schema?.fields||[]).some(([, , , choices])=>choices==='branches')){try{const result=await request('/org/branches');calls.push(Promise.resolve(['branches',result.items||[]]));}catch{calls.push(Promise.resolve(['branches',[]]));}}
     const values=await Promise.all(calls);if(active)setLookups(Object.fromEntries(values));
-  }catch{} })();return()=>{active=false;};},[]);
-  useEffect(()=>{reload();},[schema?.route,search]);
-  async function openNew(){setSelected(null);setForm(startValues(schema,null));setError('');setDrawer(true);}
-  async function openEdit(row){setSelected(row);setForm(startValues(schema,row));setError('');setDrawer(true);setHistory([]);
-    if(isTemplate){try{const result=await request(`${schema.route}?page=1&page_size=200`);setHistory((result.items||[]).filter(item=>item.template_code===row.template_code));}catch{}}
-    else {try{const params=new URLSearchParams({module:'masters',entity:screen,page:'1',page_size:'200'});const result=await request('/audit/events?'+params.toString());setHistory((result.items||[]).filter(item=>String(item.entity_id)===String(row.id)).reverse());}catch{}}
+  }catch{} })();return()=>{active=false;};},[schema?.route]);
+  useEffect(()=>{reload();return()=>{listRequest.current++;historyRequest.current++;};},[schema?.route]);
+  async function openNew(){historyRequest.current++;setSelected(null);setHistoryOpen(false);setForm(startValues(schema,null));setError('');setDrawer(true);}
+  function openEdit(row){historyRequest.current++;setSelected(row);setForm(startValues(schema,row));setError('');setDrawer(true);setHistory([]);setHistoryOpen(false);setHistoryError('');}
+  async function loadHistory(){
+    if(historyOpen){historyRequest.current++;setHistoryOpen(false);return;}
+    const token=++historyRequest.current;
+    setHistoryOpen(true);setHistoryLoading(true);setHistoryError('');
+    try{
+      const result=isTemplate?(await allPages(schema.route)).filter(item=>item.template_code===selected.template_code):await allPages('/masters/audit-events',{entity:screen,entity_id:String(selected.id)});
+      if(token===historyRequest.current)setHistory(result);
+    }catch(failure){if(token===historyRequest.current)setHistoryError(failure.message||'History could not be loaded.');}
+    finally{if(token===historyRequest.current)setHistoryLoading(false);}
   }
   async function save(event){event.preventDefault();setSaving(true);setError('');try{
     let payload=shapePayload(screen,form,schema);if(isTemplate)payload={...payload,variables:String(payload.variables||'').split(',').map(value=>value.trim()).filter(Boolean)};
@@ -117,24 +132,24 @@ export default function MasterAdmin({screen,request,session,branch}){
       screen==='weekly_offs'?['scope','state_id','branch_id','weekday','week_of_month','status']:
       screen==='working_hours'?['scope','state_id','branch_id','opens_at','closes_at','status']:
       ['branch_id','pincode_id','status','effective_from','effective_to'];
-    const result=keys.map(key=>({key,label:formatLabel(key),render:key==='status'||key==='approval_status'?row=><StatusChip value={row.approval_status||row.status} needsReview={row.needs_review}/>:key==='needs_review'?row=><StatusChip value={row.status} needsReview={row.needs_review}/>:key==='contact'||key==='bank_details_masked'?row=>JSON.stringify(row[key]||'—'):undefined}));
+    const result=keys.filter(key=>isTemplate||calendar||!['effective_from','effective_to'].includes(key)).map(key=>({key,label:formatLabel(key),render:key==='status'||key==='approval_status'?row=><StatusChip value={row.approval_status||row.status} needsReview={row.needs_review}/>:key==='needs_review'?row=><StatusChip value={row.status} needsReview={row.needs_review}/>:key==='contact'||key==='bank_details_masked'?row=>JSON.stringify(row[key]||'—'):undefined}));
     if(isTemplate)result.push({key:'approval_actions',label:'Approval',render:row=>row.approval_status==='DRAFT_PENDING_APPROVAL'&&checker&&row.maker_id!==session?.employee_id?<span className="template-approval-actions"><button type="button" className="text-action" onClick={()=>decide(row,true)}>Approve</button><button type="button" className="text-action danger" onClick={()=>decide(row,false)}>Reject</button></span>:row.approval_status==='DRAFT_PENDING_APPROVAL'&&row.maker_id===session?.employee_id?<span className="muted-copy">Waiting for another checker</span>:<span>—</span>});
     return result;
   },[screen,isTemplate]);
-  const dirty=JSON.stringify(form)!==JSON.stringify(selected?startValues(schema,selected):startValues(schema,null));
+  const dirty=Boolean(schema)&&JSON.stringify(form)!==JSON.stringify(selected?startValues(schema,selected):startValues(schema,null));
   if(!schema)return <section className="admin-empty"><h2>Admin settings</h2><p>Choose a master from the left menu to manage it.</p></section>;
   return <section className="admin-master-page">
-    <div className="page-heading"><div><span className="eyebrow">ADMIN MASTERS</span><h1>{pageTitle}</h1><p>Search, review effective dates, and manage approved master data.</p></div><div className="admin-heading-actions">{(screen==='vendors'||screen==='pincodes')&&<button className="secondary" onClick={()=>{setBulkOpen(value=>!value);setBulk(null);}}>Bulk upload</button>}{maker&&<button className="accent" onClick={openNew}>Add {pageTitle.replace(/s$/,'')}</button>}</div></div>
+    <div className="page-heading"><div><span className="eyebrow">ADMIN MASTERS</span><h1>{pageTitle}</h1><p>{isTemplate?'Manage notification templates.':'Search and edit master records. Changes are recorded in History.'}</p></div><div className="admin-heading-actions">{(screen==='vendors'||screen==='pincodes')&&<button className="secondary" onClick={()=>{setBulkOpen(value=>!value);setBulk(null);}}>Bulk upload</button>}{maker&&<button className="accent" onClick={openNew}>Add {pageTitle.replace(/s$/,'')}</button>}</div></div>
     {error&&<div className="alert" role="alert">{error}</div>}
     {bulkOpen&&<section className="panel admin-bulk-panel"><div className="section-title"><div><span className="eyebrow">SAFE EXCEL IMPORT</span><h2>{pageTitle} upload</h2><p>Download a template, validate every row, then commit only when the dry run is clear.</p></div><button className="secondary" onClick={()=>setBulkOpen(false)}>Close</button></div><div className="admin-bulk-actions"><button className="secondary" onClick={downloadTemplate}>Download template</button><FileUploader file={uploadFile} onChange={file=>{setUploadFile(file);setBulk(null);}}/><button className="accent" disabled={!uploadFile||saving} onClick={dryRun}>{saving?'Checking…':'Run dry-run'}</button></div>{bulk&&<div className="admin-bulk-results"><strong>{bulk.valid_rows} valid · {bulk.error_rows} errors</strong>{bulk.errors?.length>0&&<div className="admin-table-scroll"><table><thead><tr><th>Row</th><th>Record</th><th>Error</th></tr></thead><tbody>{bulk.errors.map((item,index)=><tr key={index}><td>{item.row}</td><td>{item.data?.name||item.data?.pincode||'—'}</td><td>{item.message}</td></tr>)}</tbody></table></div>}<button className="accent" disabled={!bulk.commit_allowed||saving} onClick={commitBulk}>Confirm and commit</button></div>}</section>}
-    <DataTable rows={rows} columns={columns} loading={loading} search={search} onSearch={setSearch} pageSize={12} onOpen={openEdit} onDelete={maker?row=>{setConfirm(row);setReason('');}:undefined} filters={{status,onStatus:setStatus}} emptyText={`No ${pageTitle.toLowerCase()} match your search.`} actions={undefined}/>
-    <FormDrawer open={drawer} title={`${selected?'View / edit':'Add'} ${pageTitle.replace(/s$/,'')}`} dirty={dirty&&maker} onClose={()=>setDrawer(false)} footer={<><button type="button" className="secondary" onClick={()=>setDrawer(false)}>Close</button>{maker&&<button className="accent" form="master-record-form" disabled={saving}>{saving?'Saving…':selected?'Save changes':'Create draft'}</button>}</>}>
+    <DataTable key={screen} rows={rows} columns={columns} loading={loading} search={search} onSearch={setSearch} pageSize={12} onOpen={openEdit} onDelete={maker?row=>{setConfirm(row);setReason('');}:undefined} filters={{status,onStatus:setStatus}} currentOnly={!isTemplate} facets={schema.fields.filter(([key,,type])=>type==='select'&&key!=='status').map(([key,label,,choices])=>({key,label,format:value=>Array.isArray(choices)?value.replaceAll('_',' '):(lookups[choices]||[]).find(item=>String(item.id)===value)?.name||value}))} emptyText={`No ${pageTitle.toLowerCase()} match your search.`} actions={undefined}/>
+    <FormDrawer open={drawer} title={`${selected?'View / edit':'Add'} ${pageTitle.replace(/s$/,'')}`} dirty={dirty&&maker} onClose={()=>setDrawer(false)} footer={<><button type="button" className="secondary" onClick={()=>setDrawer(false)}>Close</button>{maker&&<button className="accent" form="master-record-form" disabled={saving} title={saving?"A save is in progress":undefined}>{saving?'Saving…':selected?'Save changes':isTemplate?'Create draft':'Create record'}</button>}</>}>
       <form id="master-record-form" onSubmit={save} noValidate>
         {error&&<div className="alert" role="alert">{error}</div>}
-        {selected&&<div className="admin-record-summary"><span>Record #{selected.id} · Version {selected.version||1}</span><StatusChip value={selected.approval_status||selected.status} needsReview={selected.needs_review}/></div>}
+        {selected&&<div className="admin-record-summary"><span>Record #{selected.id}{isTemplate?` · Version ${selected.version||1}`:''}</span><StatusChip value={selected.approval_status||selected.status} needsReview={selected.needs_review}/></div>}
         <MasterForm resource={screen} schema={schema} form={form} setForm={setForm} lookups={lookups} disabled={!maker}/>
-        <div className="admin-validation-note"><small>API validation is also applied when you save. Bank account details remain masked.</small></div>
-        {history.length>0&&<section className="admin-version-history"><h3>Version / change history</h3>{history.map((event,index)=><article key={event.id||index}><strong>{event.action||`Version ${event.version}`}</strong><small>{event.occurred_at||event.updated_at||event.created_at||'—'} · {event.actor_id||event.maker_id||'—'}</small><DiffViewer oldValue={event.payload?.old_value||event.old_value} newValue={event.payload?.new_value||event.payload||event}/></article>)}</section>}
+        <div className="admin-validation-note">{!maker&&<p>Read-only. Only an authorized administrator can edit this master.</p>}<small>API validation is also applied when you save. Bank account details remain masked.</small></div>
+        {selected&&<section className="admin-version-history"><button type="button" className="secondary" aria-expanded={historyOpen} onClick={loadHistory}>{historyOpen?'Hide history':'History'}</button>{historyOpen&&<><h3>Change history</h3>{historyLoading?<p role="status">Loading history…</p>:historyError?<p role="alert">{historyError}</p>:!history.length?<p>No recorded changes.</p>:history.map((event,index)=><article key={event.id||index}><strong>{event.action||`Version ${event.version}`}</strong><small>{event.occurred_at||event.updated_at||event.created_at||'—'} · Employee {event.actor_id||event.maker_id||'—'}</small>{!isTemplate&&!event.payload?.old_value&&!event.payload?.new_value?<p>Earlier event: before and after values were not recorded.</p>:<DiffViewer oldValue={event.payload?.old_value||event.old_value} newValue={event.payload?.new_value||event.new_value||(isTemplate?event:null)}/>}</article>)}</>}</section>}
       </form>
     </FormDrawer>
     <ConfirmDialog open={Boolean(confirm)} title={`Deactivate ${pageTitle.replace(/s$/,'')}`} message="This will soft-delete the record. The record remains in audit history." reason={reason} requiresReason onReasonChange={setReason} onCancel={()=>setConfirm(null)} onConfirm={remove} busy={saving}/>

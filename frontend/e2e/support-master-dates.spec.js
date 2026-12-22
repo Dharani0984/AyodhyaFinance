@@ -31,11 +31,12 @@ test('reference masters save blank effective dates on real MySQL',async({page,re
   await page.getByRole('button',{name:'Cities',exact:true}).click();
   await expect(page.getByRole('heading',{name:'Cities'})).toBeVisible();
   await page.getByRole('button',{name:'Open',exact:true}).first().click();
-  await page.getByLabel('Effective from',{exact:true}).fill('');
-  await page.getByLabel('Effective to',{exact:true}).fill('');
+  await expect(page.getByLabel('Effective from',{exact:true})).toHaveCount(0);
+  await expect(page.getByLabel('Effective to',{exact:true})).toHaveCount(0);
   const saved=page.waitForResponse(r=>r.request().method()==='PUT'&&r.url().includes('/api/masters/cities/'));
   await page.getByRole('button',{name:'Save changes'}).click();
   const response=await saved;
   expect(response.status(),await response.text()).toBe(200);
-  expect(response.request().postDataJSON()).toMatchObject({effective_from:null,effective_to:null});
+  expect(response.request().postDataJSON()).not.toHaveProperty('effective_from');
+  expect(response.request().postDataJSON()).not.toHaveProperty('effective_to');
 });

@@ -187,3 +187,17 @@ Reported means the scenario is recorded but has not been reproduced on a seeded 
 | ALERT-03 | High | Raw development exception message/traceback/path removed from error boundary and detail component. Sanitized metadata and production envelope tested. |
 | ALERT-04 | Medium | Reused field mapping with fallback for matching named fields. Exhaustive per-field and per-screen checks (especially unnamed controls) remain open. |
 | ALERT-05 | High | Browser launch failed because chromium executable is absent; installer ECONNRESET. MySQL cannot create Unix socket. Playwright 0 executed/21 launch failures; widths, actual login flows and every disabled-control explanation unverified. Run scripts/test.ps1 and scripts/e2e.ps1 locally; do not treat as complete release sign-off. |
+
+## Latest specification — Step 2 outstanding defects
+
+| ID | Status | Defect |
+|---|---|---|
+| S2-01 | Partial | Reference master editor/list no longer exposes version and technical effective dates; legacy columns/API preserved and calendar dates still govern TAT. |
+| S2-02 | Open | Products, charges, policies, document/checklist/notification templates still have legacy approval/version flows. Need atomic direct writes, immutable historical revisions, migration and case snapshot regression before removing those controls. |
+| S2-03 | Open | Teams, deviations, company profile, stamping rules need individual audit, migration, direct-edit and history tests. |
+| S2-04 | Partial | Products landing list is names/search; the existing product editor is not yet converted to tabs. |
+| S2-05 | Partial | Reference history has old/new values for new events only. Older missing snapshots cannot be reconstructed reliably. Full-list loading may need server-side filters/export for very large catalogs. |
+| S2-06 | Unverified | Live MySQL, current master changes against existing frozen loan cases, Windows and all-screen visual layout. New history drawer and product list passed focused browser bounds checks at 1366/1536/1920 using a recovered Chromium executable. |
+| S2-07 | Open | Full ruff check remains nonzero (632 findings versus 633 baseline); required F821/F401 subset passes. No blanket lint cleanup attempted. |
+
+Step 3 remains untouched.

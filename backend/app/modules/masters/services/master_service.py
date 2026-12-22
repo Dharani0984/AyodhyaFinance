@@ -159,7 +159,8 @@ def _mask_vendor(row):
 def _record_audit(connection, resource, record_id, action, actor_id, payload, old_value=None, new_value=None):
     event_id = str(uuid.uuid4())
     occurred_at = datetime.now(timezone.utc).replace(tzinfo=None)
-    audit(connection, resource, record_id, action, actor_id, payload, event_id, occurred_at)
+    audit(connection, resource, record_id, action, actor_id,
+          jsonable_encoder({**payload, "old_value": old_value, "new_value": new_value}), event_id, occurred_at)
     return MasterAuditRecordedV1(event_id=event_id, entity=resource, entity_id=record_id,
         action=action, actor_id=actor_id, occurred_at=occurred_at.isoformat(),
         old_value=old_value, new_value=new_value if new_value is not None else payload)
@@ -245,8 +246,10 @@ def _insert_master(connection, resource, data, actor_id, now):
     if resource == "vendors":
         _resolve_vendor_mappings(connection, record_id, {"city_ids": city_ids, "branch_ids": branch_ids}, actor_id, now)
     row = connection.execute(select(target).where(target.c.id == record_id)).mappings().one()
-    event = _record_audit(connection, resource, record_id, "CREATE", actor_id, {"fields": sorted(data)})
-    return _serialize(connection, resource, row), event
+    output = _serialize(connection, resource, row)
+    event = _record_audit(connection, resource, record_id, "CREATE", actor_id, {"fields": sorted(data)},
+                          new_value=output)
+    return output, event
 
 
 def create_master(resource, data, actor_id):
@@ -299,7 +302,7 @@ def update_master(resource, record_id, data, actor_id):
     now = datetime.now(timezone.utc).replace(tzinfo=None)
     values.update(updated_by=actor_id, updated_at=now)
     with database("masters").begin() as connection:
-        current = connection.execute(select(target).where(target.c.id == record_id, target.c.deleted_at.is_(None))).mappings().one_or_none()
+        current = connection.execute(select(target).where(target.c.id == record_id, target.c.deleted_at.is_(None)).with_for_update()).mappings().one_or_none()
         if current is None:
             raise HTTPException(404, "Master record not found")
         # Validate the merged dates, including the unchanged endpoint of a partial update.
@@ -312,14 +315,14 @@ def update_master(resource, record_id, data, actor_id):
                 target.c.deleted_at.is_(None), target.c.status == "ACTIVE")).first()
             if duplicate:
                 raise HTTPException(409, "This pincode is already mapped to the selected city")
+        before = _serialize(connection, resource, current)
         connection.execute(target.update().where(target.c.id == record_id).values(**values))
         if resource == "vendors" and mappings:
             _resolve_vendor_mappings(connection, record_id, mappings, actor_id, now)
         row = connection.execute(select(target).where(target.c.id == record_id)).mappings().one()
-        safe_old = {key: current[key] for key in data if key in current and key not in {"bank_details", "bank_details_encrypted"}}
-        safe_new = {key: value for key, value in data.items() if key not in {"bank_details", "bank_details_encrypted"}}
-        event = _record_audit(connection, resource, record_id, "UPDATE", actor_id, {"fields": sorted(data)}, safe_old, safe_new)
         output = _serialize(connection, resource, row)
+        event = _record_audit(connection, resource, record_id, "UPDATE", actor_id,
+                              {"fields": sorted(data)}, before, output)
     _emit(event)
     return output
 
@@ -330,11 +333,15 @@ def delete_master(resource, record_id, actor_id, reason=None):
     target = table("masters", resource)
     now = datetime.now(timezone.utc).replace(tzinfo=None)
     with database("masters").begin() as connection:
-        result = connection.execute(target.update().where(target.c.id == record_id, target.c.deleted_at.is_(None))
-                                    .values(deleted_at=now, status="INACTIVE", updated_by=actor_id, updated_at=now))
-        if not result.rowcount:
+        current = connection.execute(select(target).where(target.c.id == record_id,
+            target.c.deleted_at.is_(None)).with_for_update()).mappings().one_or_none()
+        if current is None:
             raise HTTPException(404, "Master record not found")
+        before = _serialize(connection, resource, current)
+        connection.execute(target.update().where(target.c.id == record_id)
+                           .values(deleted_at=now, status="INACTIVE", updated_by=actor_id, updated_at=now))
+        row = connection.execute(select(target).where(target.c.id == record_id)).mappings().one()
         event = _record_audit(connection, resource, record_id, "SOFT_DELETE", actor_id,
-                              {"reason": reason} if reason else {})
+                              {"reason": reason} if reason else {}, before, _serialize(connection, resource, row))
     _emit(event)
     return {"id": record_id, "status": "DELETED"}

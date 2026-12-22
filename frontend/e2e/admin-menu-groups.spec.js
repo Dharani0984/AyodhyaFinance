@@ -5,6 +5,7 @@ async function openAdmin(page){
     const url=new URL(route.request().url());const path=url.pathname;
     let data={items:[],total:0,page:1,page_size:200};
     if(path.endsWith('/masters/products'))data={items:[{id:1,product_code:'PERSONAL_EMPLOYEE',sub_product_code:'STANDARD',product_name:'Personal / Employee Loan',version:1,is_active:true}]};
+    if(path.endsWith('/masters/products/1/mappings'))data={charges:[],documents:[]};
     if(path.endsWith('/workflow-configurations'))data={items:[],suggested_rules:[{name:'KFS',template_id:1,generation_stage:'SANCTION',verification_stage:'SANCTION',requirement:'MANDATORY',condition:'ALWAYS',signing_method:'DIGITAL',signers:['borrower','co_borrower'],estamp:false,per_guarantor:false,order:10},{name:'Consolidated loan document',template_id:null,generation_stage:'POST_OPS',verification_stage:'POST_OPS',requirement:'MANDATORY',condition:'ALWAYS',signing_method:'BOTH',signers:['borrower','co_borrower','guarantor','company'],estamp:true,per_guarantor:false,order:30}]};
     if(path.endsWith('/documents/templates'))data={items:[{id:1,title:'KFS',doc_code:'ABFPL/PL/LD-02',language:'EN',version:1,approval_status:'APPROVED',html_body:'<p>Fixture</p>'}]};
     if(path.endsWith('/workflow-master'))data={configuration:{stages:[]},menu_catalog:[],revision:1,can_edit:true};
@@ -67,4 +68,32 @@ test('isolated MySQL approved template inventory and all-stage configuration loa
   const api=await page.request.get('/api/documents/workflow-configurations?product_code=PERSONAL_EMPLOYEE&sub_product_code=STANDARD&language=EN');
   expect(api.status()).toBe(200);
   expect((await api.json()).items).toEqual([]);
+});
+
+test('reference master history and product names fit three desktop widths',async({page})=>{
+  await openAdmin(page);
+  await page.route('**/api/masters/banks?*',route=>route.fulfill({json:{items:[{id:1,name:'Fixture bank',ifsc_prefix:'ABCD',status:'ACTIVE'}],total:1}}));
+  await page.route('**/api/masters/audit-events?*',route=>route.fulfill({json:{items:[{id:1,action:'UPDATE',actor_id:1,occurred_at:'2026-12-22',payload:{old_value:{name:'Old bank'},new_value:{name:'Fixture bank'}}}],total:1}}));
+  await page.getByRole('button',{name:'Masters',exact:true}).click();
+  await page.getByRole('button',{name:'Banks',exact:true}).click();
+  await page.getByRole('button',{name:'Open',exact:true}).click();
+  const drawer=page.getByRole('dialog');
+  await expect(drawer.getByLabel('Effective from',{exact:true})).toHaveCount(0);
+  await drawer.getByRole('button',{name:'History',exact:true}).click();
+  await expect(drawer.getByText(/Old bank/)).toBeVisible();
+  for(const width of [1366,1536,1920]){
+    await page.setViewportSize({width,height:900});
+    const box=await drawer.boundingBox({timeout:5000});
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x+box.width).toBeLessThanOrEqual(width);
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth)).toBeTruthy();
+  }
+  await drawer.getByRole('button',{name:'Close drawer'}).click({timeout:5000});
+  await page.getByRole('button',{name:'Products',exact:true}).click();
+  await expect(page.getByRole('searchbox',{name:'Search products'})).toBeVisible();
+  await expect(page.getByRole('button',{name:'Personal / Employee Loan',exact:true})).toBeVisible();
+  for(const width of [1366,1536,1920]){
+    await page.setViewportSize({width,height:900});
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth)).toBeTruthy();
+  }
 });

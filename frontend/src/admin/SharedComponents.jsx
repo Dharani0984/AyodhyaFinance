@@ -9,17 +9,19 @@ export function StatusChip({value, needsReview=false}) {
 }
 
 function csvCell(value) {
-  const text = value == null ? '' : typeof value === 'object' ? JSON.stringify(value) : String(value);
+  let text = value == null ? '' : typeof value === 'object' ? JSON.stringify(value) : String(value);
+  if (typeof value === 'string' && /^[\s]*[=+@-]|^[\t\r\n]/.test(text)) text = "'" + text;
   return `"${text.replaceAll('"','""')}"`;
 }
 
-export function DataTable({rows=[], columns=[], rowKey='id', onOpen, onDelete, loading=false, emptyText='No records found.', pageSize=10, search='', onSearch, filters, actions, initialSortKey}) {
+export function DataTable({rows=[], columns=[], rowKey='id', onOpen, onDelete, loading=false, emptyText='No records found.', pageSize=10, search='', onSearch, filters, actions, initialSortKey, facets=[], currentOnly=false}) {
   const [sort, setSort] = useState({key: initialSortKey===undefined?(columns[0]?.key||''):initialSortKey, direction: 'asc'});
   const [page, setPage] = useState(1);
   const [visible, setVisible] = useState(columns.map(column=>column.key));
   const [columnMenu, setColumnMenu] = useState(false);
   const [localSearch,setLocalSearch]=useState('');
   const [localStatus,setLocalStatus]=useState('');
+  const [facetValues,setFacetValues]=useState({});
   const searchValue=onSearch?search:localSearch;
   const statusValue=filters?.onStatus?filters.status||'':localStatus;
   const filtered = useMemo(()=>{
@@ -32,16 +34,21 @@ export function DataTable({rows=[], columns=[], rowKey='id', onOpen, onDelete, l
       if(statusValue==='INACTIVE')return ['INACTIVE','REJECTED','DELETED'].includes(status);
       return status===statusValue.toUpperCase();
     });
+    for(const facet of facets){
+      if(facetValues[facet.key])result=result.filter(row=>String(row[facet.key]??'')===facetValues[facet.key]);
+    }
     if(sort.key) result=[...result].sort((a,b)=>{
       const left=a[sort.key]??'', right=b[sort.key]??'';
       const comparison=typeof left==='number'&&typeof right==='number'?left-right:String(left).localeCompare(String(right),undefined,{numeric:true,sensitivity:'base'});
       return sort.direction==='asc'?comparison:-comparison;
     });
     return result;
-  },[rows,columns,searchValue,statusValue,sort]);
-  useEffect(()=>setPage(1),[searchValue,statusValue,rows.length]);
+  },[rows,columns,searchValue,statusValue,sort,facets,facetValues]);
+  useEffect(()=>setPage(1),[searchValue,statusValue,rows.length,facetValues]);
   const maxPage=Math.max(1,Math.ceil(filtered.length/pageSize));
-  const current=filtered.slice((page-1)*pageSize,page*pageSize);
+  const safePage=Math.min(page,maxPage);
+  const current=filtered.slice((safePage-1)*pageSize,safePage*pageSize);
+  useEffect(()=>{if(page>maxPage)setPage(maxPage);},[page,maxPage]);
   function exportCsv(){
     const chosen=columns.filter(column=>visible.includes(column.key));
     const content=[chosen.map(column=>csvCell(column.label)).join(','),...filtered.map(row=>chosen.map(column=>csvCell(row[column.key])).join(','))].join('\r\n');
@@ -49,11 +56,12 @@ export function DataTable({rows=[], columns=[], rowKey='id', onOpen, onDelete, l
   }
   return <section className="admin-table-card">
     <div className="admin-table-tools"><label className="admin-search">Search<input type="search" aria-label="Search records" value={searchValue} onChange={event=>onSearch?onSearch(event.target.value):setLocalSearch(event.target.value)} placeholder="Search by name, type, applicant or status" /></label>
-      <label className="admin-filter">Status<select aria-label="Filter records by status" value={statusValue} onChange={event=>filters?.onStatus?filters.onStatus(event.target.value):setLocalStatus(event.target.value)}><option value="">All statuses</option><option value="ACTIVE">Active / approved</option><option value="INACTIVE">Inactive / rejected</option><option value="DRAFT_PENDING_APPROVAL">Draft / pending approval</option></select></label>
+      <label className="admin-filter">Status<select aria-label="Filter records by status" value={statusValue} onChange={event=>filters?.onStatus?filters.onStatus(event.target.value):setLocalStatus(event.target.value)}><option value="">All statuses</option><option value="ACTIVE">{currentOnly?"Active":"Active / approved"}</option><option value="INACTIVE">{currentOnly?"Inactive":"Inactive / rejected"}</option>{!currentOnly&&<option value="DRAFT_PENDING_APPROVAL">Draft / pending approval</option>}</select></label>
+      {facets.map(facet=><label className="admin-filter" key={facet.key}>{facet.label}<select aria-label={`Filter by ${facet.label}`} value={facetValues[facet.key]||''} onChange={event=>setFacetValues(current=>({...current,[facet.key]:event.target.value}))}><option value="">All</option>{[...new Set(rows.map(row=>String(row[facet.key]??'')).filter(Boolean))].sort().map(value=><option key={value} value={value}>{facet.format?.(value)||value.replaceAll('_',' ')}</option>)}</select></label>)}
       <div className="admin-table-actions">{actions}<div className="admin-column-picker"><button type="button" className="secondary" aria-expanded={columnMenu} onClick={()=>setColumnMenu(value=>!value)}>Columns</button>{columnMenu&&<div className="admin-column-menu">{columns.map(column=><label key={column.key}><input type="checkbox" checked={visible.includes(column.key)} onChange={event=>setVisible(current=>event.target.checked?[...current,column.key]:current.filter(key=>key!==column.key))}/>{column.label}</label>)}</div>}</div><button type="button" className="secondary" onClick={exportCsv}>Export CSV</button></div>
     </div>
     {loading?<div className="admin-table-state" role="status">Loading records…</div>:!filtered.length?<div className="admin-table-state">{emptyText}</div>:<div className="admin-table-scroll"><table><thead><tr>{columns.filter(column=>visible.includes(column.key)).map(column=><th key={column.key}><button type="button" className="admin-sort" onClick={()=>setSort(current=>({key:column.key,direction:current.key===column.key&&current.direction==='asc'?'desc':'asc'}))}>{column.label}{sort.key===column.key?(sort.direction==='asc'?' ↑':' ↓'):''}</button></th>)}{(onOpen||onDelete)&&<th>Actions</th>}</tr></thead><tbody>{current.map(row=><tr key={row[rowKey]}>{columns.filter(column=>visible.includes(column.key)).map(column=><td key={column.key}>{column.render?column.render(row):row[column.key]??'—'}</td>)}{(onOpen||onDelete)&&<td className="admin-row-actions">{onOpen&&<button type="button" className="text-action" onClick={()=>onOpen(row)}>Open</button>}{onDelete&&<button type="button" className="text-action danger" onClick={()=>onDelete(row)}>Deactivate</button>}</td>}</tr>)}</tbody></table></div>}
-    <div className="admin-table-footer"><span>{filtered.length?`${(page-1)*pageSize+1}–${Math.min(page*pageSize,filtered.length)} of ${filtered.length}`:'0 records'}</span><div><button type="button" className="secondary" disabled={page<=1} onClick={()=>setPage(value=>value-1)}>Previous</button><span>Page {page} of {maxPage}</span><button type="button" className="secondary" disabled={page>=maxPage} onClick={()=>setPage(value=>value+1)}>Next</button></div></div>
+    <div className="admin-table-footer"><span>{filtered.length?`${(page-1)*pageSize+1}–${Math.min(page*pageSize,filtered.length)} of ${filtered.length}`:'0 records'}</span><div><button type="button" className="secondary" disabled={page<=1} title={page<=1?"Already on the first page":undefined} onClick={()=>setPage(value=>value-1)}>Previous</button><span>Page {page} of {maxPage}</span><button type="button" className="secondary" disabled={page>=maxPage} title={page>=maxPage?"Already on the last page":undefined} onClick={()=>setPage(value=>value+1)}>Next</button></div></div>
   </section>;
 }
 

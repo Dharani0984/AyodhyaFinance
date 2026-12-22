@@ -55,3 +55,6 @@
 .workflow-config-checks strong{flex-basis:100%;font-size:13px}
 .workflow-config-stage>button,.workflow-config-rule>button{justify-self:start}
 .workflow-document-config details li{overflow-wrap:anywhere}
+
+.catalog-product-list{display:grid;gap:8px;margin-top:12px;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr))}
+.catalog-product-list button{white-space:normal;text-align:left;min-height:44px;overflow-wrap:anywhere}
