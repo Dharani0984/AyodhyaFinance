@@ -21,6 +21,8 @@ describe('Workflow feedback',()=>{
       act(()=>vi.advanceTimersByTime(5001));
       expect(screen.getAllByLabelText('Dismiss message')).toHaveLength(1);
       act(()=>vi.advanceTimersByTime(3000));
+      expect(screen.getByRole('alert')).toBeTruthy();
+      fireEvent.click(screen.getByLabelText('Dismiss message'));
       expect(screen.queryByRole('alert')).toBeNull();
     }finally{vi.useRealTimers();}
   });

@@ -177,3 +177,13 @@ Reported means the scenario is recorded but has not been reproduced on a seeded 
 | DOC-PARTY-01 | High | New uploads can be tagged to a saved borrower, co-applicant or guarantor and filtered in subsequent case views. Cross-case or ambiguous references are rejected and related-party evidence does not satisfy the primary checklist. Existing untagged evidence and signed artifacts are not relabelled. |
 | DOC-QUERY-02 | High | Application Query now reads and writes real case queries; downstream actions use branch-scoped assignee and reviewer authority. The shared cross-case query inbox and dual-signer vendor verification remain open. |
 | DOC-TAT-01 | High | Downstream case and task views account for open, responded and reopened clarification pauses and use working hours on resume. Exact historical windows unavailable before migration are not backfilled. Other allocation and Credit TAT clocks were not changed. |
+
+## Confirmed ten-step workflow — Step 1 Alerts
+
+| ID | Severity | Status |
+|---|---|---|
+| ALERT-01 | High | Shared API client bypasses for uploads and bulk downloads removed; action and HTTP outcome regression tests pass. Native browser links/embedded previews remain unverified/non-central. |
+| ALERT-02 | High | Bottom-right auto-expiring errors and redundant admin toast renderers replaced with top-right existing provider and persistent errors. Blocking mutation dialog and safe request reference tested in jsdom. |
+| ALERT-03 | High | Raw development exception message/traceback/path removed from error boundary and detail component. Sanitized metadata and production envelope tested. |
+| ALERT-04 | Medium | Reused field mapping with fallback for matching named fields. Exhaustive per-field and per-screen checks (especially unnamed controls) remain open. |
+| ALERT-05 | High | Browser launch failed because chromium executable is absent; installer ECONNRESET. MySQL cannot create Unix socket. Playwright 0 executed/21 launch failures; widths, actual login flows and every disabled-control explanation unverified. Run scripts/test.ps1 and scripts/e2e.ps1 locally; do not treat as complete release sign-off. |

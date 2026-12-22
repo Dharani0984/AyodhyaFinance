@@ -2,7 +2,7 @@ import CaseDocumentPolicy from './CaseDocumentPolicy';
 import {FeedbackProvider, LoadState, useToast} from './WorkflowUI.jsx';
 import React, {useEffect, useState} from 'react';
 import {createRoot} from 'react-dom/client';
-import {formatApiError} from './apiError';
+import {request} from './apiClient';
 import logo from './assets/ayodhya-finance.webp';
 import EmployeeAccess from './EmployeeAccess';
 import OrgMasters from './OrgMasters';
@@ -116,51 +116,6 @@ function financialFieldErrors(message) {
   return errors;
 }
 
-async function request(path, payload, method = payload === undefined ? 'GET' : 'POST') {
-  const requestId=globalThis.crypto?.randomUUID?.()||`${Date.now()}-${Math.random().toString(16).slice(2)}`;
-  const headers={'X-Request-ID':requestId};
-  if (payload !== undefined && !(payload instanceof FormData)) headers['Content-Type']='application/json';
-  let response;
-  try {
-    response = await fetch('/api' + path, {
-      method,
-      headers,
-      credentials:'include',
-      body: payload === undefined ? undefined : payload instanceof FormData ? payload : JSON.stringify(payload),
-    });
-  } catch {
-    const failure=new Error('Unable to reach the service. Check your connection and retry.');
-    failure.requestId=requestId;
-    throw failure;
-  }
-  const data = response.headers.get('content-type')?.includes('application/json')
-    ? await response.json().catch(() => null) : null;
-  if(response.status===401&&path!=='/login') window.dispatchEvent(new Event('ayodhya-session-expired'));
-  if (!response.ok || data === null) {
-    const serverDetail=data?.detail&&typeof data.detail==='object'?data.detail:{};
-    const serverTechnicalDetails=serverDetail.technical_details||null;
-    const referenceId=serverTechnicalDetails?.reference_id||serverDetail.reference_id||response.headers.get('X-Request-ID')||requestId;
-    const technicalDetails=serverTechnicalDetails||(serverDetail.diagnostics?{
-      reference_id:referenceId,request_path:path,exception_summary:'Document pack validation provenance',
-      diagnostics:serverDetail.diagnostics}:null);
-    const detailMessage=formatApiError(data);
-    const message = response.status >= 500 && serverDetail.code!=='PDF_RENDERER_UNAVAILABLE'
-      ? `Something went wrong while processing this request. Please retry. Reference: ${referenceId}`
-      : detailMessage || (data === null
-        ? 'Unable to reach the API. Check that FastAPI is running on port 8000.'
-        : 'Check the entered values.');
-    const failure=new Error(typeof message==='string'?message:'The request could not be completed.');
-    failure.status=response.status;
-    failure.responseData=data;
-    failure.requestId=referenceId;
-    failure.requestPath=technicalDetails?.request_path||path;
-    failure.field=serverDetail.field||null;
-    failure.validationErrors=serverDetail.errors||serverDetail.missing_fields||[];
-    failure.technicalDetails=technicalDetails;
-    throw failure;
-  }
-  return data;
-}
 
 const businessDate = new Intl.DateTimeFormat('en-CA', {timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit'});
 const dayLabel = new Intl.DateTimeFormat('en-IN', {timeZone: 'Asia/Kolkata', weekday: 'short'});
@@ -766,7 +721,6 @@ function App() {
       setDocumentPacks(packs.items||[]);setPackReadiness(readiness);
     }catch(failure){
       if(failure.status===422)failure.message='Pack generation is blocked by document validation. Complete the missing items below, then refresh readiness.';
-      else if(failure.responseData?.detail?.code==='PDF_RENDERER_UNAVAILABLE')failure.message=failure.responseData.detail.message;
       setPackFailure(failure);
       try{setPackReadiness(await request('/documents/applications/'+detail.id+'/packs/readiness'));}catch{}
     }

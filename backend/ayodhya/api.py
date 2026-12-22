@@ -2,24 +2,22 @@ import hashlib
 import asyncio
 import json
 import logging
-import os
 import secrets
 import re
 import uuid
-import traceback as traceback_module
 from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
 from app.shared.db import database, table
-from app.shared.api_errors import unhandled_error_detail
+from app.shared.api_errors import api_error_boundary
 from app.shared.security import password_hash
 from ayodhya.product_field_validation import validate_product_fields
 from app.modules.los.services.rule_registry import (evaluate_application_rules,
@@ -109,25 +107,11 @@ async def stop_allocation_maintenance():
 
 @app.middleware("http")
 async def log_unhandled_request_errors(request, call_next):
-    request_id = request.headers.get("X-Request-ID") or str(uuid.uuid4())
-    try:
-        response = await call_next(request)
-        try:
-            from app.modules.los.services.allocation_service import process_pending_stage_events
-            await asyncio.to_thread(process_pending_stage_events)
-        except Exception:
-            logger.exception("Could not process committed allocation stage events request_id=%s", request_id)
-        response.headers.setdefault("X-Request-ID", request_id)
-        return response
-    except Exception as exc:
-        trace = traceback_module.format_exc()
-        logger.error("Unhandled API request failure request_id=%s method=%s path=%s\n%s",
-            request_id, request.method, request.url.path, trace)
-        detail = unhandled_error_detail(request_id, request.url.path, exc, trace,
-            os.getenv("ENVIRONMENT", "production"))
-        response = JSONResponse(status_code=500, content={"detail": detail})
-        response.headers["X-Request-ID"] = request_id
-        return response
+    async def process_events():
+        from app.modules.los.services.allocation_service import process_pending_stage_events
+        await asyncio.to_thread(process_pending_stage_events)
+
+    return await api_error_boundary(request, call_next, process_events)
 
 
 event_bus.subscribe(BRANCH_CHANGED, BRANCH_CHANGED_VERSION, handle_branch_changed_v1)

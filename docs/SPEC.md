@@ -433,3 +433,27 @@ admin may review/clear/reopen. Existing Sales/Pre-Ops clarification permissions
 are retained. Responded queries still block progression until they are cleared.
 Sanction through Disbursal case and task views compute TAT from the approved
 working calendar, union overlapping pause windows and retain prior breaches.
+
+## Confirmed ten-step delivery — Step 1: Alerts (2026-12-22)
+
+The newer ten-step sequence supersedes conflicting earlier delivery assumptions. Step 1
+only: extend the existing FeedbackProvider; do not add a second toast framework. A
+single JSON/multipart/binary API client emits action outcomes (including read refresh,
+pending approval and explicit business failure). Save, upload, generate, signing,
+assignment, approval, rejection, send-back and query update share this path. Application
+and PSR uploads keep the form until a valid response. Read refresh messages coalesce.
+Success/warning/info dismiss automatically; errors stay until closed; immediate existing
+screen-specific success can replace the generic toast. A blocking mutation failure or
+explicit failed business result opens a keyboard-dismissible alert dialog with a reference,
+without clearing its toast. Named input validation retains existing inline mapping and
+adds fallback field hints in the originating form. Native invalid fields emit a warning.
+Server reference IDs are bounded and validated. Local-development technical details
+expose only reference, method, HTTP status and exception type, never raw SQL, tracebacks,
+vendor payloads, credentials or dynamic request paths. Production UI does not show them.
+Existing approvals, data, workflow permissions and signed files remain unchanged.
+
+Verification boundary: native browser document links/iframe previews are not AJAX actions
+and still need conversion to the shared file client; forms without matching named controls
+still rely on their existing inline validation. Individual endpoint/screen action coverage,
+every disabled-control explanation and actual browser layout must be verified before a
+complete Step 1 sign-off. No master or signing workflow changes are included.

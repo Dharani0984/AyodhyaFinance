@@ -1,13 +1,13 @@
 .app-shell,.feedback-stack,.workflow-confirm{--space:8px;--pad:16px;--gutter:24px}
-.feedback-stack{position:fixed;inset:auto 16px 16px auto;width:min(400px,calc(100vw - 32px));display:grid;gap:var(--space);max-height:60vh;overflow:auto;z-index:10000}
+.feedback-stack{position:fixed;inset:72px 16px auto auto;width:min(400px,calc(100vw - 32px));display:grid;gap:var(--space);max-height:60vh;overflow:auto;z-index:10000;pointer-events:none}
 .feedback-item{display:flex;align-items:center;gap:var(--space);padding:var(--pad);background:#1945ac;color:white;border-radius:8px;overflow-wrap:anywhere}
 .feedback-item strong{text-transform:capitalize}
 .feedback-item.success{background:#116148}
 .feedback-item.warning{background:#854600}
 .feedback-item.error{background:#a32424}
-.feedback-item button{color:white;background:transparent;border:1px solid currentColor;margin-left:auto;min-width:32px;padding:4px}
+.feedback-copy{min-width:0;display:grid;gap:4px}.feedback-copy small{font-size:11px;overflow-wrap:anywhere}.feedback-item button{pointer-events:auto;color:white;background:transparent;border:1px solid currentColor;margin-left:auto;min-width:32px;padding:4px}
 .workflow-confirm{border:0;border-radius:16px;padding:var(--gutter);max-width:min(440px,90vw)}
-.workflow-confirm::backdrop{background:#101b3080}
+.feedback-modal{max-width:min(500px,calc(100vw - 32px));max-height:calc(100dvh - 32px);overflow:auto;overflow-wrap:anywhere}.feedback-reference{font-size:12px;color:#526178}.workflow-confirm::backdrop{background:#101b3080}
 .workflow-confirm footer,.workflow-retry{display:flex;align-items:center;gap:var(--space);flex-wrap:wrap}
 .workflow-confirm footer{justify-content:flex-end}
 .workflow-confirm .danger{background:#aa2424;color:white}

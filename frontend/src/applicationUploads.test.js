@@ -11,7 +11,7 @@ describe('application upload forms', () => {
     const input = document.createElement('input');
     input.name = 'document_code'; input.value = 'aadhaar';
     form.append(input); document.body.append(form);
-    const fetcher = vi.fn().mockResolvedValue({ok: true, json: async () => ({id: 12, status: 'queued'})});
+    const fetcher = vi.fn().mockImplementation(async()=>Response.json({id:12,status:'queued'}));
 
     const result = await uploadAndResetForm(form, '/documents', {fetcher});
     expect(result.id).toBe(12);
@@ -28,7 +28,7 @@ describe('application upload forms', () => {
     const body = new FormData(form);
     body.append('files', new File(['image'], 'house.png', {type:'image/png'}));
     type.disabled = true;
-    const fetcher = vi.fn().mockResolvedValue({ok:true,json:async()=>({items:[{id:1}]})});
+    const fetcher = vi.fn().mockResolvedValue(Response.json({items:[{id:1}]}));
     await uploadAndResetForm(form, '/psr/photos', {body,fetcher});
     const sent = fetcher.mock.calls[0][1].body;
     expect(sent.get('photo_types')).toBe('house');
@@ -39,7 +39,7 @@ describe('application upload forms', () => {
     const form = document.createElement('form');
     const input = document.createElement('input');
     input.name = 'file'; input.value = 'keep'; form.append(input); document.body.append(form);
-    const fetcher = vi.fn().mockResolvedValue({ok: false, json: async () => ({detail: {message: 'Unsupported file', errors: [{message: 'Use PDF'}]}})});
+    const fetcher = vi.fn().mockResolvedValue(Response.json({detail:{message:'Unsupported file',errors:[{message:'Use PDF'}]}},{status:422}));
     await expect(uploadAndResetForm(form, '/documents', {fetcher})).rejects.toThrow('Unsupported file · Use PDF');
     expect(input.value).toBe('keep');
   });

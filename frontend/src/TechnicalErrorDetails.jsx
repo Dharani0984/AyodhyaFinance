@@ -1,14 +1,15 @@
 import React from 'react';
 
 export default function TechnicalErrorDetails({failure}) {
-  if(!failure?.technicalDetails)return null;
+  if(!import.meta.env.DEV||!failure?.technicalDetails)return null;
   const details=failure.technicalDetails;
+  const type=/^[A-Za-z_][A-Za-z0-9_]{0,79}$/.test(details.exception_summary||'')?details.exception_summary:null;
   return <details className="technical-error-details">
     <summary>Show technical details</summary>
-    <p><strong>Reference:</strong> {details.reference_id||failure.requestId||'—'}</p>
-    <p><strong>Request:</strong> {details.request_path||failure.requestPath||'—'}</p>
-    <p><strong>Error:</strong> {details.exception_summary||'—'}</p>
-    {details.diagnostics&&<pre className="pack-diagnostic-json" aria-label="Document pack data diagnostics">{JSON.stringify(details.diagnostics,null,2)}</pre>}
-    <textarea aria-label="Technical traceback" readOnly rows="8" value={details.traceback||''}/>
+    <p><strong>Reference:</strong> {failure.requestId||'Unavailable'}</p>
+    {details.method&&<p><strong>Method:</strong> {details.method}</p>}
+    {Number.isInteger(details.status)&&<p><strong>HTTP status:</strong> {details.status}</p>}
+    {type&&<p><strong>Error type:</strong> {type}</p>}
+    <p>Use the reference to locate the detailed server log.</p>
   </details>;
 }

@@ -399,3 +399,29 @@ Use the existing local demo password. Sign out between accounts. Do not reset da
 - Still open: complete cross-case query inbox and configured per-party signing
   and QC for multiple guarantors; approved Kotak form and mapping; live SignDesk/
   Easebuzz; and live MySQL Credit-to-payout acceptance. No UAT/production deployment.
+
+## Confirmed ten-step workflow — Step 1 Alerts
+
+Audited directly against Dharani0984/AyodhyaFinance development f6b482a (three
+commits beyond 827a875). Audit:
+| Area | Existing | Step 1 change |
+|---|---|---|
+| API | Shared main.jsx request, direct fetches in bulk masters, screening and application/PSR upload helper | Central apiClient, JSON, multipart and binary operations; static contract guards direct fetch calls |
+| Feedback | Existing bottom-right provider, multiple local admin toasts, auto-expiring errors | One provider, top-right stack, persistent errors, four types, read aggregation, modal and reference |
+| Validation | Application mapping and per-screen messages | Reused mapping, named-form fallback, native invalid warning |
+| Diagnostics | Development traceback and raw path | Safe reference and exception type only; production detail UI hidden |
+| Data | Existing workflow/approvals | No data migration, no permission or maker-checker change |
+
+Actual backend test run: 421 passed, 8 subtests passed, 13 warnings (isolated middleware
+HTTP reference/error test included). Frontend: 201 passed across 42 files; production build
+passed (existing dependency/bundle warnings). Ruff F821/F401 and compileall passed.
+Playwright attempted: 21 failed to start Chromium (launcher exists but binary is absent);
+0 browser cases executed. Browser installation failed with ECONNRESET. Isolated MySQL
+initialization succeeded, but server startup failed because the environment disallows
+Unix socket creation; live browser tests and all three viewport widths are unverified.
+Added browser regression for persistent error, modal reference, dev detail and inline
+field error including 1366, 1536 and 1920 widths. Earlier unit runs caught assignment label
+classification and test fixture import issues; corrected, full suites rerun. No customer
+database or live vendor tests; native file links/iframe previews, individual screen-action
+coverage, unnamed field hints and exhaustive disabled-control explanations remain open.
+No deployment. Stop here until the user confirms next.
