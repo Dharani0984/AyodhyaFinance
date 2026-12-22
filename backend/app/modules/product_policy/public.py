@@ -5,7 +5,7 @@ from decimal import Decimal
 from sqlalchemy import select
 
 from app.shared.db import database, table
-from app.shared.product_document_mapping import mapped_document_rows
+from app.shared.product_document_mapping import current_master_rows, mapped_document_rows, master_applies
 from app.shared.events.bus import event_bus
 from .services.policy_engine import ProductUnavailable
 from app.shared.events.contracts import (
@@ -256,10 +256,10 @@ def get_application_product(product_code, sub_product_code, as_of_date=None):
     catalog = get_document_catalog(product["product_code"], product["sub_product_code"], day, version=product["version"])
     # Independent mandatory assignments are part of both Sales and Pre-Ops readiness,
     # even if a mapped document master later becomes unavailable.
-    if any(item.get("mapping_revision") is not None for item in catalog):
+    if any(item.get("mapping_revision") is not None or item.get("master_managed") for item in catalog):
         from app.shared.rule_registry import normalize_document_code
         required = {normalize_document_code(code) for code in configuration.get("required_documents") or []}
-        required.update(normalize_document_code(item["document_code"]) for item in catalog if item["mandatory"])
+        required.update(normalize_document_code(item["document_code"]) for item in catalog if item["mandatory"] and (not item.get("master_config") or "BORROWER" in item["master_config"]["applies_to"]))
         configuration["required_documents"] = sorted(required)
     return {
         "id": product["id"], "product_code": product["product_code"],
@@ -272,6 +272,7 @@ def get_application_product(product_code, sub_product_code, as_of_date=None):
         "configuration": configuration,
         "document_checklist": [item for item in catalog if item["upload_available"]],
         "document_configuration": catalog,
+        "post_sanction_documents": get_post_sanction_documents(product),
         "policies": {key: (row.get("policy_value") if isinstance(row.get("policy_value"), dict)
                            else {"value": row.get("policy_value")}) for key, row in policies.items()},
         "policy_versions": {key: row.get("version") for key, row in policies.items()},
@@ -317,8 +318,22 @@ def get_document_catalog(product_code, sub_product_code, as_of_date=None, *, ver
             "allowed_formats": row["allowed_formats"], "max_size_mb": row["max_size_mb"],
             "needs_review": row["needs_review"], "version": row["version"], "status": status,
             "mapping_revision": row["mapping_revision"],
+            "master_managed": row.get("master_managed", False),
+            "master_config": row.get("master_config"),
             "upload_available": reason is None, "configuration_reason": reason})
     return result
+
+
+def get_post_sanction_documents(product):
+    """Display only; Step 6 owns execution and signing."""
+    from datetime import date
+    documents = table("los", "document_checklist_versions")
+    with database("los").connect() as connection:
+        return [{"document_code": row["document_type"], "name": row["name"],
+                 "mandatory": row["mandatory"], **row["master_config"]}
+                for row in current_master_rows(connection, documents, date.today())
+                if row["master_config"]["phase"] == "POST_SANCTION"
+                and master_applies(row["master_config"], product)]
 
 
 def get_document_checklist(product_code, sub_product_code, as_of_date=None):

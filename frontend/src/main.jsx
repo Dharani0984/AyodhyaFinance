@@ -1283,7 +1283,7 @@ function App() {
   const documentSubstages = detailTab==='Evidence' ? ['Query'] : activeDocumentStage === 'PSR' ? ['PSR Business','PSR Residence','PSR Address'] : activeDocumentStage === 'Guarantor' ? ['Guarantor'] : stageSubstages[activeDocumentStage] || [];
   const documentCategoryOptions = buildDocumentCategoryOptions({
     requiredDocuments:detail?.product_configuration?.required_documents||detail?.configuration?.required_documents||[],
-    documentChecklist:detail?.document_checklist||[],
+    documentChecklist:[...(detail?.document_checklist||[]),...(!["Application","Pre-Ops","Credit","Pre-Sanction"].includes(activeDocumentStage)?(detail?.post_sanction_documents||[]):[])],
   });
   const documentCategoryDefault = defaultDocumentCategory({stage:activeDocumentStage,psrSubTab,detailTab,options:documentCategoryOptions});
   const evidenceParties=documentPartyOptions(sections.co_applicants_guarantors?.payload);
@@ -1552,6 +1552,7 @@ function App() {
             {detailTab==='Documents'&&<DocumentPartySelect options={evidenceParties} disabled={busy}/>}
             <label>Choose image or PDF<input type="file" name="file" accept="application/pdf,image/jpeg,image/png,image/webp" required /></label><button className="accent" disabled={busy}>Upload evidence</button>
           </form>
+          {detailTab==='Documents'&&<details className="panel"><summary>Document requirements from Documents master</summary><ul>{[...(detail?.document_checklist||[]),...(!["Application","Pre-Ops","Credit","Pre-Sanction"].includes(viewedStage)?(detail?.post_sanction_documents||[]):[])].map(item=><li key={item.document_code||item.code}>{item.name} · {item.mandatory?'Mandatory':'Optional'} · {(item.master_config?.applies_to||item.applies_to||[item.applicant_type]).filter(Boolean).map(x=>({BORROWER:'Applicant',CO_BORROWER:'Co-applicant',GUARANTOR:'Guarantor'}[x]||x)).join(', ')}</li>)}</ul></details>}
           {detailTab==='Documents'&&<div className="document-workspace" style={{'--document-list-width':`${documentChecklistWidth}px`}}>
             <div className="document-checklist"><div className="document-checklist-head"><strong>Document checklist</strong><span>{visibleEvidence.length} files</span></div>{visibleEvidence.map(file=>{const url='/api'+base+'/cases/'+encodeURIComponent(number)+'/documents/'+file.id+'/download';const selected=String(previewDocument?.id)===String(file.id);return <article key={file.id} className={`document-checklist-row ${selected?'selected':''}`}>
               <button type="button" className="document-checklist-select" onClick={()=>setSelectedDocumentId(file.id)} title={file.file_name} aria-label={`Preview ${file.file_name}`}><span className="document-checkmark">{file.review_status==='VERIFIED'?'✓':'•'}</span><span className="document-checklist-name">{file.file_name}<small>{file.stage} · {file.sub_stage} · {file.category?.replaceAll('_',' ')} · {evidencePartyLabel(file.party_reference,evidenceParties)}</small></span><span className="document-review-state">{displayName(file.review_status||'PENDING')}</span></button>

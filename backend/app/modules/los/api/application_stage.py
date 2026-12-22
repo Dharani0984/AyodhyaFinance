@@ -34,7 +34,7 @@ from app.modules.los.services.application_clock import application_clocks
 from app.modules.los.services.application_rules import active_product_pan_matches, age_in_years, matches_step_owner, product_limit_failures, valid_mobile
 from app.modules.los.services.rule_registry import missing_required_fields, section_validation_rule
 from app.modules.los.services.customer_onboarding import clean_draft, validate_profile, borrower_projection
-from app.modules.los.services.document_parties import validate_document_party, is_case_checklist_evidence
+from app.modules.los.services.document_parties import validate_document_party, is_case_checklist_evidence, validate_master_party, append_master_party_readiness, borrower_requirement
 from app.modules.los.services.nominee import application_parties, sync_nominee_from_party, validate_nominee
 
 logger = logging.getLogger("ayodhya.application_stage")
@@ -65,7 +65,7 @@ def create_application_stage_router(actor_dependency):
         if mandatory:
             configuration["application_stage"] = {**app, "mandatory_sections": mandatory}
         for item in product.get("document_configuration", product.get("document_checklist")) or []:
-            if item.get("mandatory") and (item.get("upload_available", True) or
+            if borrower_requirement(item) and (item.get("upload_available", True) or
                     item.get("configuration_reason") == "Upload formats or size limit not configured"):
                 code = item.get("document_code") or item.get("code")
                 if code and code.lower() not in {doc.lower() for doc in required_documents}:
@@ -780,12 +780,13 @@ def create_application_stage_router(actor_dependency):
         case_id = row["id"]
         saved = {item["section_code"]: dict(item) for item in connection.execute(
             select(sections).where(sections.c.case_id == case_id)).mappings()}
-        uploaded = [{**item, "category": item["document_code"]} for item in intake_documents(connection, row)
-                    if is_case_checklist_evidence(item)]
+        all_uploaded = [{**item, "category": item["document_code"]} for item in intake_documents(connection, row)]
+        uploaded = [item for item in all_uploaded if is_case_checklist_evidence(item)]
         photos = connection.execute(select(psr_photos).where(psr_photos.c.case_id == case_id)).mappings().all()
         readiness = evaluate_application_rules(application_readiness_config(product),
             product_fields=row.get("payload") or {}, sections=saved, documents=uploaded,
             queries=case_queries(connection, row), photos=photos)
+        append_master_party_readiness(readiness, product.get("document_checklist"), saved, all_uploaded)
         state = dict(row["step_state"] or {})
         if not row["application_number"]:
             return readiness, state, row["step"]
@@ -856,12 +857,14 @@ def create_application_stage_router(actor_dependency):
         readiness_documents = [{**dict(item), "category": item.get("document_code")} for item in documents if is_case_checklist_evidence(item)]
         application_readiness = evaluate_application_rules(configuration,
             product_fields=row.get("payload") or {}, sections=saved_sections, documents=readiness_documents, queries=queries, photos=psr_rows)
+        append_master_party_readiness(application_readiness, product_master.get("document_checklist"), saved_sections, documents)
         return {**row, **linked_customer(row, include_profile=True), "product_configuration": configuration, "queries": queries, "application_clocks": clocks,
             "branch_name": branch_master.get("name") if branch_master else None,
             "product_name": product_master.get("product_name"),
             "fee_breakup": fee_breakup,
             "workflow_stages": workflow_stages,
             "document_checklist": product_master.get("document_checklist") or [],
+            "post_sanction_documents": product_master.get("post_sanction_documents") or [],
             "document_requirements": application_document_requirements(product_master.get("document_checklist"),
                 application_readiness, readiness_documents, product_master.get("document_configuration")),
             "application_readiness": application_readiness,
@@ -1041,8 +1044,9 @@ def create_application_stage_router(actor_dependency):
         with database("los").begin() as connection:
             row = lock_case(connection, case_id)
             payload = connection.scalar(select(sections.c.payload).where(sections.c.case_id == case_id,
-                sections.c.section_code == "co_applicants_guarantors")) if isinstance(party_reference, str) and party_reference else None
+                sections.c.section_code == "co_applicants_guarantors"))
             reference = validate_document_party(party_reference, payload) if isinstance(party_reference, str) else None
+            validate_master_party(specification, reference, payload)
             if reference and "party_reference" not in docs.c:
                 raise HTTPException(503, "Apply the LOS document-party migration before tagging new evidence.")
             storage_key = put_private_object(f"application/{case_id}/{uuid.uuid4().hex}_{safe_filename}", content,

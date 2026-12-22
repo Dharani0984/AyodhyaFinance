@@ -23,7 +23,7 @@ from ayodhya.product_field_validation import validate_product_fields
 from app.modules.los.services.rule_registry import (evaluate_application_rules,
     missing_required_fields, section_validation_rule)
 from app.modules.los.services.application_section_access import can_resume_application_entry
-from app.modules.los.services.document_parties import validate_document_party, case_checklist_evidence
+from app.modules.los.services.document_parties import validate_document_party, case_checklist_evidence, validate_master_party, borrower_requirement, append_master_party_readiness, master_party_requirements, is_case_checklist_evidence
 from app.modules.los.services.application_queries import (
     count_blocking_queries, lock_query_case, query_permissions,
 )
@@ -988,6 +988,8 @@ def case_detail(branch: int, number: str, user: Actor, *, allow_unavailable=Fals
         accepted_documents = connection.execute(select(preops_documents.c.category).where(
             preops_documents.c.application_id == row["id"], preops_documents.c.review_status == "VERIFIED", case_checklist_evidence(preops_documents)
         )).scalars().all() if row else []
+        all_case_documents = connection.execute(select(preops_documents).where(
+            preops_documents.c.application_id == row["id"])).mappings().all() if row else []
         open_queries = count_blocking_queries(connection, preops_queries, row["id"]) if row else 0
     if row is None:
         raise HTTPException(404, "Application not found")
@@ -1006,18 +1008,6 @@ def case_detail(branch: int, number: str, user: Actor, *, allow_unavailable=Fals
     preops_state = dict(preops_state_row) if preops_state_row else {}
     preops_results = preops_state.get("kyc_results") or {}
     screening = preops_state.get("screening") or {}
-    checklist = record.get("document_checklist") or (record.get("configuration") or {}).get("document_checklist") or []
-    required_documents = {item.get("document_code") or item.get("code") for item in checklist if item.get("mandatory")}
-    required_documents.update((record.get("configuration") or {}).get("required_documents") or [])
-    preops_context = {"required_documents": sorted(required_documents - {None}),
-        "accepted_documents": accepted_documents, "consent_recorded": bool((preops_state.get("kyc_consent") or {}).get("consented_at")),
-        "kyc_results": preops_results, "screening": screening, "open_query_count": open_queries or 0}
-    preops_completed = preops_state.get("completed_steps") or []
-    preops_step_state = {}
-    for preops_step in ("Document Scrutiny", "KYC Verification", "Screening (dedupe, bureau, CERSAI)", "Query Clearance"):
-        result = evaluate_preops_readiness(preops_step, preops_context)
-        preops_step_state[preops_step] = preops_step_completion_state(preops_step, preops_completed, result,
-            preops_state.get("step_state") or {})
     branch_record = branch_snapshot(user, branch)
     try:
         product_record = get_application_product(record["product_code"], record["sub_product_code"])
@@ -1048,6 +1038,18 @@ def case_detail(branch: int, number: str, user: Actor, *, allow_unavailable=Fals
         "Agreement Verification", "eSign", "eNACH Mandate", "Pre-disbursement Clearance",
         "QC Checklist", "Rework", "QC Approval", "Bank Verification", "Disbursement Request",
         "Disbursement Approval", "Payout (UTR)"}}
+    checklist = product_record.get("document_checklist") or []
+    required_documents = {item.get("document_code") or item.get("code") for item in checklist if borrower_requirement(item)}
+    required_documents.update((product_record.get("configuration") or {}).get("required_documents") or [])
+    preops_context = {"required_documents": sorted(required_documents - {None}),
+        "accepted_documents": accepted_documents, "party_requirements": master_party_requirements(checklist, record["sections"].get("co_applicants_guarantors"), all_case_documents, verified=True), "consent_recorded": bool((preops_state.get("kyc_consent") or {}).get("consented_at")),
+        "kyc_results": preops_results, "screening": screening, "open_query_count": open_queries or 0}
+    preops_completed = preops_state.get("completed_steps") or []
+    preops_step_state = {}
+    for preops_step in ("Document Scrutiny", "KYC Verification", "Screening (dedupe, bureau, CERSAI)", "Query Clearance"):
+        result = evaluate_preops_readiness(preops_step, preops_context)
+        preops_step_state[preops_step] = preops_step_completion_state(preops_step, preops_completed, result,
+            preops_state.get("step_state") or {})
     product_fields = record.get("product_fields") or {}
     locked_breakup = product_fields.get("sanction_fee_breakup")
     fee_breakup = locked_breakup
@@ -1069,6 +1071,7 @@ def case_detail(branch: int, number: str, user: Actor, *, allow_unavailable=Fals
         "product_configuration": product_record.get("configuration") or {},
         "configuration": product_record.get("configuration") or {},
         "document_checklist": product_record.get("document_checklist") or [],
+        "post_sanction_documents": product_record.get("post_sanction_documents") or [],
         "fee_breakup": fee_breakup,
         "fee_breakup_locked": bool(locked_breakup),
         "step_state": {**(state_row or {}), **{key: value for key, value in (post_sanction_steps or {}).items()
@@ -1106,9 +1109,11 @@ def evaluate_case_readiness(record):
             intake.c.legacy_application_id == record["id"])).mappings().all()
     section_map = {item["section_code"]: dict(item) for item in saved_sections}
     configuration = record.get("product_configuration") or record.get("configuration") or {}
-    return evaluate_application_rules(configuration, record.get("product_fields") or {},
-        section_map, [dict(item) for item in saved_documents], [dict(item) for item in open_queries],
+    readiness = evaluate_application_rules(configuration, record.get("product_fields") or {},
+        section_map, [dict(item) for item in saved_documents if is_case_checklist_evidence(item)], [dict(item) for item in open_queries],
         [dict(item) for item in saved_photos])
+    append_master_party_readiness(readiness, record.get("document_checklist"), section_map, saved_documents)
+    return readiness
 
 
 @app.get("/api/branches/{branch}/cases/{number}/readiness")
@@ -1585,6 +1590,11 @@ async def upload_application_document(branch: int, number: str, user: Actor,
         "Sanction": "deviation", "Post-Ops": "agreement", "Disbursal": "disbursement", "QC": "qc"
     }.get(stage, "borrower"))
     category = category.strip().lower()
+    from app.shared.rule_registry import normalize_document_code
+    specification = next((item for item in record.get("document_checklist", [])
+                          if normalize_document_code(item.get("document_code")) == normalize_document_code(category)), None)
+    validate_master_party(specification, reference, payload)
+
     if not re.fullmatch(r"[a-z0-9_-]{2,64}", category):
         raise HTTPException(422, "Document category format is invalid")
     mime_type = (file.content_type or "").lower()

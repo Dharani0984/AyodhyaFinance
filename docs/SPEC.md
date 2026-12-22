@@ -497,3 +497,28 @@ Not implemented: direct current revision writes and safe migration for products/
 - The existing Teams screen now exposes a current name-only editor and record-scoped History, with search, status/scope filters, sorting, pagination and export. Only active teams may be renamed, by an administrator holding organization management permission. A reason and expected current name are required. Team ID/code, membership, manager, scope, dates and routing remain unchanged by this operation. Earlier pending routing requests preserve a subsequently renamed team; conflicting explicit rename requests must be reviewed again. Team creation, access changes and stage routing remain independent maker-checker operations.
 - The existing product customer-document mapping API accepts explicit administrator direct saves with the existing variant lock, expected product/current/pending IDs and full approved-document validation. Missing mandatory categories, duplicate categories, inactive document versions and pending legacy requests are rejected. Prior mappings remain in history and no loan terms version, signed file, application row or issued pack is rewritten. Administrator UI displays current checklist records plus earlier assigned entries when necessary; pending legacy mapping decisions remain protected. Existing checklist resolution for non-frozen cases still uses current policy.
 - Step 2 current-edit interfaces now cover the named master families, with protected access operations and unknown policy keys remaining under review. Internal historical versions/effective windows are intentionally retained; no bulk migration or deletion of historical values is performed. Retiring the separate document configuration screens and fixed signing configuration belongs to Step 3, not this change. Full MySQL and frozen-case verification, structured policy fields in place of JSON, and universal cross-master UI refinements remain unverified or outstanding.
+
+### Latest 10-step specification — Step 3: unified Documents master
+
+Masters > Documents (also accessible from Products > Documents) is the only visible document
+configuration editor. It maintains name, type (KYC and Pre-Sanction / Post-Sanction), category,
+sub-category, applicant/co-applicant/guarantor applicability, mandatory, product scope (empty
+means all), active status and audit reason. The category choices include Identity, Address,
+Income, Bank, Property or Asset, Photographs, Agreement, Insurance, Welcome letter and
+Repayment schedule. The state-based stamping rule master remains for Step 6; the legacy
+product signing and template configuration screens are no longer exposed in this menu.
+
+LOS migration 0051 adds nullable metadata to the existing checklist history. Existing rows
+and exact per-product mapping revisions remain intact; unedited legacy entries are projected
+into the new master without broadening their scope or approving drafts. An authorized admin's
+explicit current save adds a new historical record and overrides legacy assignments for that
+document code. Inactive or out-of-scope entries are excluded; approved mandatory product policy
+cannot be removed by master edits. Existing upload size/format constraints are retained. New
+entries default to PDF/JPG/JPEG/PNG, 10 MB, review required. Party-specific requirements use
+the saved case party reference; borrower evidence cannot satisfy a co-applicant or guarantor
+requirement. Post-Sanction catalogue entries are displayed in later-stage Documents without
+entering Application readiness. They do not generate or sign documents yet.
+
+Preserve issued and signed evidence, approvals, and legacy template execution until Step 6.
+Legacy APIs remain for compatibility with stored cases; no storage deletion, legal wording
+replacement, or vendor transport change is authorized in Step 3.

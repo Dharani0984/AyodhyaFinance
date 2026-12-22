@@ -1,5 +1,5 @@
 import React from 'react';
-import {fireEvent,render,screen,waitFor} from '@testing-library/react';
+import {fireEvent,render,screen,waitFor,within} from '@testing-library/react';
 import {describe,it,expect,vi} from 'vitest';
 import ProductMasters from './ProductMasters';
 import PolicyMaster from './PolicyMaster';
@@ -27,30 +27,23 @@ function setup(session){
   render(<ProductMasters request={request} session={session} initialTab="Documents"/>);
   return request;
 }
-describe('Product document mapping',()=>{
-  it('shows exact product mapping, submits missing mandatory document without changing approved version',async()=>{
-    const request=setup({can_edit_policy:true});
-    expect(await screen.findByText('Effective product',{exact:false})).toBeTruthy();
-    fireEvent.change(screen.getByLabelText('Product / version'),{target:{value:'10'}});
-    fireEvent.change(screen.getByLabelText('Product mapping'),{target:{value:'UNMAPPED'}});
-    expect(screen.getByRole('row',{name:/PAN/})).toBeTruthy();
-    expect(screen.queryByRole('row',{name:/^Aadhaar/})).toBeNull();
-    fireEvent.click(screen.getByRole('button',{name:'Open product document mapping'}));
-    expect(await screen.findByText(/Missing mandatory mappings: PAN/i)).toBeTruthy();
-    fireEvent.click(screen.getByRole('checkbox',{name:'Include PAN v1'}));
-    fireEvent.change(screen.getByLabelText('Change reason'),{target:{value:'Repair missing PAN'}});
-    fireEvent.click(screen.getByRole('button',{name:'Submit mapping for approval'}));
-    await waitFor(()=>expect(request).toHaveBeenCalledWith('/masters/document-mappings/PERSONAL_EMPLOYEE/STANDARD',{product_version_id:10,expected_active_id:null,expected_pending_id:null,change_reason:'Repair missing PAN',items:[{document_version_id:1,mandatory:true,needs_review:false},{document_version_id:2,mandatory:true,needs_review:false}]},'POST'));
-    expect(request.mock.calls.some(([path,,method])=>path.startsWith('/masters/products/')&&method==='PUT')).toBe(false);
+describe('Single Documents master',()=>{
+  it('shows imported documents and removes legacy paths',async()=>{
+    setup({role_codes:['SUPER_ADMIN']});
+    expect(await screen.findByRole('row',{name:/Aadhaar/})).toBeTruthy();
+    for (const name of ['Customer document checklist','PDF document configuration','PDF templates'])
+      expect(screen.queryByRole('button',{name,exact:true})).toBeNull();
+    fireEvent.click(screen.getByRole('button',{name:'New document'}));
+    expect(screen.getByRole('dialog',{name:'Document details'})).toBeTruthy();
+    fireEvent.change(within(screen.getByRole('dialog')).getByRole('combobox',{name:'Type',exact:true}),{target:{value:'POST_SANCTION'}});
+    expect(within(screen.getByRole('dialog')).getByRole('combobox',{name:'Category',exact:true}).value).toBe('Agreement');
+    expect(screen.getByText('Products (none selected = all)')).toBeTruthy();
   });
-  it('allows checker to view mappings but not create a new draft or edit approved mapping',async()=>{
+  it('checker sees documents without edit permission',async()=>{
     setup({can_approve_policy:true});
-    await screen.findByText('Effective product',{exact:false});
-    fireEvent.change(screen.getByLabelText('Product / version'),{target:{value:'10'}});
-    fireEvent.click(screen.getByRole('button',{name:'Open product document mapping'}));
-    await screen.findByText(/Missing mandatory mappings: PAN/i);
-    expect(screen.queryByRole('button',{name:'Create new draft version'})).toBeNull();
-    expect(screen.getByRole('checkbox',{name:'Include PAN v1'}).disabled).toBe(true);
+    await screen.findByRole('row',{name:/Aadhaar/});
+    expect(screen.queryByRole('button',{name:'New document'})).toBeNull();
+    expect(screen.getByText(/Only master administrators/)).toBeTruthy();
   });
 });
 
@@ -159,4 +152,23 @@ it('saves current checklist mapping as admin without a new loan terms version',a
   fireEvent.click(screen.getByRole('button',{name:'Save current mapping'}));
   await waitFor(()=>expect(request).toHaveBeenCalledWith('/masters/document-mappings/PERSONAL_EMPLOYEE/STANDARD?direct=true',expect.objectContaining({product_version_id:10,expected_active_id:null,expected_pending_id:null,items:[{document_version_id:1,mandatory:true,needs_review:false},{document_version_id:2,mandatory:true,needs_review:false}]}),'POST'));
   expect(screen.queryByRole('button',{name:'Submit mapping for approval'})).toBeNull();
+});
+
+it('creates an administrator document with selected parties and product scope',async()=>{
+  const request=vi.fn(async(path,payload,method)=>{
+    if(path==='/masters/products')return {items:[approved]};
+    if(path==='/masters/documents?direct=true'&&method==='POST')return {id:99};
+    return {items:[]};
+  });
+  render(<ProductMasters request={request} session={{role_codes:['SUPER_ADMIN']}} initialTab="Documents"/>);
+  fireEvent.click(await screen.findByRole('button',{name:'New document'}));
+  const dialog=within(screen.getByRole('dialog'));
+  fireEvent.change(dialog.getByRole('textbox',{name:'Document name'}),{target:{value:'Extra bank statement'}});
+  fireEvent.click(dialog.getByRole('checkbox',{name:'Co-applicant'}));
+  await waitFor(()=>expect(dialog.getByRole('checkbox',{name:'Personal / Employee Loan / STANDARD'})).toBeTruthy());
+  fireEvent.click(dialog.getByRole('checkbox',{name:'Personal / Employee Loan / STANDARD'}));
+  fireEvent.click(dialog.getByRole('button',{name:'Save changes'}));
+  await waitFor(()=>expect(request).toHaveBeenCalledWith('/masters/documents?direct=true',expect.objectContaining({
+    document_type:'EXTRA_BANK_STATEMENT',master_config:expect.objectContaining({applies_to:['BORROWER','CO_BORROWER'],products:['PERSONAL_EMPLOYEE|STANDARD'],active:true})
+  }),'POST'));
 });

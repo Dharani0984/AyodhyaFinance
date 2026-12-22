@@ -27,27 +27,27 @@ test('Support menu opens Reason Codes',async({page})=>{await openAdmin(page);awa
 test('Governance menu opens Pending Approvals',async({page})=>{await openAdmin(page);await page.getByRole('button',{name:'Governance'}).click();await page.getByRole('button',{name:'Pending Approvals'}).click();await expect(page.getByRole('heading',{name:'Pending Approvals'})).toBeVisible();});
 test('Settings menu opens Settings',async({page})=>{await openAdmin(page);await page.getByRole('button',{name:'Settings',exact:true}).first().click();await page.getByRole('button',{name:'Settings',exact:true}).last().click();await expect(page.getByRole('heading',{name:'Settings'})).toBeVisible();});
 
-test('all-stage product configuration is one screen and fits three desktop widths',async({page})=>{
+test('one Documents master editor fits three desktop widths',async({page})=>{
   await openAdmin(page);
   await page.getByRole('button',{name:'Masters'}).click();
   await page.getByRole('button',{name:'Products',exact:true}).click();
-  await page.getByRole('button',{name:'PDF document configuration',exact:true}).click();
-  await expect(page.getByRole('heading',{name:'Product document configuration'})).toBeVisible();
-  await expect(page.getByRole('textbox',{name:'Document name'}).first()).toHaveValue('KFS');
-  await expect(page.getByRole('region',{name:'Application document configuration',exact:true})).toBeVisible();
-  await expect(page.getByRole('region',{name:'Post-Disbursement document configuration',exact:true})).toBeVisible();
-  await expect(page.getByText('Legacy execution configuration')).toHaveCount(0);
+  await page.getByRole('button',{name:'Documents',exact:true}).last().click();
+  for(const name of ['Customer document checklist','PDF document configuration','PDF templates'])
+    await expect(page.getByRole('button',{name,exact:true})).toHaveCount(0);
+  await page.getByRole('button',{name:'New document'}).click();
+  const editor=page.getByRole('dialog',{name:'Document details'});
+  await editor.getByRole('combobox',{name:'Type',exact:true}).selectOption('POST_SANCTION');
+  await expect(editor.getByRole('combobox',{name:'Category',exact:true})).toHaveValue('Agreement');
   for(const width of [1366,1536,1920]){
     await page.setViewportSize({width,height:900});
-    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth)).toBe(true);
-    expect(await page.locator('.workflow-config-rule').evaluateAll(nodes=>nodes.every(node=>node.scrollWidth<=node.clientWidth+1))).toBe(true);
+    const box=await editor.boundingBox();
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x+box.width).toBeLessThanOrEqual(width);
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth)).toBeTruthy();
   }
-  const postOps=page.getByRole('region',{name:'Post-Ops document configuration',exact:true});
-  await postOps.getByRole('button',{name:'Add Post-Ops document'}).click();
-  await expect(postOps.getByRole('textbox',{name:'Document name'})).toHaveCount(2);
 });
 
-test('isolated MySQL approved template inventory and all-stage configuration load through the real API',async({page})=>{
+test('isolated MySQL Documents master loads real catalogue',async({page})=>{
   test.skip(process.env.LOS_E2E!=='1','Requires isolated MySQL');
   const login=await page.request.post('/api/login',{data:{identifier:'SUPER01',password:process.env.DEMO_EMPLOYEE_PASSWORD}});
   expect(login.status()).toBe(200);
@@ -55,19 +55,11 @@ test('isolated MySQL approved template inventory and all-stage configuration loa
   await page.goto('/');
   await page.getByRole('button',{name:'Masters'}).click();
   await page.getByRole('button',{name:'Products',exact:true}).click();
-  await page.getByRole('button',{name:'PDF document configuration',exact:true}).click();
-  const scope=page.getByLabel('Product / sub-product');
-  await expect(scope.locator('option[value="PERSONAL_EMPLOYEE|STANDARD"]')).toHaveCount(1);
-  await expect(scope).toBeEnabled();
-  await scope.selectOption('PERSONAL_EMPLOYEE|STANDARD');
-  await expect(page.getByText('No approved workflow configuration yet.')).toBeVisible();
-  await expect(page.getByRole('region',{name:'Post-Ops document configuration',exact:true}).getByRole('textbox',{name:'Document name'}).first()).toHaveValue('Consolidated loan document');
-  await expect(page.getByRole('region',{name:'Sanction document configuration',exact:true}).getByRole('textbox',{name:'Document name'}).first()).toHaveValue('Key Facts Statement (KFS)');
-  await expect(page.getByRole('button',{name:'Save configuration draft'})).toBeDisabled();
-  // No defaults were approved by the load and no actual case or legal file was modified.
-  const api=await page.request.get('/api/documents/workflow-configurations?product_code=PERSONAL_EMPLOYEE&sub_product_code=STANDARD&language=EN');
+  await page.getByRole('button',{name:'Documents',exact:true}).last().click();
+  await expect(page.getByRole('button',{name:'New document'})).toBeVisible();
+  const api=await page.request.get('/api/masters/documents');
   expect(api.status()).toBe(200);
-  expect((await api.json()).items).toEqual([]);
+  expect((await api.json()).items.length).toBeGreaterThan(0);
 });
 
 test('reference master history and product names fit three desktop widths',async({page})=>{
@@ -136,8 +128,8 @@ test('current notification and PDF template editors fit three desktop widths',as
   }
   await editor.getByRole('button',{name:'Close drawer'}).click();
   await page.getByRole('button',{name:'Products',exact:true}).click();
-  await page.getByRole('button',{name:'PDF templates',exact:true}).click();
-  await page.getByRole('button',{name:'Edit',exact:true}).click();
+  await page.getByRole('button',{name:'Documents',exact:true}).last().click();
+  await page.getByRole('button',{name:'New document'}).click();
   const documentEditor=page.getByRole('dialog');
   await expect(documentEditor.getByRole('button',{name:'Save changes',exact:true})).toBeVisible();
   for(const width of [1366,1536,1920]){
@@ -187,9 +179,8 @@ test('admin team rename and current checklist mapping fit desktop widths',async(
   }
   await dialog.getByRole('button',{name:'Close drawer'}).click();
   await page.getByRole('button',{name:'Products',exact:true}).click();
-  await page.getByRole('button',{name:'Customer document checklist',exact:true}).click();
-  await page.getByLabel('Product / loan variant').selectOption('PERSONAL_EMPLOYEE/STANDARD');
-  await expect(page.getByRole('button',{name:'Save current mapping'})).toBeDisabled();
+  await page.getByRole('button',{name:'Documents',exact:true}).last().click();
+  await expect(page.getByRole('button',{name:'New document'})).toBeVisible();
   for(const width of [1366,1536,1920]){
     await page.setViewportSize({width,height:900});
     expect(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth)).toBeTruthy();

@@ -9,7 +9,7 @@ import uuid
 from cryptography.fernet import Fernet
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
-from app.modules.los.services.document_parties import case_checklist_evidence
+from app.modules.los.services.document_parties import master_party_requirements, borrower_requirement
 from sqlalchemy import func, select
 
 from app.modules.audit.public import make_event, publish_event
@@ -128,20 +128,22 @@ def create_preops_router(actor_dependency, identify, branch_access, case_loader,
         docs = table("los", "application_documents")
         queries = table("los", "application_queries")
         with database("los").connect() as connection:
-            document_rows = connection.execute(select(docs.c.category, docs.c.review_status).where(
-                docs.c.application_id == record["id"], case_checklist_evidence(docs))).mappings().all()
+            all_document_rows = connection.execute(select(docs).where(docs.c.application_id == record["id"])).mappings().all()
+            document_rows = [row for row in all_document_rows if row.get("party_reference") in (None, "BORROWER")]
             open_queries = connection.scalar(select(func.count()).select_from(queries).where(
                 queries.c.application_id == record["id"], queries.c.status.in_(["OPEN", "RESPONDED", "REOPENED"]))) or 0
         config = record.get("configuration") or {}
         checklist = record.get("document_checklist") or config.get("document_checklist") or []
         required = set(config.get("required_documents") or [])
-        required.update(item.get("document_code") or item.get("code") for item in checklist if item.get("mandatory"))
+        required.update(item.get("document_code") or item.get("code") for item in checklist if borrower_requirement(item))
         required.discard(None)
         accepted = {row["category"] for row in document_rows if row["review_status"] == "VERIFIED"}
         screening = state.get("screening") or {}
         screening = dict(screening) | {"cersai_enabled": bool(config.get("cersai_enabled", False)),
                                        "negative_list_enabled": negative_list_is_enabled(record)}
+        party_requirements = master_party_requirements(checklist, (record.get("sections") or {}).get("co_applicants_guarantors"), all_document_rows, verified=True)
         return {"required_documents": sorted(required), "accepted_documents": sorted(accepted),
+                "party_requirements": party_requirements,
                 "consent_recorded": bool((state.get("kyc_consent") or {}).get("consented_at")),
                 "kyc_results": state.get("kyc_results") or {}, "screening": screening,
                 "open_query_count": open_queries}

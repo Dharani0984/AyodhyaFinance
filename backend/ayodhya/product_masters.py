@@ -1,6 +1,7 @@
 """Versioned product, charge and document checklist masters."""
 from datetime import date, datetime, timezone
 from decimal import Decimal
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, model_validator
@@ -11,7 +12,7 @@ import uuid
 from app.modules.audit.public import make_event, publish_event
 from app.modules.product_policy.public import publish_snapshot
 from app.shared.rule_registry import normalize_document_code
-from app.shared.product_document_mapping import mapped_document_rows, mapping_revision
+from app.shared.product_document_mapping import mapped_document_rows, mapping_revision, master_applies
 
 
 DRAFT = "DRAFT_PENDING_APPROVAL"
@@ -700,6 +701,41 @@ def create_product_master_router(database, table, actor_dependency, identify):
         require_role(user, CHECKERS)
         return decide_version("charge_versions", version_id, data.remarks, user, False)
 
+    class SimpleDocumentConfig(BaseModel):
+        phase: Literal["KYC_PRE_SANCTION", "POST_SANCTION"]
+        category: str = Field(min_length=2, max_length=80)
+        sub_category: str = Field(default="", max_length=100)
+        applies_to: list[Literal["BORROWER", "CO_BORROWER", "GUARANTOR"]] = Field(min_length=1, max_length=3)
+        products: list[str] = Field(default_factory=list, max_length=200)
+        active: bool = True
+
+    def validate_simple_document(connection, data):
+        config = data.master_config.model_dump()
+        products = read_table("product_versions")
+        rows = connection.execute(select(products)).mappings().all()
+        known = {row["product_code"] for row in rows} | {
+            f'{row["product_code"]}|{row["sub_product_code"]}' for row in rows}
+        if set(config["products"]) - known:
+            raise HTTPException(422, {"field": "products", "message": "Select a known product."})
+        if len(set(config["applies_to"])) != len(config["applies_to"]):
+            raise HTTPException(422, {"field": "applies_to", "message": "Select each party only once."})
+        effective_ids = effective_product_ids(rows, date.today())
+        code = normalize_document_code(data.document_type)
+        documents = read_table("document_checklist_versions")
+        if any(normalize_document_code(existing) == code and existing != data.document_type
+               for existing in connection.scalars(select(documents.c.document_type).distinct())):
+            raise HTTPException(422, {"field": "name", "message": "An equivalent document already exists. Edit that record."})
+        for row in rows:
+            if row["id"] not in effective_ids:
+                continue
+            if code in required_variant_codes(connection, row) and (
+                not data.mandatory or not master_applies(config, row) or config["phase"] != "KYC_PRE_SANCTION"
+                or "BORROWER" not in config["applies_to"]
+            ):
+                raise HTTPException(422, {"field": "mandatory", "message":
+                    f'{row["product_name"]} policy requires this borrower document. Keep it active and mandatory.'})
+        return config
+
     class DocumentInput(BaseModel):
         document_type: str = Field(min_length=2, max_length=48, pattern="^[A-Z][A-Z0-9_]*$")
         name: str = Field(min_length=2, max_length=180)
@@ -708,6 +744,7 @@ def create_product_master_router(database, table, actor_dependency, identify):
         allowed_formats: list[str] = Field(min_length=1, max_length=20)
         max_size_mb: Decimal = Field(gt=0, le=1000)
         needs_review: bool = False
+        master_config: SimpleDocumentConfig | None = None
         effective_from: date = Field(default_factory=date.today)
         effective_to: date | None = None
         change_reason: str = Field(min_length=5, max_length=500)
@@ -781,6 +818,8 @@ def create_product_master_router(database, table, actor_dependency, identify):
     @router.post("/documents", status_code=201)
     def create_document(data: DocumentInput, user: int = Depends(actor_dependency), direct: bool = False):
         require_role(user, MASTER_ADMINS if direct else MAKERS)
+        if data.master_config is not None and not direct:
+            raise HTTPException(403, "Only a master administrator can save document configuration directly.")
         target = read_table("document_checklist_versions")
         with database("los").begin() as connection:
             current = current_catalog_row(connection, target, target.c.document_type, data.document_type) if direct else None
@@ -790,6 +829,11 @@ def create_product_master_router(database, table, actor_dependency, identify):
                 if current is not None:
                     raise HTTPException(409, "This record already exists. Open it to edit.")
                 values = direct_catalog_values(values, user)
+                if data.master_config is not None:
+                    if "master_config" not in target.c:
+                        raise HTTPException(503, "Apply the LOS database migration before editing documents.")
+                    values["master_config"] = validate_simple_document(connection, data)
+                    values["applicant_type"] = data.master_config.applies_to[0]
             try:
                 result = connection.execute(target.insert().values(**values))
             except IntegrityError as exc:
@@ -801,18 +845,27 @@ def create_product_master_router(database, table, actor_dependency, identify):
     @router.put("/documents/{version_id}")
     def revise_document(version_id: int, data: DocumentInput, user: int = Depends(actor_dependency), direct: bool = False):
         require_role(user, MASTER_ADMINS if direct else MAKERS)
+        if data.master_config is not None and not direct:
+            raise HTTPException(403, "Only a master administrator can save document configuration directly.")
         target = read_table("document_checklist_versions")
         with database("los").begin() as connection:
             current = current_catalog_row(connection, target, target.c.document_type, data.document_type) if direct else None
             source = connection.execute(select(target).where(target.c.id == version_id)).mappings().one_or_none()
             if source is None: raise HTTPException(404, "Document checklist version not found")
             if source["document_type"] != data.document_type: raise HTTPException(422, "Document type cannot change across versions")
+            if source.get("master_config") and data.master_config is None:
+                raise HTTPException(409, "Edit the current Documents master record.")
             version = next_version(connection, target, target.c.document_type, data.document_type)
             values = document_values(data, user, version)
             if direct:
                 if current is None or current["id"] != version_id:
                     raise HTTPException(409, "This record changed. Refresh and edit the current record.")
                 values = direct_catalog_values(values, user)
+                if data.master_config is not None:
+                    if "master_config" not in target.c:
+                        raise HTTPException(503, "Apply the LOS database migration before editing documents.")
+                    values["master_config"] = validate_simple_document(connection, data)
+                    values["applicant_type"] = data.master_config.applies_to[0]
             try:
                 result = connection.execute(target.insert().values(**values))
             except IntegrityError as exc:

@@ -106,7 +106,10 @@ def test_effective_policy_uses_product_override_then_global(tmp_path, monkeypatc
 
 def test_document_approval_does_not_replace_product_mapping_until_checker_publishes(tmp_path, monkeypatch):
     from app.modules.product_policy import public
-    from app.shared.rule_registry import application_document_requirements, evaluate_application_rules
+    from app.shared.rule_registry import (
+        application_document_requirements,
+        evaluate_application_rules,
+    )
     client, engines, table = master_client(tmp_path, monkeypatch)
     monkeypatch.setattr(public, "database", lambda service: engines[service])
     monkeypatch.setattr(public, "table", table)
@@ -346,5 +349,85 @@ def test_admin_current_mapping_keeps_history_and_pending_checker(tmp_path, monke
     assert client.post(url+"?direct=true", headers=admin, json={**second, "expected_pending_id": pending.json()["id"]}).status_code == 409
     assert client.post(f"{url}/{pending.json()['id']}/reject", headers=checker, json={"remarks": "Retain current mapping"}).status_code == 200
     assert client.get(url, headers=admin).json()["active_revision"]["id"] == row["id"]
+    for engine in engines.values():
+        engine.dispose()
+
+
+def test_simple_document_master_direct_edit_preserves_history_and_scopes(tmp_path, monkeypatch):
+    from app.shared.product_document_mapping import mapped_document_rows
+    client, engines, table = master_client(tmp_path, monkeypatch)
+    admin = {"X-Test-User": "4"}
+    body = {"document_type": "EXTRA_STATEMENT", "name": "Additional bank statement",
+            "mandatory": False, "applicant_type": "BORROWER", "allowed_formats": ["pdf"],
+            "max_size_mb": 10, "needs_review": True, "change_reason": "Configure document master",
+            "master_config": {"phase": "KYC_PRE_SANCTION", "category": "Bank", "sub_category": "Statements",
+                              "applies_to": ["BORROWER", "CO_BORROWER"], "products": [], "active": True}}
+    assert client.post("/api/masters/documents?direct=true", json=body).status_code == 403
+    assert client.post("/api/masters/documents", json=body).status_code == 403
+    created = client.post("/api/masters/documents?direct=true", json=body, headers=admin)
+    assert created.status_code == 201, created.text
+    first = created.json()
+    products = table("los", "product_versions")
+    with engines["los"].connect() as connection:
+        product = connection.execute(products.select()).mappings().first()
+        assert any(row["document_type"] == "EXTRA_STATEMENT" for row in mapped_document_rows(
+            connection, lambda name: table("los", name), product, date.today()))
+    body["master_config"]["active"] = False
+    saved = client.put(f"/api/masters/documents/{first['id']}?direct=true", json=body, headers=admin)
+    assert saved.status_code == 200, saved.text
+    assert client.put(f"/api/masters/documents/{first['id']}?direct=true", json=body, headers=admin).status_code == 409
+    history = client.get("/api/masters/documents/EXTRA_STATEMENT/history", headers=admin).json()["items"]
+    assert [row["master_config"]["active"] for row in history] == [False, True]
+    with engines["los"].connect() as connection:
+        assert not any(row["document_type"] == "EXTRA_STATEMENT" for row in mapped_document_rows(
+            connection, lambda name: table("los", name), product, date.today()))
+    for engine in engines.values():
+        engine.dispose()
+
+
+def test_simple_document_master_product_scope_and_post_sanction(tmp_path, monkeypatch):
+    from app.modules.product_policy.public import get_post_sanction_documents
+    from app.shared.product_document_mapping import mapped_document_rows
+    client, engines, table = master_client(tmp_path, monkeypatch)
+    products = table("los", "product_versions")
+    with engines["los"].connect() as connection:
+        rows = connection.execute(products.select()).mappings().all()
+        first = rows[0]
+        second = next(row for row in rows if row["product_code"] != first["product_code"])
+    scope = f'{first["product_code"]}|{first["sub_product_code"]}'
+    body = {"document_type": "POST_AGREEMENT", "name": "Agreement", "mandatory": True,
+            "applicant_type": "BORROWER", "allowed_formats": ["pdf"], "max_size_mb": 10,
+            "change_reason": "Configure post sanction documents",
+            "master_config": {"phase": "POST_SANCTION", "category": "Agreement", "applies_to": ["BORROWER"],
+                              "products": [scope], "active": True}}
+    headers = {"X-Test-User": "4"}
+    response = client.post("/api/masters/documents?direct=true", json=body, headers=headers)
+    assert response.status_code == 201, response.text
+    assert [doc["document_code"] for doc in get_post_sanction_documents(first)] == ["POST_AGREEMENT"]
+    assert get_post_sanction_documents(second) == []
+    with engines["los"].connect() as connection:
+        assert all(row["document_type"] != "POST_AGREEMENT" for row in mapped_document_rows(
+            connection, lambda name: table("los", name), first, date.today()))
+    for engine in engines.values():
+        engine.dispose()
+
+
+def test_simple_master_cannot_remove_approved_policy_document(tmp_path, monkeypatch):
+    client, engines, table = master_client(tmp_path, monkeypatch)
+    products = table("los", "product_versions")
+    docs = table("los", "document_checklist_versions")
+    with engines["los"].begin() as connection:
+        product = connection.execute(products.select()).mappings().first()
+        connection.execute(products.update().where(products.c.id == product["id"]).values(
+            approval_status="APPROVED", published_at=datetime.now(), effective_from=date.today(),
+            configuration={"required_documents": ["pan"]}))
+        pan = connection.execute(docs.select().where(docs.c.document_type == "PAN")).mappings().first()
+    body = {"document_type": "PAN", "name": "PAN", "mandatory": False, "applicant_type": "BORROWER",
+            "allowed_formats": ["pdf"], "max_size_mb": 10, "change_reason": "Attempt to remove mandatory document",
+            "master_config": {"phase": "KYC_PRE_SANCTION", "category": "Identity", "applies_to": ["BORROWER"],
+                              "products": [], "active": False}}
+    response = client.put(f"/api/masters/documents/{pan['id']}?direct=true", json=body, headers={"X-Test-User": "4"})
+    assert response.status_code == 422, response.text
+    assert response.json()["detail"]["field"] == "mandatory"
     for engine in engines.values():
         engine.dispose()

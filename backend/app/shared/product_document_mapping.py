@@ -19,12 +19,46 @@ def mapped_document_rows(connection, table, product, day):
     if revision is not None:
         items = {item["document_version_id"]: item for item in revision["items"]}
         rows = connection.execute(select(documents).where(documents.c.id.in_(items))).mappings().all()
-        return [{**dict(row), "document_version_id": row["id"],
+        legacy = [{**dict(row), "document_version_id": row["id"],
                  "mandatory": items[row["id"]]["mandatory"], "needs_review": items[row["id"]]["needs_review"],
                  "mapping_revision": revision["revision"]} for row in rows]
-    mappings = table("product_document_mappings")
-    rows = connection.execute(select(documents, mappings.c.needs_review.label("mapping_needs_review"))
-        .select_from(mappings.join(documents, documents.c.id == mappings.c.document_version_id))
-        .where(mappings.c.product_version_id == product["id"])).mappings().all()
-    return [{**dict(row), "document_version_id": row["id"], "needs_review": row["mapping_needs_review"],
-             "mapping_revision": None} for row in rows]
+    else:
+        mappings = table("product_document_mappings")
+        rows = connection.execute(select(documents, mappings.c.needs_review.label("mapping_needs_review"))
+            .select_from(mappings.join(documents, documents.c.id == mappings.c.document_version_id))
+            .where(mappings.c.product_version_id == product["id"])).mappings().all()
+        legacy = [{**dict(row), "document_version_id": row["id"], "needs_review": row["mapping_needs_review"],
+                 "mapping_revision": None} for row in rows]
+
+    if "master_config" not in documents.c:
+        return legacy
+    # Explicit administrator saves override legacy assignments. Unedited legacy
+    # records retain their exact per-variant mandatory and review settings.
+    current = current_master_rows(connection, documents, day)
+    codes = {row["document_type"] for row in current}
+    result = [row for row in legacy if row["document_type"] not in codes]
+    for row in current:
+        config = row["master_config"]
+        if config["phase"] != "KYC_PRE_SANCTION" or not master_applies(config, product):
+            continue
+        result.append({**dict(row), "document_version_id": row["id"], "mapping_revision": None,
+                       "master_managed": True})
+    return result
+
+
+def current_master_rows(connection, documents, day):
+    if "master_config" not in documents.c:
+        return []
+    rows = connection.execute(select(documents).where(documents.c.effective_from <= day,
+        documents.c.status == "APPROVED").order_by(documents.c.version.desc())).mappings()
+    current = {}
+    for row in rows:
+        if row.get("master_config"):
+            current.setdefault(row["document_type"], row)
+    return list(current.values())
+
+
+def master_applies(config, product):
+    scopes = config["products"]
+    return config["active"] and (not scopes or product["product_code"] in scopes
+        or f'{product["product_code"]}|{product["sub_product_code"]}' in scopes)

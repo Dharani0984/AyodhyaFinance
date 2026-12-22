@@ -225,3 +225,16 @@ Step 3 remains untouched.
 - S2-02: current customer checklist can now be saved directly by authorized admins without changing terms; pending legacy mapping must still be decided independently. Separate PDF and customer checklist configuration screens remain until Step 3. Existing historical IDs are retained.
 - S2-03: team name-only direct editor and audit History implemented; manager, scope, membership, team creation and stage routing continue to require maker-checker to protect access. Existing version/effective-date data is intentionally retained and current views select live records; no bulk conversion has been executed.
 - S2-06 remains open for live MySQL/concurrency, Windows and complete frozen-case verification and all screens. Structured policy editing and blanket field-level/disabled-control UX across every legacy master are not complete. Full Ruff baseline remains 632 findings. No UAT/production deployment.
+
+### Step 3 Documents master
+
+Resolved in this increment: duplicate checklist/template/configuration menu entries, administrator
+current document metadata and product scope, inactive state, category choices, party tagging
+and per-party mandatory upload/verification checks. Existing checklist data is reused rather than
+destructively consolidated. Legacy records with different product-specific settings retain their
+existing runtime behavior until an administrator explicitly saves a current master record;
+legacy APIs and execution rules are retained for historical cases. Post-Sanction master catalogue
+is display-only pending Step 6 execution redesign, not evidence of signing completion.
+Unverified: live MySQL migration and browser tests, historical production-like datasets, actual
+vendor signing and payout. Full Ruff reports 630 existing style findings; configured F821/F401
+gate passed. Step 4 has not started.

@@ -47,7 +47,7 @@ export function readableCategory(code, checklist = []) {
 }
 
 export function buildRequiredDocumentGroups({requiredDocuments = [], documentChecklist = []} = {}) {
-  const checklistRequired = documentChecklist.filter(item => item.mandatory)
+  const checklistRequired = documentChecklist.filter(item => item.mandatory && (!item.master_config || item.master_config.applies_to.includes("BORROWER")))
     .map(item => item.document_code || item.code || item.category);
   const codes = [...new Set([...requiredDocuments, ...checklistRequired].map(canonicalDocumentCode).filter(Boolean))];
   return codes.map(code => ({code, label: readableCategory(code, documentChecklist)}));

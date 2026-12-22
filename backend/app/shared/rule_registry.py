@@ -274,7 +274,8 @@ def application_document_requirements(checklist, readiness, documents, configura
             by_code.setdefault(code, {"code": code, "label": specification.get("name") or
                 specification.get("document_type") or raw_code, "upload_code": raw_code,
                 "mandatory": False, "rules": [], "allowed_formats": specification.get("allowed_formats") or [],
-                "max_size_mb": specification.get("max_size_mb")})
+                "max_size_mb": specification.get("max_size_mb"),
+                "applies_to": (specification.get("master_config") or {}).get("applies_to", [specification.get("applicant_type")])})
     for specification in configuration or []:
         raw_code = specification.get("document_code") or specification.get("code")
         code = normalize_document_code(raw_code)
@@ -366,7 +367,7 @@ def check_registered_rule(rule_code, value=None, **context):
     if kind == "documents_accepted":
         required = {normalize_document_code(item) for item in context.get("required_documents") or [] if item}
         accepted = {normalize_document_code(item) for item in context.get("accepted_documents") or [] if item}
-        return bool(required) and required.issubset(accepted)
+        return bool(required or context.get("party_requirements")) and required.issubset(accepted) and all(item["done"] for item in context.get("party_requirements", []))
     if kind == "consent_recorded":
         return bool(context.get("consent_recorded"))
     if kind == "kyc_verified":
@@ -425,6 +426,10 @@ def evaluate_preops_readiness(step, context=None):
         item = {**rule, "done": done, "status": "Done" if done else "Missing"}
         if not done:
             item["error"] = f"{rule['tab']} · {rule['label']}"
+        if code == "PREOPS_REQUIRED_DOCUMENTS" and not done:
+            missing = [entry["label"] for entry in context.get("party_requirements", []) if not entry["done"]]
+            if missing:
+                item["error"] += " · Verify " + ", ".join(missing) + " in Documents."
         items.append(item)
     return {"items": items, "required": len(items), "complete": sum(item["done"] for item in items),
             "ready": bool(items) and all(item["done"] for item in items), "error": None}

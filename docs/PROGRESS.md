@@ -455,3 +455,22 @@ Verification: full backend pytest 429 passed, 8 subtests passed, 13 warnings; af
 Audit: allocation team display name was bundled with access-change approval; independent customer mappings already had variant locking, mandatory/approved catalogue validation and immutable revision history. Added name-only administrator save with old/new audit, scoped History and stale-edit guard, preserving access/routing approval and preventing a queued routing-only change from reverting a rename. Reused the independent mapping endpoint for admin-only current publication, explicitly rejecting pending legacy revisions and invalid catalogue items. Retained legacy review paths, historic mappings and signed files. No schema changes or vendor activity; Step 3 not started.
 
 Verification: focused pytest 11 passed; full pytest 431 passed, 8 subtests passed, 13 warnings; frontend Vitest 212 passed / 43 files; build, compileall and focused Ruff F821/F401 passed; full Ruff still 632 findings (unchanged baseline). Playwright 22 passed, 4 live MySQL tests skipped; new team editor and customer mapping width checks passed at 1366, 1536 and 1920. These are SQLite and fixture-driven browser tests, not a live MySQL LOS case. NUL/BOM source scan is run before and after commit. Real MySQL concurrency, complete frozen-case and all-screen checks, structured policy editor and Windows execution remain unverified/outstanding; document master consolidation is Step 3.
+
+### 22 Dec 2026 — Step 3 Documents master
+
+Audit: existing checklist version table and independent product mappings already provide
+history and upload requirements; separate product checklist, PDF configuration and PDF
+template screens duplicate administration. Reused checklist storage, master authorization,
+API client and runtime resolver. Added additive migration 0051, current saves and master scope
+resolution, party-aware upload and Sales/Pre-Ops readiness, and later-stage document catalogue
+display. Removed legacy editor navigation, retained historic files and records. The category
+choices include both pre- and post-sanction types; no mandatory post-sanction legal content
+was invented. Existing global stamping master and signing execution remain until Step 6.
+Verified on SQLite and mocked browser APIs: 435 pytest passed plus 8 subtests (13 warnings),
+213 frontend tests passed in 43 files, build passed (chunk-size warning), compileall and
+Ruff F821/F401 passed. Full Ruff remains non-green (630 existing findings, down from 632).
+Playwright: 22 passed, 4 skipped requiring real MySQL; Documents master editor bounds and
+no document-root overflow at 1366, 1536, 1920 px passed. Initial migration head assertion,
+browser selector and transient Application E2E failure passed on rerun. Live MySQL, actual
+Windows cases, vendor signing, all-stage end-to-end and legacy API removal remain unverified.
+No UAT/production deployment.

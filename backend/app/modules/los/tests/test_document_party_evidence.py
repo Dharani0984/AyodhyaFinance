@@ -1,12 +1,15 @@
 import importlib
 
+import pytest
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
 from fastapi import HTTPException
-import pytest
 from sqlalchemy import Column, Integer, MetaData, String, Table, create_engine, select
 
-from app.modules.los.services.document_parties import case_checklist_evidence, validate_document_party
+from app.modules.los.services.document_parties import (
+    case_checklist_evidence,
+    validate_document_party,
+)
 
 
 def test_only_actual_saved_party_can_be_associated():
@@ -47,3 +50,22 @@ def test_party_migration_preserves_legacy_evidence_and_substitutes_do_not_count(
             ])
             assert connection.execute(select(evidence.c.file_name).where(
                 case_checklist_evidence(evidence)).order_by(evidence.c.id)).scalars().all() == ["legacy.pdf", "borrower.pdf"]
+
+
+def test_master_party_requirements_are_per_party_and_preserve_borrower_gate():
+    from app.modules.los.services.document_parties import (
+        borrower_requirement,
+        master_party_requirements,
+    )
+    item = {"document_code": "PAN", "name": "PAN", "mandatory": True,
+            "master_config": {"applies_to": ["BORROWER", "CO_BORROWER", "GUARANTOR"]}}
+    parties = {"parties": [{"party_id": "C1", "party_type": "CO_APPLICANT", "full_name": "Co applicant"},
+                          {"party_id": "G1", "party_type": "GUARANTOR", "full_name": "Guarantor"}]}
+    docs = [{"category": "pan", "party_reference": "BORROWER", "review_status": "VERIFIED"},
+            {"category": "pan", "party_reference": "party:C1", "review_status": "PENDING"}]
+    assert borrower_requirement(item)
+    assert [r["done"] for r in master_party_requirements([item], parties, docs)] == [True, False]
+    assert [r["done"] for r in master_party_requirements([item], parties, docs, verified=True)] == [False, False]
+    docs[1]["review_status"] = "VERIFIED"
+    docs.append({"category": "pan", "party_reference": "party:G1", "review_status": "VERIFIED"})
+    assert all(r["done"] for r in master_party_requirements([item], parties, docs, verified=True))

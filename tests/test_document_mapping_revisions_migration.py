@@ -145,7 +145,8 @@ def test_real_alembic_upgrade_resumes_0047_and_applies_current_head(tmp_path, mo
     with engine.connect() as connection:
         _assert_schema(connection)
         assert connection.execute(sa.select(table)).mappings().one() == original
-        assert connection.scalar(sa.text("SELECT version_num FROM alembic_version")) == "0050_document_party_reference"
+        assert connection.scalar(sa.text("SELECT version_num FROM alembic_version")) == "0051_simple_documents_master"
+        assert "master_config" in {column["name"] for column in sa.inspect(connection).get_columns("document_checklist_versions")}
         assert "tat_pause_windows" in {column["name"] for column in sa.inspect(connection).get_columns("application_queries")}
         for name in ("application_documents", "application_stage_documents"):
             assert "party_reference" in {column["name"] for column in sa.inspect(connection).get_columns(name)}
