@@ -24,6 +24,18 @@ describe('CreditApprovalWorkspace',()=>{
     expect(screen.queryByText(/create loan number/i)).toBeNull();
   });
 
+  it('labels only the final authority action as LAN generation', async()=>{
+    const request=vi.fn(async(path)=>path==='/los/credit/approval-inbox'?{items:[]}:{status:'APPROVED',loan_number:'AF2600001'});
+    render(<CreditApprovalWorkspace request={request} applicationId={1}
+      data={{...data,final_approval_role:'CREDIT_MANAGER'}} session={{role_codes:['CREDIT_MANAGER'],employee_id:7}}/>);
+    const action=await screen.findByRole('button',{name:'Approve and generate LAN'});
+    expect(action.disabled).toBe(true);
+    expect(action.title).toBe('Enter approval remarks');
+    fireEvent.change(screen.getByLabelText('Approval remarks'),{target:{value:'Terms verified'}});
+    fireEvent.click(action);
+    await waitFor(()=>expect(request).toHaveBeenCalledWith('/los/credit/cases/1/final-approval',expect.objectContaining({decision:'APPROVE'}),'POST'));
+  });
+
   it('blocks the CAM maker from approving their own case',async()=>{
     render(<CreditApprovalWorkspace request={vi.fn().mockResolvedValue({items:[]})} applicationId={1} data={data}
       session={{role_codes:['CREDIT_MANAGER'],employee_id:99}}/>);

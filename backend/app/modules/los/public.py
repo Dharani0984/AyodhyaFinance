@@ -177,6 +177,10 @@ def load_document_context(application_id, user_id):
         election.get("nominee_json") if election else None)
     from app.modules.los.services.loan_number_service import get_loan_number
     loan_number = get_loan_number(application_id)
+    customers = table("customer", "customers")
+    with database("customer").connect() as conn:
+        customer_number = conn.scalar(select(customers.c.customer_code).where(customers.c.id == record["customer_id"]))
+    borrower["customer_number"] = customer_number
     insurance_values = {"election": election.get("election") if election else None,
         "election_status": election.get("status") if election else None,
         "premium_total": str(election.get("premium_total")) if election and election.get("premium_total") is not None else None,
@@ -192,7 +196,7 @@ def load_document_context(application_id, user_id):
         except (TypeError, ValueError):
             validity_days = None
     values = {"application": {"application_number": record.get("application_number"), "id": application_id,
-        "loan_account_number": loan_number, "execution_state": execution_state}, "insurance": insurance_values,
+        "loan_account_number": loan_number, "customer_id": customer_number, "customer_number": customer_number, "execution_state": execution_state}, "insurance": insurance_values,
         "nominee": application_nominee,
         "borrower": borrower, "credit": {"sanction_validity_days": validity_days},
         "co_borrower": dict(co_borrower) if co_borrower else None,

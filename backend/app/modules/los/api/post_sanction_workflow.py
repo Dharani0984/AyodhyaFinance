@@ -181,7 +181,8 @@ def create_post_sanction_router(actor_dependency):
         record["settings"] = flow.get("post_sanction_workflow") or {}
         if record["settings"].get("enabled") is not True:
             raise HTTPException(409, "Post-Sanction workflow is not enabled for this product")
-        void_expired_sanction_number(application_id)
+        if void_expired_sanction_number(application_id):
+            record["status"] = "Lapsed"
         return record
 
     def state_table():
@@ -207,7 +208,7 @@ def create_post_sanction_router(actor_dependency):
         return None, None
 
     def guard(record, user_id, step_label, writable=True):
-        if record["status"] in {"Completed", "Rejected", "Cancelled", "Declined"}:
+        if record["status"] in {"Completed", "Rejected", "Cancelled", "Declined", "Lapsed", "Expired"}:
             raise HTTPException(423, "This case is closed and read-only")
         stage, step = step_by_label(record, step_label)
         if not stage or not step:
@@ -596,7 +597,7 @@ def create_post_sanction_router(actor_dependency):
                     old={"approval_id": approval_id, "status": "PENDING"},
                     new={"status": "REJECTED", "reason_code": data.reason_code}, reason=data.comment)
                 void_loan_number_for_application(application_id,
-                    f"Sanction rejected: {data.comment}", user)
+                    f"Sanction rejected: {data.comment}", user, transaction=connection)
                 return {"status": "REJECTED"}
             days = policy_setting(record, "sanction_validity_policy_key")
             if int(days) <= 0: raise HTTPException(409, "Sanction validity policy must be positive")
@@ -2331,7 +2332,9 @@ def create_post_sanction_router(actor_dependency):
             utr=result["utr"],bank_details_reference=hashlib.sha256(proposal["account_reference"].encode()).hexdigest(),
             beneficiary_name=proposal["beneficiary_name"],disbursement_date=proposal["disbursement_date"],
             parties=parties,mandate=mandate_summary)
-        boarding=LoanReadyForBoardingV1(**base,**product,event_id=f"{suffix}:boarding",parties=parties,mandate=mandate_summary)
+        customer_number = (context.get("template_values", {}).get("application") or {}).get("customer_number")
+        boarding=LoanReadyForBoardingV1(**base,**product,event_id=f"{suffix}:boarding",parties=parties,mandate=mandate_summary,
+            loan_number=context.get("loan_number"), customer_id=record.get("customer_id"), customer_number=customer_number)
         return [{"name":name,"version":version,"payload":payload.model_dump(mode="json"),"status":"PENDING"}
                 for name,version,payload in ((ACCOUNTS_DISBURSEMENT_POSTED,ACCOUNTS_DISBURSEMENT_POSTED_VERSION,accounts),
                     (DISBURSEMENT_COMPLETED,DISBURSEMENT_COMPLETED_VERSION,completed),

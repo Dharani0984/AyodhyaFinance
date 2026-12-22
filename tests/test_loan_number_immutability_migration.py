@@ -35,6 +35,17 @@ def test_loan_number_migration_adds_event_identity_and_prevents_edits_or_deletes
         columns = {column["name"] for column in inspect(connection).get_columns("loan_numbers")}
         assert connection.scalar(text("SELECT next_sequence FROM loan_number_counters WHERE series_key='GLOBAL:year:26'")) == 2
         assert "generated_event_id" in columns
+        connection.execute(text("CREATE TABLE application_details (id INTEGER PRIMARY KEY, customer_id BIGINT)"))
+        connection.execute(text("INSERT INTO application_details VALUES (7, 123)"))
+        spec = importlib.util.spec_from_file_location("customer_link_migration", PATH.with_name("0052_loan_customer_identity.py"))
+        migration = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(migration)
+        with Operations.context(MigrationContext.configure(connection)):
+            migration.upgrade()
+            migration.upgrade()
+        assert connection.execute(text("SELECT loan_number, customer_id FROM loan_numbers")).one() == ("AF2600001", 123)
+        with pytest.raises(Exception):
+            connection.execute(text("UPDATE loan_numbers SET customer_id=777 WHERE id=1"))
         connection.execute(text("UPDATE loan_numbers SET status='VOID', void_reason='Case cancelled', voided_at=CURRENT_TIMESTAMP WHERE id=1"))
         with pytest.raises(Exception):
             connection.execute(text("UPDATE loan_numbers SET loan_number='EDITED' WHERE id=1"))

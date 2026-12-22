@@ -11,6 +11,8 @@ export function normalizeApplicationParties(payload = {}) {
     relationship:String(item.relationship||item.relation||'').trim(),
     mobile:String(item.mobile||item.mobile_number||'').trim(),
     current_address:String(item.current_address||item.address||'').trim(),
+    ...(item.pan?{pan:item.pan}:{}),
+    ...(item.customer_code?{customer_code:item.customer_code,customer_id:item.customer_id}:{}),
   })).filter(item=>item.full_name);
   if (!rows.length) {
     if (payload.co_applicant_name) normalized.push({party_id:'CO_APPLICANT_1',party_type:'CO_APPLICANT',

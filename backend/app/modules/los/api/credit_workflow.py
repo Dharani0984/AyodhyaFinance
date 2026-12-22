@@ -1875,16 +1875,25 @@ def create_credit_workflow_router(actor_dependency):
         if already_locked and already_locked["decision_locked_at"] and frozen_decision:
             payload = dict(frozen_decision["payload"] or {})
             from app.modules.los.services.loan_number_service import get_loan_number
-            event_bus.publish(CREDIT_APPROVED, CREDIT_APPROVED_VERSION, CreditApprovedV1(
-                event_id=str(uuid.uuid5(uuid.NAMESPACE_URL,
-                    f"credit-approved:{application_id}:{frozen_decision['version']}")),
-                application_id=application_id, application_number=record["application_number"],
-                branch_id=record["branch_id"], product_code=record["product_code"],
-                approved_amount=str(payload["approved_amount"]), tenure_months=int(payload["approved_tenure_months"]),
-                annual_rate_pct=str(payload["annual_rate_pct"]), cam_version=int(payload["cam_version"]),
-                approved_at=(frozen_decision["approved_at"] or already_locked["decision_locked_at"]).isoformat(),
-                approved_by=int(frozen_decision["checker_id"])))
+            if data.decision != "APPROVE":
+                raise HTTPException(409, "The final Credit decision is already locked.")
             number = get_loan_number(application_id)
+            if not number:
+                if user != frozen_decision["checker_id"]:
+                    raise HTTPException(403, "The original final approver must retry missing loan number issuance.")
+                from app.modules.los.services.loan_number_service import _credit_approved
+                try:
+                    number = _credit_approved(CreditApprovedV1(
+                        event_id=str(uuid.uuid5(uuid.NAMESPACE_URL,
+                            f"credit-approved:{application_id}:{frozen_decision['version']}")),
+                        application_id=application_id, application_number=record["application_number"],
+                        branch_id=record["branch_id"], product_code=record["product_code"],
+                        approved_amount=str(payload["approved_amount"]), tenure_months=int(payload["approved_tenure_months"]),
+                        annual_rate_pct=str(payload["annual_rate_pct"]), cam_version=int(payload["cam_version"]),
+                        approved_at=(frozen_decision["approved_at"] or already_locked["decision_locked_at"]).isoformat(),
+                        approved_by=int(frozen_decision["checker_id"])))["loan_number"]
+                except ValueError as exc:
+                    raise HTTPException(409, str(exc)) from exc
             with database("los").connect() as connection:
                 current_stage = connection.execute(select(summary.c.stage, summary.c.sub_stage).where(
                     summary.c.application_id == application_id)).mappings().one()
@@ -1990,7 +1999,10 @@ def create_credit_workflow_router(actor_dependency):
                 connection.execute(summary_update)
                 history_row(connection, user, record, "CREDIT_APPROVAL_REJECTED", status="Rejected",
                     remarks=data.comment, details={"reason_code": data.reason_code, "level": current["role_code"]})
-                result = {"status": "REJECTED", "stage": "Credit", "loan_number": None}
+                from app.modules.los.services.loan_number_service import void_loan_number_for_application
+                voided = void_loan_number_for_application(application_id, "Credit rejected: " + data.comment,
+                    user, transaction=connection)
+                result = {"status": "REJECTED", "stage": "Credit", "loan_number": voided["loan_number"] if voided else None}
             elif data.decision == "SEND_BACK":
                 connection.execute(approval_chain.update().where(approval_chain.c.id == current["id"]).values(
                     status="SENT_BACK", decided_by=user, decided_at=stamp, decision="SEND_BACK", remarks=data.comment))
@@ -2084,7 +2096,7 @@ def create_credit_workflow_router(actor_dependency):
                         "validity_days": data.validity_days, "cam_version": latest_credit["version"],
                         "approvers": approvers, "policy_versions": record["product"].get("policy_versions"),
                         "loan_number": None}
-                    connection.execute(decisions.insert().values(application_id=application_id,
+                    decision_row = connection.execute(decisions.insert().values(application_id=application_id,
                         decision_type="FINAL_CREDIT_APPROVAL", version=latest + 1, decision="APPROVE",
                         payload=frozen, status="APPROVED", maker_id=approved_rec["maker_id"], checker_id=user,
                         checker_comment=data.comment, created_at=stamp, approved_at=stamp))
@@ -2097,22 +2109,34 @@ def create_credit_workflow_router(actor_dependency):
                     history_row(connection, user, record, "CREDIT_APPROVED", to_stage="Pre-Sanction",
                         to_step="Conditions Review", status="Credit approved", remarks=data.comment,
                         details={"decision": frozen, "credit_approval_policy": "versioned"})
+                    from app.modules.los.services.loan_number_service import allocate_for_final_approval
+                    approval_event = CreditApprovedV1(
+                        event_id=str(uuid.uuid5(uuid.NAMESPACE_URL,
+                            f"credit-approved:{application_id}:{latest + 1}")),
+                        application_id=application_id, application_number=record["application_number"],
+                        branch_id=record["branch_id"], product_code=record["product_code"],
+                        approved_amount=str(amount), tenure_months=tenure, annual_rate_pct=str(rate),
+                        cam_version=latest_credit["version"], approved_at=stamp.isoformat(), approved_by=user)
+                    try:
+                        issued, created_number = allocate_for_final_approval(connection, approval_event)
+                    except ValueError as exc:
+                        raise HTTPException(409, str(exc)) from exc
+                    if issued["status"] != "ACTIVE":
+                        raise HTTPException(409, "This loan number is void. A new application is required.")
+                    frozen["loan_number"] = issued["loan_number"]
+                    connection.execute(decisions.update().where(
+                        decisions.c.id == decision_row.inserted_primary_key[0]).values(payload=frozen))
                     result = {"status": "APPROVED", "stage": "Pre-Sanction", "next_step": "Conditions Review",
-                        "decision_locked": True, "loan_number": None, "loan_number_message": "Loan number: next step"}
+                        "decision_locked": True, "loan_number": issued["loan_number"],
+                        "loan_number_message": issued["loan_number"]}
         audit(user, record, "CREDIT_APPROVAL_" + data.decision, new_value={"level": current["role_code"],
             "result": result, "conditions": data.conditions, "validity_days": data.validity_days},
             reason=data.comment, request=request)
         if result.get("status") == "APPROVED":
-            event_bus.publish(CREDIT_APPROVED, CREDIT_APPROVED_VERSION, CreditApprovedV1(
-                event_id=str(uuid.uuid5(uuid.NAMESPACE_URL,
-                    f"credit-approved:{application_id}:{latest + 1}")), application_id=application_id,
-                application_number=record["application_number"], branch_id=record["branch_id"],
-                product_code=record["product_code"], approved_amount=str(amount), tenure_months=tenure,
-                annual_rate_pct=str(rate), cam_version=latest_credit["version"],
-                approved_at=stamp.isoformat(), approved_by=user))
-            from app.modules.los.services.loan_number_service import get_loan_number
-            result["loan_number"] = get_loan_number(application_id)
-            result["loan_number_message"] = result["loan_number"] or "Loan number is being issued"
+            from app.modules.los.services.loan_number_service import publish_generated_number
+            if created_number:
+                publish_generated_number(approval_event, issued)
+            event_bus.publish(CREDIT_APPROVED, CREDIT_APPROVED_VERSION, approval_event)
             with database("los").connect() as connection:
                 current_stage = connection.execute(select(summary.c.stage, summary.c.sub_stage).where(
                     summary.c.application_id == application_id)).mappings().one()
@@ -2259,6 +2283,10 @@ def create_credit_workflow_router(actor_dependency):
             roles = authorize(user, row["branch_id"], {"ADMIN", "SUPER_ADMIN"}, write=True)
             if row["status"] == "VOID":
                 raise HTTPException(409, "Loan number is already void")
+            status = connection.scalar(select(summary.c.status).where(
+                summary.c.application_id == row["application_id"]))
+            if status not in {"Rejected", "Cancelled", "Declined", "Lapsed", "Expired"}:
+                raise HTTPException(409, "Only a rejected, cancelled or lapsed case can be voided.")
             connection.execute(loan_numbers.update().where(loan_numbers.c.id == row["id"]).values(
                 status="VOID", voided_at=now(), void_reason=data.reason))
         audit(user, {"id": row["application_id"], "branch_id": row["branch_id"], "roles": roles},

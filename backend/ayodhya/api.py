@@ -126,6 +126,7 @@ class CaseInput(BaseModel):
     customer_id: int | None = Field(default=None, gt=0)
     borrower_name: str | None = Field(default=None, min_length=2, max_length=200)
     borrower_mobile: str | None = Field(default=None, max_length=24)
+    borrower_pan: str | None = Field(default=None, max_length=10)
     borrower_email: str | None = Field(default=None, max_length=254)
     customer_type: str = Field(default="INDIVIDUAL", pattern="^(INDIVIDUAL|BUSINESS)$")
     product_version_id: int = Field(gt=0)
@@ -847,11 +848,12 @@ def include_customer_names(rows):
     customer_ids = {row["customer_id"] for row in rows}
     with database("customer").connect() as connection:
         customer_rows = connection.execute(select(
-            customers.c.id, customers.c.full_name, customers.c.mobile, customers.c.email, customers.c.customer_type
+            customers.c.id, customers.c.full_name, customers.c.mobile, customers.c.email, customers.c.customer_type, customers.c.customer_code
         ).where(customers.c.id.in_(customer_ids))).mappings().all()
     profiles = {row["id"]: row for row in customer_rows}
     return [dict(row) | {
         "customer_name": profiles.get(row["customer_id"], {}).get("full_name", "—"),
+        "customer_code": profiles.get(row["customer_id"], {}).get("customer_code"),
         "customer_mobile": profiles.get(row["customer_id"], {}).get("mobile"),
         "customer_email": profiles.get(row["customer_id"], {}).get("email"),
         "customer_type": profiles.get(row["customer_id"], {}).get("customer_type", "INDIVIDUAL"),
@@ -916,11 +918,12 @@ def include_customer_names(rows):
     customer_ids = {row["customer_id"] for row in rows}
     with database("customer").connect() as connection:
         customer_rows = connection.execute(select(
-            customers.c.id, customers.c.full_name, customers.c.mobile, customers.c.email, customers.c.customer_type
+            customers.c.id, customers.c.full_name, customers.c.mobile, customers.c.email, customers.c.customer_type, customers.c.customer_code
         ).where(customers.c.id.in_(customer_ids))).mappings().all()
     profiles = {row["id"]: row for row in customer_rows}
     return [dict(row) | {
         "customer_name": profiles.get(row["customer_id"], {}).get("full_name", "—"),
+        "customer_code": profiles.get(row["customer_id"], {}).get("customer_code"),
         "customer_mobile": profiles.get(row["customer_id"], {}).get("mobile"),
         "customer_email": profiles.get(row["customer_id"], {}).get("email"),
         "customer_type": profiles.get(row["customer_id"], {}).get("customer_type", "INDIVIDUAL"),
@@ -993,7 +996,7 @@ def case_detail(branch: int, number: str, user: Actor, *, allow_unavailable=Fals
         open_queries = count_blocking_queries(connection, preops_queries, row["id"]) if row else 0
     if row is None:
         raise HTTPException(404, "Application not found")
-    if row.get("status") in {"Rejected", "Cancelled", "Declined"} and row.get("stage") != "Disbursal":
+    if row.get("status") in {"Rejected", "Cancelled", "Declined", "Lapsed", "Expired"}:
         from app.modules.los.services.loan_number_service import void_loan_number_for_application
         void_loan_number_for_application(row["id"], f"Case {row['status'].lower()} before disbursal")
         with database("los").connect() as connection:
@@ -1225,7 +1228,6 @@ def create_case(branch: int, data: CaseInput, user: Actor):
         raise HTTPException(422, "Enter a borrower name or select an existing customer")
     customers = table("customer", "customers")
     customer_id = data.customer_id
-    created_customer = False
     now = datetime.now(timezone.utc).replace(tzinfo=None)
     if customer_id is not None:
         with database("customer").connect() as connection:
@@ -1235,73 +1237,53 @@ def create_case(branch: int, data: CaseInput, user: Actor):
         name = data.borrower_name.strip()
         if len(name) < 2:
             raise HTTPException(422, "Enter the borrower's full name")
-        with database("customer").begin() as connection:
-            existing = None
-            if data.borrower_mobile:
-                existing = connection.execute(select(customers).where(
-                    customers.c.mobile == data.borrower_mobile.strip()
-                )).mappings().one_or_none()
-            if existing:
-                customer_id = existing["id"]
-            else:
-                inserted_customer = connection.execute(customers.insert().values(
-                    customer_code="CUS-" + secrets.token_hex(6).upper(), full_name=name,
-                    mobile=data.borrower_mobile.strip() if data.borrower_mobile else None,
-                    email=data.borrower_email.strip().lower() if data.borrower_email else None,
-                    customer_type=data.customer_type, created_at=now,
-                ))
-                customer_id = inserted_customer.inserted_primary_key[0]
-                created_customer = True
+        from app.modules.los.services.customer_number_service import resolve_customer
+        customer_id, _ = resolve_customer(full_name=name, mobile=data.borrower_mobile, pan=data.borrower_pan,
+            email=data.borrower_email, customer_type=data.customer_type)
     cases, requirements, summary, products = (table("los", name) for name in (
         "application_details", "loan_requirement", "los_summary", "product_versions"
     ))
     number = "APP-" + secrets.token_hex(8).upper()
-    try:
-        with database("los").begin() as connection:
-            product = connection.execute(select(products).where(
-                products.c.id == data.product_version_id, products.c.published_at.is_not(None),
-                products.c.is_active.is_(True), products.c.approval_status == "APPROVED"
-            )).mappings().one_or_none()
-            if product is None:
-                raise HTTPException(422, "Product version is unavailable")
-            configuration = product["configuration"] or {}
-            if configuration.get("policy_limits_pending") is not False or configuration.get("workflow_requirements_pending_business_approval") is not False:
-                raise HTTPException(409, "This product is not open for application intake until its policy and workflow rules are approved")
-            current_version = connection.scalar(select(func.max(products.c.version)).where(
-                products.c.product_code == product["product_code"],
-                products.c.sub_product_code == product["sub_product_code"],
-                products.c.published_at.is_not(None),
-            ))
-            if product["version"] != current_version:
-                raise HTTPException(409, "Select the latest published product version")
-            limits = product["configuration"] or {}
-            if not Decimal(str(limits.get("min_amount", 0))) <= data.amount <= Decimal(str(limits.get("max_amount", data.amount))):
-                raise HTTPException(422, "Amount is outside product limits")
-            if data.tenure_months > limits.get("max_tenure_months", data.tenure_months):
-                raise HTTPException(422, "Tenure is outside product limits")
-            validate_product_fields(limits, data.product_fields)
-            inserted = connection.execute(cases.insert().values(
-                application_number=number, customer_id=customer_id, user_id=user,
-                sourced_by_user_id=source, branch_id=branch, role_id=assignment["role_id"],
-                latitude=data.latitude, longitude=data.longitude,
-                location_captured_at=now if data.latitude is not None else None, created_at=now,
-            ))
-            key = inserted.inserted_primary_key[0]
-            connection.execute(requirements.insert().values(
-                application_id=key, product_version_id=data.product_version_id, requested_amount=data.amount,
-                tenure_months=data.tenure_months, purpose=data.purpose,
-                product_fields=data.product_fields,
-            ))
-            connection.execute(summary.insert().values(
-                application_id=key, stage="Application", sub_stage=workflow_substage("Application"),
-                status="Draft", assignee_user_id=user, stage_entered_at=now,
-            ))
-    except Exception:
-        if created_customer:
-            with database("customer").begin() as connection:
-                connection.execute(customers.delete().where(customers.c.id == customer_id))
-        raise
-    return {"application_number": number}
+    with database("los").begin() as connection:
+        product = connection.execute(select(products).where(
+            products.c.id == data.product_version_id, products.c.published_at.is_not(None),
+            products.c.is_active.is_(True), products.c.approval_status == "APPROVED"
+        )).mappings().one_or_none()
+        if product is None:
+            raise HTTPException(422, "Product version is unavailable")
+        configuration = product["configuration"] or {}
+        if configuration.get("policy_limits_pending") is not False or configuration.get("workflow_requirements_pending_business_approval") is not False:
+            raise HTTPException(409, "This product is not open for application intake until its policy and workflow rules are approved")
+        current_version = connection.scalar(select(func.max(products.c.version)).where(
+            products.c.product_code == product["product_code"],
+            products.c.sub_product_code == product["sub_product_code"],
+            products.c.published_at.is_not(None),
+        ))
+        if product["version"] != current_version:
+            raise HTTPException(409, "Select the latest published product version")
+        limits = product["configuration"] or {}
+        if not Decimal(str(limits.get("min_amount", 0))) <= data.amount <= Decimal(str(limits.get("max_amount", data.amount))):
+            raise HTTPException(422, "Amount is outside product limits")
+        if data.tenure_months > limits.get("max_tenure_months", data.tenure_months):
+            raise HTTPException(422, "Tenure is outside product limits")
+        validate_product_fields(limits, data.product_fields)
+        inserted = connection.execute(cases.insert().values(
+            application_number=number, customer_id=customer_id, user_id=user,
+            sourced_by_user_id=source, branch_id=branch, role_id=assignment["role_id"],
+            latitude=data.latitude, longitude=data.longitude,
+            location_captured_at=now if data.latitude is not None else None, created_at=now,
+        ))
+        key = inserted.inserted_primary_key[0]
+        connection.execute(requirements.insert().values(
+            application_id=key, product_version_id=data.product_version_id, requested_amount=data.amount,
+            tenure_months=data.tenure_months, purpose=data.purpose,
+            product_fields=data.product_fields,
+        ))
+        connection.execute(summary.insert().values(
+            application_id=key, stage="Application", sub_stage=workflow_substage("Application"),
+            status="Draft", assignee_user_id=user, stage_entered_at=now,
+        ))
+    return {"application_number": number, "customer_id": customer_id, "customer_code": include_customer_names([{"customer_id": customer_id}])[0]["customer_code"]}
 
 
 SECTION_ROLES = {
@@ -1425,6 +1407,11 @@ def save_application_section(branch: int, number: str, section_code: str,
             "identity_verified", "loan_documents_verified", "disbursement_verified"
         )):
             raise HTTPException(422, "All QC verification checks must be Yes")
+    if section_code == "guarantor" and data.completion_status == "COMPLETE":
+        from app.modules.los.services.customer_number_service import resolve_customer
+        identity, code = resolve_customer(full_name=payload.get("full_name"),
+            mobile=payload.get("mobile"), pan=payload.get("pan"))
+        payload.update(customer_id=identity, customer_code=code)
     loan_update = None
     product_field_values = {}
     if section_code == "borrower":

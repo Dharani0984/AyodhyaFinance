@@ -522,3 +522,27 @@ entering Application readiness. They do not generate or sign documents yet.
 Preserve issued and signed evidence, approvals, and legacy template execution until Step 6.
 Legacy APIs remain for compatibility with stored cases; no storage deletion, legal wording
 replacement, or vendor transport change is authorized in Step 3.
+
+### Step 4 — customer and loan numbers (22 Dec 2026)
+
+- A registered lead retains its lead number; conversion creates the canonical application number
+  and customer number. Existing application, customer and loan numbers are never renumbered.
+  The application number counter is serialized globally per year for new conversions, preserving
+  the existing branch/product/year display prefix and skipping historical collisions.
+- Borrower and additional parties use one customer resolver. Matching PAN or normalized mobile
+  reuses the canonical customer number when identity evidence agrees. Conflicting or ambiguous
+  matches require authorized reconciliation, not an automatic merge. Party numbers are assigned
+  on completing the parties tab; unchanged drafts retain their server-assigned numbers.
+- The final configured independent Credit approval allocates the LAN in its LOS transaction.
+  Intermediate approvals, drafts, rejection and send-back do not allocate it. Default format
+  AF + two-digit year + five-digit running sequence; existing configured formats are supported.
+  Existing LANs remain immutable and unique. The customer ID link is backfilled and immutable.
+- Rejected and expired pre-payout cases retain a VOID LAN; opening the post-sanction workspace
+  assesses expiry and marks an unpaid case Lapsed. Successful or unresolved payouts are not
+  automatically voided. No scheduled lapse sweep is introduced in this step.
+- The case header and current register show the customer number and LAN (or Not assigned);
+  document/insurance inputs expose application.customer_number, application.customer_id
+  (customer number, not internal ID) and application.loan_account_number. Boarding events
+  carry optional customer and LAN references. No live LMS consumer is claimed.
+- Apply customer migration 0004_customer_number_guard and LOS migration 0052_loan_customer_identity.
+  Existing historic duplicate identities and previously issued documents are not rewritten.

@@ -98,6 +98,8 @@ class ProductPolicySnapshotUpdatedV1(BaseModel):
 class LoanNumberGeneratedV1(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    customer_id: int | None = None
+
     event_id: str
     application_id: int
     application_number: str
@@ -198,6 +200,10 @@ class DisbursementCompletedV1(BaseModel):
 
 class LoanReadyForBoardingV1(BaseModel):
     model_config = ConfigDict(extra="forbid")
+
+    loan_number: str | None = None
+    customer_id: int | None = None
+    customer_number: str | None = None
 
     event_id: str | None = None
     simulated: bool = False

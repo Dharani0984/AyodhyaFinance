@@ -11,8 +11,7 @@ import uuid
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
-from sqlalchemy import or_, select, text
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy import or_, select
 
 from app.modules.identity_org.public import (
     accessible_branches, branch_snapshot, branch_sourcing_employees,
@@ -197,53 +196,14 @@ def create_application_stage_router(actor_dependency):
         ))
 
     def ensure_customer(row):
-        """Create or reuse the canonical customer record used by legacy LOS screens."""
-        customers = table("customer", "customers")
-        stamp = now()
-        with database("customer").begin() as connection:
-            existing = connection.execute(select(customers).where(
-                customers.c.mobile == row["mobile"]
-            )).mappings().one_or_none()
-            if existing:
-                return existing["id"]
-            result = connection.execute(customers.insert().values(
-                customer_code="CUS-" + uuid.uuid4().hex[:12].upper(),
-                full_name=row["customer_name"], mobile=row["mobile"],
-                email=(row["email"].strip().lower() if row["email"] else None),
-                customer_type="INDIVIDUAL", created_at=stamp,
-            ))
-            return result.inserted_primary_key[0]
+        from app.modules.los.services.customer_number_service import resolve_customer
+        return resolve_customer(full_name=row["customer_name"], mobile=row["mobile"],
+            pan=row.get("pan"), email=row.get("email"), lead_number=row.get("lead_number"))[0]
 
     def submit_customer_profile(row, profile):
-        """Idempotent customer creation, never identify a person by mobile alone."""
-        customers = table("customer", "customers")
-        try:
-            with database("customer").begin() as connection:
-                matches = connection.execute(select(customers).where(or_(
-                    customers.c.onboarding_lead_number == row["lead_number"],
-                    customers.c.onboarding_pan == profile["pan"],
-                    customers.c.mobile == profile["mobile"],
-                )).with_for_update()).mappings().all()
-                if matches:
-                    if len(matches) == 1:
-                        existing = matches[0]
-                        saved = existing["onboarding_profile"] or {}
-                        if (existing["onboarding_pan"] == profile["pan"]
-                                and existing["mobile"] == profile["mobile"]
-                                and saved.get("date_of_birth") == profile["date_of_birth"]
-                                and existing["full_name"].casefold() == profile["full_name"].casefold()):
-                            return existing["id"], existing["customer_code"]
-                    raise HTTPException(409, "A customer already matches this PAN or mobile. Ask the authorised team to resolve the identity before creating another customer.")
-                code = "CUS-" + uuid.uuid4().hex[:12].upper()
-                result = connection.execute(customers.insert().values(
-                    customer_code=code, full_name=profile["full_name"], mobile=profile["mobile"],
-                    email=profile["email"], customer_type="INDIVIDUAL", created_at=now(),
-                    onboarding_profile=profile, onboarding_pan=profile["pan"],
-                    onboarding_lead_number=row["lead_number"],
-                ))
-                return result.inserted_primary_key[0], code
-        except IntegrityError as exc:
-            raise HTTPException(409, "Customer identity was created concurrently. Reload and retry.") from exc
+        from app.modules.los.services.customer_number_service import resolve_customer
+        return resolve_customer(full_name=profile["full_name"], mobile=profile["mobile"],
+            pan=profile["pan"], email=profile["email"], profile=profile, lead_number=row["lead_number"])
 
     def linked_customer(row, connection=None, include_profile=False):
         if not row.get("legacy_application_id"):
@@ -693,17 +653,23 @@ def create_application_stage_router(actor_dependency):
                 retained["customer_onboarding_submitted"] = True
                 connection.execute(stages.update().where(stages.c.id == case_id).values(
                     payload=retained, customer_name=profile["full_name"], pan=profile["pan"], email=profile["email"]))
-                connection.execute(text("INSERT INTO application_number_counters (branch_id, product_code, `year`, `last_value`) VALUES (:branch, :product, :year, 0) ON DUPLICATE KEY UPDATE `last_value`=`last_value`"),
-                    {"branch": current["branch_id"], "product": current["product_code"], "year": year})
-                counter = connection.execute(select(counters).where(counters.c.branch_id == current["branch_id"],
-                    counters.c.product_code == current["product_code"], counters.c.year == year).with_for_update()).mappings().one()
+                from app.modules.los.services.loan_number_service import _ensure_application_counter
+                # Serialize across branches/products because their displayed prefixes can coincide.
+                _ensure_application_counter(connection, counters, 0, "GLOBAL", year)
+                scope = (counters.c.branch_id == 0, counters.c.product_code == "GLOBAL", counters.c.year == year)
+                counter = connection.execute(select(counters).where(*scope).with_for_update()).mappings().one()
                 next_value = counter["last_value"] + 1
-                connection.execute(counters.update().where(counters.c.branch_id == current["branch_id"],
-                    counters.c.product_code == current["product_code"], counters.c.year == year)
-                    .values(last_value=next_value))
                 branch_code = re.sub(r"[^A-Z0-9]", "", current["branch_name_snapshot"].upper())[:8] or str(current["branch_id"])
                 product_code = re.sub(r"[^A-Z0-9]", "", current["product_code"].upper())[:8]
-                number = f"{branch_code}-{product_code}-{year}-{next_value:06d}"
+                canonical = table("los", "application_details")
+                while True:
+                    number = f"{branch_code}-{product_code}-{year}-{next_value:06d}"
+                    if not connection.execute(select(canonical.c.id).where(
+                            canonical.c.application_number == number).with_for_update()).first() and not connection.execute(
+                            select(stages.c.id).where(stages.c.application_number == number).with_for_update()).first():
+                        break
+                    next_value += 1
+                connection.execute(counters.update().where(*scope).values(last_value=next_value))
                 old_step, old_status = current["step"], current["status"]
                 step_state = dict(current["step_state"] or {})
                 application_stage, _, _ = application_workflow(current["product_code"])
@@ -951,6 +917,10 @@ def create_application_stage_router(actor_dependency):
                         "field_errors": [{"field": key, "message": "Submitted customer identity is locked"}
                             for key in identity_fields if key in payload and payload[key] != previous_payload.get(key)]})
                 payload = {**previous_payload, **payload}
+            if code == "co_applicants_guarantors":
+                from app.modules.los.services.customer_number_service import number_case_parties
+                payload = number_case_parties(payload, existing["payload"] if existing else {},
+                    completion_status == "COMPLETE")
             values = {"payload": payload, "completion_status": completion_status,
                       "updated_by": user, "updated_at": now()}
             if existing:

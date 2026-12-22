@@ -238,3 +238,18 @@ is display-only pending Step 6 execution redesign, not evidence of signing compl
 Unverified: live MySQL migration and browser tests, historical production-like datasets, actual
 vendor signing and payout. Full Ruff reports 630 existing style findings; configured F821/F401
 gate passed. Step 4 has not started.
+
+### Step 4 Numbers
+
+- Fixed separate customer-creation paths, post-commit LAN issuance, missing customer link,
+  unsafe expiry of already-paid cases, and final-approval button wording; SQLite tests cover
+  concurrent allocation, identity conflict, rollback, immutable backfill and lapse versus payout.
+- Open: live MySQL migration/concurrency and end-to-end approval/party save, legacy split customer
+  records requiring authorized reconciliation, customer contact alias/history and historic
+  unnumbered parties (assigned when subsequently completed); no bulk automatic merge/backfill.
+  Customer creation and LOS conversion are separate service databases; if LOS creation fails,
+  the reserved customer identity remains for safe reuse rather than deleting it. No distributed
+  transaction or durable post-commit event outbox is added in Step 4.
+- Lapse is assessed on post-sanction access, not a background sweep. Actual insurance rendering,
+  LMS ingestion, Windows runs and exhaustive field-level UI/API and all-screen tests are unverified.
+  Full Ruff remains non-green (632 findings); configured gate passes.

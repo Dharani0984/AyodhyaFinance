@@ -474,3 +474,21 @@ no document-root overflow at 1366, 1536, 1920 px passed. Initial migration head 
 browser selector and transient Application E2E failure passed on rerun. Live MySQL, actual
 Windows cases, vendor signing, all-stage end-to-end and legacy API removal remain unverified.
 No UAT/production deployment.
+
+### 22 Dec 2026 — Step 4 Numbers
+
+Audit: lead conversion and legacy case creation used separate customer lookup rules; final Credit
+approval committed before the LAN consumer; the LAN already had unique constraints and immutable
+identity triggers, but no frozen customer ID. Reused the allocator and maker-checker chain, added
+a customer guard, additive migrations and transactional final-approval issuance, customer/party
+reuse, lapse protection, header/search identifiers and document/boarding context. No changes to
+existing issued document files or configured approval roles.
+
+Verification: full pytest 440 passed, 8 subtests passed, 13 warnings; frontend Vitest 214 passed
+(43 files); build passed (large bundle warning); Playwright full fixture suite 22 passed, 4 live
+MySQL tests skipped. Additional Credit browser check passed at 1366, 1536, 1920 with customer
+number and unassigned LAN visible. The earlier backend fixture failure (boarding tried to access
+a customer table unavailable in the mocked context) was corrected by reusing the document context.
+Compileall and configured Ruff F821/F401 passed; full Ruff reported 632 findings, not green.
+Actual MySQL migrations/locks, live final approval endpoint through the whole approval hierarchy,
+Windows execution, vendor documents/insurance and LMS consumer remain unverified. No deployment.

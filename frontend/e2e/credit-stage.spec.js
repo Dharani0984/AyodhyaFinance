@@ -5,7 +5,7 @@ test('Credit application opens the configured allocation workspace',async({page}
   const preSteps=['Conditions Review'].map((label,index)=>({code:label.toLowerCase().replaceAll(' ','_'),label,sort_order:index+1,owner_role:'PRESANCTION'}));
   const stages=[{code:'Application',label:'Application',sort_order:1,steps:[{code:'sales_submission',label:'Sales Submission',sort_order:1}]},{code:'Pre-Ops',label:'Pre-Ops',sort_order:2,steps:[{code:'document_scrutiny',label:'Document Scrutiny',sort_order:1}]},{code:'Credit',label:'Credit',sort_order:3,steps:creditSteps},{code:'Pre-Sanction',label:'Pre-Sanction',sort_order:4,steps:preSteps},...['Sanction','Post-Ops','QC','Disbursal'].map((label,index)=>({code:label,label,sort_order:index+5,steps:[{code:label.toLowerCase(),label:`${label} step`,sort_order:1}]}))];
   const session={employee_id:9,employee_code:'CREDIT09',full_name:'Credit Analyst',role_codes:['CREDIT','CREDIT_MANAGER'],permissions:[],branches:[1],review_roles:[[1,'CREDIT']]};
-  const record={id:3,application_number:'APP-DEMO-003',branch_id:1,branch_name:'Branch 1',product_code:'PERSONAL_EMPLOYEE',product_name:'Personal / Employee Loan',sub_product_code:'STANDARD',requested_amount:'300000',tenure_months:17,stage:'Credit',sub_stage:'Credit Allocation',status:'Pending Review',created_at:'2026-12-11T10:00:00Z',step_state:{}};
+  const record={id:3,application_number:'APP-DEMO-003',customer_code:'CUS-ABCDEF123456',branch_id:1,branch_name:'Branch 1',product_code:'PERSONAL_EMPLOYEE',product_name:'Personal / Employee Loan',sub_product_code:'STANDARD',requested_amount:'300000',tenure_months:17,stage:'Credit',sub_stage:'Credit Allocation',status:'Pending Review',created_at:'2026-12-11T10:00:00Z',step_state:{}};
   const credit={application_id:3,application_number:record.application_number,branch_id:1,stage:'Credit',step:'Credit Allocation',status:'Pending Review',requested_amount:'300000',tenure_months:17,product_code:'PERSONAL_EMPLOYEE',product_name:'Personal / Employee Loan',product_configuration:{credit_workspace:{enabled:true}},roles:['CREDIT'],analyst_candidates:[{id:9,employee_code:'CREDIT09',full_name:'Credit Analyst',role_code:'CREDIT',role_name:'Credit'}],bureau_summary:{score:710,active_loans:[],dpd:[],enquiries:[],written_off:false,settled:false},appraisals:[],deviations:[],conditions:[],assignments:[],condition_templates:[],step_state:{}};
   let assigned=false;
   let currentStep='Credit Allocation';
@@ -23,6 +23,8 @@ test('Credit application opens the configured allocation workspace',async({page}
     await route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(body)});
   });
   await page.goto('/?branch=1&case=APP-DEMO-003');
+  await expect(page.getByText('CUS-ABCDEF123456',{exact:true})).toBeVisible();
+  await expect(page.getByText('Not assigned',{exact:true})).toBeVisible();
   await page.getByRole('button',{name:'Expand stage panel'}).click();
   const stageToggle=page.getByRole('button',{name:'Credit',exact:true});
   if(await stageToggle.getAttribute('aria-expanded')!=='true') await stageToggle.click();
@@ -34,7 +36,7 @@ test('Credit application opens the configured allocation workspace',async({page}
   await page.getByRole('button',{name:'Assign',exact:true}).click();
   await expect(page.getByRole('heading',{name:'Credit Appraisal Memo'})).toBeVisible();
   await expect(page.getByRole('status').getByText('Assigned to Credit Analyst')).toBeVisible();
-  for(const width of [1366,1536]){
+  for(const width of [1366,1536,1920]){
     await page.setViewportSize({width,height:900});
     const measurements=await page.evaluate(()=>{
       const summary=document.querySelector('.case-summary-strip')?.getBoundingClientRect();

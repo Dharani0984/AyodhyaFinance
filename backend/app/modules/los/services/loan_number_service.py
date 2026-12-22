@@ -5,7 +5,8 @@ import logging
 import re
 import time
 import uuid
-from datetime import date, datetime, timezone
+from contextlib import nullcontext
+from datetime import UTC, date, datetime
 
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError, OperationalError
@@ -135,73 +136,112 @@ def _credit_approved(event: CreditApprovedV1) -> dict:
 
 
 def _allocate_credit_approved(event: CreditApprovedV1) -> dict:
+    with database("los").begin() as connection:
+        saved, created = allocate_for_final_approval(connection, event)
+    if created:
+        publish_generated_number(event, saved)
+    return saved
+
+
+def allocate_for_final_approval(connection, event: CreditApprovedV1):
+    """Issue within the same transaction as the final approval and stage history."""
     generated_at = datetime.fromisoformat(event.approved_at.replace("Z", "+00:00"))
     if generated_at.tzinfo is not None:
-        generated_at = generated_at.astimezone(timezone.utc).replace(tzinfo=None)
+        generated_at = generated_at.astimezone(UTC).replace(tzinfo=None)
     year_2 = generated_at.strftime("%y")
     numbers = table("los", "loan_numbers")
     counters = table("los", "loan_number_counters")
-    created = False
-    with database("los").begin() as connection:
-        existing = connection.execute(select(numbers).where(
-            numbers.c.application_id == event.application_id
-        ).with_for_update()).mappings().one_or_none()
-        if existing:
-            return dict(existing)
+    existing = connection.execute(select(numbers).where(
+        numbers.c.application_id == event.application_id
+    )).mappings().one_or_none()
+    if existing:
+        return dict(existing), False
 
-        number_format = _workflow_numbering(connection, event.product_code, event.branch_id, generated_at.date())
-        # A year-wide counter guarantees uniqueness even when administrators
-        # configure identical formats for two branches or products.
-        series_key = f"GLOBAL:year:{year_2}"
-        _ensure_counter(connection, counters, series_key, year_2)
-        counter = connection.execute(select(counters).where(
-            counters.c.series_key == series_key
-        ).with_for_update()).mappings().one()
-        sequence = int(counter["next_sequence"])
+    applications = table("los", "application_details")
+    decisions = table("los", "credit_decisions")
+    states = table("los", "credit_workflow_state")
+    summaries = table("los", "los_summary")
+    app = connection.execute(select(applications).where(
+        applications.c.id == event.application_id).with_for_update()).mappings().one_or_none()
+    approved = connection.execute(select(decisions).where(
+        decisions.c.application_id == event.application_id,
+        decisions.c.decision_type == "FINAL_CREDIT_APPROVAL",
+        decisions.c.decision == "APPROVE", decisions.c.status == "APPROVED",
+        decisions.c.checker_id == event.approved_by)).first()
+    locked = connection.scalar(select(states.c.decision_locked_at).where(
+        states.c.application_id == event.application_id))
+    current = connection.execute(select(summaries).where(
+        summaries.c.application_id == event.application_id).with_for_update()).mappings().one_or_none()
+    if (not app or not app["customer_id"] or app["application_number"] != event.application_number
+            or not approved or not locked or not current or current["stage"] != "Pre-Sanction"
+            or current["status"] != "Credit approved"):
+        raise ValueError("Loan number requires a locked final Credit approval on an active case.")
+    number_format = _workflow_numbering(connection, event.product_code, event.branch_id, generated_at.date())
+    # A year-wide counter guarantees uniqueness even when administrators
+    # configure identical formats for two branches or products.
+    series_key = f"GLOBAL:year:{year_2}"
+    _ensure_counter(connection, counters, series_key, year_2)
+    counter = connection.execute(select(counters).where(
+        counters.c.series_key == series_key
+    ).with_for_update()).mappings().one()
+    existing = connection.execute(select(numbers).where(
+        numbers.c.application_id == event.application_id).with_for_update()).mappings().one_or_none()
+    if existing:
+        return dict(existing), False
+    sequence = int(counter["next_sequence"])
+    while True:
+        if number_format == "AF{YY}{SEQ:05d}" and sequence > 99999:
+            raise ValueError("The annual loan number series is full. Ask the administrator to configure a new format.")
         loan_number = format_loan_number(number_format, sequence, generated_at,
             event.branch_id, event.product_code)
-        connection.execute(counters.update().where(counters.c.series_key == series_key).values(
-            next_sequence=sequence + 1
-        ))
-        event_id = str(uuid.uuid5(uuid.NAMESPACE_URL,
-            f"ayodhya:loan-number-generated:{event.application_id}:{loan_number}"))
-        result = connection.execute(numbers.insert().values(
-            loan_number=loan_number,
-            application_id=event.application_id,
-            branch_id=event.branch_id,
-            product_code=event.product_code,
-            year_2=year_2,
-            sequence_no=sequence,
-            status="ACTIVE",
-            generated_at=generated_at,
-            approved_by=event.approved_by,
-            generated_event_id=event_id,
-        ))
-        row_id = result.inserted_primary_key[0]
-        row = connection.execute(select(numbers).where(numbers.c.id == row_id)).mappings().one()
-        _write_number_history(connection, event, row, generated_at)
-        created = True
-        saved = dict(row)
+        if not connection.execute(select(numbers.c.id).where(
+                numbers.c.loan_number == loan_number).with_for_update()).first():
+            break
+        sequence += 1
+    connection.execute(counters.update().where(counters.c.series_key == series_key).values(
+        next_sequence=sequence + 1
+    ))
+    event_id = str(uuid.uuid5(uuid.NAMESPACE_URL,
+        f"ayodhya:loan-number-generated:{event.application_id}:{loan_number}"))
+    result = connection.execute(numbers.insert().values(
+        loan_number=loan_number,
+        application_id=event.application_id,
+        customer_id=app["customer_id"],
+        branch_id=event.branch_id,
+        product_code=event.product_code,
+        year_2=year_2,
+        sequence_no=sequence,
+        status="ACTIVE",
+        generated_at=generated_at,
+        approved_by=event.approved_by,
+        generated_event_id=event_id,
+    ))
+    row_id = result.inserted_primary_key[0]
+    row = connection.execute(select(numbers).where(numbers.c.id == row_id)).mappings().one()
+    _write_number_history(connection, event, row, generated_at)
+    return dict(row), True
 
-    if created:
-        generated_event = LoanNumberGeneratedV1(
-            event_id=saved["generated_event_id"], application_id=event.application_id,
-            application_number=event.application_number, loan_number=saved["loan_number"],
-            branch_id=event.branch_id, product_code=event.product_code,
-            generated_at=generated_at.isoformat(), approved_by=event.approved_by,
-        )
-        event_bus.publish(LOAN_NUMBER_GENERATED, LOAN_NUMBER_GENERATED_VERSION, generated_event)
-        publish_event(make_event(
-            event_id=str(uuid.uuid5(uuid.NAMESPACE_URL, f"ayodhya:loan-number-audit:{event.application_id}")),
-            actor_id=event.approved_by, actor_name=f"Employee {event.approved_by}",
-            actor_role="CREDIT_APPROVER", branch_id=event.branch_id,
-            occurred_at=generated_at.isoformat(), module="los", entity="loan_number",
-            entity_id=str(event.application_id), action="LOAN_NUMBER_GENERATED",
-            new_value={"loan_number": saved["loan_number"], "status": "ACTIVE",
-                "product_code": event.product_code, "branch_id": event.branch_id},
-            reason="Generated after final Credit approval",
-        ))
-    return saved
+
+
+def publish_generated_number(event, saved):
+    generated_at = saved["generated_at"]
+    generated_event = LoanNumberGeneratedV1(
+        event_id=saved["generated_event_id"], application_id=event.application_id,
+        application_number=event.application_number, loan_number=saved["loan_number"],
+        branch_id=event.branch_id, product_code=event.product_code,
+        generated_at=generated_at.isoformat(), approved_by=event.approved_by, customer_id=saved["customer_id"],
+    )
+    event_bus.publish(LOAN_NUMBER_GENERATED, LOAN_NUMBER_GENERATED_VERSION, generated_event)
+    publish_event(make_event(
+        event_id=str(uuid.uuid5(uuid.NAMESPACE_URL, f"ayodhya:loan-number-audit:{event.application_id}")),
+        actor_id=event.approved_by, actor_name=f"Employee {event.approved_by}",
+        actor_role="CREDIT_APPROVER", branch_id=event.branch_id,
+        occurred_at=generated_at.isoformat(), module="los", entity="loan_number",
+        entity_id=str(event.application_id), action="LOAN_NUMBER_GENERATED",
+        new_value={"loan_number": saved["loan_number"], "status": "ACTIVE",
+            "product_code": event.product_code, "branch_id": event.branch_id},
+        reason="Generated after final Credit approval",
+    ))
 
 
 def handle_credit_approved_v1(event: CreditApprovedV1):
@@ -277,14 +317,26 @@ def get_loan_number(application_id: int):
     return row
 
 
-def void_loan_number_for_application(application_id: int, reason: str, actor_id: int | None = None):
+def void_loan_number_for_application(application_id: int, reason: str, actor_id: int | None = None, *, transaction=None, lapse=False):
     """Void, but never delete or reuse, a number after a terminal pre-disbursal outcome."""
     reason = str(reason or "").strip()
     if len(reason) < 3:
         raise ValueError("A reason is required to void a loan number")
     numbers = table("los", "loan_numbers")
-    stamp = datetime.now(timezone.utc).replace(tzinfo=None)
-    with database("los").begin() as connection:
+    stamp = datetime.now(UTC).replace(tzinfo=None)
+    with (nullcontext(transaction) if transaction is not None else database("los").begin()) as connection:
+        if lapse:
+            workflow = table("los", "post_sanction_workflow_state")
+            payout = connection.scalar(select(workflow.c.payout).where(
+                workflow.c.application_id == application_id).with_for_update()) or {}
+            if payout.get("status") in {"SUCCESS", "PENDING", "TIMEOUT"}:
+                return None
+        summary = table("los", "los_summary")
+        status = connection.scalar(select(summary.c.status).where(summary.c.application_id == application_id).with_for_update())
+        if status in {"Disbursed", "Paid", "Completed"}:
+            if lapse:
+                return None
+            raise ValueError("A paid loan number cannot be voided.")
         row = connection.execute(select(numbers).where(
             numbers.c.application_id == application_id
         ).with_for_update()).mappings().one_or_none()
@@ -295,10 +347,10 @@ def void_loan_number_for_application(application_id: int, reason: str, actor_id:
         connection.execute(numbers.update().where(numbers.c.id == row["id"]).values(
             status="VOID", voided_at=stamp, void_reason=reason
         ))
-        applications = table("los", "application_details")
-        application_number = connection.scalar(select(applications.c.application_number).where(
-            applications.c.id == application_id)) or str(application_id)
         out = dict(row) | {"status": "VOID", "voided_at": stamp, "void_reason": reason}
+        if lapse:
+            connection.execute(summary.update().where(summary.c.application_id == application_id).values(
+                status="Lapsed", stage_entered_at=stamp))
     publish_event(make_event(
         event_id=str(uuid.uuid5(uuid.NAMESPACE_URL, f"ayodhya:loan-number-voided:{application_id}")),
         actor_id=actor_id, actor_name=f"Employee {actor_id}" if actor_id else "System",
@@ -313,19 +365,34 @@ def void_loan_number_for_application(application_id: int, reason: str, actor_id:
 
 
 def void_expired_sanction_number(application_id: int, today: date | None = None):
-    today = today or datetime.now(timezone.utc).date()
+    today = today or datetime.now(UTC).date()
     numbers = table("los", "loan_numbers")
     summary = table("los", "los_summary")
     state = table("los", "post_sanction_workflow_state")
     with database("los").connect() as connection:
         row = connection.execute(select(numbers.c.status, summary.c.stage, summary.c.status.label("case_status"),
-            state.c.sanction).select_from(numbers.join(summary, summary.c.application_id == numbers.c.application_id)
+            state.c.sanction, state.c.payout).select_from(numbers.join(summary, summary.c.application_id == numbers.c.application_id)
             .outerjoin(state, state.c.application_id == numbers.c.application_id)).where(
                 numbers.c.application_id == application_id)).mappings().one_or_none()
-    if not row or row["status"] != "ACTIVE" or row["stage"] == "Disbursal" or row["case_status"] == "Disbursed":
+    if not row or row["status"] != "ACTIVE" or row["case_status"] in {"Disbursed", "Paid", "Completed"} or (row.get("payout") or {}).get("status") in {"SUCCESS", "PENDING", "TIMEOUT"}:
         return None
     valid_until = (row.get("sanction") or {}).get("valid_until")
     if not valid_until or date.fromisoformat(str(valid_until)[:10]) >= today:
         return None
     return void_loan_number_for_application(application_id,
-        f"Sanction validity expired on {valid_until} before disbursal")
+        f"Sanction validity expired on {valid_until} before disbursal", lapse=True)
+
+def _ensure_application_counter(connection, counters, branch_id, product_code, year):
+    values = {"branch_id": branch_id, "product_code": product_code, "year": year, "last_value": 0}
+    if connection.dialect.name == "mysql":
+        from sqlalchemy.dialects.mysql import insert
+        connection.execute(insert(counters).values(**values).prefix_with("IGNORE"))
+    elif connection.dialect.name == "sqlite":
+        from sqlalchemy.dialects.sqlite import insert
+        connection.execute(insert(counters).values(**values).prefix_with("OR IGNORE"))
+    else:
+        try:
+            with connection.begin_nested():
+                connection.execute(counters.insert().values(**values))
+        except IntegrityError:
+            pass
