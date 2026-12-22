@@ -1,6 +1,6 @@
 """Notification template request schemas."""
 from datetime import date
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -17,3 +17,5 @@ class TemplateInput(BaseModel):
     effective_from: date | None = None
     effective_to: date | None = None
     metadata: dict[str, Any] = Field(default_factory=dict)
+    change_reason: str | None = Field(default=None, max_length=500)
+    current_status: Literal["ACTIVE", "INACTIVE"] | None = None

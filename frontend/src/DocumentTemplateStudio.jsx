@@ -1,5 +1,5 @@
 import React, {useEffect, useMemo, useRef, useState} from 'react';
-import {DataTable,StatusChip} from './admin/SharedComponents';
+import {DataTable,StatusChip,DiffViewer} from './admin/SharedComponents';
 
 const FIELDS = [
   ['application.application_number','Application number','Application'],
@@ -66,17 +66,39 @@ export default function DocumentTemplateStudio({request,products=[],session,init
   const bodyRef=useRef(null);
   const productCodes=useMemo(()=>['*',...new Set(products.filter(row=>row.is_active!==false).map(row=>row.product_code).filter(Boolean))],[products]);
   const isAdmin=Boolean(session?.access_admin||session?.role_codes?.some(role=>['ADMIN','SUPER_ADMIN'].includes(role)));
+  const direct=Boolean(session?.role_codes?.some(role=>['ADMIN','SUPER_ADMIN'].includes(role)));
+  const [history,setHistory]=useState(null);
+  const currentRows=useMemo(()=>{
+    if(!direct)return rows;
+    const identities=new Map();
+    for(const row of rows){
+      const key=[row.doc_code,row.product_code,row.language].join('|');
+      const old=identities.get(key);
+      const approved=row.approval_status==='APPROVED', oldApproved=old?.approval_status==='APPROVED';
+      if(!old||(approved!==oldApproved?approved:Number(row.version)>Number(old.version)))identities.set(key,row);
+    }
+    return [...identities.values()].map(row=>({...row,status:row.approval_status==='APPROVED'&&row.condition_json?.active!==false?'ACTIVE':'INACTIVE',approval_status:undefined}));
+  },[rows,direct]);
+  function showHistory(row){
+    setHistory(rows.filter(item=>['doc_code','product_code','language'].every(key=>item[key]===row[key])).sort((a,b)=>b.version-a.version));
+  }
+  function historyValue(row){
+    if(!row)return null;
+    const {draft_revision,condition_json,...record}=row;
+    const {pdf_base64,...condition}=condition_json||{};
+    return {...record,condition_json:{...condition,...(pdf_base64?{pdf_file:'Stored fillable PDF'}:{})}};
+  }
   async function reload(code=productCode) {
     const result=await request(`/documents/templates${code==='*'?'':`?product_code=${encodeURIComponent(code)}`}`);
     setRows(result.items||[]);
   }
   useEffect(()=>{reload().catch(failure=>setError(failure.message));},[productCode]);
   function openEditor(row=null, editCurrent=false) {
-    setError('');setNotice('');
+    setError('');setNotice('');setHistory(null);
     if(!row){setEditor(blankTemplate(productCode==='*'?(productCodes[1]||'PERSONAL_EMPLOYEE'):productCode));return;}
     setEditor({...row,template_format:row.condition_json?.template_format||'HTML',pdf_base64:row.condition_json?.pdf_base64||'',pdf_field_map:JSON.stringify(row.condition_json?.pdf_field_map||{},null,2),active:row.condition_json?.active!==false,execution_stage:workflowStage(row),id:editCurrent?row.id:null,signers:(row.signers||[]).join(', '),condition_json:JSON.stringify(Object.fromEntries(Object.entries(row.condition_json||{}).filter(([key])=>!['pdf_base64','pdf_field_map','template_format','active'].includes(key))),null,2),
       required_fields:JSON.stringify(row.required_fields||[],null,2),sort_order:String(row.sort_order||10),
-      change_reason:editCurrent?'Update current draft wording':`Create new version from ${row.doc_code} v${row.version}`});
+      change_reason:direct?'':editCurrent?'Update current draft wording':`Create new version from ${row.doc_code} v${row.version}`});
   }
   function insertField(key) {
     const target=bodyRef.current;
@@ -122,9 +144,9 @@ export default function DocumentTemplateStudio({request,products=[],session,init
         include_in_pack:Boolean(editor.include_in_pack),condition_json:condition,sort_order:Number(editor.sort_order),
         required_fields:requiredFields,html_body:condition.template_format==='PDF_FORM'?'':editor.html_body,change_reason:editor.change_reason.trim()};
       const editing=Boolean(editor.id);
-      if(editing)await request(`/documents/templates/${editor.id}`,{...payload,expected_revision:editor.draft_revision},'PUT');
-      else await request('/documents/templates',payload,'POST');
-      setEditor(null);setNotice(editing?`Draft v${editor.version} updated. A different Admin must approve it before PDF generation.`:'Draft template saved. A different Admin must approve it before it can appear in a PDF pack.');
+      if(editing)await request(`/documents/templates/${editor.id}${direct?'?direct=true':''}`,{...payload,expected_revision:editor.draft_revision},'PUT');
+      else await request('/documents/templates'+(direct?'?direct=true':''),payload,'POST');
+      setEditor(null);setNotice(direct?'Saved current template. Existing issued files and assigned template references are unchanged.':editing?`Draft v${editor.version} updated. A different Admin must approve it before PDF generation.`:'Draft template saved. A different Admin must approve it before it can appear in a PDF pack.');
       await reload();
     } catch(failure) {setError(failure.message);} finally {setBusy(false);}
   }
@@ -144,24 +166,25 @@ export default function DocumentTemplateStudio({request,products=[],session,init
       <div><span className="eyebrow">DOCUMENT TEMPLATE MASTER</span><h2>Document templates</h2>
         <p>Upload approved HTML wording or a fillable PDF. Assign templates separately in Product document configuration. For Personal / Employee Loan, only the approved product configuration controls new generation. Earlier assignments remain historical.</p></div>
       <label>Product filter<select value={productCode} onChange={event=>setProductCode(event.target.value)}>{productCodes.map(code=><option key={code} value={code}>{code==='*'?'All products':code}</option>)}</select></label>
-      <button className="accent" type="button" disabled={!isAdmin} onClick={()=>openEditor()}>New template</button>
+      <button className="accent" type="button" disabled={!isAdmin} title={!isAdmin?'Only administrators may create templates':undefined} onClick={()=>openEditor()}>New template</button>
     </section>
     {error&&<p className="policy-error" role="alert">{error}</p>}{notice&&<p className="catalog-notice" role="status">{notice}</p>}
     <section className="panel entry"><h3>Data dictionary</h3><details><summary>Available standard data keys and sample values</summary><div className="table-scroll"><table><thead><tr><th>Placeholder</th><th>Source</th><th>Sample</th></tr></thead><tbody>{FIELDS.map(([key,name,source])=><tr key={key}><td><code>{key}</code></td><td>{source}</td><td>{name==='Borrower name'?'Example Borrower':name.includes('amount')?'200000':name==='APR'?'30.5':'Example '+name.toLowerCase()}</td></tr>)}</tbody></table></div></details><label>Real case internal ID<input type="number" min="1" value={caseId} onChange={e=>setCaseId(e.target.value)}/></label>{preview?.missing_fields?.length>0&&<div role="alert">{preview.readiness.map(r=><p key={r.owner_step}>{r.owner_stage} / {r.owner_step}: {r.missing_fields.join(', ')}</p>)}</div>}{preview?.pdf_base64&&<iframe title="Real case preview" style={{width:'100%',height:500}} src={'data:application/pdf;base64,'+preview.pdf_base64}/>}</section>
     <section className="panel document-template-help"><strong>Dynamic values</strong><span>Use the exact token shown, for example <code>{'{{borrower.full_name}}'}</code>. Values are read from the saved application, Credit decision and insurance election. A missing mandatory value blocks generation and is reported by field name.</span></section>
-    <section className="panel catalog-table"><div className="section-title"><div><span className="eyebrow">VERSIONED CONTENT</span><h2>{rows.length} template versions</h2></div><small>Edit drafts in place; approved versions remain unchanged. Drafts never enter a generated pack.</small></div>
-      <DataTable rows={rows} initialSortKey="sort_order" columns={[
+    <section className="panel catalog-table"><div className="section-title"><div><h2>{currentRows.length} {direct?'templates':'template versions'}</h2></div><small>{direct?"Save approved wording as the current master. Existing files and explicit product mappings remain unchanged.":"Edit drafts in place; approved versions remain unchanged. Drafts never enter a generated pack."}</small></div>
+      <DataTable rows={currentRows} currentOnly={direct} facets={[{key:"language",label:"Language"},{key:"stage",label:"Stage"}]} initialSortKey="sort_order" columns={[
         {key:'title',label:'Document',render:row=><><strong>{row.title}</strong><small>{row.doc_code} · {row.product_code} · {row.stage?.replaceAll('_',' ')}</small></>},
         {key:'execution_stage',label:'Legacy assignment',render:row=><>{stageLabel(workflowStage(row))}{!row.include_in_pack&&row.include_in_pack!==undefined?' · Excluded':''}{row.effective_for_product===true&&<small>Current for selected product</small>}{row.effective_for_product===false&&row.approval_status==='APPROVED'&&<small>Historical / overridden</small>}</>},
         {key:'language',label:'Language'},
-        {key:'version',label:'Version',render:row=>`v${row.version}`},
-        {key:'approval_status',label:'Status',render:row=><StatusChip value={row.approval_status}/>},
-        {key:'actions',label:'Actions',render:row=><span className="document-template-actions"><button type="button" disabled={busy||!caseId||!isAdmin} title={!caseId?'Enter a real case internal ID first':busy?'Please wait':''} onClick={()=>previewCase(row)}>Preview with a real case</button>{isAdmin&&row.approval_status==='DRAFT'&&<button type="button" className="secondary" disabled={busy} onClick={()=>openEditor(row,true)}>Edit draft</button>}<button type="button" className="secondary" disabled={busy||!isAdmin} onClick={()=>openEditor(row)}>New version</button>{isAdmin&&row.approval_status==='DRAFT'&&<><button type="button" className="accent" disabled={busy||!hasContent(row)||Number(row.maker_id)===Number(session?.employee_id)} title={!hasContent(row)?'Import the approved HTML wording using Edit draft first':Number(row.maker_id)===Number(session?.employee_id)?'A different Admin must approve this template':''} onClick={()=>approve(row)}>Approve</button>{!hasContent(row)&&<small role="note">Import approved HTML wording before approval using Edit draft.</small>}</>}</span>},
+        ...(!direct?[{key:'version',label:'Version',render:row=>`v${row.version}`}]:[]),
+        {key:direct?'status':'approval_status',label:'Status',render:row=><StatusChip value={direct?row.status:row.approval_status}/>},
+        {key:'actions',label:'Actions',render:row=><span className="document-template-actions"><button type="button" disabled={busy||!caseId||!isAdmin} title={!caseId?'Enter a real case internal ID first':busy?'Please wait':''} onClick={()=>previewCase(row)}>Preview with a real case</button>{direct&&<><button type="button" className="secondary" onClick={()=>openEditor(row,true)}>Edit</button><button type="button" className="secondary" onClick={()=>showHistory(row)}>History</button></>}{!direct&&isAdmin&&row.approval_status==='DRAFT'&&<button type="button" className="secondary" disabled={busy} onClick={()=>openEditor(row,true)}>Edit draft</button>}{!direct&&<button type="button" className="secondary" disabled={busy||!isAdmin} onClick={()=>openEditor(row)}>New version</button>}{!direct&&isAdmin&&row.approval_status==='DRAFT'&&<><button type="button" className="accent" disabled={busy||!hasContent(row)||Number(row.maker_id)===Number(session?.employee_id)} title={!hasContent(row)?'Import the approved HTML wording using Edit draft first':Number(row.maker_id)===Number(session?.employee_id)?'A different Admin must approve this template':''} onClick={()=>approve(row)}>Approve</button>{!hasContent(row)&&<small role="note">Import approved HTML wording before approval using Edit draft.</small>}</>}</span>},
       ]} pageSize={10} emptyText="No HTML templates are configured for this product yet."/>
     </section>
+    {direct&&history&&<div className="master-editor-backdrop"><section className="panel master-editor-modal" role="dialog" aria-modal="true" aria-label="Template history"><div className="section-title"><h2>Template history</h2><button type="button" className="secondary" onClick={()=>setHistory(null)}>Close</button></div>{history.map((row,index)=><article key={row.id}><strong>{row.approved_at||row.created_at||'Date unavailable'} · Employee {row.checker_id||row.maker_id||'System'}</strong><p>{row.change_reason}</p><DiffViewer oldValue={historyValue(history[index+1])} newValue={historyValue(row)}/></article>)}</section></div>}
     {editor&&<div className="master-editor-backdrop document-template-backdrop" role="presentation" onMouseDown={event=>event.target===event.currentTarget&&setEditor(null)}>
       <form className="panel document-template-editor" role="dialog" aria-modal="true" aria-labelledby="template-editor-title" onSubmit={save} onMouseDown={event=>event.stopPropagation()}>
-        <div className="section-title"><div><span className="eyebrow">{editor.id?`EDIT DRAFT · v${editor.version}`:'NEW VERSION · MAKER-CHECKER'}</span><h2 id="template-editor-title">{editor.id?`Edit ${editor.title} · v${editor.version}`:'Configure HTML template'}</h2></div><button type="button" className="secondary" onClick={()=>setEditor(null)}>Close</button></div>
+        <div className="section-title"><div><span className="eyebrow">{direct?'DOCUMENT TEMPLATE':editor.id?`EDIT DRAFT · v${editor.version}`:'NEW VERSION · MAKER-CHECKER'}</span><h2 id="template-editor-title">{editor.id?(direct?'Edit '+editor.title:`Edit ${editor.title} · v${editor.version}`):'Configure HTML template'}</h2></div><button type="button" className="secondary" onClick={()=>setEditor(null)}>Close</button></div>
         {(error||notice)&&<p className={error?'policy-error':'catalog-notice'} role={error?'alert':'status'}>{error||notice}</p>}
         <div className="document-template-fields">
           <label>Template format<select value={editor.template_format||'HTML'} onChange={e=>setEditor({...editor,template_format:e.target.value})}><option value="HTML">HTML</option><option value="PDF_FORM">Fillable PDF</option></select></label>
@@ -188,7 +211,7 @@ export default function DocumentTemplateStudio({request,products=[],session,init
           <label className="document-template-check"><input type="checkbox" checked={editor.customer_facing} onChange={event=>setEditor({...editor,customer_facing:event.target.checked})}/> Customer-facing</label>
           <label className="document-template-check"><input type="checkbox" checked={editor.include_in_pack} onChange={event=>setEditor({...editor,include_in_pack:event.target.checked})}/> Include in PDF pack</label></>}
         </div>
-        <div className="button-row"><button className="accent" disabled={busy||!isAdmin}>{busy?'Saving…':editor.id?'Save changes':'Save draft version'}</button><small>Approval by a different Admin is required before PDF generation.</small></div>
+        <div className="button-row"><button className="accent" disabled={busy||!isAdmin}>{busy?'Saving…':direct||editor.id?'Save changes':'Save draft version'}</button><small>{direct?'Use only business-approved legal wording. Existing product mappings must be updated explicitly.':'Approval by a different Admin is required before PDF generation.'}</small></div>
       </form>
     </div>}
   </section>;

@@ -224,3 +224,55 @@ def test_record_history_is_filtered_and_contains_masked_before_after(tmp_path, m
     assert client.put(f"/api/masters/vendors/{record_id}", json={"name": "Unauthorized"}).status_code == 403
     database.cache_clear()
     table.cache_clear()
+
+
+def test_notification_current_revision_history_and_deactivation(tmp_path, monkeypatch):
+    client, actor, _, _ = make_client(tmp_path, monkeypatch)
+    import app.modules.notification.api.router as api
+    from app.modules.notification.public import consume_notification_requested
+    from app.shared.events.contracts import NotificationRequestedV1
+
+    def require_role(user, roles):
+        if ("ADMIN" if user == 1 else "POLICY_MAKER") not in roles:
+            raise HTTPException(403, "Not authorized")
+    monkeypatch.setattr(api, "require_master_role", require_role)
+    path = "/api/notification/templates"
+    data = {"template_code": "CASE_READY", "channel": "SMS", "event_name": "case.ready",
+            "language": "English", "variables": ["customer_name"], "body": "Hello {customer_name}",
+            "change_reason": "Create message"}
+    actor["user"] = 2
+    assert client.post(path+"?direct=true", json=data).status_code == 403
+    actor["user"] = 1
+    assert client.post(path+"?direct=true", json={**data, "body": "{customer_name.__class__}"}).status_code == 422
+    first = client.post(path+"?direct=true", json=data)
+    assert first.status_code == 201, first.text
+    first_id = first.json()["id"]
+    assert first.json()["approval_status"] == "APPROVED"
+
+    def queue(event_id, event_name="case.ready"):
+        return consume_notification_requested(NotificationRequestedV1(event_id=event_id, event_name=event_name,
+            channel="SMS", language="English", recipient="test", variables={"customer_name": "Example"}))
+    queue("original")
+    changed = {**data, "body": "Ready {customer_name}", "change_reason": "Update message"}
+    revised = client.put(f"{path}/{first_id}?direct=true", json=changed)
+    assert revised.status_code == 200, revised.text
+    second_id = revised.json()["id"]
+    assert client.put(f"{path}/{first_id}?direct=true", json=changed).status_code == 409
+    assert client.post(path+"?direct=true", json=data).status_code == 409
+    queue("revised")
+    inactive = client.put(f"{path}/{second_id}?direct=true", json={**changed, "current_status": "INACTIVE"})
+    assert inactive.status_code == 200, inactive.text
+    queue("disabled")
+    rows = client.get(path+"?current_only=true&page_size=1").json()
+    assert rows["total"] == 1 and rows["items"][0]["status"] == "INACTIVE"
+    history = client.get(path+"/history/CASE_READY").json()["items"]
+    assert len(history) == 3 and history[-1]["body"] == data["body"]
+    deliveries = table("notification", "deliveries")
+    with database("notification").connect() as connection:
+        results = {r["event_id"]: r for r in connection.execute(deliveries.select()).mappings()}
+        assert results["original"]["template_id"] == first_id
+        assert results["original"]["rendered_content"] == "Hello Example"
+        assert results["revised"]["rendered_content"] == "Ready Example"
+        assert results["disabled"]["status"] == "NO_APPROVED_TEMPLATE"
+    database.cache_clear()
+    table.cache_clear()

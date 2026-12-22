@@ -66,3 +66,5 @@
 .master-editor-modal .admin-diff pre{white-space:pre-wrap;overflow-wrap:anywhere}
 .master-editor-modal>.section-title{margin:0 0 16px;padding:12px 0;top:0}
 .master-editor-modal>.button-row{margin:16px 0 0;padding:13px 0;bottom:0}
+.document-template-backdrop{z-index:2000}
+.document-template-editor>.section-title{margin:0 0 12px;padding:12px 0;top:0}

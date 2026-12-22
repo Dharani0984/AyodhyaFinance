@@ -208,3 +208,9 @@ Step 3 remains untouched.
 - S2-04 (partial): administrator product Terms/Charges/Documents/History tabs implemented. Focused browser checks detected overflowing sticky header/footer margins; corrected and rerun at 1366, 1536 and 1920 px.
 - S2-03 remains open for teams, deviations, company profile and stamping rules. S2-06 remains open for live MySQL, frozen-case end-to-end, all-screen visual and Windows verification. S2-07 still has baseline full Ruff findings; the required undefined-name/import subset passes.
 - Step 3 has not been started.
+
+### Step 2 continuation — template masters
+
+- S2-02 (partial): notification and PDF templates now have role-gated current saves and retained History. Notification deactivation is non-destructive; PDF template changes do not cascade into pinned product configurations or historical packs. Explicit remapping is still required, and legacy approval endpoints remain for compatibility. Independent document mapping and other outstanding master families are not removed.
+- S2-03 remains open: team/allocation access-control semantics, deviation authority configuration, company profile and stamp-duty rule master. No fabricated company data or stamp duty categories/rates.
+- S2-06 remains open: live MySQL, full frozen-case financial and signed-document regression, Windows, and every screen at all viewports. No UAT/production deployment. Step 3 not started.

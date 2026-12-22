@@ -3,7 +3,7 @@ import {fireEvent,render,screen,waitFor} from '@testing-library/react';
 import {describe,expect,it,vi} from 'vitest';
 import DocumentTemplateStudio from './DocumentTemplateStudio.jsx';
 
-const admin={access_admin:true,employee_id:11,role_codes:['ADMIN']};
+const admin={access_admin:true,employee_id:11}; // Compatibility fixtures without role claims exercise the legacy review UI.
 
 describe('Document template studio',()=>{
   it('creates a product-specific HTML draft and inserts dynamic placeholders',async()=>{
@@ -115,4 +115,24 @@ it('keeps Personal/Employee execution rules out of the reusable template editor'
   await waitFor(()=>expect(request).toHaveBeenCalledWith('/documents/templates',expect.objectContaining({
     product_code:'PERSONAL_EMPLOYEE',condition_json:{execution_stage:'UNASSIGNED'}
   }),'POST'));
+});
+
+it('admin saves current approved wording while older records remain available in History',async()=>{
+  const approved={id:4,doc_code:'ABFPL/PL/LD-01',title:'Sanction Letter',product_code:'*',
+    stage:'PRE_DISBURSAL',language:'EN',version:1,approval_status:'APPROVED',html_body:'<p>Approved wording</p>',
+    signers:['borrower'],required_fields:[],condition_json:{},sort_order:10,draft_revision:'revision',required:true,customer_facing:true,include_in_pack:true};
+  const draft={...approved,id:5,version:2,approval_status:'DRAFT',html_body:'<p>Pending wording</p>'};
+  const request=vi.fn(async(path,payload,method)=>method==='PUT'?{id:6}:{items:[draft,approved]});
+  render(<DocumentTemplateStudio request={request} session={{...admin,role_codes:['ADMIN']}}/>);
+  fireEvent.click(await screen.findByRole('button',{name:'History',exact:true}));
+  expect(await screen.findByRole('dialog',{name:'Template history'})).toBeTruthy();
+  fireEvent.click(screen.getByRole('button',{name:'Close',exact:true}));
+  fireEvent.click(screen.getByRole('button',{name:'Edit',exact:true}));
+  expect(screen.getByLabelText('HTML body').value).toBe(approved.html_body);
+  expect(screen.queryByRole('button',{name:'Approve'})).toBeNull();
+  fireEvent.change(screen.getByLabelText('HTML body'),{target:{value:'<p>Current wording</p>'}});
+  fireEvent.change(screen.getByLabelText('Change reason'),{target:{value:'Reviewed wording'}});
+  fireEvent.click(screen.getByRole('button',{name:'Save changes'}));
+  await waitFor(()=>expect(request).toHaveBeenCalledWith('/documents/templates/4?direct=true',
+    expect.objectContaining({html_body:'<p>Current wording</p>',expected_revision:'revision'}),'PUT'));
 });

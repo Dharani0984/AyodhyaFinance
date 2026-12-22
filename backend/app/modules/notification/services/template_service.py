@@ -1,11 +1,14 @@
 """Versioning, maker-checker, audit and event-consumer logic."""
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timezone
 import re
+from string import Formatter
 
 from fastapi import HTTPException
+from fastapi.encoders import jsonable_encoder
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 
-from app.modules.notification.repositories.template_repository import list_templates, publish_audit, record_audit
+from app.modules.notification.repositories.template_repository import current_templates, list_templates, publish_audit, record_audit
 from app.shared.db import database, table
 from app.shared.events.contracts import NotificationRequestedV1
 
@@ -25,12 +28,55 @@ def _payload(data):
     return values
 
 
-def list_master_templates(search, channel, event_name, page, page_size):
-    return list_templates(search, channel, event_name, page, page_size)
+def list_master_templates(search, channel, event_name, page, page_size, current_only=False):
+    return list_templates(search, channel, event_name, page, page_size, current_only)
+
+
+def save_current_template(data, actor_id, template_id=None):
+    """Publish an immutable revision after explicit administrator validation."""
+    values = _payload(data)
+    reason = values.pop("change_reason", None)
+    status = values.pop("current_status", None) or "ACTIVE"
+    if not reason or len(reason.strip()) < 5:
+        raise HTTPException(422, "Enter a change reason of at least five characters")
+    for content in (values["body"], values.get("subject") or ""):
+        try:
+            for _, field, spec, conversion in Formatter().parse(content):
+                if field is not None and (field not in values["variables"] or spec or conversion
+                        or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", field)):
+                    raise ValueError()
+        except ValueError as exc:
+            raise HTTPException(422, "Use declared simple placeholders, for example {customer_name}") from exc
+    target = table("notification", "templates")
+    now = datetime.now(UTC).replace(tzinfo=None)
+    with database("notification").begin() as connection:
+        rows = connection.execute(select(target).where(target.c.template_code == values["template_code"])
+            .order_by(target.c.version.desc()).with_for_update()).mappings().all()
+        current = next(iter(current_templates([row for row in rows if row["deleted_at"] is None],
+            now.date(), include_unpublished=True)), None)
+        if template_id is None and rows:
+            raise HTTPException(409, "Template code already exists; open the current template")
+        if template_id is not None and (not current or current["id"] != template_id):
+            raise HTTPException(409, "Template changed since you opened it. Refresh and open the current record.")
+        version = rows[0]["version"] + 1 if rows else 1
+        values.update(version=version, approval_status="APPROVED", maker_id=actor_id, checker_id=actor_id,
+                      checker_remarks=reason.strip(), status=status, effective_from=now.date(), effective_to=None,
+                      created_at=now, updated_at=now)
+        try:
+            result = connection.execute(target.insert().values(**values))
+        except IntegrityError as exc:
+            raise HTTPException(409, "Template changed. Refresh and retry.") from exc
+        output = dict(connection.execute(select(target).where(target.c.id == result.inserted_primary_key[0])).mappings().one())
+        event = record_audit(connection, output["id"], "SAVE_CURRENT", actor_id,
+            jsonable_encoder({"old_value": dict(current) if current else None, "new_value": output, "reason": reason.strip()}))
+    publish_audit(event)
+    return output
 
 
 def create_template(data, maker_id):
     values = _payload(data)
+    values.pop("change_reason", None)
+    values.pop("current_status", None)
     target = table("notification", "templates")
     now = datetime.now(timezone.utc).replace(tzinfo=None)
     values.update(version=1, approval_status="DRAFT_PENDING_APPROVAL", maker_id=maker_id, status="ACTIVE",
@@ -50,6 +96,8 @@ def create_template(data, maker_id):
 
 def revise_template(template_id, data, maker_id):
     values = _payload(data)
+    values.pop("change_reason", None)
+    values.pop("current_status", None)
     target = table("notification", "templates")
     now = datetime.now(timezone.utc).replace(tzinfo=None)
     with database("notification").begin() as connection:
@@ -116,13 +164,12 @@ def consume_notification_requested(event: NotificationRequestedV1):
         if existing:
             return existing
         candidates = connection.execute(select(templates).where(
-            templates.c.event_name == event.event_name, templates.c.channel == event.channel.upper(),
-            templates.c.language == event.language.title(), templates.c.approval_status == "APPROVED",
-            templates.c.status == "ACTIVE", templates.c.deleted_at.is_(None),
-        ).order_by(templates.c.version.desc())).mappings().all()
-        selected = next((row for row in candidates if
-            (row["effective_from"] is None or row["effective_from"] <= now.date()) and
-            (row["effective_to"] is None or row["effective_to"] >= now.date())), None)
+            templates.c.approval_status == "APPROVED", templates.c.deleted_at.is_(None),
+        )).mappings().all()
+        current = current_templates(candidates, now.date())
+        selected = next((row for row in sorted(current, key=lambda row: (-row["version"], row["id"]))
+            if row["status"] == "ACTIVE" and row["event_name"] == event.event_name
+            and row["channel"] == event.channel.upper() and row["language"] == event.language.title()), None)
         rendered = None
         status = "NO_APPROVED_TEMPLATE"
         if selected:
@@ -133,7 +180,7 @@ def consume_notification_requested(event: NotificationRequestedV1):
                         safe_variables[key] = "[REDACTED]"
                 rendered = selected["body"].format_map(safe_variables)
                 status = "QUEUED_MOCK"
-            except KeyError:
+            except (KeyError, ValueError, AttributeError, IndexError):
                 status = "TEMPLATE_VARIABLE_MISSING"
         result = connection.execute(deliveries.insert().values(
             event_id=event.model_dump().get("event_id") or f"{event.event_name}:{event.recipient}:{now.isoformat()}",

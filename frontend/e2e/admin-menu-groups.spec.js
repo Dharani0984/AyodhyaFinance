@@ -118,3 +118,33 @@ test('administrator current product tabs stay inside three desktop viewports',as
     }
   }
 });
+
+test('current notification and PDF template editors fit three desktop widths',async({page})=>{
+  await openAdmin(page);
+  await page.route('**/api/notification/templates?*',route=>route.fulfill({json:{items:[{id:1,template_code:'CASE_READY',channel:'SMS',event_name:'case.ready',language:'English',variables:['customer_name'],body:'Hello {customer_name}',status:'ACTIVE',approval_status:'APPROVED'}],total:1}}));
+  await page.getByRole('button',{name:'Masters',exact:true}).click();
+  await page.getByRole('button',{name:'Notification Templates',exact:true}).click();
+  await page.getByRole('button',{name:'Open',exact:true}).click();
+  const editor=page.getByRole('dialog');
+  await expect(editor.getByLabel('Effective from',{exact:true})).toHaveCount(0);
+  for(const width of [1366,1536,1920]){
+    await page.setViewportSize({width,height:900});
+    const box=await editor.boundingBox();
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x+box.width).toBeLessThanOrEqual(width);
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth)).toBeTruthy();
+  }
+  await editor.getByRole('button',{name:'Close drawer'}).click();
+  await page.getByRole('button',{name:'Products',exact:true}).click();
+  await page.getByRole('button',{name:'PDF templates',exact:true}).click();
+  await page.getByRole('button',{name:'Edit',exact:true}).click();
+  const documentEditor=page.getByRole('dialog');
+  await expect(documentEditor.getByRole('button',{name:'Save changes',exact:true})).toBeVisible();
+  for(const width of [1366,1536,1920]){
+    await page.setViewportSize({width,height:900});
+    const box=await documentEditor.boundingBox();
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x+box.width).toBeLessThanOrEqual(width);
+    expect(await documentEditor.evaluate(node=>node.scrollWidth<=node.clientWidth+1)).toBeTruthy();
+  }
+});

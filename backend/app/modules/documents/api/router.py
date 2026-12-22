@@ -1,5 +1,5 @@
 """Versioned loan document packs, stamp duty and signing APIs."""
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta, timezone
 from decimal import Decimal
 from hashlib import sha256
 import json
@@ -11,6 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 
 from app.shared.db import database, table
 from app.modules.audit.public import make_event, publish_event
@@ -438,8 +439,45 @@ def create_router(actor_dependency, identify, context_loader):
         import base64
         return {"pdf_base64": base64.b64encode(result["pdf"]).decode("ascii"), "missing_fields": [], "readiness": []}
 
+    def save_current_document_template(data, request, user, template_id=None):
+        """Explicit admin save. Never mutate an issued template or its pack mappings."""
+        require_admin(user)
+        values = data.model_dump(exclude={"expected_revision"})
+        validate_execution_assignment(values)
+        validate_form_content(values)
+        if not is_pdf_form(values) and not data.html_body.strip():
+            raise HTTPException(422, "Import approved document wording before saving")
+        if len(data.change_reason.strip()) < 5:
+            raise HTTPException(422, "Enter a change reason of at least five characters")
+        target = table("documents", "template_versions")
+        now = datetime.now(UTC).replace(tzinfo=None)
+        with database("documents").begin() as conn:
+            rows = conn.execute(select(target).where(target.c.doc_code == data.doc_code,
+                target.c.product_code == data.product_code, target.c.language == data.language)
+                .order_by(target.c.version.desc()).with_for_update()).mappings().all()
+            current = next((row for row in rows if row["approval_status"] == "APPROVED"), rows[0] if rows else None)
+            if template_id is None and current is not None:
+                raise HTTPException(409, "Template already exists. Open the current template.")
+            if template_id is not None and (current is None or current["id"] != template_id
+                    or data.expected_revision != draft_revision(current)):
+                raise HTTPException(409, "Template changed since you opened it. Refresh and reopen.")
+            version = rows[0]["version"] + 1 if rows else 1
+            values.update(version=version, approval_status="APPROVED", maker_id=user,
+                          checker_id=user, approved_at=now, created_at=now, change_reason=data.change_reason.strip())
+            try:
+                result = conn.execute(target.insert().values(**values))
+            except IntegrityError as exc:
+                raise HTTPException(409, "Template changed. Refresh and retry.") from exc
+            row = conn.execute(select(target).where(target.c.id == result.inserted_primary_key[0])).mappings().one()
+            output = {"id": row["id"], "version": version, "approval_status": "APPROVED", "draft_revision": draft_revision(row)}
+        audit(user, 0, "TEMPLATE_CURRENT_SAVED", request, {"template_id": output["id"],
+            "previous_template_id": template_id, "change_reason": data.change_reason.strip()})
+        return output
+
     @router.post("/templates", status_code=201)
-    def create_template(data: TemplateInput, request: Request, user: int = Depends(actor_dependency)):
+    def create_template(data: TemplateInput, request: Request, user: int = Depends(actor_dependency), direct: bool = False):
+        if direct:
+            return save_current_document_template(data, request, user)
         require_admin(user)
         validate_execution_assignment(data.model_dump())
         validate_form_content(data.model_dump())
@@ -459,7 +497,9 @@ def create_router(actor_dependency, identify, context_loader):
 
     @router.put("/templates/{template_id}")
     def update_template_draft(template_id: int, data: TemplateDraftUpdateInput, request: Request,
-                              user: int = Depends(actor_dependency)):
+                              user: int = Depends(actor_dependency), direct: bool = False):
+        if direct:
+            return save_current_document_template(data, request, user, template_id)
         require_admin(user)
         validate_execution_assignment(data.model_dump())
         validate_form_content(data.model_dump())

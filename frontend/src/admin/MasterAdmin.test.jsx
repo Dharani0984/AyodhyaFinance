@@ -32,3 +32,25 @@ describe('direct reference master editing', () => {
     expect(payload).not.toHaveProperty('effective_to');
   });
 });
+
+it('notification administrator saves current content and opens retained history without approval controls',async()=>{
+  const row={id:8,template_code:'CASE_READY',channel:'SMS',event_name:'case.ready',language:'English',variables:['customer_name'],body:'Hello {customer_name}',status:'ACTIVE',approval_status:'APPROVED',metadata_json:{category:'case'}};
+  const request=vi.fn(async(path,payload,method)=>{
+    if(path.startsWith('/notification/templates?'))return {items:[row],total:1};
+    if(path==='/notification/templates/history/CASE_READY')return {items:[row,{...row,id:7,body:'Old wording'}]};
+    if(path==='/notification/templates/8?direct=true'&&method==='PUT')return {...row,...payload,id:9};
+    return {items:[]};
+  });
+  render(<MasterAdmin screen="notification_templates" request={request} session={{role_codes:['SUPER_ADMIN'],access_admin:true}}/>);
+  await screen.findByText('CASE_READY');
+  fireEvent.click(screen.getByRole('button',{name:'Open',exact:true}));
+  const dialog=screen.getByRole('dialog');
+  expect(within(dialog).queryByLabelText('Effective from')).toBeNull();
+  expect(within(dialog).getByLabelText('Variables · comma separated').value).toBe('customer_name');
+  fireEvent.click(within(dialog).getByRole('button',{name:'History'}));
+  expect(await within(dialog).findAllByText(/Old wording/)).not.toHaveLength(0);
+  fireEvent.change(within(dialog).getByLabelText('Change reason'),{target:{value:'Update wording'}});
+  fireEvent.click(within(dialog).getByRole('button',{name:'Save changes'}));
+  await waitFor(()=>expect(request).toHaveBeenCalledWith('/notification/templates/8?direct=true',
+    expect.objectContaining({variables:['customer_name'],metadata:{category:'case'},change_reason:'Update wording'}),'PUT'));
+});

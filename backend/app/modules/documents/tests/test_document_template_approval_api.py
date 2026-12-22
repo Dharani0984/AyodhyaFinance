@@ -261,3 +261,26 @@ def test_personal_employee_legacy_mapping_write_and_approval_are_closed(monkeypa
     assert client.post("/api/documents/execution-mappings/1/approve").status_code == 409
     with engine.connect() as conn:
         assert conn.execute(mapping.select()).mappings().one()["approval_status"] == "DRAFT"
+
+
+def test_direct_admin_document_save_keeps_old_template_and_checks_stale_revision(monkeypatch):
+    client, engine, templates = _client(monkeypatch, body="<p>Original</p>", status="APPROVED")
+    base = "/api/documents/templates"
+    original = client.get(base).json()["items"][0]
+    keys = ("doc_code", "title", "product_code", "stage", "language", "signers", "required",
+            "customer_facing", "include_in_pack", "condition_json", "sort_order", "required_fields")
+    payload = {key: original[key] for key in keys} | {
+        "html_body": "<p>Updated</p>", "change_reason": "Update approved wording",
+        "expected_revision": original["draft_revision"]}
+    path = base+"/1?direct=true"
+    assert client.put(path, json=payload, headers={"X-User": "99"}).status_code == 403
+    assert client.put(path, json=payload | {"html_body": " "}).status_code == 422
+    saved = client.put(path, json=payload)
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["approval_status"] == "APPROVED"
+    assert client.put(path, json=payload).status_code == 409
+    assert client.post(base+"?direct=true", json=payload).status_code == 409
+    with engine.connect() as conn:
+        rows = conn.execute(templates.select().order_by(templates.c.version)).mappings().all()
+    assert [row["html_body"] for row in rows] == ["<p>Original</p>", "<p>Updated</p>"]
+    assert rows[0]["id"] == 1 and rows[1]["id"] != 1
