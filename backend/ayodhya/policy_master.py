@@ -2,6 +2,7 @@
 
 from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation
+import re
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -84,6 +85,44 @@ def validate_current_value(key, value):
             if bound <= previous:
                 raise HTTPException(422, "Approval amount limits must increase")
             previous, previous_role = bound, role_index
+    elif key == "credit_deviation_approval_matrix":
+        from app.modules.los.services.credit_rules import CREDIT_APPROVAL_ROLE_ORDER
+        rows = value.get("rules") if isinstance(value, dict) and set(value) == {"rules"} else value
+        if not isinstance(rows, list) or not rows:
+            raise HTTPException(422, "Enter at least one deviation rule")
+        previous = {}
+        wildcard = False
+        for row in rows:
+            if not isinstance(row, dict):
+                raise HTTPException(422, "Each deviation rule must be an object")
+            kind, role = row.get("deviation_type"), row.get("role")
+            if not isinstance(kind, str) or not re.fullmatch(r"[A-Z][A-Z0-9_]{0,79}|\*", kind):
+                raise HTTPException(422, "Enter a valid deviation type code")
+            if wildcard and kind != "*":
+                raise HTTPException(422, "Place general deviation rules after specific types")
+            wildcard = wildcard or kind == "*"
+            if role not in CREDIT_APPROVAL_ROLE_ORDER:
+                raise HTTPException(422, "Choose a Credit approval role, not an administrative role")
+            if "max_amount" not in row or "max_count" not in row:
+                raise HTTPException(422, "Specify both amount and count limits (null means unlimited)")
+            amount, count = row["max_amount"], row["max_count"]
+            if count is not None and (type(count) is not int or count < 1):
+                raise HTTPException(422, "Maximum deviation count must be a positive whole number")
+            amount_bound = Decimal("Infinity") if amount is None else number(amount, "Maximum deviation amount", 1)
+            count_bound = Decimal("Infinity") if count is None else Decimal(count)
+            level = CREDIT_APPROVAL_ROLE_ORDER.index(role)
+            if kind in previous:
+                a, c, r = previous[kind]
+                if amount_bound < a or count_bound < c or (amount_bound == a and count_bound == c) or level < r:
+                    raise HTTPException(422, "Deviation limits and approval authority must increase in order")
+            previous[kind] = (amount_bound, count_bound, level)
+    elif key == "company_profile":
+        required = {"legal_name", "registered_office", "city", "state", "postal_code"}
+        allowed = required | {"cin", "gstin", "website", "customer_service_email", "customer_service_phone"}
+        if not isinstance(value, dict) or not required <= value.keys() or not value.keys() <= allowed:
+            raise HTTPException(422, "Enter legal name, registered office, city, state and postal code; only public company details are permitted")
+        if any(not isinstance(v, str) or len(v) > 500 or not v.strip() for v in value.values()):
+            raise HTTPException(422, "Company profile values must be non-empty text")
     elif key == "credit_rate_bands":
         bands = raw.get("bands") if isinstance(raw, dict) else raw
         if not isinstance(bands, list) or not bands or any(not isinstance(band, dict) for band in bands):
@@ -196,6 +235,8 @@ def create_policy_router(database, table, actor_dependency, identify):
                     raise HTTPException(404, "Policy record not found")
             code = source["product_code"] if source else data.product_code
             key = source["policy_key"] if source else data.policy_key
+            if key == "company_profile" and code != "GLOBAL_DEFAULT":
+                raise HTTPException(422, "Save the company profile under Global default")
             validate_current_value(key, data.policy_value)
             rows = connection.execute(select(policies).where(policies.c.product_code == code,
                 policies.c.policy_key == key).order_by(policies.c.version.desc()).with_for_update()).mappings().all()

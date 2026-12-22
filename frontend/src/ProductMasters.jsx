@@ -2,6 +2,7 @@ import React, {useEffect, useMemo, useState} from 'react';
 import {DataTable,StatusChip,DiffViewer} from './admin/SharedComponents';
 import ProductDocumentMapping from './ProductDocumentMapping';
 import DocumentTemplateStudio from './DocumentTemplateStudio';
+import StampingRules from './StampingRules';
 import WorkflowDocumentConfiguration from './WorkflowDocumentConfiguration';
 import './product-editor.css';
 import {canonicalDocumentCode,readableCategory} from './documentCategories';
@@ -86,7 +87,7 @@ export default function ProductMasters({request,session,initialTab='Products'}) 
   return <section className="catalog-master-page">
     <div className="page-heading"><div><span className="eyebrow">AYODHYA FINANCE · CONFIGURATION CONTROL</span><h1>Product masters</h1><p>{direct?'Edit current product terms, charges and document requirements. Earlier values remain in History.':'Versioned product terms, charges and document requirements. All seeded entries require maker-checker approval.'}</p></div><span className="checklist-permission">{session?.access_admin?'Admin access':canEdit?'Maker access':canApprove?'Checker access':'Read only'}</span></div>
     {error&&<p className="policy-error" role="alert">{error}</p>}{notice&&<p className="catalog-notice" role="status">{notice}</p>}
-    <nav className="catalog-master-tabs">{['Products','Charges','Documents','Customer document checklist',...(canManageTemplates?['PDF document configuration','PDF templates']:[])].map(x=><button key={x} className={tab===x?'selected':''} onClick={()=>{setTab(x);setError('');}}>{x}</button>)}</nav>
+    <nav className="catalog-master-tabs">{['Products','Charges','Documents','Customer document checklist',...(canManageTemplates?['PDF document configuration','PDF templates','Stamping rules']:[])].map(x=><button key={x} className={tab===x?'selected':''} onClick={()=>{setTab(x);setError('');}}>{x}</button>)}</nav>
     {tab==='Products'&&<>
       <section className="panel catalog-table"><div className="section-title"><h2>Loan products</h2></div><label className="admin-search">Search products<input type="search" value={productSearch} onChange={event=>setProductSearch(event.target.value)} placeholder="Search by product name"/></label><div className="catalog-product-list">{excelProductRows.filter(row=>String(row.product_name||row.product_code).toLowerCase().includes(productSearch.trim().toLowerCase())).map(row=><button key={row.product_code} className="secondary" type="button" onClick={()=>editProduct(row)}>{row.product_name||row.product_code}</button>)}{!excelProductRows.some(row=>String(row.product_name||row.product_code).toLowerCase().includes(productSearch.trim().toLowerCase()))&&<p>No matching loan products.</p>}</div></section>
       {product&&<div className="master-editor-backdrop" role="presentation" onMouseDown={event=>event.target===event.currentTarget&&setProduct(null)}><form className="panel catalog-editor master-editor-modal" role="dialog" aria-modal="true" aria-labelledby="product-editor-title" onMouseDown={event=>event.stopPropagation()} onSubmit={saveProduct}><div className="section-title"><div><span className="eyebrow">{product.id?`${product.product_code} / ${product.sub_product_code} ${direct?'':' · VERSION '+product.version}`:'NEW PRODUCT VERSION'}</span><h2 id="product-editor-title">{product.id?(direct?'Product details':'Product details and approval'):'Create product'}</h2>{!direct&&<StatusChip value={product.approval_status||'DRAFT_PENDING_APPROVAL'}/>} </div><div className="button-row">{canManageTemplates&&product.id&&<button type="button" className="secondary" onClick={()=>{setTemplateProductCode(product.product_code);setProduct(null);setTab('PDF templates');}}>Configure PDF templates</button>}<button type="button" className="secondary" aria-label="Close product details" onClick={()=>setProduct(null)}>Close</button></div></div>{error&&<p className="policy-error" role="alert">{error}</p>}{notice&&<p className="catalog-notice" role="status">{notice}</p>}
@@ -110,6 +111,7 @@ export default function ProductMasters({request,session,initialTab='Products'}) 
     </>}
     {(tab==='Product Document Mapping'||tab==='Customer document checklist')&&<ProductDocumentMapping request={request} session={session} products={products} documents={documents} initialProductId={mappingProductId} onSaved={reload}/>}
     {tab==='PDF document configuration'&&canManageTemplates&&<WorkflowDocumentConfiguration request={request} products={products} session={session} onTemplates={code=>{setTemplateProductCode(code);setTab('PDF templates');}} onCustomerDocuments={openMapping}/>}
+    {tab==='Stamping rules'&&canManageTemplates&&<StampingRules request={request}/>}
     {tab==='PDF templates'&&canManageTemplates&&<DocumentTemplateStudio request={request} products={products} session={session} initialProductCode={templateProductCode}/>}
   </section>;
 }

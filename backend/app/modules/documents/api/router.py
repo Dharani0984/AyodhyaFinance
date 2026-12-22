@@ -1,6 +1,6 @@
 """Versioned loan document packs, stamp duty and signing APIs."""
 from datetime import UTC, date, datetime, timedelta, timezone
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -9,6 +9,7 @@ import secrets
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import FileResponse
+from fastapi.encoders import jsonable_encoder
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -149,8 +150,10 @@ def create_router(actor_dependency, identify, context_loader):
         document_type: str = Field(min_length=2, max_length=64)
         rule_json: dict
         cap_amount: float | None = Field(default=None, gt=0)
-        effective_from: date
+        effective_from: date = Field(default_factory=date.today)
         effective_to: date | None = None
+        change_reason: str | None = Field(default=None, min_length=5, max_length=500)
+        expected_id: int | None = Field(default=None, ge=1)
 
     class StampInput(BaseModel):
         document_type: str = Field(min_length=2, max_length=64)
@@ -160,25 +163,84 @@ def create_router(actor_dependency, identify, context_loader):
         channel: str = Field(default="SMS", pattern="^(SMS|WHATSAPP|EMAIL)$")
         outcome: str = Field(default="pending", pattern="^(pending|success|declined|expired|retry)$")
 
-    @router.post("/stamp-duty-rules", status_code=201)
-    def create_stamp_rule(data: StampRuleInput, request: Request, user: int = Depends(actor_dependency)):
+    def stamp_scope(target, state, document):
+        return (target.c.state_code == state, target.c.document_type == document)
+
+    def current_stamp_rule(rows, day):
+        return next((row for row in rows if row["approval_status"] == "APPROVED"
+                     and row["effective_from"] <= day), None)
+
+    @router.get("/stamp-duty-rules")
+    def list_stamp_rules(user: int = Depends(actor_dependency)):
         require_admin(user)
-        kind = data.rule_json.get("calculation")
-        if kind not in {"FLAT", "PERCENT_OF_SANCTION"}:
-            raise HTTPException(422, "Stamp-duty calculation must be configured as FLAT or PERCENT_OF_SANCTION")
-        required = "amount" if kind == "FLAT" else "rate_pct"
-        if data.rule_json.get(required) is None or float(data.rule_json[required]) < 0:
-            raise HTTPException(422, f"Stamp-duty rule requires a non-negative {required}")
+        target = table("documents", "stamp_duty_rules")
+        day = date.today()
+        with database("documents").connect() as conn:
+            rows = conn.execute(select(target).order_by(target.c.version.desc(), target.c.id.desc())).mappings().all()
+        grouped = {}
+        for row in rows:
+            grouped.setdefault((row["state_code"], row["document_type"]), []).append(row)
+        items = []
+        for group in grouped.values():
+            current = current_stamp_rule(group, day)
+            row = current or group[0]
+            active = current is not None and (not row["effective_to"] or row["effective_to"] >= day)
+            items.append({**dict(row), "status": "ACTIVE" if active else "INACTIVE"})
+        return {"items": items}
+
+    @router.get("/stamp-duty-rules/{rule_id}/history")
+    def stamp_rule_history(rule_id: int, user: int = Depends(actor_dependency)):
+        require_admin(user)
         target = table("documents", "stamp_duty_rules")
         with database("documents").connect() as conn:
-            version = (conn.execute(select(target.c.version).where(target.c.state_code == data.state_code,
-                target.c.document_type == data.document_type).order_by(target.c.version.desc()).limit(1)).scalar_one_or_none() or 0) + 1
+            source = conn.execute(select(target).where(target.c.id == rule_id)).mappings().one_or_none()
+            if not source:
+                raise HTTPException(404, "Stamp-duty rule not found")
+            rows = conn.execute(select(target).where(*stamp_scope(target, source["state_code"], source["document_type"]))
+                .order_by(target.c.version.desc(), target.c.id.desc())).mappings().all()
+        return {"items": [dict(row) for row in rows]}
+
+    @router.post("/stamp-duty-rules", status_code=201)
+    def create_stamp_rule(data: StampRuleInput, request: Request, user: int = Depends(actor_dependency), direct: bool = False):
+        require_admin(user)
+        kind = data.rule_json.get("calculation")
+        if kind not in ("FLAT", "PERCENT_OF_SANCTION"):
+            raise HTTPException(422, "Stamp-duty calculation must be flat or a percentage of sanction")
+        required = "amount" if kind == "FLAT" else "rate_pct"
+        try:
+            value = Decimal(str(data.rule_json.get(required)))
+        except (InvalidOperation, ValueError, TypeError) as exc:
+            raise HTTPException(422, "Enter a valid stamp-duty value") from exc
+        if not value.is_finite() or value < 0 or value > (100 if kind == "PERCENT_OF_SANCTION" else Decimal("999999999999.99")):
+            raise HTTPException(422, "Stamp-duty value is outside the allowed range")
+        if data.cap_amount is not None and (not Decimal(str(data.cap_amount)).is_finite() or data.cap_amount > 999999999999.99):
+            raise HTTPException(422, "Enter a valid stamp-duty cap")
+        if data.effective_to and data.effective_to < data.effective_from:
+            raise HTTPException(422, "End date must not precede start date")
+        if direct and (not data.change_reason or len(data.change_reason.strip()) < 5):
+            raise HTTPException(422, "Enter a reason for the stamp-duty change")
+        if direct and (data.state_code != data.state_code.strip().upper() or data.document_type != data.document_type.strip().upper()):
+            raise HTTPException(422, "Enter uppercase state and document type codes")
+        target = table("documents", "stamp_duty_rules")
+        day = date.today()
+        values = data.model_dump(exclude={"expected_id", "change_reason"})
+        if direct:
+            values.update(effective_from=day, effective_to=None,
+                          rule_json={"calculation": kind, required: str(value), "change_reason": data.change_reason})
         with database("documents").begin() as conn:
-            result = conn.execute(target.insert().values(**data.model_dump(), approval_status="DRAFT", version=version,
-                maker_id=user, created_at=datetime.now(timezone.utc).replace(tzinfo=None)))
+            rows = conn.execute(select(target).where(*stamp_scope(target, data.state_code, data.document_type))
+                .order_by(target.c.version.desc(), target.c.id.desc()).with_for_update()).mappings().all()
+            current = current_stamp_rule(rows, day) or (rows[0] if rows else None)
+            if direct and (current["id"] if current else None) != data.expected_id:
+                raise HTTPException(409, "This rule changed or already exists. Refresh and open the current rule.")
+            version = (rows[0]["version"] if rows else 0) + 1
+            result = conn.execute(target.insert().values(**values, approval_status="APPROVED" if direct else "DRAFT",
+                version=version, maker_id=user, checker_id=user if direct else None,
+                created_at=datetime.now(timezone.utc).replace(tzinfo=None)))
             rule_id = result.inserted_primary_key[0]
-        audit(user, 0, "STAMP_DUTY_RULE_DRAFTED", request, {"rule_id": rule_id, "version": version})
-        return {"id": rule_id, "version": version, "approval_status": "DRAFT"}
+        audit(user, 0, "STAMP_DUTY_RULE_SAVED" if direct else "STAMP_DUTY_RULE_DRAFTED", request,
+              jsonable_encoder({"rule_id": rule_id, "version": version, "before": dict(current) if current else None, "after": values}))
+        return {"id": rule_id, "version": version, "approval_status": "APPROVED" if direct else "DRAFT"}
 
     @router.post("/stamp-duty-rules/{rule_id}/approve")
     def approve_stamp_rule(rule_id: int, request: Request, user: int = Depends(actor_dependency)):
@@ -187,7 +249,12 @@ def create_router(actor_dependency, identify, context_loader):
         with database("documents").begin() as conn:
             row = conn.execute(select(target).where(target.c.id == rule_id).with_for_update()).mappings().one_or_none()
             if not row: raise HTTPException(404, "Stamp-duty rule not found")
-            if row["maker_id"] == user: raise HTTPException(409, "A different Admin must approve this rule")
+            if row["approval_status"] != "DRAFT" or row["maker_id"] == user:
+                raise HTTPException(409, "A different Admin must approve a draft rule")
+            latest = conn.execute(select(target.c.id).where(*stamp_scope(target, row["state_code"], row["document_type"]))
+                .order_by(target.c.version.desc(), target.c.id.desc()).limit(1).with_for_update()).scalar_one()
+            if latest != rule_id:
+                raise HTTPException(409, "Only the latest draft rule can be approved")
             conn.execute(target.update().where(target.c.id == rule_id).values(approval_status="APPROVED", checker_id=user))
         audit(user, 0, "STAMP_DUTY_RULE_APPROVED", request, {"rule_id": rule_id})
         return {"id": rule_id, "approval_status": "APPROVED"}
@@ -904,6 +971,11 @@ def create_router(actor_dependency, identify, context_loader):
         packs, certificates = table("documents", "pack_versions"), table("documents", "stamp_certificates")
         with database("documents").connect() as conn:
             pack = conn.execute(select(packs).where(packs.c.id == pack_id, packs.c.application_id == application_id)).mappings().one_or_none()
+            existing = conn.execute(select(certificates.c.id).where(certificates.c.application_id == application_id,
+                certificates.c.pack_id == pack_id, certificates.c.document_type == data.document_type,
+                certificates.c.status == "SUCCESS")).first()
+        if existing:
+            raise HTTPException(409, "A stamp certificate already exists for this document. View the existing certificate.")
         if not pack or pack["status"] not in {"GENERATED", "STAMPED"}:
             raise HTTPException(409, "A generated pack is required before e-stamp")
         context = context_loader(application_id, user)

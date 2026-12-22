@@ -1,6 +1,6 @@
 from fastapi import FastAPI, Header
 from fastapi.testclient import TestClient
-from sqlalchemy import Boolean, Column, DateTime, Integer, JSON, MetaData, String, Table, create_engine
+from sqlalchemy import Boolean, Column, Date, DateTime, Numeric, Integer, JSON, MetaData, String, Table, create_engine
 from sqlalchemy.pool import StaticPool
 
 from app.modules.documents.api import router as documents_api
@@ -30,6 +30,16 @@ def _client(monkeypatch, *, body="", status="DRAFT", maker_id=11, user_id=12, au
         Column("change_reason", String), Column("created_at", DateTime), Column("approved_at", DateTime))
     values = Table("documents_application_template_values", metadata,
         Column("id", Integer, primary_key=True), Column("application_id", Integer), Column("values_json", JSON))
+    stamp_rules = Table("documents_stamp_duty_rules", metadata,
+        Column("id", Integer, primary_key=True), Column("state_code", String), Column("document_type", String),
+        Column("rule_json", JSON), Column("cap_amount", Numeric(14, 2)), Column("effective_from", Date),
+        Column("effective_to", Date), Column("approval_status", String), Column("version", Integer),
+        Column("maker_id", Integer), Column("checker_id", Integer), Column("created_at", DateTime))
+    packs = Table("documents_pack_versions", metadata, Column("id", Integer, primary_key=True),
+                  Column("application_id", Integer), Column("status", String))
+    certificates = Table("documents_stamp_certificates", metadata, Column("id", Integer, primary_key=True),
+                         Column("application_id", Integer), Column("pack_id", Integer),
+                         Column("document_type", String), Column("status", String))
     metadata.create_all(engine)
     with engine.begin() as conn:
         conn.execute(templates.insert().values(id=1, maker_id=maker_id, html_body=body,
@@ -38,7 +48,7 @@ def _client(monkeypatch, *, body="", status="DRAFT", maker_id=11, user_id=12, au
             customer_facing=True, include_in_pack=True, condition_json={}, sort_order=20,
             required_fields=[], change_reason="Initial catalogue"))
     monkeypatch.setattr(documents_api, "database", lambda _service: engine)
-    monkeypatch.setattr(documents_api, "table", lambda _service, name: {"execution_mappings": mappings, "workflow_configurations": configurations, "application_template_values": values}.get(name, templates))
+    monkeypatch.setattr(documents_api, "table", lambda _service, name: {"pack_versions": packs, "stamp_certificates": certificates, "stamp_duty_rules": stamp_rules, "execution_mappings": mappings, "workflow_configurations": configurations, "application_template_values": values}.get(name, templates))
     monkeypatch.setattr(documents_api, "make_event", lambda **kwargs: kwargs)
     monkeypatch.setattr(documents_api, "publish_event", lambda event: audit_events.append(event) if audit_events is not None else None)
     app = FastAPI()
@@ -284,3 +294,45 @@ def test_direct_admin_document_save_keeps_old_template_and_checks_stale_revision
         rows = conn.execute(templates.select().order_by(templates.c.version)).mappings().all()
     assert [row["html_body"] for row in rows] == ["<p>Original</p>", "<p>Updated</p>"]
     assert rows[0]["id"] == 1 and rows[1]["id"] != 1
+
+
+def test_current_stamp_rule_validation_history_and_permissions(monkeypatch):
+    audit = []
+    client, engine, _ = _client(monkeypatch, audit_events=audit)
+    url = "/api/documents/stamp-duty-rules"
+    payload = {"state_code": "ZZ", "document_type": "KFS", "rule_json": {"calculation": "FLAT", "amount": "10"},
+               "change_reason": "Fixture rule"}
+    assert client.get(url, headers={"X-User": "99"}).status_code == 403
+    assert client.post(url+"?direct=true", json=payload, headers={"X-User": "99"}).status_code == 403
+    for amount in ("NaN", "not a number", "-1"):
+        assert client.post(url+"?direct=true", json={**payload, "rule_json": {"calculation": "FLAT", "amount": amount}}).status_code == 422
+    first = client.post(url+"?direct=true", json=payload)
+    assert first.status_code == 201, first.text
+    assert client.post(url+"?direct=true", json=payload).status_code == 409
+    assert client.get(url).json()["items"][0]["status"] == "ACTIVE"
+    second = client.post(url+"?direct=true", json={**payload, "expected_id": first.json()["id"],
+        "rule_json": {"calculation": "FLAT", "amount": "20"}})
+    assert second.status_code == 201, second.text
+    assert client.post(url+"?direct=true", json={**payload, "expected_id": first.json()["id"]}).status_code == 409
+    history = client.get(f"{url}/{second.json()['id']}/history").json()["items"]
+    assert [r["rule_json"]["amount"] for r in history] == ["20", "10"]
+    assert audit[-1]["new_value"]["before"]["id"] == first.json()["id"]
+    assert client.post(f"{url}/{first.json()['id']}/approve", headers={"X-User": "13"}).status_code == 409
+    engine.dispose()
+
+
+def test_existing_stamp_certificate_blocks_repeat_after_rule_update(monkeypatch):
+    client, engine, _ = _client(monkeypatch)
+    metadata = MetaData()
+    packs = Table("documents_pack_versions", metadata, autoload_with=engine)
+    certificates = Table("documents_stamp_certificates", metadata, autoload_with=engine)
+    with engine.begin() as conn:
+        conn.execute(packs.insert().values(id=1, application_id=15, status="GENERATED"))
+        conn.execute(certificates.insert().values(application_id=15, pack_id=1, document_type="KFS", status="SUCCESS"))
+    def no_vendor(*args, **kwargs):
+        raise AssertionError("Must not call stamping vendor twice")
+    monkeypatch.setattr(documents_api, "request_estamp", no_vendor)
+    response = client.post("/api/documents/applications/15/packs/1/stamp", json={"document_type": "KFS"})
+    assert response.status_code == 409
+    assert "already exists" in response.json()["detail"]
+    engine.dispose()

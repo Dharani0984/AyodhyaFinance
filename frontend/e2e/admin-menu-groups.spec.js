@@ -148,3 +148,21 @@ test('current notification and PDF template editors fit three desktop widths',as
     expect(await documentEditor.evaluate(node=>node.scrollWidth<=node.clientWidth+1)).toBeTruthy();
   }
 });
+
+test('stamping rule editor fits the three desktop widths',async({page})=>{
+  await openAdmin(page);
+  await page.route('**/api/documents/stamp-duty-rules',route=>route.fulfill({json:{items:[{id:1,state_code:'ZZ',document_type:'KFS',rule_json:{calculation:'FLAT',amount:'10'},status:'ACTIVE'}]}}));
+  await page.getByRole('button',{name:'Masters',exact:true}).click();
+  await page.getByRole('button',{name:'Products',exact:true}).click();
+  await page.getByRole('button',{name:'Stamping rules',exact:true}).click();
+  await page.getByRole('button',{name:'Open',exact:true}).click();
+  const editor=page.getByRole('dialog',{name:'Edit stamping rule'});
+  await expect(editor.getByRole('button',{name:'Save current rule'})).toBeDisabled();
+  for(const width of [1366,1536,1920]){
+    await page.setViewportSize({width,height:900});
+    const box=await editor.boundingBox();
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x+box.width).toBeLessThanOrEqual(width);
+    expect(await editor.evaluate(node=>node.scrollWidth<=node.clientWidth+1)).toBeTruthy();
+  }
+});

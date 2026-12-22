@@ -111,3 +111,37 @@ it('admin edits the active policy, not a newer pending record, without effective
   fireEvent.click(screen.getByRole('button',{name:'Save changes'}));
   await waitFor(()=>expect(request).toHaveBeenCalledWith('/policies/1?direct=true',{policy_value:45,description:'Maximum FOIR',change_reason:'Annual review'},'PUT'));
 });
+
+it('stamping rules use the direct current save and retained history',async()=>{
+  const {default:StampingRules}=await import('./StampingRules');
+  const rule={id:1,state_code:'ZZ',document_type:'KFS',rule_json:{calculation:'FLAT',amount:'10'},cap_amount:null,status:'ACTIVE',approval_status:'APPROVED'};
+  const request=vi.fn(async(path,payload,method)=>{
+    if(path.endsWith('/history'))return {items:[rule]};
+    if(method==='POST')return {id:2};
+    return {items:[rule]};
+  });
+  render(<StampingRules request={request}/>);
+  await screen.findByRole('cell',{name:'ZZ'});
+  fireEvent.click(screen.getByRole('button',{name:'Open',exact:true}));
+  expect(screen.queryByLabelText('Effective from')).toBeNull();
+  expect(screen.getByRole('button',{name:'Save current rule'}).disabled).toBe(true);
+  fireEvent.change(screen.getByLabelText('Amount',{exact:true}),{target:{value:'20'}});
+  fireEvent.change(screen.getByLabelText('Change reason'),{target:{value:'Fixture correction'}});
+  fireEvent.click(screen.getByRole('button',{name:'Save current rule'}));
+  await waitFor(()=>expect(request).toHaveBeenCalledWith('/documents/stamp-duty-rules?direct=true',expect.objectContaining({expected_id:1,rule_json:{calculation:'FLAT',amount:'20'}}),'POST'));
+  await waitFor(()=>expect(screen.queryByRole('dialog')).toBeNull());
+  fireEvent.click(screen.getByRole('button',{name:'View history',exact:true}));
+  expect(await screen.findByRole('dialog',{name:'Stamping rule history'})).toBeTruthy();
+});
+
+it('offers deviation and company fields using the existing current policy master',async()=>{
+  const request=vi.fn(async(path)=>path==='/masters/products'?{items:[approved]}:{items:[]});
+  render(<PolicyMaster request={request} session={{role_codes:['SUPER_ADMIN']}}/>);
+  const select=screen.getByLabelText('Policy to configure');
+  fireEvent.change(select,{target:{value:'credit_deviation_approval_matrix'}});
+  expect(screen.getByText(/Enter rules with deviation_type/)).toBeTruthy();
+  fireEvent.change(select,{target:{value:'company_profile'}});
+  expect(screen.getByText(/Use Global default with legal_name/)).toBeTruthy();
+  expect(screen.getByLabelText('Scope').value).toBe('GLOBAL_DEFAULT');
+  expect(screen.queryByLabelText('Effective from')).toBeNull();
+});

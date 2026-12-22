@@ -214,3 +214,8 @@ Step 3 remains untouched.
 - S2-02 (partial): notification and PDF templates now have role-gated current saves and retained History. Notification deactivation is non-destructive; PDF template changes do not cascade into pinned product configurations or historical packs. Explicit remapping is still required, and legacy approval endpoints remain for compatibility. Independent document mapping and other outstanding master families are not removed.
 - S2-03 remains open: team/allocation access-control semantics, deviation authority configuration, company profile and stamp-duty rule master. No fabricated company data or stamp duty categories/rates.
 - S2-06 remains open: live MySQL, full frozen-case financial and signed-document regression, Windows, and every screen at all viewports. No UAT/production deployment. Step 3 not started.
+
+### Step 2 continuation — deviation, company and stamp rules
+
+- S2-03 (partial): deviation authority and global company profile are now supported by the existing current policy API. Stamping rules now have a current administrator editor and retained history; completed stamp requests are blocked from re-issue through the existing pack endpoint. No production rate or legal identity is assumed. Team metadata/routing master changes and independent mapping consolidation remain open.
+- S2-06 remains open: live MySQL row-lock/concurrent initial stamp-rule creation, in-flight vendor stamping, all actual case snapshot and document combinations, Windows and all master screen viewport coverage. Company profile is not yet a document data source. Existing full Ruff baseline is not resolved.

@@ -280,3 +280,33 @@ def test_direct_policy_validation_and_history(tmp_path, monkeypatch):
     assert history[0]["policy_value"] == 45 and history[1]["id"] == row["id"]
     for engine in engines.values():
         engine.dispose()
+
+
+def test_direct_deviation_and_company_profile(tmp_path, monkeypatch):
+    from app.modules.los.services.credit_rules import deviation_authority
+    client, engines, _ = master_client(tmp_path, monkeypatch)
+    admin = {"X-Test-User": "4"}
+    maker = {"X-Test-User": "2"}
+    url = "/api/policies?direct=true"
+    rule = {"deviation_type": "FOIR", "max_amount": 50000, "max_count": 2, "role": "CREDIT_MANAGER"}
+    higher = {**rule, "max_amount": 100000, "max_count": 4, "role": "REGIONAL_CREDIT"}
+    body = {"product_code": "TEST_LOAN", "policy_key": "credit_deviation_approval_matrix",
+            "description": "Deviation authority", "change_reason": "Business policy update", "policy_value": {"rules": [rule, higher]}}
+    assert client.post(url, headers=maker, json=body).status_code == 403
+    for invalid in [{**rule, "role": "SUPER_ADMIN"}, {**rule, "max_count": 1.5}, {**rule, "max_amount": "NaN"}]:
+        assert client.post(url, headers=admin, json={**body, "policy_value": {"rules": [invalid]}}).status_code == 422
+    saved = client.post(url, headers=admin, json=body)
+    assert saved.status_code == 201, saved.text
+    matrix = client.get("/api/policies/effective/TEST_LOAN", headers=admin).json()["policies"]["credit_deviation_approval_matrix"]
+    assert deviation_authority(matrix, "FOIR", 60000, 3)["role"] == "REGIONAL_CREDIT"
+    assert deviation_authority(matrix, "FOIR", 120000, 3) is None
+    profile = {"legal_name": "Fixture Finance", "registered_office": "Fixture office", "city": "Fixture city",
+               "state": "Fixture state", "postal_code": "000000"}
+    company = {**body, "policy_key": "company_profile", "policy_value": profile}
+    assert client.post(url, headers=admin, json=company).status_code == 422
+    company["product_code"] = "GLOBAL_DEFAULT"
+    assert client.post(url, headers=admin, json={**company, "policy_value": {**profile, "api_key": "not-allowed"}}).status_code == 422
+    assert client.post(url, headers=admin, json=company).status_code == 201
+    assert client.get("/api/policies/effective/TEST_LOAN", headers=admin).json()["policies"]["company_profile"] == profile
+    for engine in engines.values():
+        engine.dispose()
