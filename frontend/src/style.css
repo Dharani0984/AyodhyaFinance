@@ -445,7 +445,7 @@ button,input,select{border-radius:6px}
 .policy-row-actions{white-space:nowrap}.policy-row-actions button+button{margin-left:6px}.policy-empty{text-align:center!important;color:#66748a;padding:30px!important}
 .policy-pagination{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 4px 2px;color:#66748a;font-size:13px}
 .policy-pagination label{display:flex;align-items:center;gap:8px}.policy-pagination select{width:76px;height:34px}.policy-pagination>div{display:flex;gap:8px}
-.policy-detail-backdrop{position:fixed;inset:0;z-index:80;display:flex;align-items:center;justify-content:center;padding:22px;background:#14233c85}
+.policy-detail-backdrop{position:fixed;inset:0;z-index:2000;display:flex;align-items:center;justify-content:center;padding:22px;background:#14233c85}
 .policy-detail-dialog{display:grid;gap:16px;width:min(920px,100%);max-height:min(90vh,900px);overflow:auto;padding:24px;background:#fff;border-radius:16px;box-shadow:0 24px 70px #07172f55}
 .policy-detail-dialog .section-title{display:flex;align-items:flex-start;justify-content:space-between;gap:16px}.policy-detail-dialog .section-title h2{margin:4px 0 0}
 .policy-detail-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}

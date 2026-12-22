@@ -1,12 +1,14 @@
 """Policy-master API and versioned maker-checker service."""
 
 from datetime import date, datetime, timezone
+from decimal import Decimal, InvalidOperation
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.encoders import jsonable_encoder
 from pydantic import BaseModel, Field
 from sqlalchemy import case, func, select
+from sqlalchemy.exc import IntegrityError
 from app.modules.audit.public import make_event, publish_event
 from app.modules.product_policy.public import publish_snapshot
 
@@ -17,6 +19,7 @@ REJECTED = "REJECTED"
 SUPERSEDED = "SUPERSEDED"
 MAKER_ROLES = {"SUPER_ADMIN", "ADMIN", "POLICY_MAKER"}
 APPROVER_ROLES = {"SUPER_ADMIN", "ADMIN", "POLICY_APPROVER"}
+MASTER_ADMINS = {"SUPER_ADMIN", "ADMIN"}
 
 
 class PolicyDraftInput(BaseModel):
@@ -24,7 +27,7 @@ class PolicyDraftInput(BaseModel):
     policy_key: str = Field(min_length=2, max_length=80, pattern="^[a-z][a-z0-9_]*$")
     policy_value: object
     description: str = Field(min_length=2, max_length=255)
-    effective_from: date
+    effective_from: date = Field(default_factory=date.today)
     effective_to: date | None = None
     change_reason: str = Field(min_length=5, max_length=500)
 
@@ -32,7 +35,7 @@ class PolicyDraftInput(BaseModel):
 class PolicyUpdateInput(BaseModel):
     policy_value: object
     description: str = Field(min_length=2, max_length=255)
-    effective_from: date
+    effective_from: date = Field(default_factory=date.today)
     effective_to: date | None = None
     change_reason: str = Field(min_length=5, max_length=500)
 
@@ -41,6 +44,72 @@ class PolicyDecisionInput(BaseModel):
     remarks: str = Field(default="", max_length=500)
     effective_from: date | None = None
     effective_to: date | None = None
+
+
+def validate_current_value(key, value):
+    """Validate direct saves before publishing a value consumed by lending."""
+    raw = value.get("value", value) if isinstance(value, dict) else value
+
+    def number(item, label, minimum=0, maximum=None):
+        try:
+            numeric = Decimal(str(item))
+        except (InvalidOperation, ValueError, TypeError) as exc:
+            raise HTTPException(422, f"{label} must be a valid number") from exc
+        if not numeric.is_finite() or numeric < minimum or (maximum is not None and numeric > maximum):
+            raise HTTPException(422, f"{label} is outside its allowed range")
+        return numeric
+
+    limits = {"age_min_at_application_years": (0, 120), "age_max_at_application_years": (0, 120),
+              "age_max_at_maturity_years": (0, 120), "foir_max_pct": (0, 100),
+              "ltv_max_pct": (0, 100), "bureau_min_score": (0, 900),
+              "employer_min_months": (0, 1200), "employment_min_current_job_months": (0, 1200)}
+    if key in limits:
+        number(raw, key.replace("_", " "), *limits[key])
+    elif key == "credit_approval_authority_matrix":
+        from app.modules.los.services.credit_rules import CREDIT_APPROVAL_ROLE_ORDER
+        bands = raw.get("bands") if isinstance(raw, dict) else raw
+        if not isinstance(bands, list) or not bands or any(not isinstance(band, dict) for band in bands):
+            raise HTTPException(422, "Enter approval authority bands")
+        previous = Decimal(-1)
+        previous_role = -1
+        for index, band in enumerate(bands):
+            role = band.get("role")
+            if role not in CREDIT_APPROVAL_ROLE_ORDER:
+                raise HTTPException(422, "Choose a configured Credit approval role, not an administrative role")
+            role_index = CREDIT_APPROVAL_ROLE_ORDER.index(role)
+            limit = band.get("max_amount")
+            if role_index <= previous_role or (limit is None and index != len(bands) - 1):
+                raise HTTPException(422, "Approval roles and amount limits must increase in order")
+            bound = Decimal("Infinity") if limit is None else number(limit, "Approval amount limit")
+            if bound <= previous:
+                raise HTTPException(422, "Approval amount limits must increase")
+            previous, previous_role = bound, role_index
+    elif key == "credit_rate_bands":
+        bands = raw.get("bands") if isinstance(raw, dict) else raw
+        if not isinstance(bands, list) or not bands or any(not isinstance(band, dict) for band in bands):
+            raise HTTPException(422, "Enter credit rate bands")
+        intervals = []
+        for band in bands:
+            rate = number(band.get("annual_rate_pct"), "Annual rate", 0, 1000)
+            rate_min = number(band.get("rate_min_pa", rate), "Minimum annual rate", 0, 1000)
+            rate_max = number(band.get("rate_max_pa", rate), "Maximum annual rate", 0, 1000)
+            if not rate_min <= rate <= rate_max:
+                raise HTTPException(422, "Annual rate must be within the configured rate range")
+            bounds = []
+            for field, upper in (("amount", None), ("score", 900)):
+                low = number(band.get("min_" + field), field, 0, upper) if band.get("min_" + field) is not None else Decimal(0)
+                high = number(band.get("max_" + field), field, 0, upper) if band.get("max_" + field) is not None else Decimal("Infinity")
+                if high < low:
+                    raise HTTPException(422, "Rate band maximum must not be below its minimum")
+                bounds.extend((low, high))
+            a0, a1, s0, s1 = bounds
+            if any(a0 <= b1 and b0 <= a1 and s0 <= t1 and t0 <= s1 for b0, b1, t0, t1 in intervals):
+                raise HTTPException(422, "Rate bands must not overlap")
+            intervals.append(bounds)
+    else:
+        # Unknown policy semantics need an explicit validator before instant
+        # activation. The legacy review route remains available for these.
+        raise HTTPException(422, "Direct editing is not available for this policy type; use the existing policy review process")
 
 
 def create_policy_router(database, table, actor_dependency, identify):
@@ -59,12 +128,12 @@ def create_policy_router(database, table, actor_dependency, identify):
     def policy_dict(row):
         return {key: row[key] for key in row.keys()}
 
-    def audit_policy(user_id, policy_id, action, row):
+    def audit_policy(user_id, policy_id, action, row, old_value=None):
         publish_snapshot("policy", row)
         roles = ",".join(sorted({item["code"] for item in identify(user_id)})) or "UNKNOWN"
         publish_event(make_event(event_id=str(uuid.uuid4()), actor_id=user_id, actor_name=f"Employee {user_id}",
             actor_role=roles, occurred_at=datetime.now(timezone.utc).isoformat(), module="product_policy",
-            entity="policy", entity_id=str(policy_id), action=action, new_value=jsonable_encoder(row)))
+            entity="policy", entity_id=str(policy_id), action=action, old_value=jsonable_encoder(old_value), new_value=jsonable_encoder(row)))
 
     @router.get("")
     def list_policies(user: int = Depends(actor_dependency), product_code: str | None = None,
@@ -78,9 +147,11 @@ def create_policy_router(database, table, actor_dependency, identify):
             query = query.where(policies.c.status == status)
         with database("los").connect() as connection:
             rows = connection.execute(query).mappings().all()
+        roles = {row["code"] for row in identify(user)}
         return {"items": [policy_dict(row) for row in rows],
-                "can_edit": bool(require_role(user, MAKER_ROLES)),
-                "can_approve": bool(require_role(user, APPROVER_ROLES))}
+                "can_edit": bool(roles & MAKER_ROLES),
+                "can_approve": bool(roles & APPROVER_ROLES),
+                "can_edit_current": bool(roles & MASTER_ADMINS)}
 
     @router.get("/{product_code}/{policy_key}/history")
     def policy_history(product_code: str, policy_key: str, user: int = Depends(actor_dependency)):
@@ -112,8 +183,47 @@ def create_policy_router(database, table, actor_dependency, identify):
                 values.setdefault(row["policy_key"], row["policy_value"])
         return {"product_code": product_code, "as_of": as_of, "policies": values}
 
+    def save_current(data, user, policy_id=None):
+        require_role(user, MASTER_ADMINS)
+        policies = policy_table()
+        stamp = datetime.now(timezone.utc).replace(tzinfo=None)
+        day = date.today()
+        with database("los").begin() as connection:
+            source = None
+            if policy_id is not None:
+                source = connection.execute(select(policies).where(policies.c.id == policy_id)).mappings().one_or_none()
+                if source is None:
+                    raise HTTPException(404, "Policy record not found")
+            code = source["product_code"] if source else data.product_code
+            key = source["policy_key"] if source else data.policy_key
+            validate_current_value(key, data.policy_value)
+            rows = connection.execute(select(policies).where(policies.c.product_code == code,
+                policies.c.policy_key == key).order_by(policies.c.version.desc()).with_for_update()).mappings().all()
+            active = next((row for row in rows if row["status"] == APPROVED and row["effective_from"] <= day
+                and (not row["effective_to"] or row["effective_to"] >= day)), None)
+            current = active or (rows[0] if rows else None)
+            if source is None and current is not None:
+                raise HTTPException(409, "This policy already exists. Open it and save changes.")
+            if source is not None and (current is None or current["id"] != policy_id):
+                raise HTTPException(409, "This policy changed. Refresh and open the current record.")
+            version = (rows[0]["version"] if rows else 0) + 1
+            try:
+                result = connection.execute(policies.insert().values(
+                    product_code=code, policy_key=key, version=version, policy_value=data.policy_value,
+                    description=data.description, status=APPROVED, effective_from=day, effective_to=None,
+                    change_reason=data.change_reason, created_by=user, created_at=stamp,
+                    approved_by=user, approved_at=stamp))
+            except IntegrityError as exc:
+                raise HTTPException(409, "This policy changed. Refresh and retry.") from exc
+            row = policy_dict(connection.execute(select(policies).where(
+                policies.c.id == result.inserted_primary_key[0])).mappings().one())
+        audit_policy(user, row["id"], "SAVE_CURRENT", row, policy_dict(current) if current else None)
+        return row
+
     @router.post("", status_code=201)
-    def create_policy_draft(data: PolicyDraftInput, user: int = Depends(actor_dependency)):
+    def create_policy_draft(data: PolicyDraftInput, user: int = Depends(actor_dependency), direct: bool = False):
+        if direct:
+            return save_current(data, user)
         require_role(user, MAKER_ROLES)
         if data.effective_to and data.effective_to < data.effective_from:
             raise HTTPException(422, "Effective-to date must be on or after effective-from date")
@@ -156,7 +266,9 @@ def create_policy_router(database, table, actor_dependency, identify):
         return policy_dict(row)
 
     @router.put("/{policy_id}", status_code=201)
-    def update_policy_draft(policy_id: int, data: PolicyUpdateInput, user: int = Depends(actor_dependency)):
+    def update_policy_draft(policy_id: int, data: PolicyUpdateInput, user: int = Depends(actor_dependency), direct: bool = False):
+        if direct:
+            return save_current(data, user, policy_id)
         require_role(user, MAKER_ROLES)
         if data.effective_to and data.effective_to < data.effective_from:
             raise HTTPException(422, "Effective-to date must be on or after effective-from date")

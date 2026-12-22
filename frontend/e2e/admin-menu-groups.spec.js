@@ -97,3 +97,24 @@ test('reference master history and product names fit three desktop widths',async
     expect(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth)).toBeTruthy();
   }
 });
+
+test('administrator current product tabs stay inside three desktop viewports',async({page})=>{
+  await openAdmin(page);
+  await page.getByRole('button',{name:'Masters',exact:true}).click();
+  await page.getByRole('button',{name:'Products',exact:true}).click();
+  await page.getByRole('button',{name:'Personal / Employee Loan',exact:true}).click();
+  const editor=page.getByRole('dialog',{name:'Product details'});
+  await expect(editor).toBeVisible();
+  await expect(editor.getByLabel('Effective from')).toHaveCount(0);
+  for(const width of [1366,1536,1920]){
+    await page.setViewportSize({width,height:900});
+    for(const pane of ['Terms','Charges','Documents']){
+      await editor.getByRole('button',{name:pane,exact:true}).click();
+      const box=await editor.boundingBox();
+      expect(box.x).toBeGreaterThanOrEqual(0);
+      expect(box.x+box.width).toBeLessThanOrEqual(width);
+      const overflow=await editor.evaluate(node=>({width:node.clientWidth,scroll:node.scrollWidth,children:[...node.querySelectorAll("*")].filter(el=>el.getBoundingClientRect().width&&el.getBoundingClientRect().right>node.getBoundingClientRect().right).map(el=>[el.tagName,el.className,el.getBoundingClientRect().right]).slice(0,15)}));
+      expect(overflow.scroll,JSON.stringify({pane,width,...overflow})).toBeLessThanOrEqual(overflow.width+1);
+    }
+  }
+});

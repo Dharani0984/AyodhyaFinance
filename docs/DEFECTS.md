@@ -201,3 +201,10 @@ Reported means the scenario is recorded but has not been reproduced on a seeded 
 | S2-07 | Open | Full ruff check remains nonzero (632 findings versus 633 baseline); required F821/F401 subset passes. No blanket lint cleanup attempted. |
 
 Step 3 remains untouched.
+
+### Step 2 continuation
+
+- S2-02 (partial): direct writes now exist for product terms and selected legacy mappings, charges, customer checklist, and supported policies. Current records are shown preferentially; histories and prior mapped IDs remain. Direct charge/checklist edits require explicit product remapping. Product policy keys without explicit validation and independent document mapping still use legacy review. Document/notification templates remain outstanding.
+- S2-04 (partial): administrator product Terms/Charges/Documents/History tabs implemented. Focused browser checks detected overflowing sticky header/footer margins; corrected and rerun at 1366, 1536 and 1920 px.
+- S2-03 remains open for teams, deviations, company profile and stamping rules. S2-06 remains open for live MySQL, frozen-case end-to-end, all-screen visual and Windows verification. S2-07 still has baseline full Ruff findings; the required undefined-name/import subset passes.
+- Step 3 has not been started.

@@ -1,5 +1,5 @@
 /* Product detail opens in a centered, scrollable modal so table rows need no page scroll. */
-.master-editor-backdrop{position:fixed;inset:0;z-index:70;display:grid;place-items:center;padding:clamp(10px,3vh,28px);background:rgba(17,29,48,.58);backdrop-filter:blur(5px)}
+.master-editor-backdrop{position:fixed;inset:0;z-index:2000;display:grid;place-items:center;padding:clamp(10px,3vh,28px);background:rgba(17,29,48,.58);backdrop-filter:blur(5px)}
 .master-editor-modal{width:min(1120px,96vw);max-height:94vh;overflow:auto;border:1px solid #e5eaf2;border-radius:18px;background:#fff;box-shadow:0 28px 90px rgba(9,23,44,.3);padding:22px 26px}
 .master-editor-modal>.section-title{position:sticky;top:-22px;z-index:2;margin:-22px -26px 16px;padding:18px 26px;background:rgba(255,255,255,.97);border-bottom:1px solid #edf0f5;backdrop-filter:blur(8px)}
 .master-editor-modal .section-title>div{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.master-editor-modal .section-title h2{width:100%;margin:2px 0 0;font-size:22px}
@@ -58,3 +58,11 @@
 
 .catalog-product-list{display:grid;gap:8px;margin-top:12px;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr))}
 .catalog-product-list button{white-space:normal;text-align:left;min-height:44px;overflow-wrap:anywhere}
+/* Header actions must not inherit the negative margins of the sticky form footer. */
+.master-editor-modal .section-title .button-row{position:static;margin:0;padding:0;border:0;background:transparent;backdrop-filter:none}
+.master-editor-modal .catalog-master-tabs{min-width:0;flex-wrap:wrap}
+.master-editor-modal .catalog-mappings>section[hidden]{display:none}
+.master-editor-modal .admin-diff{min-width:0}
+.master-editor-modal .admin-diff pre{white-space:pre-wrap;overflow-wrap:anywhere}
+.master-editor-modal>.section-title{margin:0 0 16px;padding:12px 0;top:0}
+.master-editor-modal>.button-row{margin:16px 0 0;padding:13px 0;bottom:0}

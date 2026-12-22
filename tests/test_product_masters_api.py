@@ -197,3 +197,86 @@ def test_document_approval_does_not_replace_product_mapping_until_checker_publis
     assert next(d for d in available() if d["document_code"] == "PAN")["max_size_mb"] == 6
     assert client.get(url, headers=maker).json()["history"][0]["status"] == "REJECTED"
     for engine in engines.values(): engine.dispose()
+
+
+def test_direct_current_catalog_preserves_frozen_product_and_checks_roles(tmp_path, monkeypatch):
+    client, engines, _ = master_client(tmp_path, monkeypatch)
+    admin = {"X-Test-User": "4"}
+    maker = {"X-Test-User": "2"}
+    fee = {"charge_code": "DIRECT_FEE", "name": "Direct fee", "calc_type": "FLAT",
+           "value": 500, "gst_applicable": True, "gst_inclusive": False,
+           "payable_stage": "DISBURSAL_DEDUCTION", "refundable": False, "change_reason": "Set current fee"}
+    doc = {"document_type": "DIRECT_PROOF", "name": "Direct proof", "mandatory": True,
+           "applicant_type": "BORROWER", "allowed_formats": ["pdf"], "max_size_mb": 5,
+           "change_reason": "Set current proof"}
+    assert client.post("/api/masters/charges?direct=true", json=fee, headers=maker).status_code == 403
+    first_fee = client.post("/api/masters/charges?direct=true", json=fee, headers=admin)
+    assert first_fee.status_code == 201, first_fee.text
+    assert first_fee.json()["status"] == "APPROVED"
+    fee_id = first_fee.json()["id"]
+    first_doc = client.post("/api/masters/documents?direct=true", json=doc, headers=admin)
+    assert first_doc.status_code == 201, first_doc.text
+    doc_id = first_doc.json()["id"]
+    assert client.post("/api/masters/documents?direct=true", json=doc, headers=admin).status_code == 409
+    body = {"product_code": "DIRECT_LOAN", "sub_product_code": "STANDARD", "product_name": "Direct loan",
+            "category": "UNSECURED", "rate_min_pa": 12, "rate_max_pa": 24,
+            "interest_min_per_100_month": 1, "interest_max_per_100_month": 2,
+            "amount_min": 10000, "amount_max": 200000, "tenure_min": 6, "tenure_max": 36,
+            "tenure_unit": "MONTHS", "tenure_min_unit": "MONTHS", "tenure_max_unit": "MONTHS",
+            "tenure_type": "FIXED_RANGE", "repayment_type": "EMI",
+            "change_reason": "Set current loan", "configuration": {"fields": [], "required_documents": ["DIRECT_PROOF"]}}
+    draft = client.post("/api/masters/products", json=body, headers=admin)
+    assert draft.status_code == 201, draft.text
+    product_id = draft.json()["id"]
+    path = f"/api/masters/products/{product_id}?direct=true"
+    mapped = {**body, "charge_items": [{"charge_version_id": fee_id}],
+              "document_items": [{"document_version_id": doc_id}]}
+    assert client.put(path, json=mapped, headers=maker).status_code == 403
+    assert client.put(path, json={**mapped, "document_items": []}, headers=admin).status_code == 409
+    history = "/api/masters/products/DIRECT_LOAN/STANDARD/history"
+    assert len(client.get(history, headers=admin).json()["items"]) == 1
+    result = client.put(path, json=mapped, headers=admin)
+    assert result.status_code == 200, result.text
+    current_id = result.json()["id"]
+    assert result.json()["approval_status"] == "APPROVED"
+    assert client.put(path, json=mapped, headers=admin).status_code == 409
+    fee2 = client.put(f"/api/masters/charges/{fee_id}?direct=true", json={**fee, "value": 600}, headers=admin)
+    assert fee2.status_code == 200, fee2.text
+    assert client.put(f"/api/masters/charges/{fee_id}?direct=true", json=fee, headers=admin).status_code == 409
+    doc2 = client.put(f"/api/masters/documents/{doc_id}?direct=true", json={**doc, "max_size_mb": 8}, headers=admin)
+    assert doc2.status_code == 200, doc2.text
+    current2 = client.put(f"/api/masters/products/{current_id}?direct=true", json={
+        **mapped, "amount_max": 300000, "charge_items": [{"charge_version_id": fee2.json()["id"]}],
+        "document_items": [{"document_version_id": doc2.json()["id"]}]}, headers=admin)
+    assert current2.status_code == 200, current2.text
+    rows = client.get("/api/masters/products", headers=admin).json()["items"]
+    assert [r["id"] for r in rows if r["product_code"] == "DIRECT_LOAN" and r["is_effective"]] == [current2.json()["id"]]
+    saved = client.get(f"/api/masters/products/{current_id}/mappings", headers=admin).json()
+    assert saved["charges"][0]["charge_version_id"] == fee_id
+    assert saved["documents"][0]["document_version_id"] == doc_id
+    assert client.get("/api/masters/charges/DIRECT_FEE/history", headers=admin).json()["items"][1]["value"] == 500
+    assert client.get("/api/masters/documents/DIRECT_PROOF/history", headers=admin).json()["items"][1]["max_size_mb"] == 5
+    for engine in engines.values():
+        engine.dispose()
+
+
+def test_direct_policy_validation_and_history(tmp_path, monkeypatch):
+    client, engines, _ = master_client(tmp_path, monkeypatch)
+    admin = {"X-Test-User": "4"}
+    maker = {"X-Test-User": "2"}
+    rows = client.get("/api/policies?product_code=GLOBAL_DEFAULT", headers=maker)
+    assert rows.status_code == 200
+    row = next(r for r in rows.json()["items"] if r["policy_key"] == "foir_max_pct")
+    path = f"/api/policies/{row['id']}?direct=true"
+    payload = {"policy_value": 45, "description": "Maximum FOIR", "change_reason": "Set current FOIR"}
+    assert client.put(path, json=payload, headers=maker).status_code == 403
+    assert client.put(path, json={**payload, "policy_value": 120}, headers=admin).status_code == 422
+    saved = client.put(path, json=payload, headers=admin)
+    assert saved.status_code == 201, saved.text
+    assert saved.json()["status"] == "APPROVED"
+    assert client.put(path, json=payload, headers=admin).status_code == 409
+    assert client.get("/api/policies/effective/BNPL", headers=admin).json()["policies"]["foir_max_pct"] == 45
+    history = client.get("/api/policies/GLOBAL_DEFAULT/foir_max_pct/history", headers=admin).json()["items"]
+    assert history[0]["policy_value"] == 45 and history[1]["id"] == row["id"]
+    for engine in engines.values():
+        engine.dispose()

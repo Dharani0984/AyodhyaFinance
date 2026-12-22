@@ -2,6 +2,7 @@ import React from 'react';
 import {fireEvent,render,screen,waitFor} from '@testing-library/react';
 import {describe,it,expect,vi} from 'vitest';
 import ProductMasters from './ProductMasters';
+import PolicyMaster from './PolicyMaster';
 
 const approved={id:10,product_code:'PERSONAL_EMPLOYEE',sub_product_code:'STANDARD',product_name:'Personal / Employee Loan',version:1,is_active:true,is_effective:true,approval_status:'APPROVED',category:'UNSECURED',repayment_type:'EMI',effective_from:'2026-01-01',configuration:{required_documents:['aadhaar','pan']}};
 const draft={...approved,id:11,version:2,approval_status:'DRAFT_PENDING_APPROVAL'};
@@ -65,4 +66,48 @@ it('shows searchable product names and opens the existing product editor',async(
   expect(screen.queryByRole('button',{name:'Personal / Employee Loan',exact:true})).toBeNull();
   fireEvent.click(screen.getByRole('button',{name:'Housing Loan',exact:true}));
   expect(await screen.findByRole('dialog',{name:'Product details and approval'})).toBeTruthy();
+});
+
+it('admin sees current product tabs and saves terms with frozen mappings in one request',async()=>{
+  const fee={id:21,charge_code:'FEE',name:'Fee',version:1,status:'APPROVED',effective_from:'2026-01-01'};
+  const request=vi.fn(async(path,payload,method)=>{
+    if(path==='/masters/products')return {items:[{...draft,is_effective:false},approved]};
+    if(path==='/masters/charges')return {items:[fee]};
+    if(path==='/masters/documents')return {items:catalogue};
+    if(path.endsWith('/mappings'))return {charges:[{charge_version_id:21,is_applicable:true}],documents:[{document_version_id:1}]};
+    if(path==='/masters/products/10?direct=true'&&method==='PUT')return {...approved,id:12,rate_max_pa:30};
+    if(path.endsWith('/history'))return {items:[approved]};
+    throw Error('unexpected '+path);
+  });
+  render(<ProductMasters request={request} session={{role_codes:['SUPER_ADMIN'],access_admin:true}}/>);
+  fireEvent.click(await screen.findByRole('button',{name:'Personal / Employee Loan',exact:true}));
+  const dialog=await screen.findByRole('dialog',{name:'Product details'});
+  expect(dialog.textContent).not.toContain('VERSION 1');
+  expect(screen.queryByLabelText('Effective from')).toBeNull();
+  fireEvent.change(screen.getByLabelText('Rate max (% p.a.)'),{target:{value:'30'}});
+  const save=screen.getByRole('button',{name:'Save changes'});
+  await waitFor(()=>expect(save.disabled).toBe(false));
+  fireEvent.click(save);
+  await waitFor(()=>expect(request).toHaveBeenCalledWith('/masters/products/10?direct=true',expect.objectContaining({
+    rate_max_pa:30,charge_items:[{charge_version_id:21,is_applicable:true}],document_items:[{document_version_id:1,needs_review:false}]
+  }),'PUT'));
+});
+
+
+it('admin edits the active policy, not a newer pending record, without effective dates',async()=>{
+  const current={id:1,product_code:'GLOBAL_DEFAULT',policy_key:'foir_max_pct',version:1,status:'APPROVED',policy_value:40,effective_from:'2026-01-01',description:'Maximum FOIR'};
+  const request=vi.fn(async(path,payload,method)=>{
+    if(path==='/policies')return {items:[{...current,id:2,version:2,status:'DRAFT_PENDING_APPROVAL',policy_value:80},current]};
+    if(path==='/masters/products')return {items:[]};
+    if(path==='/policies/1?direct=true'&&method==='PUT')return {...current,policy_value:45};
+    throw Error('unexpected '+path);
+  });
+  render(<PolicyMaster request={request} session={{role_codes:['SUPER_ADMIN']}}/>);
+  fireEvent.click(await screen.findByRole('button',{name:'Open',exact:true}));
+  const value=screen.getByRole('spinbutton',{name:'Policy value'});
+  expect(value.value).toBe('40');
+  fireEvent.change(value,{target:{value:'45'}});
+  fireEvent.change(screen.getByLabelText('Change / decision reason'),{target:{value:'Annual review'}});
+  fireEvent.click(screen.getByRole('button',{name:'Save changes'}));
+  await waitFor(()=>expect(request).toHaveBeenCalledWith('/policies/1?direct=true',{policy_value:45,description:'Maximum FOIR',change_reason:'Annual review'},'PUT'));
 });
