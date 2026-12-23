@@ -17,7 +17,7 @@ def is_application_pack_signed(application_id):
             packs.c.status == "SIGNED")).scalars().all()
     return any((row or {}).get("case_data_revision", 0) == rev for row in rows)
 
-__all__ = ["create_router", "is_application_pack_signed", "approved_kfs_stamp_amount", "render_approved_sanction_documents", "render_configured_sanction_documents", "prepare_workflow_documents", "prepare_configured_postops", "has_approved_postops_policy", "render_post_disbursal", "render_configured_postops", "select_sanction_templates", "PDFRendererUnavailable"]
+__all__ = ["create_router", "is_application_pack_signed", "approved_kfs_stamp_amount", "render_approved_sanction_documents", "render_configured_sanction_documents", "prepare_workflow_documents", "prepare_configured_postops", "has_approved_postops_policy", "render_post_disbursal", "render_configured_postops", "select_sanction_templates", "PDFRendererUnavailable", "consolidated_sanction_readiness"]
 
 
 def approved_kfs_stamp_amount(state_code, sanctioned_amount):
@@ -175,3 +175,24 @@ def has_approved_postops_policy(context, language):
 def render_post_disbursal(context, language):
     from app.modules.documents.services.postops_policy import render_post_disbursal as render
     return render(context, language)
+
+
+def consolidated_sanction_readiness(context, language, *, separate_kfs=False):
+    """Read current approved sections without creating an executable document issue."""
+    from sqlalchemy import select
+    from app.shared.db import database, table
+    from app.modules.documents.services.consolidated_sanction import fixed_pack_sections
+    from app.modules.documents.services.sanction_policy import merge_collected_values
+    templates = table("documents", "template_versions")
+    values = table("documents", "application_template_values")
+    with database("documents").connect() as connection:
+        rows = connection.execute(select(templates).where(
+            templates.c.product_code.in_([context["product_code"], "*"]),
+            templates.c.language == language, templates.c.approval_status == "APPROVED")).mappings().all()
+        collected = connection.execute(select(values.c.source, values.c.values_json).where(
+            values.c.application_id == context["application"]["id"])).all()
+    context = dict(context, template_values=merge_collected_values(context.get("template_values") or {}, collected))
+    sections = fixed_pack_sections(context, rows, language, separate_kfs=separate_kfs)
+    return {"ready": True, "slots": [{"name": slot, "sections": [
+        {"code": row["doc_code"], "name": row["title"], "template_id": row["id"]}
+        for row, _ in items]} for slot, items in sections.items()]}

@@ -21,7 +21,7 @@ def pdf(label):
     return buffer.getvalue()
 
 
-@pytest.mark.parametrize("agreement_mode,scenario", [("MANUAL","RESTORE"), ("MOCK","REISSUE"), ("MANUAL","REISSUE"), ("MANUAL","EXTERNAL"), ("MOCK","DIGITAL"), ("MOCK","CONFIGURED_MOCK"), ("MOCK","CONFIGURED_UAT")])
+@pytest.mark.parametrize("agreement_mode,scenario", [("MANUAL","AUTO_UPLOAD"), ("MANUAL","AUTO_UPLOAD_BLOCKED"), ("MANUAL","RESTORE"), ("MOCK","REISSUE"), ("MANUAL","REISSUE"), ("MANUAL","EXTERNAL"), ("MOCK","DIGITAL"), ("MOCK","CONFIGURED_MOCK"), ("MOCK","CONFIGURED_UAT")])
 def test_manual_signed_copies_and_stage_transition(monkeypatch, tmp_path, agreement_mode, scenario):
     engine = create_engine(f"sqlite:///{tmp_path / 'los.sqlite'}")
     meta = MetaData()
@@ -215,6 +215,55 @@ def test_manual_signed_copies_and_stage_transition(monkeypatch, tmp_path, agreem
             saved=c.execute(select(state.c.sanction)).scalar_one()["customer_acceptance"]
             assert saved["simulated"] and len(saved["execution_documents"])==2
             assert c.execute(select(summary.c.stage)).scalar_one()=="Post-Ops"
+        return
+    if scenario in ("AUTO_UPLOAD", "AUTO_UPLOAD_BLOCKED"):
+        from app.modules.los import public as los_public
+        from app.modules.documents import public as documents_public
+        monkeypatch.setattr(los_public, "load_document_context", lambda *_: {"product_code": "PERSONAL_EMPLOYEE"})
+        def unavailable(*args, **kwargs):
+            raise ValueError("Approve reusable legal section content: LD-14")
+        monkeypatch.setattr(documents_public, "consolidated_sanction_readiness", unavailable)
+        readiness = base + "/sanction/documents/consolidated-readiness"
+        assert client.get(readiness, headers={"X-User":"7"}).status_code == 403
+        blocked = client.get(readiness)
+        assert blocked.status_code == 200 and blocked.json()["ready"] is False
+        assert "LD-14" in blocked.json()["message"]
+        assert client.get(readiness + "?document_language=Unknown").status_code == 422
+        monkeypatch.setattr(documents_public, "consolidated_sanction_readiness",
+            lambda *args, **kwargs: {"ready": True, "slots": [{"name": "agreement", "sections": []}]})
+        ready = client.get(readiness).json()
+        assert ready["ready"] and ready["execution_enabled"] is False
+        def attested_upload(source, content, original_hash, user=5):
+            return client.post(f"{base}/sanction/documents/{source}/signed-copy?document_language=English",
+                files={"file":("signed.pdf",content,"application/pdf")},
+                data={"confirm_upload":"true", "original_sha256":original_hash}, headers={"X-User":str(user)})
+        assert attested_upload(1, pdf("signed"), "stale").status_code == 409
+        assert attested_upload(1, pdf("signed"), manifest[0]["sha256"], user=7).status_code == 403
+        first = attested_upload(1, pdf("first signed"), manifest[0]["sha256"])
+        assert first.status_code == 200, first.text
+        assert first.json()["uploader_attestation"]["actor_id"] == 5
+        assert not first.json().get("next_stage")
+        if scenario == "AUTO_UPLOAD_BLOCKED":
+            with engine.begin() as c:
+                c.execute(queries.insert().values(application_id=13, status="OPEN"))
+        second = attested_upload(2, pdf("second signed"), manifest[1]["sha256"])
+        assert second.status_code == 200, second.text
+        if scenario == "AUTO_UPLOAD_BLOCKED":
+            assert second.json()["status"] == "UPLOADED_ACCEPTANCE_BLOCKED"
+            assert "queries" in second.json()["message"]
+            with engine.begin() as c:
+                assert c.execute(select(summary.c.stage)).scalar_one() == "Sanction"
+                assert c.execute(select(docs.c.review_status).where(docs.c.id == second.json()["id"])).scalar_one() == "PENDING"
+                c.execute(queries.update().values(status="CLEARED"))
+            accepted = accept({str(item.json()["id"]): item.json()["sha256"] for item in (first, second)})
+            assert accepted.json().get("next_stage") == "Post-Ops", accepted.text
+        else:
+            assert second.json().get("next_stage") == "Post-Ops", second.text
+        with engine.connect() as c:
+            saved = c.execute(select(state.c.sanction)).scalar_one()
+            assert saved["customer_acceptance"]["verified_by"] == 5
+            assert c.execute(select(summary.c.stage)).scalar_one() == "Post-Ops"
+            assert all(row == "VERIFIED" for row in c.execute(select(docs.c.review_status)).scalars())
         return
     assert upload(1, originals[1]).status_code == 422
     first = upload(1, pdf("first signed")).json()

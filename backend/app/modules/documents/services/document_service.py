@@ -188,7 +188,7 @@ def select_pdf_renderer():
 
 
 def merge_html_templates(templates: list[dict], template_values: dict, *, font_path: str | None = None,
-                         letterhead_html: str = "", pdf_renderer=None) -> dict:
+                         letterhead_html: str = "", pdf_renderer=None, section_values=None) -> dict:
     """Render each HTML template, merge pages and add document bookmarks and a pack footer."""
     if not templates:
         raise ValueError("At least one approved template is required")
@@ -201,14 +201,17 @@ def merge_html_templates(templates: list[dict], template_values: dict, *, font_p
     from reportlab.pdfbase.ttfonts import TTFont
     from reportlab.pdfgen import canvas
 
+    if section_values is not None and len(section_values) != len(templates):
+        raise ValueError("Each approved section requires one set of saved values.")
     rendered = []
-    for template in templates:
+    for index, template in enumerate(templates):
+        values = template_values if section_values is None else section_values[index]
         if is_pdf_form(template):
-            rendered.append((template, render_form(template, template_values, _path)))
+            rendered.append((template, render_form(template, values, _path)))
             continue
         body = template.get("html_body") or ""
         def replace(match):
-            value = _path(template_values, match.group(1))
+            value = _path(values, match.group(1))
             if value is None or (isinstance(value, str) and not value.strip()):
                 raise ValueError(f"Unresolved or blank template field: {match.group(1)}")
             return escape(str(value))

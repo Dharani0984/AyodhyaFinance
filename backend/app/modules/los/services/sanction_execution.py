@@ -48,6 +48,19 @@ def verify_pdf_integrity(content, expected_hash):
         raise ValueError("PDF is unreadable, encrypted or empty") from None
 
 
+def verify_signed_page_count(original, signed, *, stamp_required=False):
+    """A physical signature may add a stamp certificate, but cannot remove pages.
+
+    Page count and SHA-256 are structural checks; an officer still attests that
+    the original terms, signatures and applicable stamp evidence match.
+    """
+    original_count = len(PdfReader(BytesIO(original)).pages)
+    signed_count = len(PdfReader(BytesIO(signed)).pages)
+    if signed_count < original_count or (not stamp_required and signed_count != original_count):
+        raise ValueError("Signed PDF page count does not match the reviewed original. Upload every page.")
+    return signed_count
+
+
 def verify_source(content, expected_hash):
     verify_pdf_integrity(content, expected_hash)
     try:

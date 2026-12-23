@@ -575,3 +575,39 @@ A reapproval reuses an already allocated immutable LAN. Payout/closed case safeg
 This increment covers the canonical application-data and linked intake paths; dedicated legacy
 fee-change maker-checker, other workflow-specific inputs, full party-row editing, and external
 vendor cancellation/reconciliation are not treated as completed coverage.
+
+### Step 6 — Agreement and insurance (increment; not a completed rollout)
+
+The confirmed destination is a fixed Personal/Employee Loan Agreement PDF, conditional
+insurance PDF and optional separate KFS in Sanction, followed by one signing flow. No
+duplicate loan agreement should be executed again in Post-Ops. Existing issued and signed
+documents and their original maker-checker approvals remain immutable.
+
+The fixed-pack composition service uses individually approved reusable section content:
+LD-01, LD-02, LD-03, LD-04, LD-05 and LD-14, plus LD-06 once per recorded guarantor.
+Separate KFS removes LD-02 from the agreement slot. The internal code
+KOTAK/MEMBERSHIP identifies the conditional insurance template; it is not a vendor
+article or stamp category. An insurance HTML replica requires recorded insurer approval;
+otherwise only an approved blank compatible fillable PDF is eligible. This composition
+does not use product-wise signing mappings. Missing content, approval, policy or case data
+blocks readiness. The existing Sanction workspace exposes the read-only readiness check,
+not the uncompleted fixed-pack execution. The renderer supports per-section dynamic values,
+A4 HTML rendering, bookmarks, page counts and SHA-256; no actual sample customer data or
+signature assets are included. Complete approved legal content, repeated party/schedule
+rendering, and actual PDF visual equivalence are still required before rollout.
+
+For the existing approved Sanction execution, a manual uploader explicitly attests the
+current original hash, all required signatures and applicable stamp evidence. The upload
+checks PDF readability, file size, hash uniqueness, and page count (every original page
+must be present; extra pages permitted only when stamping applies). When every required
+current copy has a hash-bound attestation by the current officer, reuse the existing
+acceptance gate with all signer confirmations. It validates original and signed hashes,
+locked fees, stage access and blocking queries before transition to Post-Ops. If acceptance
+is blocked after the upload commits, report saved evidence and the blocker; no false
+transition is reported. Legacy clients and the existing explicit verification/retry remain
+supported. Physical comparison remains a human attestation, not cryptographic validation
+of physical signatures.
+
+The uploaded agreement sample has 72 pages and three populated signature fields. The
+four-page insurance sample is static, with no AcroForm fields. Neither is a safe
+reusable blank source; do not publish their customer fields/signatures in Git.

@@ -20,7 +20,7 @@ from app.modules.integration_adapter.public import (
 )
 from app.modules.documents.public import approved_kfs_stamp_amount, render_approved_sanction_documents, render_configured_sanction_documents, prepare_configured_postops, render_configured_postops, has_approved_postops_policy, render_post_disbursal, PDFRendererUnavailable
 from app.modules.los.services.document_storage import put_private_object, get_private_object, get_application_document
-from app.modules.los.services.sanction_execution import execution_pair, verify_source, verify_pdf_integrity, mock_stamp_pdf, mock_sign_pdf, mock_payout_pdf, validate_manual_copies
+from app.modules.los.services.sanction_execution import execution_pair, verify_source, verify_pdf_integrity, mock_stamp_pdf, mock_sign_pdf, mock_payout_pdf, validate_manual_copies, verify_signed_page_count
 from app.modules.los.services.credit_rules import super_admin_decision_denied
 from app.modules.los.services.application_queries import (
     count_blocking_queries, lock_query_case, require_no_blocking_queries, query_tat_rows, query_adjusted_tat,
@@ -655,6 +655,7 @@ def create_post_sanction_router(actor_dependency):
             verify_pdf_integrity(content, expected_hash)
         except ValueError as exc:
             raise HTTPException(409, f"Original reviewed PDF failed integrity verification: {exc}. Re-issue approved documents.") from None
+        return content
 
     def manual_pair(state, language):
         pair = execution_pair(state, language)
@@ -702,6 +703,35 @@ def create_post_sanction_router(actor_dependency):
         connection.execute(state_table().update().where(state_table().c.application_id == application_id)
             .values(sanction=updated, documents=[*(current.get("documents") or []), *issued],
                     step_state=steps, updated_by=user, updated_at=now()))
+
+    @router.get("/cases/{application_id}/sanction/documents/consolidated-readiness")
+    def consolidated_readiness(application_id: int, document_language: str = "English",
+                               separate_kfs: bool = False, user: int = Depends(actor_dependency)):
+        from app.modules.documents.public import consolidated_sanction_readiness
+        from app.modules.los.public import load_document_context
+        record = case_record(application_id, user)
+        guard(record, user, "Customer Acceptance")
+        require_sanction_permission(record, user, "acceptance", "Customer Acceptance")
+        if document_language not in ("English", "Telugu"):
+            raise HTTPException(422, "Select the customer document language.")
+        state = read_state(application_id) or {}
+        sanction = state.get("sanction") or {}
+        if not sanction or sanction.get("customer_acceptance"):
+            return {"ready": False, "message": "An issued, unaccepted sanction is required."}
+        try:
+            require_locked_fee_match(state.get("fee_breakup"), calculate_fee_breakup(
+                fee_input(record, sanction["amount"], sanction["tenure_months"], sanction["annual_interest_rate"])))
+            result = consolidated_sanction_readiness(load_document_context(application_id, user),
+                "EN" if document_language == "English" else "TE", separate_kfs=separate_kfs)
+            return result | {"execution_enabled": False,
+                "message": "Approved sections are ready for review. Consolidated signing and stage transition are not enabled yet."}
+        except ValueError as exc:
+            return {"ready": False, "message": str(exc), "execution_enabled": False}
+        except (NoSuchTableError, OperationalError, ProgrammingError, RuntimeError) as exc:
+            message = agreement_configuration_error(exc)
+            if message:
+                return {"ready": False, "message": message, "execution_enabled": False}
+            raise
 
     @router.post("/cases/{application_id}/sanction/documents/generate")
     def generate_sanction_documents(application_id: int, data: dict, request: Request,
@@ -890,7 +920,9 @@ def create_post_sanction_router(actor_dependency):
 
     @router.post("/cases/{application_id}/sanction/documents/{source_id}/signed-copy")
     def upload_sanction_signed_copy(application_id: int, source_id: int, request: Request,
-                                   file: UploadFile = File(...), document_language: str | None = None, user: int = Depends(actor_dependency)):
+                                   file: UploadFile = File(...), document_language: str | None = None,
+                                   confirm_upload: bool = Form(False), original_sha256: str | None = Form(None),
+                                   user: int = Depends(actor_dependency)):
         record = case_record(application_id, user)
         guard(record, user, "Customer Acceptance")
         require_sanction_permission(record, user, "acceptance", "Customer Acceptance")
@@ -930,7 +962,14 @@ def create_post_sanction_router(actor_dependency):
             original = connection.execute(select(documents).where(
                 documents.c.id == source_id, documents.c.application_id == application_id
             ).with_for_update()).mappings().one_or_none()
-            verify_manual_original(original, source["sha256"])
+            original_content = verify_manual_original(original, source["sha256"])
+            try:
+                page_count = verify_signed_page_count(original_content, content,
+                    stamp_required=source.get("estamp", source["category"] == "KFS"))
+            except ValueError as exc:
+                raise HTTPException(422, str(exc)) from None
+            if confirm_upload and original_sha256 != source["sha256"]:
+                raise HTTPException(409, "The reviewed original changed. Download and compare the current PDF before uploading.")
             copies = dict(sanction.get("manual_signed_documents") or {})
             if any(key != str(source_id) and item["sha256"] == digest for key, item in copies.items()):
                 raise HTTPException(422, "Each reviewed document requires its own signed PDF")
@@ -942,7 +981,12 @@ def create_post_sanction_router(actor_dependency):
                 sha256=digest, review_status="PENDING", uploaded_by=user, uploaded_at=now()))
             copy = {"id": inserted.inserted_primary_key[0], "category": "SANCTION_SIGNED_COPY",
                     "file_name": filename, "sha256": digest, "source_document_id": source_id,
-                    "source_sha256": source["sha256"], "title": source.get("title", source["category"])}
+                    "source_sha256": source["sha256"], "title": source.get("title", source["category"]),
+                    "page_count": page_count}
+            if confirm_upload:
+                copy["uploader_attestation"] = {"actor_id": user, "at": now().isoformat(),
+                    "source_sha256": source["sha256"], "signed_sha256": digest,
+                    "all_required_signatures_and_stamp_verified": True}
             previous = copies.get(str(source_id))
             if previous:
                 connection.execute(documents.update().where(
@@ -956,6 +1000,28 @@ def create_post_sanction_router(actor_dependency):
             connection.execute(state_table().update().where(state_table().c.application_id == application_id)
                 .values(sanction=sanction, updated_by=user, updated_at=now()))
         audit_action(user, record, "SANCTION_SIGNED_COPY_UPLOADED", request, new=copy)
+        # Reuse the independent acceptance gate, including all original hashes,
+        # fee lock, blocking queries and stage ownership. Legacy clients may
+        # continue to upload then explicitly verify later.
+        if confirm_upload and set(copies) == {str(doc["id"]) for doc in pair} and all(
+                (item.get("uploader_attestation") or {}).get("actor_id") == user
+                and item["uploader_attestation"].get("source_sha256") == item.get("source_sha256")
+                and item["uploader_attestation"].get("signed_sha256") == item.get("sha256")
+                and item["uploader_attestation"].get("all_required_signatures_and_stamp_verified") is True
+                for item in copies.values()):
+            try:
+                accepted = customer_acceptance(application_id, AcceptanceInput(
+                    mode="SIGNED_COPY", accepted_at=now(), document_language=language,
+                    confirm_manual=True, verified_signed_documents={str(item["id"]): item["sha256"] for item in copies.values()},
+                    confirmed_manual_signers=[f"{doc['id']}:{role}" for doc in pair for role in doc.get("signer_roles", [])]),
+                    request, user)
+                return copy | accepted
+            except HTTPException as exc:
+                # Upload is committed; do not report that the stage moved when
+                # a separate acceptance gate blocked the transition.
+                return copy | {"status": "UPLOADED_ACCEPTANCE_BLOCKED",
+                    "message": exc.detail if isinstance(exc.detail, str) else
+                    "Signed files saved. Review the acceptance requirements and retry."}
         return copy
 
     @router.post("/cases/{application_id}/sanction/documents/review")

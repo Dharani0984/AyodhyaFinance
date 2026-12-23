@@ -126,6 +126,8 @@ def load_document_context(application_id, user_id):
             sections.c.section_code == "guarantor")).scalar_one_or_none() or {}
         co_borrower = conn.execute(select(sections.c.payload).where(sections.c.application_id == application_id,
             sections.c.section_code == "co_borrower")).scalar_one_or_none() or {}
+        parties_payload = conn.execute(select(sections.c.payload).where(sections.c.application_id == application_id,
+            sections.c.section_code == "co_applicants_guarantors")).scalar_one_or_none() or {}
         decision = conn.execute(select(decisions).where(decisions.c.application_id == application_id,
             decisions.c.decision_type == "FINAL_CREDIT_APPROVAL", decisions.c.decision == "APPROVE",
             decisions.c.status == "APPROVED").order_by(decisions.c.version.desc()).limit(1)).mappings().one_or_none()
@@ -166,7 +168,10 @@ def load_document_context(application_id, user_id):
             borrower_age = today.year - born.year - ((today.month, today.day) < (born.month, born.day))
         except ValueError: borrower_age = None
     execution_state = kyc.get("state") or kyc.get("state_code") or borrower.get("execution_state")
-    from app.modules.los.services.nominee import application_nominee_payload
+    from app.modules.los.services.nominee import application_nominee_payload, application_parties
+    parties = application_parties(parties_payload)
+    guarantors = [person for person in parties if person["party_type"] == "GUARANTOR"]
+    co_applicants = [person for person in parties if person["party_type"] == "CO_APPLICANT"]
     application_nominee = application_nominee_payload(communication)
     product_configuration = record.get("product_configuration") or {}
     company_signatory = product_configuration.get("company_authorized_signatory") or {}
@@ -234,6 +239,7 @@ def load_document_context(application_id, user_id):
         "guarantor": dict(guarantor) if guarantor else None, "insurance_offered": bool(product_configuration.get("credit_life_offered")),
         "insurance_election": election.get("election") if election else None, "source_hashes": source_hashes,
         "template_values": values, "loan_number": loan_number, "signers": signers,
+        "guarantors": guarantors, "co_applicants": co_applicants,
         "integration_mock": product_configuration.get("integration_mock", {}),
         "_diagnostic_source_data": {"sanction": sanction, "step_state": state.get("step_state") or {},
             "kyc_results": preops_state.get("kyc_results") or {},

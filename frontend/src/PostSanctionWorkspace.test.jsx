@@ -440,3 +440,25 @@ it('shows accepted sanction evidence and does not ask for agreement signatures b
   expect(screen.getByRole('checkbox',{name:'All parties match'})).toBeTruthy();
   expect(screen.getByRole('checkbox',{name:'Repayment schedule matches'})).toBeTruthy();
 });
+
+it('requires hash-bound uploader attestation before enabling manual Sanction upload',async()=>{
+  const documents=[{id:51,category:'SANCTION_ORDER',file_name:'order.pdf',sha256:'order-hash',language:'English'},
+    {id:52,category:'KFS',file_name:'kfs.pdf',sha256:'kfs-hash',language:'English'}];
+  const record={...base,sub_stage:'Customer Acceptance',issued_sanction_documents:documents,
+    sanction_documents_reviewed:true,state:{sanction:{...terms,valid_until:'2099-01-01',
+      document_mode:'APPROVED_TEMPLATES',document_language:'English'},documents}};
+  const request=vi.fn(async(path,payload)=>payload?{next_stage:'Post-Ops'}:path.endsWith('/options')?{}:record);
+  render(<PostSanctionWorkspace request={request} applicationId={13} stage="Sanction" step="Customer Acceptance" session={{role_codes:['SANCTION']}}/>);
+  await screen.findByText('Record customer acceptance');
+  const select=screen.getByLabelText('Acceptance mode');
+  fireEvent.change(select,{target:{value:'SIGNED_COPY'}});
+  const uploads=screen.getAllByLabelText('Upload signed PDF');
+  expect(uploads[0].disabled).toBe(true);
+  fireEvent.click(screen.getAllByLabelText(/I have compared the signed PDF/)[0]);
+  expect(uploads[0].disabled).toBe(false);
+  fireEvent.change(uploads[0],{target:{files:[new File(['pdf'],'signed.pdf',{type:'application/pdf'})]}});
+  await waitFor(()=>expect(request).toHaveBeenCalledWith(expect.stringContaining('/51/signed-copy'),expect.any(FormData),'POST'));
+  const form=request.mock.calls.find(([path])=>path.includes('/51/signed-copy'))[1];
+  expect(form.get('confirm_upload')).toBe('true');
+  expect(form.get('original_sha256')).toBe('order-hash');
+});

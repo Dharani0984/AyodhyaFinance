@@ -271,3 +271,20 @@ gate passed. Step 4 has not started.
   payout after correction, actual provider mandate/signing cancellation and reconciliation,
   historical cases outside tested fixtures, all-screen layout and disabled-control checks.
   Full Ruff remains non-green (599 findings); configured gate passes. No UAT/production deploy.
+
+### Step 6 — Agreement and insurance
+
+- Fixed missing page count/attestation on Sanction manual uploads and manual completion
+  after all required attested copies. Existing permission, manifest, maker-checker,
+  fee and query gates are retained.
+- Added fixed agreement/insurance composition and read-only readiness checks; not yet
+  wired as executable issuance. The supplied filled/signed agreement and static insurance
+  examples cannot be reused as blank templates. Need approved editable/blank legal content
+  (and original fillable Kotak form or insurer approval of the HTML replica); no sample
+  customer values or signed assets committed.
+- Unverified/pending: faithful conversion of all 72/4 pages, complete dynamic schedule,
+  company and party field mapping, full per-party signing and stamp-rule execution for
+  the consolidated pack, optional separate KFS persisted setting, downstream Post-Ops
+  removal of duplicate signing and same-owner QC/disbursal setting, insurer/vendor
+  reconciliation, actual MySQL and Windows end-to-end. Legacy execution remains active
+  until its safe replacement is ready. No production transport or deployment.

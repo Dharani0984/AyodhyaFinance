@@ -118,3 +118,23 @@ def test_private_storage_is_stable_across_legacy_launch_directories(monkeypatch,
     monkeypatch.setenv("LOS_PRIVATE_DOCUMENT_ROOT", str(tmp_path / "configured"))
     with pytest.raises(FileNotFoundError):
         storage.get_private_object(str(legacy))
+
+@pytest.mark.parametrize("source_count,signed_count,stamp,allowed", [
+    (2, 1, False, False), (2, 1, True, False), (2, 2, False, True),
+    (2, 3, False, False), (2, 3, True, True)])
+def test_signed_page_count(source_count, signed_count, stamp, allowed):
+    from app.modules.los.services.sanction_execution import verify_signed_page_count
+    def document(count):
+        output = BytesIO()
+        pdf = canvas.Canvas(output)
+        for i in range(count):
+            pdf.drawString(50, 700, f"Page {i + 1}")
+            pdf.showPage()
+        pdf.save()
+        return output.getvalue()
+    original, signed = document(source_count), document(signed_count)
+    if allowed:
+        assert verify_signed_page_count(original, signed, stamp_required=stamp) == signed_count
+    else:
+        with pytest.raises(ValueError, match="page count"):
+            verify_signed_page_count(original, signed, stamp_required=stamp)

@@ -8,6 +8,7 @@ const POSTOPS_CHECKS=[['sanction_terms','Sanction terms match'],['kfs','KFS veri
 export default function PostSanctionWorkspace({request,applicationId,stage,step,session,onUpdated,onNavigateStep,onOpenQueries}) {
   const [data,setData]=useState(null); const [agreementReadiness,setAgreementReadiness]=useState(null); const [options,setOptions]=useState({});
   const [busy,setBusy]=useState(false); const [error,setError]=useState(''); const [notice,setNotice]=useState('');
+  const [packReadiness,setPackReadiness]=useState(null);
   const [checks,setChecks]=useState({}); const [remarks,setRemarks]=useState('');
   const [form,setForm]=useState({});
   const roleCodes=data?.roles||session?.role_codes||[];
@@ -76,7 +77,8 @@ export default function PostSanctionWorkspace({request,applicationId,stage,step,
   const [preview,setPreview]=useState(null);
   const [restoreId,setRestoreId]=useState(null);
   const [invitations,setInvitations]=useState(null);
-  useEffect(()=>{setPreview(null);setRestoreId(null);setInvitations(null);setChecks({});setRemarks('');setForm({});},[applicationId,stage,step]);
+  useEffect(()=>{setPreview(null);setRestoreId(null);setInvitations(null);setPackReadiness(null);setChecks({});setRemarks('');setForm({});},[applicationId,stage,step]);
+  useEffect(()=>{setPackReadiness(null);},[form.issue_language,form.separate_kfs]);
   const sanctionExpired=Boolean(state.sanction?.valid_until&&new Date(`${state.sanction.valid_until}T23:59:59`)<new Date());
 
   async function load(){
@@ -111,7 +113,7 @@ export default function PostSanctionWorkspace({request,applicationId,stage,step,
     finally{setBusy(false);}
   }
 
-  async function post(path,payload={}){setBusy(true);setError('');setNotice('');try{const result=await request(`${API}/cases/${applicationId}/${path}`,payload,'POST');setNotice(result?.status==='SIGNING_PENDING'?(path.startsWith('agreement/')?'Document completed. Finish the remaining required documents.':'Signing invitations created. Copy the individual links to share with the intended signers.'):result?.status==='STAMP_PENDING'?'Stamp request accepted. Waiting for the provider.':result?.next_stage==='Post-Ops'?'Signed documents verified. Application moved to Post-Ops.':'Saved successfully.');await load();await onUpdated?.();return result;}catch(failure){await load();setError(failure.message);return null;}finally{setBusy(false);}}
+  async function post(path,payload={}){setBusy(true);setError('');setNotice('');try{const result=await request(`${API}/cases/${applicationId}/${path}`,payload,'POST');setNotice(result?.status==='UPLOADED_ACCEPTANCE_BLOCKED'?(result.message||'Signed PDF saved. Complete acceptance requirements and retry.'):result?.status==='SIGNING_PENDING'?(path.startsWith('agreement/')?'Document completed. Finish the remaining required documents.':'Signing invitations created. Copy the individual links to share with the intended signers.'):result?.status==='STAMP_PENDING'?'Stamp request accepted. Waiting for the provider.':result?.next_stage==='Post-Ops'?'Signed documents verified. Application moved to Post-Ops.':'Saved successfully.');await load();await onUpdated?.();return result;}catch(failure){await load();setError(failure.message);return null;}finally{setBusy(false);}}
   function val(key,value){setForm(current=>({...current,[key]:value}));}
   function check(code,value){setChecks(current=>({...current,[code]:value}));}
   const submit=(path,payload)=>post(path,{...payload,remarks:payload?.remarks||remarks||'Reviewed'});
@@ -176,6 +178,14 @@ export default function PostSanctionWorkspace({request,applicationId,stage,step,
           if(await post('sanction/documents/import-originals',upload)){setChecks({});setPreview(null);setForm({});}
         }}>Import original PDF pair</button>
       </details>}
+      {canReview&&!state.sanction?.customer_acceptance&&<section className="entry">
+        <h3>Consolidated agreement and insurance readiness</h3>
+        <p>Check the fixed agreement sections and insurance choice against approved content. This check does not issue documents or change signing status.</p>
+        <label className="check-row"><input type="checkbox" checked={!!form.separate_kfs} onChange={e=>{val('separate_kfs',e.target.checked);setPackReadiness(null);}}/>Show KFS as a separate PDF</label>
+        <button type="button" disabled={busy} onClick={async()=>{setBusy(true);setPackReadiness(null);try{setPackReadiness(await request(`${API}/cases/${applicationId}/sanction/documents/consolidated-readiness?document_language=${encodeURIComponent(form.issue_language||state.sanction.document_language||'English')}&separate_kfs=${!!form.separate_kfs}`));}catch(failure){setPackReadiness({ready:false,message:failure.message});}finally{setBusy(false);}}}>Check consolidated pack</button>
+        {busy&&<small>Wait for the current request to finish.</small>}
+        {packReadiness&&<div role="status"><p>{packReadiness.message}</p>{(packReadiness.slots||[]).map(slot=><div key={slot.name}><strong>{slot.name==='kfs'?'KFS':slot.name==='insurance'?'Insurance':'Agreement pack'}</strong><ul>{slot.sections.map((item,index)=><li key={item.template_id+':'+index}>{item.name}</li>)}</ul></div>)}</div>}
+      </section>}
       {!issuedDocs.length&&<p role="alert">No approved documents issued yet. Approve the product document configuration in Masters and generate the Sanction documents.</p>}
       <div className="sanction-document-grid">{displayedIssuedDocs.map(doc=><article key={doc.id} className="sanction-document-card">
         <div><strong>{doc.title||(doc.category==='KFS'?'Key Facts Statement (KFS)':'Sanction Order')}</strong><small>{(doc.template_code||doc.file_name||'').match(/(?:_|-)TE(?:\.pdf)?$/i)?'Telugu':'English'} · Version {doc.version||'—'}</small></div>
@@ -230,14 +240,15 @@ export default function PostSanctionWorkspace({request,applicationId,stage,step,
       {executionConfig?.ready&&<label className="check-row"><input type="checkbox" checked={!!form.confirm_mock} onChange={event=>val('confirm_mock',event.target.checked)}/>I understand this is a test simulation, not a legally executed document.</label>}
     </div>}
     {executionMode==='SIGNED_COPY'&&<div className="entry">
-      <h3>Manual signing</h3>{externalOriginals&&<p>Externally issued documents must be physically signed and verified.</p>}<p>Download each reviewed PDF, obtain physical signatures and applicable stamp evidence, then upload and verify each signed PDF. SignDesk configuration is not required.</p>
+      <h3>Manual signing</h3>{externalOriginals&&<p>Externally issued documents must be physically signed and verified.</p>}<p>Download each reviewed PDF, obtain physical signatures and applicable stamp evidence, and confirm the signed copy before uploading. When all signed PDFs are uploaded with confirmation, LOS attempts to move the case to Post-Ops. SignDesk is not required.</p>
       {!manualPairReady&&<p role="alert">Generate and review all applicable Sanction documents before signing.</p>}{!manualAllowed&&<p role="alert">The approved policy requires digital signing for one or more documents. Ask the product administrator to approve a policy allowing manual signing if appropriate.</p>}
       <button type="button" onClick={()=>onNavigateStep?.('Sanction Order + KFS')}>Review or re-issue approved PDFs</button>
       {!mapped&&<label>Customer document language<select disabled={Object.keys(manualCopies).length>0} value={executionLanguage} onChange={e=>val('document_language',e.target.value)}><option>English</option><option>Telugu</option></select></label>}
       <p role="status">{executionDocs.filter(doc=>manualCopies[doc.id]).length} of {executionDocs.length} signed PDFs uploaded</p>
       {executionDocs.map(doc=><article key={doc.id} className="sanction-document-card"><strong>{doc.title||doc.category}</strong><a href={docUrl(doc)} target="_blank" rel="noopener noreferrer">Original reviewed PDF</a><a href={docUrl(doc)} download={doc.file_name||'document.pdf'}>Download {configured?(doc.title||doc.category):(doc.category==='KFS'?'KFS':'Sanction Order')} PDF</a>
         {doc.signer_roles?.length>0&&<small>Required signers: {doc.signer_roles.join(', ')}</small>}
-        <label>Upload signed PDF<input type="file" accept="application/pdf,.pdf" disabled={busy||sanctionExpired||!reviewed||!manualPairReady||!manualAllowed} title={!manualAllowed?'Digital signing is required by the approved policy':!reviewed?'Review the originals first':''} onChange={async e=>{const file=e.target.files[0];if(!file)return;const upload=new FormData();upload.append('file',file);check('signed_'+doc.id,false);for(const signer of requiredSigners.filter(s=>s.docId===doc.id))check('manual_'+signer.key,false);e.target.value='';await post('sanction/documents/'+doc.id+'/signed-copy?document_language='+encodeURIComponent(executionLanguage),upload);}}/></label>
+        <label className="check-row"><input type="checkbox" disabled={busy||sanctionExpired||!reviewed||!manualAllowed} checked={checks['attest_upload_'+doc.id]===doc.sha256} onChange={e=>check('attest_upload_'+doc.id,e.target.checked?doc.sha256:false)}/>I have compared the signed PDF with this original and verified every required signature and applicable stamp.</label>
+        <label>Upload signed PDF<input type="file" accept="application/pdf,.pdf" disabled={busy||sanctionExpired||!reviewed||!manualPairReady||!manualAllowed||checks['attest_upload_'+doc.id]!==doc.sha256} title={!manualAllowed?'Digital signing is required by the approved policy':!reviewed?'Review the originals first':''} onChange={async e=>{const file=e.target.files[0];if(!file)return;const upload=new FormData();upload.append('file',file);upload.append('confirm_upload','true');upload.append('original_sha256',doc.sha256);check('attest_upload_'+doc.id,false);check('signed_'+doc.id,false);for(const signer of requiredSigners.filter(s=>s.docId===doc.id))check('manual_'+signer.key,false);e.target.value='';await post('sanction/documents/'+doc.id+'/signed-copy?document_language='+encodeURIComponent(executionLanguage),upload);}}/></label>{checks['attest_upload_'+doc.id]!==doc.sha256&&!manualCopies[doc.id]&&<small className="form-disabled-reason">Confirm the signed copy and required signatures above to enable upload.</small>}
         {manualCopies[doc.id]&&<><a href={docUrl(manualCopies[doc.id])} target="_blank" rel="noopener noreferrer">View uploaded signed copy</a><label className="check-row"><input type="checkbox" checked={checks['signed_'+doc.id]===manualCopies[doc.id].sha256} onChange={e=>check('signed_'+doc.id,e.target.checked?manualCopies[doc.id].sha256:false)}/>I compared the original and verified all required signatures and applicable stamp evidence</label>{requiredSigners.filter(s=>s.docId===doc.id).map(s=><label className="check-row" key={s.key}><input type="checkbox" checked={checks['manual_'+s.key]===manualCopies[doc.id].sha256} onChange={e=>check('manual_'+s.key,e.target.checked?manualCopies[doc.id].sha256:false)}/>Verified signature: {s.role.replaceAll('_',' ')}</label>)}</>}
       </article>)}
     </div>}

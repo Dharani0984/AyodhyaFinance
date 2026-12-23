@@ -509,3 +509,29 @@ case shell including shared data navigation checked at 1366/1536/1920 px. Compil
 configured Ruff F821/F401 passed; full Ruff 599 findings, not green. Frontend Vitest 215 passed
 in 43 files and build passed (chunk-size warning), including final rerun.
 No deployment. See DEFECTS for remaining gaps. Do not start Step 6 without confirmation.
+
+### 23 Dec 2026 — Step 6 Agreement and Insurance (verified increment)
+
+Audit: existing renderer and PDF form support, template approvals, Sanction document
+manifest and manual acceptance, SignDesk adapter and owner allocation reused. Existing
+Sanction and Post-Ops still execute legacy approved sets. The business supplied two
+filled samples: agreement (72 pages, 3 populated signature fields) and insurance (4
+pages, no AcroForm fields). No source file or customer information added to Git.
+
+Implemented fixed section composition and readiness, conditional insurance, split KFS
+option for readiness, per-guarantor rendering, page count validation, and hash-bound
+uploader attestation which invokes the existing Sanction acceptance gate once all
+required attested copies are saved. No destructive migration. Explicit verification
+is retained as a fallback. Tests use synthetic data. Consolidated execution remains
+disabled until approved reusable legal content and the downstream workflow are ready.
+See DEFECTS. No deployment; do not start Step 7 without user confirmation.
+
+Final verification: full pytest 468 passed, 8 subtests passed, 21 warnings; final
+consolidated renderer tests reran after import/style cleanup (7 passed). Frontend
+216 passed (43 files), production build passed (bundle-size warning). Playwright
+fixture suite 23 passed, 4 live-MySQL cases skipped; new Sanction readiness and upload
+attestation screen passed at 1366/1536/1920 px. Initial two-worker browser run had
+one existing menu-navigation timeout; single-worker full rerun passed. Initial
+architecture export failure fixed by declaring the public readiness interface.
+Compileall and configured Ruff F821/F401 pass; full Ruff has 603 findings (not green).
+NUL/BOM source scan before and after commit is required.
