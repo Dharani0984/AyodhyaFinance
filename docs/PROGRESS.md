@@ -535,3 +535,26 @@ one existing menu-navigation timeout; single-worker full rerun passed. Initial
 architecture export failure fixed by declaring the public readiness interface.
 Compileall and configured Ruff F821/F401 pass; full Ruff has 603 findings (not green).
 NUL/BOM source scan before and after commit is required.
+
+#### Step 6 increment: original Kotak insurance form (2026-12-23)
+Inspected provided blank PDF (4 pages, 79 fields, 116 widgets). Reused existing
+PDF renderer, added checked export-state support, blank signature constraints,
+unique widget appearances and standalone preservation. Tested actual source using
+artificial values only: 4 output pages, zero interactive fields, original layers
+retained, no footer. Visually inspected all 4 pages; sample plan check appears
+correctly; original gender widgets are misaligned, so automated gender and
+consent/declaration mappings for this edition are blocked. Added non-secret
+review-only mapping and local preview command; no insurer document bytes stored
+in Git; no activation, database migration, stage change or vendor call.
+
+Verification: full pytest 472 passed, 8 subtests passed, 20 warnings (after final
+import/lint cleanup the focused 8 PDF/config tests and actual source preview passed).
+Vitest 216 passed in 43 files, Vite build passed with chunk-size warning, final
+Playwright 23 passed and 4 real-MySQL cases skipped; fixture viewport tests
+passed at 1366, 1536 and 1920. An initial browser run failed because the Chromium
+binary was absent; recovered packaged Chromium and reran separately. Focused Ruff
+on the new renderer, tests and preview script passed; full backend Ruff still
+reports 600 existing findings. Compileall passed. Windows, actual MySQL,
+actual customer cases, final insurer approval, complete signed consolidated
+Agreement handoff and SignDesk live status remain unverified. Step 6 is partial;
+Step 7 not started.

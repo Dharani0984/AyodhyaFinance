@@ -218,6 +218,17 @@ def merge_html_templates(templates: list[dict], template_values: dict, *, font_p
         html_body = PLACEHOLDER.sub(replace, body)
         rendered.append((template, pdf_renderer(f"<!doctype html><html><head><meta charset='utf-8'><style>{_font_css(font_path)}</style></head><body>{letterhead_html}{html_body}</body></html>")))
 
+    # A standalone insurer form retains the insurer's catalog and optional
+    # content layers. Do not merge pages, add a footer, or recreate its layout.
+    if len(rendered) == 1 and is_pdf_form(rendered[0][0]):
+        template, content = rendered[0]
+        total = len(PdfReader(BytesIO(content)).pages)
+        return {"pdf": content, "sha256": sha256(content).hexdigest(), "page_count": total,
+                "sections": [{"doc_code": template.get("doc_code"), "title": template.get("title"),
+                              "first_page": 1, "page_count": total,
+                              "template_version_id": template.get("id")}],
+                "generated_at": datetime.now(timezone.utc).isoformat()}
+
     writer = PdfWriter()
     sections = []
     untouched_pages = set()

@@ -288,3 +288,17 @@ gate passed. Step 4 has not started.
   removal of duplicate signing and same-owner QC/disbursal setting, insurer/vendor
   reconciliation, actual MySQL and Windows end-to-end. Legacy execution remains active
   until its safe replacement is ready. No production transport or deployment.
+
+### Step 6: Kotak original form
+- Fixed: text-only form validator rejected this blank original (checkboxes, radios,
+  blank signatures); repeated widget appearances could collide and ZapfDingbats
+  checkmarks could be invisible in rendered PDFs. Standalone PDF retains source
+  catalog and uses unique appearance resources and portable tick ink.
+- Open: original edition gender radio widget positions do not match printed boxes.
+  Block automatic mapping for those fields and consent/declaration fields on the
+  verified source. Request corrected insurer PDF; do not change the legal layout.
+- Open: policyholder/policy number, product/plan/payment/cover selection, units,
+  member/nominee dates and bank details, joint-life coverage and intermediary
+  fields require business-approved mapping. No issue-ready template is registered.
+  Final consolidated Agreement generation/execution, insurer acceptance, live
+  SignDesk and full handoff remain unverified. No Step 7 change.

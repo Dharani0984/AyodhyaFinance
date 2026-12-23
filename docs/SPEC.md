@@ -611,3 +611,22 @@ of physical signatures.
 The uploaded agreement sample has 72 pages and three populated signature fields. The
 four-page insurance sample is static, with no AcroForm fields. Neither is a safe
 reusable blank source; do not publish their customer fields/signatures in Git.
+
+### Step 6 increment: Original Kotak fillable insurance form (2026-12-23)
+Use the existing approved PDF-form path, not a recreated insurance form. The supplied
+blank four-page Kotak membership form has 79 named fields and 116 widgets. Fill
+text fields from saved data; a mapped checkbox/radio must use the exact PDF export
+state (e.g. /On), not an inferred selection. Leave signature fields unmapped.
+Flatten each widget with its own appearance resource, retain the source catalog and
+optional content for a standalone form, and do not add a footer, page numbers,
+letterhead, or any legal wording. Keep the PDF source outside Git.
+
+The supplied edition has misaligned gender widgets on page 1; this exact source
+fingerprint blocks mappings for those widgets and the consent/declaration fields.
+Never synthesize a health declaration, witness or signature. The review-only
+mapping in `docs/document-mappings/kotak-membership-review.json` is not a seed,
+not approved, and not a complete issue configuration. Plan, terms, dates, bank,
+joint insured and intermediary mappings must be confirmed before issuance;
+a corrected insurer form is required for automated gender fields. Fixed
+consolidated agreement/insurance execution remains gated. No workflow transition,
+maker-checker, existing signed document or database schema is changed here.
