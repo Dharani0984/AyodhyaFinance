@@ -2,7 +2,7 @@ import {test,expect} from '@playwright/test';
 
 for (const scenario of ['decision','postops','acceptance']) test(scenario==='postops'?'Post-Ops readiness blocker and agreement verification at three widths':scenario==='acceptance'?'Sanction consolidated readiness and upload attestation fit three widths':'Sanction case opens its configured maker-checker workspace',async({page})=>{
   const postOps=scenario==='postops', manual=scenario==='acceptance';
-  let ready=false, openQueries=postOps?1:0;
+  let ready=false, packReady=false, openQueries=postOps?1:0;
   const labels=['Application','Pre-Ops','Credit','Pre-Sanction','Sanction','Post-Ops','QC','Disbursal'];
   const stageSteps={
     Application:['Lead Registration','Application Entry','Documents Upload','PSR Upload','Sales Submission'],
@@ -33,7 +33,8 @@ for (const scenario of ['decision','postops','acceptance']) test(scenario==='pos
     else if(path==='/api/workflow-master')body={configuration:{stages,products:{PERSONAL_EMPLOYEE:{...flow,tabs:['Summary','Borrower','Financial','Bureau','Bank Summary','Deviation','Query','Fees','TAT','Timeline']}}},menu_catalog:[],revision:3};
     else if(path==='/api/branches/1/cases/APP-DEMO-003')body=record;
     else if(path==='/api/branches/1/cases/APP-DEMO-003/history'||path==='/api/branches/1/cases/APP-DEMO-003/sections'||path==='/api/branches/1/cases/APP-DEMO-003/documents'||path==='/api/branches/1/cases/APP-DEMO-003/queries')body=[];
-    else if(path.endsWith('/consolidated-readiness'))body={ready:false,execution_enabled:false,message:'Approve reusable legal section content: ABFPL/PL/LD-14'};
+    else if(path.endsWith('/consolidated-readiness'))body=packReady?{ready:true,execution_enabled:false,message:'Approved sections ready for review',slots:[{name:'agreement',sections:[{template_id:1,name:'Loan Agreement'}]}]}:{ready:false,execution_enabled:false,message:'Approve reusable legal section content: ABFPL/PL/LD-14'};
+    else if(path.endsWith('/consolidated-preview'))body={review_only:true,pdf_base64:Buffer.from('%PDF-test').toString('base64'),file_name:'REVIEW-ONLY-agreement-English.pdf',page_count:1,sha256:'a'.repeat(64)};
     else if(path.endsWith('/agreement/readiness'))body=openQueries?{ready:false,message:'Clear all outstanding case queries in the Query tab before continuing.'}:ready?{ready:true,language:'English',templates:[{id:1,title:'Consolidated loan document',version:1}]}:{ready:false,message:'Approve the Post-Ops document mapping first.'};
     else if(path.endsWith('/agreement/generate')){record.sub_stage='Agreement Verification';body={next_step:'Agreement Verification'};}
     else if(path==='/api/los/post-sanction/cases/3')body={application_id:3,open_query_count:openQueries,application_number:record.application_number,stage:record.stage,sub_stage:record.sub_stage,status:record.status,flow,settings:flow.post_sanction_workflow,roles:session.role_codes,actor_id:41,branch_id:1,assignee_user_id:41,approved_credit_terms:{amount:'300000',tenure_months:17,annual_interest_rate:'24'},...(manual?{issued_sanction_documents:issued,sanction_documents_reviewed:true}:{}),state:{step_state:{'Sanction Decision':'Pending'},documents:[],conditions:[],approvals:[],...(postOps?{sanction:{workflow_owner_id:41,customer_acceptance:{document_language:'English'}},agreement:record.sub_stage==='Agreement Verification'?{configured_documents:[{id:18,title:'Consolidated loan document'}]}:{}}:manual?{sanction:{amount:'300000',tenure_months:17,annual_interest_rate:'24',valid_until:'2099-01-01',document_mode:'APPROVED_TEMPLATES',document_language:'English'},documents:issued}:{})},conditions:[],documents:[],templates:{}};
@@ -77,6 +78,17 @@ for (const scenario of ['decision','postops','acceptance']) test(scenario==='pos
     await page.getByRole('button',{name:'Sanction Order + KFS',exact:true}).click();
     await page.getByRole('button',{name:'Check consolidated pack'}).click();
     await expect(page.getByText('Approve reusable legal section content: ABFPL/PL/LD-14')).toBeVisible();
+    packReady=true;
+    await page.getByRole('button',{name:'Check consolidated pack'}).click();
+    await page.getByRole('button',{name:'Render agreement review PDF'}).click();
+    await expect(page.getByText('Review copy only · 1 pages')).toBeVisible();
+    for(const width of [1366,1536,1920]){
+      await page.setViewportSize({width,height:900});
+      await expect(page.getByRole('link',{name:'Download review PDF'})).toBeVisible();
+      expect(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth)).toBe(true);
+    }
+    await page.getByRole('button',{name:'Close review PDF'}).click();
+
     await page.getByRole('button',{name:'Customer Acceptance',exact:true}).click();
     await page.getByLabel('Acceptance mode').selectOption('SIGNED_COPY');
     for(const width of [1366,1536,1920]){

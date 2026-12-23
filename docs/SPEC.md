@@ -630,3 +630,17 @@ joint insured and intermediary mappings must be confirmed before issuance;
 a corrected insurer form is required for automated gender fields. Fixed
 consolidated agreement/insurance execution remains gated. No workflow transition,
 maker-checker, existing signed document or database schema is changed here.
+
+### Step 6 increment: consolidated review PDF
+The Sanction review screen can render/download each applicable consolidated
+Agreement, Insurance, or optional separate KFS review copy after the fixed
+pack readiness check. Readiness and preview share the same approved-template
+and authoritative-case-value resolution. A disabled latest section must block
+rather than resurrect earlier wording. Original PDF templates are structurally
+validated before being reported ready. Preview requires current workflow owner,
+branch acceptance access, active unaccepted sanction and matching locked fees,
+and rechecks stage/state after render. A preview is a no-store review copy with
+a SHA-256 hash, not an issued document or signing evidence. Do not create
+document IDs, sign requests or workflow transitions from a preview. The fixed
+issue/acceptance flow stays gated until approved legal content and per-party
+signing/handoff are completed. No new product configuration path.

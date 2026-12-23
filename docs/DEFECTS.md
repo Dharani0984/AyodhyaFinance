@@ -302,3 +302,12 @@ gate passed. Step 4 has not started.
   fields require business-approved mapping. No issue-ready template is registered.
   Final consolidated Agreement generation/execution, insurer acceptance, live
   SignDesk and full handoff remain unverified. No Step 7 change.
+
+### Step 6: consolidated review rendering
+- Closed: fixed pack readiness could report inactive approved content ready or
+  skip form-structure validation; review copy could not be rendered at all.
+- Closed: authorized owner can now preview each applicable PDF from the same
+  readiness path; no document/signing/status mutations from preview.
+- Open: legal section source and actual case preview are not approved/verified;
+  fixed pack issuance, signers, stamp policy and Post-Ops handoff are not yet
+  switched to the consolidated flow. Existing legacy paths are unchanged.

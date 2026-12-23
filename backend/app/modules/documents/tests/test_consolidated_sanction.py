@@ -75,3 +75,11 @@ def test_fixed_pack_blocks_missing_approval_or_data(defect, match):
         rows[0]["include_in_pack"] = False
     with pytest.raises(ValueError, match=match):
         fixed_pack_sections(context, rows, "EN")
+
+
+
+def test_disabled_latest_section_does_not_fall_back_to_old_content():
+    context, rows = fixture()
+    rows.append(dict(rows[0], id=99, version=2, condition_json={"active": False}))
+    with pytest.raises(ValueError, match="not enabled"):
+        fixed_pack_sections(context, rows, "EN")

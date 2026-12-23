@@ -558,3 +558,24 @@ reports 600 existing findings. Compileall passed. Windows, actual MySQL,
 actual customer cases, final insurer approval, complete signed consolidated
 Agreement handoff and SignDesk live status remain unverified. Step 6 is partial;
 Step 7 not started.
+
+#### Step 6 increment — consolidated review copies
+Audit: existing fixed pack composition and readiness service were present;
+rendering was only a service-level function, with no case review action.
+Reused the same approved template/value loader for readiness and case-scoped
+preview. Added read-only Agreement/Insurance/KFS view/download, hash and page
+count; disabled latest templates and structurally invalid PDF forms block.
+Preview does not write application documents, change sanction state or start
+a vendor request. Existing manual/legacy stage transitions are unchanged.
+
+Verification: full pytest 473 passed, 8 subtests passed, 20 warnings; final
+focused API/service tests 18 passed after final guard change. Vitest 217 passed
+in 43 files; final workspace tests 33 passed after preview lifecycle cleanup.
+Vite build passed (existing bundle warning). Playwright 23 passed, 4 real-MySQL
+tests skipped. New preview bounds passed at 1366/1536/1920 using fixture API.
+Actual WeasyPrint render with synthetic approved sections produced 6-page
+agreement and 1-page separate KFS, with guarantor text and hashes. Ruff
+F401/F821 and compileall passed; full backend Ruff remains 600 findings.
+No live customer PDF, provider calls, actual MySQL end-to-end, Windows runtime,
+or fixed issuance/acceptance handoff verified. Step 6 remains partial; Step 7
+not started. No deployment.

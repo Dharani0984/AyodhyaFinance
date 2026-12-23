@@ -1,4 +1,5 @@
 """Exercise real multipart upload, approval guards and atomic acceptance transition."""
+import base64
 from datetime import date, datetime, timedelta
 from hashlib import sha256
 from io import BytesIO
@@ -233,6 +234,23 @@ def test_manual_signed_copies_and_stage_transition(monkeypatch, tmp_path, agreem
             lambda *args, **kwargs: {"ready": True, "slots": [{"name": "agreement", "sections": []}]})
         ready = client.get(readiness).json()
         assert ready["ready"] and ready["execution_enabled"] is False
+        preview = base + "/sanction/documents/consolidated-preview?slot=agreement"
+        payload = pdf("Synthetic review copy")
+        monkeypatch.setattr(documents_public, "consolidated_sanction_preview", lambda *_args, **_kwargs: {
+            "pdf": payload, "sha256": sha256(payload).hexdigest(), "page_count": 1})
+        assert client.get(preview, headers={"X-User":"7"}).status_code == 403
+        assert client.get(preview.replace("agreement", "invalid")).status_code == 422
+        rendered = client.get(preview)
+        assert rendered.status_code == 200, rendered.text
+        assert rendered.headers["Cache-Control"] == "no-store"
+        assert rendered.json()["review_only"] is True
+        assert base64.b64decode(rendered.json()["pdf_base64"]) == payload
+        assert rendered.json()["file_name"].startswith("REVIEW-ONLY-")
+        with engine.connect() as c:
+            assert c.execute(select(state.c.sanction)).scalar_one() == sanction
+            assert c.execute(select(summary.c.stage)).scalar_one() == "Sanction"
+            assert len(c.execute(select(docs)).all()) == len(manifest)
+
         def attested_upload(source, content, original_hash, user=5):
             return client.post(f"{base}/sanction/documents/{source}/signed-copy?document_language=English",
                 files={"file":("signed.pdf",content,"application/pdf")},

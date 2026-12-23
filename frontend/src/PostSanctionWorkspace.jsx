@@ -1,4 +1,4 @@
-import React, {useEffect, useMemo, useState} from 'react';
+import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {formatDate, formatIndianAmount} from './formatters';
 import VerificationChecklist from './VerificationChecklist';
 
@@ -9,6 +9,8 @@ export default function PostSanctionWorkspace({request,applicationId,stage,step,
   const [data,setData]=useState(null); const [agreementReadiness,setAgreementReadiness]=useState(null); const [options,setOptions]=useState({});
   const [busy,setBusy]=useState(false); const [error,setError]=useState(''); const [notice,setNotice]=useState('');
   const [packReadiness,setPackReadiness]=useState(null);
+  const [packPreview,setPackPreview]=useState(null);
+  const previewEpoch=useRef(0);
   const [checks,setChecks]=useState({}); const [remarks,setRemarks]=useState('');
   const [form,setForm]=useState({});
   const roleCodes=data?.roles||session?.role_codes||[];
@@ -78,7 +80,20 @@ export default function PostSanctionWorkspace({request,applicationId,stage,step,
   const [restoreId,setRestoreId]=useState(null);
   const [invitations,setInvitations]=useState(null);
   useEffect(()=>{setPreview(null);setRestoreId(null);setInvitations(null);setPackReadiness(null);setChecks({});setRemarks('');setForm({});},[applicationId,stage,step]);
-  useEffect(()=>{setPackReadiness(null);},[form.issue_language,form.separate_kfs]);
+  useEffect(()=>{setPackReadiness(null);setPackPreview(null);return ()=>{previewEpoch.current+=1;};},[applicationId,stage,step,form.issue_language,form.separate_kfs]);
+  useEffect(()=>()=>{if(packPreview?.url)URL.revokeObjectURL(packPreview.url);},[packPreview?.url]);
+  const packLanguage=form.issue_language||state.sanction?.document_language||'English';
+  async function renderPackPreview(slot){
+    const epoch=++previewEpoch.current;
+    setBusy(true);setError('');setPackPreview(null);
+    try{
+      const result=await request(`${API}/cases/${applicationId}/sanction/documents/consolidated-preview?slot=${encodeURIComponent(slot)}&document_language=${encodeURIComponent(packLanguage)}&separate_kfs=${!!form.separate_kfs}`);
+      if(epoch!==previewEpoch.current)return;
+      if(!result.review_only||!result.pdf_base64)throw new Error('Preview unavailable. Refresh the readiness check.');
+      const bytes=Uint8Array.from(atob(result.pdf_base64),c=>c.charCodeAt(0));
+      setPackPreview({url:URL.createObjectURL(new Blob([bytes],{type:'application/pdf'})),name:result.file_name,pages:result.page_count,hash:result.sha256});
+    }catch(failure){if(epoch===previewEpoch.current)setError(failure.message||'Could not render the review PDF.');}finally{setBusy(false);}
+  }
   const sanctionExpired=Boolean(state.sanction?.valid_until&&new Date(`${state.sanction.valid_until}T23:59:59`)<new Date());
 
   async function load(){
@@ -180,11 +195,13 @@ export default function PostSanctionWorkspace({request,applicationId,stage,step,
       </details>}
       {canReview&&!state.sanction?.customer_acceptance&&<section className="entry">
         <h3>Consolidated agreement and insurance readiness</h3>
-        <p>Check the fixed agreement sections and insurance choice against approved content. This check does not issue documents or change signing status.</p>
+        <p>Check the fixed agreement sections and insurance choice against approved content, then render review copies. Review copies are not issued originals and cannot be used for customer acceptance.</p>
         <label className="check-row"><input type="checkbox" checked={!!form.separate_kfs} onChange={e=>{val('separate_kfs',e.target.checked);setPackReadiness(null);}}/>Show KFS as a separate PDF</label>
-        <button type="button" disabled={busy} onClick={async()=>{setBusy(true);setPackReadiness(null);try{setPackReadiness(await request(`${API}/cases/${applicationId}/sanction/documents/consolidated-readiness?document_language=${encodeURIComponent(form.issue_language||state.sanction.document_language||'English')}&separate_kfs=${!!form.separate_kfs}`));}catch(failure){setPackReadiness({ready:false,message:failure.message});}finally{setBusy(false);}}}>Check consolidated pack</button>
+        <button type="button" disabled={busy} onClick={async()=>{setBusy(true);setPackReadiness(null);setPackPreview(null);try{setPackReadiness(await request(`${API}/cases/${applicationId}/sanction/documents/consolidated-readiness?document_language=${encodeURIComponent(form.issue_language||state.sanction.document_language||'English')}&separate_kfs=${!!form.separate_kfs}`));}catch(failure){setPackReadiness({ready:false,message:failure.message});}finally{setBusy(false);}}}>Check consolidated pack</button>
         {busy&&<small>Wait for the current request to finish.</small>}
-        {packReadiness&&<div role="status"><p>{packReadiness.message}</p>{(packReadiness.slots||[]).map(slot=><div key={slot.name}><strong>{slot.name==='kfs'?'KFS':slot.name==='insurance'?'Insurance':'Agreement pack'}</strong><ul>{slot.sections.map((item,index)=><li key={item.template_id+':'+index}>{item.name}</li>)}</ul></div>)}</div>}
+        {packReadiness&&<div role="status"><p>{packReadiness.message}</p>{(packReadiness.slots||[]).map(slot=><div key={slot.name}><strong>{slot.name==='kfs'?'KFS':slot.name==='insurance'?'Insurance':'Agreement pack'}</strong><ul>{slot.sections.map((item,index)=><li key={item.template_id+':'+index}>{item.name}</li>)}</ul>{packReadiness.ready&&<button type="button" disabled={busy||sanctionExpired} onClick={()=>renderPackPreview(slot.name)}>Render {slot.name==='kfs'?'KFS':slot.name==='insurance'?'insurance':'agreement'} review PDF</button>}</div>)}</div>}
+        {sanctionExpired&&<small>Sanction expired. Obtain re-approval before previewing.</small>}
+        {packPreview&&<div className="sanction-pdf-preview"><div className="section-title"><strong>Review copy only · {packPreview.pages} pages</strong><button type="button" onClick={()=>setPackPreview(null)}>Close review PDF</button></div><p>Not issued for signing. The workflow remains unchanged.</p><iframe title="Consolidated review PDF" src={packPreview.url}/><a href={packPreview.url} download={packPreview.name}>Download review PDF</a><details><summary>PDF integrity hash</summary><code style={{overflowWrap:'anywhere'}}>{packPreview.hash}</code></details></div>}
       </section>}
       {!issuedDocs.length&&<p role="alert">No approved documents issued yet. Approve the product document configuration in Masters and generate the Sanction documents.</p>}
       <div className="sanction-document-grid">{displayedIssuedDocs.map(doc=><article key={doc.id} className="sanction-document-card">

@@ -17,7 +17,7 @@ def is_application_pack_signed(application_id):
             packs.c.status == "SIGNED")).scalars().all()
     return any((row or {}).get("case_data_revision", 0) == rev for row in rows)
 
-__all__ = ["create_router", "is_application_pack_signed", "approved_kfs_stamp_amount", "render_approved_sanction_documents", "render_configured_sanction_documents", "prepare_workflow_documents", "prepare_configured_postops", "has_approved_postops_policy", "render_post_disbursal", "render_configured_postops", "select_sanction_templates", "PDFRendererUnavailable", "consolidated_sanction_readiness"]
+__all__ = ["create_router", "is_application_pack_signed", "approved_kfs_stamp_amount", "render_approved_sanction_documents", "render_configured_sanction_documents", "prepare_workflow_documents", "prepare_configured_postops", "has_approved_postops_policy", "render_post_disbursal", "render_configured_postops", "select_sanction_templates", "PDFRendererUnavailable", "consolidated_sanction_readiness", "consolidated_sanction_preview"]
 
 
 def approved_kfs_stamp_amount(state_code, sanctioned_amount):
@@ -177,8 +177,8 @@ def render_post_disbursal(context, language):
     return render(context, language)
 
 
-def consolidated_sanction_readiness(context, language, *, separate_kfs=False):
-    """Read current approved sections without creating an executable document issue."""
+def prepare_consolidated_sanction(context, language, *, separate_kfs=False):
+    """Use the same approved content and saved inputs for readiness and rendering."""
     from sqlalchemy import select
     from app.shared.db import database, table
     from app.modules.documents.services.consolidated_sanction import fixed_pack_sections
@@ -192,7 +192,19 @@ def consolidated_sanction_readiness(context, language, *, separate_kfs=False):
         collected = connection.execute(select(values.c.source, values.c.values_json).where(
             values.c.application_id == context["application"]["id"])).all()
     context = dict(context, template_values=merge_collected_values(context.get("template_values") or {}, collected))
-    sections = fixed_pack_sections(context, rows, language, separate_kfs=separate_kfs)
+    return context, fixed_pack_sections(context, rows, language, separate_kfs=separate_kfs)
+
+
+def consolidated_sanction_readiness(context, language, *, separate_kfs=False):
+    _, sections = prepare_consolidated_sanction(context, language, separate_kfs=separate_kfs)
     return {"ready": True, "slots": [{"name": slot, "sections": [
         {"code": row["doc_code"], "name": row["title"], "template_id": row["id"]}
         for row, _ in items]} for slot, items in sections.items()]}
+
+
+def consolidated_sanction_preview(context, language, slot, *, separate_kfs=False):
+    from app.modules.documents.services.consolidated_sanction import render_pack_slot
+    context, sections = prepare_consolidated_sanction(context, language, separate_kfs=separate_kfs)
+    if slot not in sections:
+        raise ValueError("This document does not apply to the current case and language.")
+    return render_pack_slot(context, slot, sections[slot])

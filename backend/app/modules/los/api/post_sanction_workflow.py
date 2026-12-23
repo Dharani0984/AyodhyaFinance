@@ -1,4 +1,5 @@
 """Configured Sanction through Disbursal APIs for Personal/Employee LOS cases."""
+import base64
 import hashlib
 import json
 import os
@@ -716,8 +717,8 @@ def create_post_sanction_router(actor_dependency):
             raise HTTPException(422, "Select the customer document language.")
         state = read_state(application_id) or {}
         sanction = state.get("sanction") or {}
-        if not sanction or sanction.get("customer_acceptance"):
-            return {"ready": False, "message": "An issued, unaccepted sanction is required."}
+        if not sanction or sanction.get("customer_acceptance") or date.today() > date.fromisoformat(sanction["valid_until"]):
+            return {"ready": False, "message": "An active, unaccepted sanction is required.", "execution_enabled": False}
         try:
             require_locked_fee_match(state.get("fee_breakup"), calculate_fee_breakup(
                 fee_input(record, sanction["amount"], sanction["tenure_months"], sanction["annual_interest_rate"])))
@@ -732,6 +733,47 @@ def create_post_sanction_router(actor_dependency):
             if message:
                 return {"ready": False, "message": message, "execution_enabled": False}
             raise
+
+    @router.get("/cases/{application_id}/sanction/documents/consolidated-preview")
+    def consolidated_preview(application_id: int, response: Response, slot: str,
+                             document_language: str = "English", separate_kfs: bool = False,
+                             user: int = Depends(actor_dependency)):
+        """Render a review copy only: no issued document IDs or workflow changes."""
+        from app.modules.documents.public import consolidated_sanction_preview
+        from app.modules.los.public import load_document_context
+        response.headers["Cache-Control"] = "no-store"
+        record = case_record(application_id, user)
+        guard(record, user, "Customer Acceptance")
+        require_sanction_permission(record, user, "acceptance", "Customer Acceptance")
+        if document_language not in ("English", "Telugu") or slot not in ("agreement", "insurance", "kfs"):
+            raise HTTPException(422, "Choose a valid document and customer language.")
+        state = read_state(application_id) or {}
+        sanction = state.get("sanction") or {}
+        if not sanction or sanction.get("customer_acceptance") or date.today() > date.fromisoformat(sanction["valid_until"]):
+            raise HTTPException(409, "An active, unaccepted sanction is required.")
+        try:
+            require_locked_fee_match(state.get("fee_breakup"), calculate_fee_breakup(
+                fee_input(record, sanction["amount"], sanction["tenure_months"], sanction["annual_interest_rate"])))
+            result = consolidated_sanction_preview(load_document_context(application_id, user),
+                "EN" if document_language == "English" else "TE", slot, separate_kfs=separate_kfs)
+            verify_pdf_integrity(result["pdf"], result["sha256"])
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        except PDFRendererUnavailable as exc:
+            raise HTTPException(503, str(exc)) from exc
+        except (NoSuchTableError, OperationalError, ProgrammingError, RuntimeError) as exc:
+            message = agreement_configuration_error(exc)
+            if message:
+                raise HTTPException(503, message) from exc
+            raise
+        if len(result["pdf"]) > 25 * 1024 * 1024:
+            raise HTTPException(422, "The preview exceeds the 25 MB document limit.")
+        guard(case_record(application_id, user), user, "Customer Acceptance")
+        if (read_state(application_id) or {}).get("sanction") != sanction:
+            raise HTTPException(409, "Sanction changed during rendering. Refresh and try again.")
+        return {"pdf_base64": base64.b64encode(result["pdf"]).decode("ascii"),
+                "sha256": result["sha256"], "page_count": result["page_count"],
+                "file_name": f"REVIEW-ONLY-{slot}-{document_language}.pdf", "review_only": True}
 
     @router.post("/cases/{application_id}/sanction/documents/generate")
     def generate_sanction_documents(application_id: int, data: dict, request: Request,

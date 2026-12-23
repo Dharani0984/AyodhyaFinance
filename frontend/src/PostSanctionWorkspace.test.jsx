@@ -462,3 +462,25 @@ it('requires hash-bound uploader attestation before enabling manual Sanction upl
   expect(form.get('confirm_upload')).toBe('true');
   expect(form.get('original_sha256')).toBe('order-hash');
 });
+
+
+it('renders a consolidated review PDF without issuing or advancing the case',async()=>{
+  const record={...base,sub_stage:'Customer Acceptance',status:'In Progress',
+    state:{sanction:{document_language:'English',valid_until:'2099-01-01'}},sanction_access:{'los.sanction.acceptance':true}};
+  const request=vi.fn(async path=>path.endsWith('/options')?{}:
+    path.includes('consolidated-readiness')?{ready:true,execution_enabled:false,message:'Sections ready for review',slots:[{name:'agreement',sections:[{template_id:1,name:'Agreement section'}]}]}:
+    path.includes('consolidated-preview')?{review_only:true,pdf_base64:btoa('%PDF-test'),file_name:'REVIEW-ONLY-agreement-English.pdf',page_count:1,sha256:'abc'}:record);
+  const create=vi.fn(()=> 'blob:review-only'),revoke=vi.fn();
+  const oldCreate=URL.createObjectURL,oldRevoke=URL.revokeObjectURL;
+  URL.createObjectURL=create;URL.revokeObjectURL=revoke;
+  try{
+    render(<PostSanctionWorkspace request={request} applicationId={13} stage="Sanction" step="Sanction Order + KFS" session={{role_codes:['SANCTION']}}/>);
+    fireEvent.click(await screen.findByRole('button',{name:'Check consolidated pack'}));
+    fireEvent.click(await screen.findByRole('button',{name:'Render agreement review PDF'}));
+    expect(await screen.findByText('Review copy only · 1 pages')).toBeTruthy();
+    expect(screen.getByRole('link',{name:'Download review PDF'}).getAttribute('download')).toBe('REVIEW-ONLY-agreement-English.pdf');
+    expect(request.mock.calls.every(call=>call.length===1)).toBe(true);
+    fireEvent.click(screen.getByRole('button',{name:'Close review PDF'}));
+    expect(revoke).toHaveBeenCalledWith('blob:review-only');
+  }finally{cleanup();URL.createObjectURL=oldCreate;URL.revokeObjectURL=oldRevoke;}
+});

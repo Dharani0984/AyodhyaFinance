@@ -7,7 +7,7 @@ from app.modules.documents.services.document_service import (
     merge_html_templates,
     validate_document_pack,
 )
-from app.modules.documents.services.pdf_form import is_pdf_form
+from app.modules.documents.services.pdf_form import is_pdf_form, read_form
 
 PREFIX = "ABFPL/PL/"
 AGREEMENT_CODES = tuple(PREFIX + code for code in ("LD-01", "LD-02", "LD-03", "LD-04", "LD-05", "LD-14"))
@@ -56,7 +56,8 @@ def fixed_pack_sections(context, templates, language, *, separate_kfs=False):
     slots = {"agreement": []}
     for code in required:
         row = selected[code][1]
-        if (not row.get("customer_facing") or not row.get("include_in_pack")
+        if ((row.get("condition_json") or {}).get("active") is False
+                or not row.get("customer_facing") or not row.get("include_in_pack")
                 or row.get("stage") != "PRE_DISBURSAL"
                 or (not is_pdf_form(row) and not (row.get("html_body") or "").strip())):
             raise ValueError(f"Approved document {code} is not enabled with reusable content.")
@@ -64,6 +65,8 @@ def fixed_pack_sections(context, templates, language, *, separate_kfs=False):
             raise ValueError(f"Approved agreement section {code} must contain reusable HTML.")
         if code == INSURANCE_CODE and not is_pdf_form(row) and not (row.get("condition_json") or {}).get("insurer_replica_approved"):
             raise ValueError("Obtain insurer approval of the HTML insurance replica or supply a blank fillable PDF.")
+        if is_pdf_form(row):
+            read_form(row)
         slot = "insurance" if code == INSURANCE_CODE else "kfs" if code == KFS_CODE and separate_kfs else "agreement"
         for guarantor in guarantors if code == GUARANTEE_CODE else [None]:
             section_values = dict(values, **({"guarantor": guarantor} if guarantor else {}))
@@ -77,12 +80,16 @@ def fixed_pack_sections(context, templates, language, *, separate_kfs=False):
     return slots
 
 
-def render_fixed_pack(context, templates, language, *, separate_kfs=False, pdf_renderer=None):
-    slots = fixed_pack_sections(context, templates, language, separate_kfs=separate_kfs)
+def render_pack_slot(context, slot, sections, *, pdf_renderer=None):
     product = context.get("product") or {}
-    return {slot: merge_html_templates([row for row, _ in sections], {},
+    return merge_html_templates([row for row, _ in sections], {},
                 section_values=[values for _, values in sections],
                 font_path=product.get("telugu_font_path"),
                 letterhead_html="" if slot == "insurance" else product.get("letterhead_html", ""),
                 pdf_renderer=pdf_renderer)
+
+
+def render_fixed_pack(context, templates, language, *, separate_kfs=False, pdf_renderer=None):
+    slots = fixed_pack_sections(context, templates, language, separate_kfs=separate_kfs)
+    return {slot: render_pack_slot(context, slot, sections, pdf_renderer=pdf_renderer)
             for slot, sections in slots.items()}
