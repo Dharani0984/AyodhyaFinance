@@ -253,3 +253,21 @@ gate passed. Step 4 has not started.
 - Lapse is assessed on post-sanction access, not a background sweep. Actual insurance rendering,
   LMS ingestion, Windows runs and exhaustive field-level UI/API and all-screen tests are unverified.
   Full Ruff remains non-green (632 findings); configured gate passes.
+
+### Step 5 — Correction workflow
+
+- Fixed direct edits through the canonical section API outside authorized stages, missing
+  correction reasons in the canonical/linked-intake paths, reuse of stale current execution
+  evidence, missing correction routing and the missing shared data navigation.
+- Open: dedicated historic fee-change maker-checker workflow is retained; it is not yet
+  unified with Step 5's Credit reappraisal gate. Do not use it as an alternative to Credit
+  reapproval for locked terms. Standalone unlinked intake and other specialized write paths
+  are not exhaustively audited; full per-field and per-endpoint UI/API coverage is incomplete.
+- Open: later-stage party editing supports existing rows; add/remove and all intake-specific
+  controls need further UI coverage. Configuration key is enforced in code, not exposed in
+  a dedicated master editor. Changes to a case borrower snapshot do not silently rewrite the
+  shared customer identity master. Unknown/custom field groups require classification.
+- Unverified: MySQL migration/locking on existing Windows data, full Credit reapproval to
+  payout after correction, actual provider mandate/signing cancellation and reconciliation,
+  historical cases outside tested fixtures, all-screen layout and disabled-control checks.
+  Full Ruff remains non-green (599 findings); configured gate passes. No UAT/production deploy.

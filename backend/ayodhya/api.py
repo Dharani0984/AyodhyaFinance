@@ -14,7 +14,6 @@ from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
-from sqlalchemy.exc import IntegrityError
 
 from app.shared.db import database, table
 from app.shared.api_errors import api_error_boundary
@@ -23,6 +22,7 @@ from ayodhya.product_field_validation import validate_product_fields
 from app.modules.los.services.rule_registry import (evaluate_application_rules,
     missing_required_fields, section_validation_rule)
 from app.modules.los.services.application_section_access import can_resume_application_entry
+from app.modules.los.services import case_data_rework as rework
 from app.modules.los.services.document_parties import validate_document_party, case_checklist_evidence, validate_master_party, borrower_requirement, append_master_party_readiness, master_party_requirements, is_case_checklist_evidence
 from app.modules.los.services.application_queries import (
     count_blocking_queries, lock_query_case, query_permissions,
@@ -1004,6 +1004,13 @@ def case_detail(branch: int, number: str, user: Actor, *, allow_unavailable=Fals
                 loan_numbers.c.application_id == row["id"])).mappings().one_or_none()
     record = include_customer_names([row])[0]
     record["sections"] = {item["section_code"]: dict(item["payload"] or {}) for item in section_rows}
+    borrower = record["sections"].get("borrower", {})
+    for source, destination in (("full_name", "customer_name"), ("mobile", "customer_mobile"), ("email", "customer_email")):
+        if source in borrower:
+            record[destination] = borrower[source]
+    record["credit_terms_locked"] = bool(loan_number_row)
+    record["can_request_data_change"] = bool(record.get("assignee_user_id") == user and record["status"] not in rework.CLOSED)
+
     try:
         record["assignee_name"] = (employee_brief(user, branch, int(record["assignee_user_id"])) or {}).get("full_name") if record.get("assignee_user_id") else None
     except (TypeError, ValueError, LookupError):
@@ -1030,6 +1037,7 @@ def case_detail(branch: int, number: str, user: Actor, *, allow_unavailable=Fals
         }
     except (HTTPException, KeyError, ValueError):
         product_record = {}
+    record["data_rework"] = rework.rework_summary(record["id"], database("los"))
     from app.modules.los.services.post_sanction_rules import sanction_documents_reviewed
     post_state = dict(post_sanction_steps or {})
     post_sanction_steps = dict(post_state.get("step_state") or {})
@@ -1349,6 +1357,7 @@ def deviation_decision(application_id):
 
 
 class ApplicationSectionInput(BaseModel):
+    change_reason: str | None = None
     payload: dict[str, object]
     completion_status: str = Field(default="DRAFT", pattern="^(DRAFT|COMPLETE)$")
 
@@ -1368,7 +1377,13 @@ def save_application_section(branch: int, number: str, section_code: str,
                              data: ApplicationSectionInput, user: Actor):
     record = case_detail(branch, number, user)
     custom_field = custom_application_field(record, section_code) if section_code.startswith("custom_") else None
-    if section_code.startswith("custom_"):
+    application_data = section_code in rework.DATA_SECTIONS
+    if application_data:
+        allowed, reason = rework.edit_access(section_code, record, role_codes(user, branch), user)
+        if not allowed:
+            raise HTTPException(403, reason)
+        assignment = branch_access(user, branch, rework.STAGE_ROLES[record["stage"]])
+    elif section_code.startswith("custom_"):
         if custom_field is None:
             raise HTTPException(404, "Custom workflow section is not assigned to this stage")
         custom_roles = {"Application": {"SM", "BM"}, "Pre-Ops": {"PREOPS"}, "Credit": {"CREDIT"},
@@ -1381,11 +1396,14 @@ def save_application_section(branch: int, number: str, section_code: str,
             raise HTTPException(422, "Custom section code is invalid")
     else:
         assignment = require_section_role(user, branch, section_code)
-    if not section_code.startswith("custom_") and (record["stage"], record["status"]) not in SECTION_WORKFLOW_STATES[section_code] and not can_resume_application_entry(section_code, record["stage"], record["status"]):
+    if not application_data and not section_code.startswith("custom_") and (record["stage"], record["status"]) not in SECTION_WORKFLOW_STATES[section_code] and not can_resume_application_entry(section_code, record["stage"], record["status"]):
         raise HTTPException(409, f"{section_code.replace('_', ' ').title()} cannot be edited at this workflow stage")
     if len(json.dumps(data.payload, ensure_ascii=False)) > 200_000:
         raise HTTPException(413, "Application section data exceeds 200 KB")
-    payload = dict(data.payload)
+    previous_payload = record["sections"].get(section_code, {})
+    payload = {**previous_payload, **data.payload} if application_data else dict(data.payload)
+    if application_data and record["credit_terms_locked"] and set(rework.changed_fields(previous_payload, payload)).intersection(rework.TERM_FIELDS):
+        raise HTTPException(409, "Loan terms are locked after Credit approval. Request a Credit reappraisal.")
     if data.completion_status == "COMPLETE":
         required_rule = ({"mandatory_fields": [field["key"] for field in custom_field[1].get("fields", []) if field.get("required")]}
                          if custom_field else section_validation_rule(record.get("configuration") or {}, section_code))
@@ -1412,6 +1430,14 @@ def save_application_section(branch: int, number: str, section_code: str,
         identity, code = resolve_customer(full_name=payload.get("full_name"),
             mobile=payload.get("mobile"), pan=payload.get("pan"))
         payload.update(customer_id=identity, customer_code=code)
+    if application_data and any(key in data.payload and data.payload[key] != previous_payload.get(key)
+            for key in ("customer_id", "customer_code")):
+        raise HTTPException(422, "Customer numbers cannot be edited.")
+    if section_code == "co_applicants_guarantors":
+        from app.modules.los.services.customer_number_service import number_case_parties
+        payload = number_case_parties(payload, previous_payload, data.completion_status == "COMPLETE")
+    if section_code == "borrower" and "pan_number" in data.payload:
+        payload["pan"] = data.payload["pan_number"]
     loan_update = None
     product_field_values = {}
     if section_code == "borrower":
@@ -1421,20 +1447,24 @@ def save_application_section(branch: int, number: str, section_code: str,
         customer_type = str(payload.get("customer_type", record.get("customer_type") or "INDIVIDUAL"))
         if customer_type not in {"INDIVIDUAL", "BUSINESS"}:
             raise HTTPException(422, "Customer type must be INDIVIDUAL or BUSINESS")
+        if application_data:
+            mobile = str(payload.get("mobile") or "").strip()
+            pan = str(payload.get("pan") or payload.get("pan_number") or "").strip().upper()
+            errors = []
+            if mobile and not re.fullmatch(r"(?:\+?91)?[0-9]{10}", mobile):
+                errors.append({"field": "mobile", "message": "Enter a valid 10-digit mobile number."})
+            if pan and not re.fullmatch(r"[A-Z]{5}[0-9]{4}[A-Z]", pan):
+                errors.append({"field": "pan", "message": "Enter a valid PAN."})
+            if errors:
+                raise HTTPException(422, {"message": "Review the borrower identity fields.", "field_errors": errors})
+            if "pan" in payload or "pan_number" in payload:
+                payload.update(pan=pan, pan_number=pan)
         payload.update({"full_name": name, "customer_type": customer_type})
-        borrower_update = {
-            "full_name": name,
-            "mobile": str(payload.get("mobile", record.get("customer_mobile") or "")).strip() or None,
-            "email": str(payload.get("email", record.get("customer_email") or "")).strip().lower() or None,
-            "customer_type": customer_type,
-        }
         product_keys = {field.get("key") for field in (record.get("configuration") or {}).get("fields", [])
                         if isinstance(field, dict) and field.get("key")}
         product_field_values = {key: payload[key] for key in product_keys if key in payload}
         if product_field_values:
             validate_product_fields(record.get("configuration") or {}, product_field_values)
-    else:
-        borrower_update = None
     if section_code == "employment_income":
         for key in ("gross_salary", "net_salary", "other_income", "monthly_obligations"):
             value = payload.get(key)
@@ -1493,17 +1523,21 @@ def save_application_section(branch: int, number: str, section_code: str,
         payload.update({"requested_amount": str(amount), "tenure_months": tenure})
         loan_update = (requirements, {"requested_amount": amount, "tenure_months": tenure,
                                      "purpose": str(payload.get("purpose", "")).strip() or None})
-    if borrower_update:
-        customers = table("customer", "customers")
-        try:
-            with database("customer").begin() as connection:
-                connection.execute(customers.update().where(customers.c.id == record["customer_id"]).values(**borrower_update))
-        except IntegrityError as failure:
-            raise HTTPException(409, "Borrower mobile or email is already assigned to another customer") from failure
-
     sections = table("los", "application_sections")
     now = datetime.now(timezone.utc).replace(tzinfo=None)
+    routed = None
     with database("los").begin() as connection:
+        if application_data:
+            locked = rework.lock_case(connection, record["id"], record["stage"])
+            if locked.get("assignee_user_id") != record.get("assignee_user_id") or locked.get("sub_stage") != record.get("sub_stage"):
+                raise HTTPException(409, "Case assignment or workflow step changed. Refresh before saving.")
+            stored = connection.execute(select(sections.c.payload).where(sections.c.application_id == record["id"],
+                sections.c.section_code == section_code).with_for_update()).scalar_one_or_none() or {}
+            if stored != previous_payload:
+                raise HTTPException(409, "This section changed. Refresh before saving.")
+            if rework.credit_terms_locked(connection, record["id"]) and (section_code == "loan_details" or set(rework.changed_fields(stored, payload)).intersection(rework.TERM_FIELDS)):
+                raise HTTPException(409, "Loan terms are locked after Credit approval. Request a Credit reappraisal.")
+            routed = rework.record_change(connection, record["id"], locked, section_code, stored, payload, data.change_reason, user)
         if loan_update:
             requirement_table, values = loan_update
             connection.execute(requirement_table.update().where(
@@ -1529,10 +1563,67 @@ def save_application_section(branch: int, number: str, section_code: str,
             connection.execute(sections.insert().values(
                 application_id=record["id"], section_code=section_code, **values
             ))
+        updated_nominee = None
+        if section_code == "co_applicants_guarantors":
+            from app.modules.los.services.nominee import application_parties, sync_nominee_from_party
+            communication = connection.execute(select(sections).where(
+                sections.c.application_id == record["id"], sections.c.section_code == "communication"
+            ).with_for_update()).mappings().one_or_none()
+            if communication:
+                old_nominee = dict(communication["payload"] or {})
+                reference = str(old_nominee.get("nominee_party_id") or "")
+                if reference:
+                    party = next((item for item in application_parties(payload) if str(item.get("party_id")) == reference), None)
+                    if party is None:
+                        raise HTTPException(422, "Choose a different nominee before removing this linked party.")
+                    nominee = sync_nominee_from_party(old_nominee, party)
+                    if nominee != old_nominee:
+                        updated_nominee = nominee
+                        connection.execute(sections.update().where(sections.c.id == communication["id"]).values(
+                            payload=nominee, updated_by=user, updated_at=now))
+        if application_data:
+            intake = table("los", "application_stage_cases")
+            entry_sections = table("los", "application_stage_sections")
+            intake_id = connection.scalar(select(intake.c.id).where(intake.c.legacy_application_id == record["id"]))
+            if intake_id:
+                if updated_nominee is not None:
+                    connection.execute(entry_sections.update().where(
+                        entry_sections.c.case_id == intake_id, entry_sections.c.section_code == "communication"
+                    ).values(payload=updated_nominee, updated_by=user, updated_at=now))
+                existing_entry = connection.scalar(select(entry_sections.c.id).where(entry_sections.c.case_id == intake_id, entry_sections.c.section_code == section_code))
+                if existing_entry:
+                    connection.execute(entry_sections.update().where(entry_sections.c.id == existing_entry).values(**values))
+                else:
+                    connection.execute(entry_sections.insert().values(case_id=intake_id, section_code=section_code, **values))
         saved = connection.execute(select(sections).where(
             sections.c.application_id == record["id"], sections.c.section_code == section_code
         )).mappings().one()
+    rework.allocate_return(record["id"], branch, routed)
     return saved
+
+
+class DataChangeRequest(BaseModel):
+    section_code: str
+    reason: str = Field(min_length=3, max_length=500)
+
+
+@app.post("/api/branches/{branch}/cases/{number}/data-change-request")
+def request_case_data_change(branch: int, number: str, data: DataChangeRequest, user: Actor):
+    record = case_detail(branch, number, user)
+    if data.section_code not in rework.DATA_SECTIONS:
+        raise HTTPException(422, "Choose an application data section.")
+    with database("los").begin() as connection:
+        current = rework.lock_case(connection, record["id"], record["stage"])
+        if current.get("assignee_user_id") != user:
+            raise HTTPException(403, "Only the current assigned officer can request a correction.")
+        if current["stage"] == "Application":
+            raise HTTPException(409, "Edit the application directly in this stage.")
+        if current["stage"] not in rework.ORDER:
+            raise HTTPException(409, "The current workflow stage does not support corrections.")
+        routed = rework.record_change(connection, record["id"], current, data.section_code,
+            {}, {}, data.reason, user, request_only=True)
+    rework.allocate_return(record["id"], branch, routed)
+    return {"stage": routed["stage"], "step": routed["step"], "message": "Correction requested. Dependent evidence must be reviewed again."}
 
 
 MAX_DOCUMENT_BYTES = 15 * 1024 * 1024
@@ -1682,6 +1773,8 @@ def review_application_document(branch: int, number: str, document_id: int,
         )).mappings().one_or_none()
         if doc is None:
             raise HTTPException(404, "Document not found")
+        if doc["review_status"] == "SUPERSEDED":
+            raise HTTPException(409, "This document is outdated and retained for history. Generate or upload the current evidence.")
         if doc["category"] in {"SANCTION_SIGNED_COPY", "AGREEMENT_SIGNED", "AGREEMENT_MOCK_SIGNED"}:
             raise HTTPException(409, "Use the dedicated signing verification workflow, not the general Documents tab")
         role_section = {"Pre-Ops": "guarantor", "Credit": "deviation", "Pre-Sanction": "deviation",

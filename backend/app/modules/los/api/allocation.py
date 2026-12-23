@@ -495,6 +495,9 @@ def create_allocation_router(actor_dependency):
             with database("los").begin() as connection:
                 current=connection.execute(return_case_query(summary,cases,application_id)).mappings().one_or_none()
                 if not current: raise HTTPException(404,"Application not found")
+                from app.modules.los.services import case_data_rework as rework
+                if current["status"] in rework.CLOSED:
+                    raise HTTPException(409, "This case is closed and cannot be returned.")
                 if not is_super_admin:
                     allowed_teams=scope(user)
                     current_assignment=connection.execute(select(assignments.c.team_id).where(
@@ -512,6 +515,8 @@ def create_allocation_router(actor_dependency):
                         data.target_stage,data.target_sub_stage,previous_target)
                 except ValueError as exc:
                     raise HTTPException(422,str(exc)) from exc
+                if rework.credit_terms_locked(connection, application_id) and target_stage in {"Application", "Pre-Ops", "Credit", "Pre-Sanction", "Sanction"}:
+                    raise HTTPException(409, "Use Request change on the relevant application data tab so existing approvals and signatures are safely retired.")
                 values={"stage":target_stage,"sub_stage":target_substage,"status":"In Progress","stage_entered_at":now,"assignee_user_id":current["assignee_user_id"] if target_stage==old_stage else None}
                 connection.execute(summary.update().where(summary.c.application_id==application_id).values(**values))
                 connection.execute(history.insert().values(application_id=application_id,actor_id=user,

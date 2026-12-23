@@ -2,14 +2,18 @@ import {describe, expect, it} from 'vitest';
 import {applicationSectionEditAccess} from './applicationSectionAccess';
 
 describe('application section edit access', () => {
-  it('blocks borrower edits while the case is in Pre-Ops and explains the return path', () => {
+  it('allows borrower edits while the case is in Pre-Ops', () => {
     const access = applicationSectionEditAccess('borrower', {
       stage: 'Pre-Ops', sub_stage: 'Document Scrutiny', status: 'In Progress',
     }, ['PREOPS']);
-    expect(access.editable).toBe(false);
-    expect(access.reason).toContain('Ask a team manager to return it to Application Entry');
+    expect(access.editable).toBe(true);
   });
 
+  it('blocks approved loan terms and decision-stage data edits',()=>{
+    expect(applicationSectionEditAccess('loan_details',{stage:'Post-Ops',credit_terms_locked:true},['POSTOPS']).editable).toBe(false);
+    expect(applicationSectionEditAccess('borrower',{stage:'Credit'},['CREDIT']).editable).toBe(false);
+    expect(applicationSectionEditAccess('borrower',{stage:'Post-Ops',configuration:{application_data_edit_stages:['Application']}},['POSTOPS']).editable).toBe(false);
+  });
   it('allows an SM or BM to edit borrower data after return to Application', () => {
     const caseData = {stage: 'Application', sub_stage: 'Application Entry', status: 'In Progress'};
     expect(applicationSectionEditAccess('borrower', caseData, ['SM']).editable).toBe(true);

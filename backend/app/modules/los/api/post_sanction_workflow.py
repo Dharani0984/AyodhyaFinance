@@ -1918,7 +1918,7 @@ def create_post_sanction_router(actor_dependency):
         with database("los").connect() as connection:
             open_conditions=connection.execute(select(conditions.c.id,conditions.c.description).where(
                 conditions.c.application_id==application_id,conditions.c.condition_type=="PRE_DISBURSAL",
-                conditions.c.status!="SATISFIED")).mappings().all()
+                conditions.c.status.not_in(("SATISFIED", "SUPERSEDED")))).mappings().all()
             verified={item[0] for item in connection.execute(select(docs.c.category).where(
                 docs.c.application_id==application_id,docs.c.review_status=="VERIFIED")).all()}
         state=read_state(application_id) or {}

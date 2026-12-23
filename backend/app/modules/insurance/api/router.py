@@ -221,6 +221,10 @@ def create_router(actor_dependency, identify, context_loader):
             election = conn.execute(select(election_table).where(election_table.c.id == election_id,
                 election_table.c.application_id == application_id)).mappings().one_or_none()
         if not election: raise HTTPException(404, "Election not found")
+        from app.modules.los.public import current_revision_time
+        corrected_at = current_revision_time(application_id)
+        if corrected_at and election["created_at"] < corrected_at:
+            raise HTTPException(409, "Insurance election is outdated. Record the customer election and consent again.")
         if election["election"] != "OPT_IN": raise HTTPException(409, "Opt-out creates no insurance submission or document")
         if election["health_status"] != "CLEARED": raise HTTPException(409, "Customer health declaration must be completed and referred answers cleared in e-sign")
         if not is_application_pack_signed(application_id): raise HTTPException(409, "Completed e-sign is required before insurer submission")

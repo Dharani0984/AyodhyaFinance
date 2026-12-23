@@ -546,3 +546,32 @@ replacement, or vendor transport change is authorized in Step 3.
   carry optional customer and LAN references. No live LMS consumer is claimed.
 - Apply customer migration 0004_customer_number_guard and LOS migration 0052_loan_customer_identity.
   Existing historic duplicate identities and previously issued documents are not rewritten.
+
+### Step 5 — Application data correction and dependencies
+
+Case detail retains the Application data navigation at every stage. The existing stage
+ownership and branch checks apply. The product configuration key
+`application_data_edit_stages` may restrict the defaults Application, Pre-Ops and Post-Ops;
+it cannot enable edits at a decision stage. The officer must also have the assigned stage role.
+Closed cases remain read-only. In a read-only stage the assigned officer can request correction
+with a reason; the case returns to the appropriate authorized workflow. Credit-approved loan
+terms are not directly editable from application data tabs.
+
+The correction ledger (LOS migration 0053_case_data_rework) records actor, timestamp, reason,
+changed fields, before/after values and superseded evidence. Existing data and files are retained.
+Initial entry is not a correction. No-op saves do not invalidate evidence. Dependency matrix:
+
+| Group | Evidence to redo / route |
+| --- | --- |
+| Borrower and additional parties | KYC/screening, CAM/Credit, fees, documents, mandate, clearance; Pre-Ops |
+| Employment/income, financial, bank details or summary, bureau | CAM/Credit, fees, documents, mandate, clearance; Credit |
+| Locked loan terms | Request Credit reappraisal, then reissue dependent evidence |
+| Nominee/communication | Documents and signatures, clearance; Sanction where required |
+| References/field visit | Dependent screening/Credit and downstream evidence |
+
+The current correction banner reports invalidated dependencies. Superseded originals/signed
+files remain historical records, and current document/insurance execution must not reuse them.
+A reapproval reuses an already allocated immutable LAN. Payout/closed case safeguards remain.
+This increment covers the canonical application-data and linked intake paths; dedicated legacy
+fee-change maker-checker, other workflow-specific inputs, full party-row editing, and external
+vendor cancellation/reconciliation are not treated as completed coverage.

@@ -50,6 +50,10 @@ test('application case opens with compact ribbon, summary and configured workflo
   for(const [width,height] of [[1366,768],[1536,864],[1920,1080]]){
     await page.setViewportSize({width,height});
     const content=page.locator('.application-detail-content');
+    const dataTabs=page.getByRole('navigation',{name:'Application data tabs'});
+    await expect(dataTabs.getByRole('button',{name:'Co-applicants and guarantors'})).toBeVisible();
+    await expect(dataTabs.getByRole('button',{name:'Financial'})).toBeVisible();
+    const fits=await dataTabs.evaluate(node=>node.scrollWidth<=node.clientWidth);expect(fits).toBe(true);
     await content.evaluate(node=>node.scrollTop=200);
     const dimensions=await page.evaluate(()=>({
       summary:document.querySelector('.case-summary-strip').getBoundingClientRect().bottom,

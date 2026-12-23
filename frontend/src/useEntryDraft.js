@@ -11,7 +11,7 @@ export function readSection(form, code) {
 }
 
 // A final save waits for an in-flight draft, so a late draft cannot undo completion.
-export function useEntryDraft(detail, request, setDetail, onError) {
+export function useEntryDraft(detail, request, setDetail, onError, changeReason) {
   const pending = useRef(new Map());
   const queue = useRef(Promise.resolve());
   const [message, setMessage] = useState('');
@@ -24,6 +24,7 @@ export function useEntryDraft(detail, request, setDetail, onError) {
   function schedule(code, payload) {
     if (!id || detail.sales_locked) return;
     clearTimeout(pending.current.get(code)?.timer);
+    if (detail.sections?.some(s=>s.section_code===code&&Object.keys(s.payload||{}).length) && !changeReason?.trim()) {pending.current.delete(code);setMessage("Enter a reason and save your changes.");return;}
     setMessage('Saving…');
     const run = () => {
       clearTimeout(pending.current.get(code)?.timer);
@@ -31,7 +32,7 @@ export function useEntryDraft(detail, request, setDetail, onError) {
       queue.current = queue.current.then(async () => {
         try {
           const completion_status = detail.sections?.find(s=>s.section_code===code)?.completion_status || 'DRAFT';
-          const result = await request('/los/application/cases/'+id+'/sections/'+code,{payload,completion_status},'PUT');
+          const result = await request('/los/application/cases/'+id+'/sections/'+code,{payload,completion_status,change_reason:changeReason},'PUT');
           setDetail(current => current?.id !== id ? current : {...current,
             application_readiness:result.application_readiness || current.application_readiness,
             step:result.next_step || current.step, step_state:result.step_state || current.step_state,

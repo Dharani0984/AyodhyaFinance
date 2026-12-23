@@ -154,9 +154,6 @@ def allocate_for_final_approval(connection, event: CreditApprovedV1):
     existing = connection.execute(select(numbers).where(
         numbers.c.application_id == event.application_id
     )).mappings().one_or_none()
-    if existing:
-        return dict(existing), False
-
     applications = table("los", "application_details")
     decisions = table("los", "credit_decisions")
     states = table("los", "credit_workflow_state")
@@ -172,10 +169,17 @@ def allocate_for_final_approval(connection, event: CreditApprovedV1):
         states.c.application_id == event.application_id))
     current = connection.execute(select(summaries).where(
         summaries.c.application_id == event.application_id).with_for_update()).mappings().one_or_none()
+    if existing and (not current or current["stage"] != "Pre-Sanction" or current["status"] != "Credit approved"):
+        return dict(existing), False
     if (not app or not app["customer_id"] or app["application_number"] != event.application_number
             or not approved or not locked or not current or current["stage"] != "Pre-Sanction"
             or current["status"] != "Credit approved"):
         raise ValueError("Loan number requires a locked final Credit approval on an active case.")
+    if existing:
+        if existing["status"] != "ACTIVE":
+            raise ValueError("A void loan number cannot be reused.")
+        _write_number_history(connection, event, existing, generated_at)
+        return dict(existing), False
     number_format = _workflow_numbering(connection, event.product_code, event.branch_id, generated_at.date())
     # A year-wide counter guarantees uniqueness even when administrators
     # configure identical formats for two branches or products.

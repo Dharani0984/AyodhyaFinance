@@ -31,6 +31,16 @@ def subscribe_loan_number_consumer():
     event_bus.subscribe(CREDIT_APPROVED, CREDIT_APPROVED_VERSION, handle_credit_approved_v1)
 
 
+def current_revision_time(application_id):
+    from app.modules.los.services.case_data_rework import current_revision_time as lookup
+    return lookup(application_id)
+
+
+def current_revision(application_id):
+    from app.modules.los.services.case_data_rework import current_revision as lookup
+    return lookup(application_id)
+
+
 def get_loan_number(application_id: int):
     """Return the immutable loan number for a case, or None before approval."""
     from app.modules.los.services.loan_number_service import get_loan_number as lookup
@@ -205,7 +215,7 @@ def load_document_context(application_id, user_id):
             "annual_interest_rate": approved_rate, "emi": schedule.get("emi")},
         "fee_breakup": fee, "schedule": schedule, "branch": {"name": record.get("branch_name")},
         "product": {"name": record.get("product_name")}}
-    source_hashes = {"application": str(record.get("updated_at") or ""), "credit_decision": str(decision["id"] if decision else ""),
+    source_hashes = {"case_data_revision": current_revision(application_id),"application": str(record.get("updated_at") or ""), "credit_decision": str(decision["id"] if decision else ""),
         "fee_snapshot": str(fee.get("total_fees", "")), "schedule_apr": str(schedule.get("apr_pct", ""))}
     context = {"case_stage": record.get("stage"), "case_sub_stage": record.get("sub_stage"),
         "application": {"id": application_id, "application_number": record.get("application_number"), **{key: borrower.get(key) for key in ("full_name", "pan", "current_address")}},
@@ -233,7 +243,7 @@ def load_document_context(application_id, user_id):
     return context
 
 
-__all__ = ["downstream_nominee", "create_application_stage_router", "create_credit_workflow_router", "create_allocation_router",
+__all__ = ["current_revision_time", "current_revision", "downstream_nominee", "create_application_stage_router", "create_credit_workflow_router", "create_allocation_router",
            "create_post_sanction_router", "handle_branch_changed_v1", "load_document_context",
            "get_loan_number", "subscribe_loan_number_consumer", "open_branch_employee_cases"]
 

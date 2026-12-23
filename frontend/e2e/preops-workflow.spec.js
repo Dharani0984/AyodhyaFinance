@@ -98,7 +98,7 @@ test('submitted Personal/Employee case completes Pre-Ops through real screens an
   await page.getByLabel('Linked field').fill('field-employer_name'); await page.getByLabel('Due date').fill('2026-12-15T16:00'); await page.getByLabel('Details',{exact:true}).fill('Please confirm employer name'); await page.getByRole('button',{name:'Raise query'}).click();
   const applications=page.getByRole('navigation',{name:'Main navigation'}).getByRole('button',{name:'Applications',exact:true});
   await applications.click();
-  await page.getByRole('button',{name:/^Query(?: \(\d+\))?$/}).click();
+  await page.getByRole('navigation',{name:'Main navigation'}).getByRole('button',{name:/^Query(?: \(\d+\))?$/}).click();
   page.once('dialog',dialog=>dialog.accept('Employer updated in Financial tab'));
   await page.getByRole('button',{name:'Respond'}).click();
   await page.getByRole('button',{name:'Clear',exact:true}).click();

@@ -917,6 +917,15 @@ def create_application_stage_router(actor_dependency):
                         "field_errors": [{"field": key, "message": "Submitted customer identity is locked"}
                             for key in identity_fields if key in payload and payload[key] != previous_payload.get(key)]})
                 payload = {**previous_payload, **payload}
+            if row.get("legacy_application_id"):
+                from app.modules.los.services import case_data_rework as rework
+                app_id = row["legacy_application_id"]
+                current = rework.lock_case(connection, app_id, "Application")
+                previous = dict(existing["payload"] or {}) if existing else {}
+                payload = {**previous, **payload}
+                if rework.credit_terms_locked(connection, app_id) and (code == "loan_details" or set(rework.changed_fields(previous, payload)).intersection(rework.TERM_FIELDS)):
+                    raise HTTPException(409, "Loan terms are locked after Credit approval.")
+                rework.record_change(connection, app_id, current, code, previous, payload, data.get("change_reason"), user)
             if code == "co_applicants_guarantors":
                 from app.modules.los.services.customer_number_service import number_case_parties
                 payload = number_case_parties(payload, existing["payload"] if existing else {},

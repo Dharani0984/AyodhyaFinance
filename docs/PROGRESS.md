@@ -492,3 +492,20 @@ a customer table unavailable in the mocked context) was corrected by reusing the
 Compileall and configured Ruff F821/F401 passed; full Ruff reported 632 findings, not green.
 Actual MySQL migrations/locks, live final approval endpoint through the whole approval hierarchy,
 Windows execution, vendor documents/insurance and LMS consumer remain unverified. No deployment.
+
+### 23 Dec 2026 — Step 5 Edit rules and dependencies
+
+| Existing | Change |
+| --- | --- |
+| Intake tabs / canonical sections | Shared case data navigation, permissions and reason for correction |
+| Generic return and audit | Correction ledger, controlled routing and dependency invalidation |
+| Credit approval evidence, generated and signed documents | Archive/supersede evidence, preserve files and historical LAN |
+| Signing and insurance execution | Reject stale execution evidence after correction |
+
+Additive LOS migration 0053; no historical record/file deletion. Regression suite includes
+14 correction tests (including two HTTP route tests); full backend run: 454 passed,
+8 subtests passed, 21 warnings. Playwright fixture suite: 22 passed, 4 live-MySQL tests skipped;
+case shell including shared data navigation checked at 1366/1536/1920 px. Compileall and
+configured Ruff F821/F401 passed; full Ruff 599 findings, not green. Frontend Vitest 215 passed
+in 43 files and build passed (chunk-size warning), including final rerun.
+No deployment. See DEFECTS for remaining gaps. Do not start Step 6 without confirmation.

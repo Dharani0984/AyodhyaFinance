@@ -15,7 +15,19 @@ const SECTION_EDIT_RULES = {
   qc: {label: 'QC details', roles: ['QC'], states: [['QC', 'Disbursed']]},
 };
 
-export function applicationSectionEditAccess(sectionCode, caseData, roleCodes = []) {
+const dataSections = new Set(['borrower','loan_details','employment_income','product_details','guarantor','co_applicants_guarantors','communication','bank_accounts','bank_summary','bureau','psr_business','psr_residence','psr_address','references']);
+const stageRoles = {Application:['SM','BM'],'Pre-Ops':['PREOPS','OPS'],'Post-Ops':['POSTOPS']};
+export function applicationSectionEditAccess(sectionCode, caseData, roleCodes = [], employeeId) {
+  if (dataSections.has(sectionCode)) {
+    const stage=caseData?.stage, roles=stageRoles[stage];
+    const configured=caseData?.configuration?.application_data_edit_stages ?? Object.keys(stageRoles);
+    if (['Completed','Disbursed','Paid','Rejected','Cancelled','Declined','Lapsed','Expired'].includes(caseData?.status)) return {editable:false,reason:'This case is closed and read-only.'};
+    if (sectionCode==='loan_details' && caseData?.credit_terms_locked) return {editable:false,reason:'Loan terms are locked after Credit approval. Request a Credit reappraisal.'};
+    if (!roles || !configured.includes(stage)) return {editable:false,reason:'Application data is read-only at this stage. Request a change.'};
+    if (!roles.some(role=>roleCodes.includes(role))) return {editable:false,reason:'Only '+roles.join(' or ')+' users can edit application data here.'};
+    if (employeeId && caseData.assignee_user_id && Number(employeeId)!==Number(caseData.assignee_user_id) && !(stage==='Application' && roleCodes.includes('BM'))) return {editable:false,reason:'Only the assigned officer may edit this case.'};
+    return {editable:true,reason:''};
+  }
   const rule = SECTION_EDIT_RULES[sectionCode];
   if (!rule) return {editable: true, reason: ''};
   const stateAllowed = rule.states.some(([stage, status]) => stage === caseData?.stage && status === caseData?.status);

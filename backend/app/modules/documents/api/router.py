@@ -814,8 +814,7 @@ def create_router(actor_dependency, identify, context_loader):
         context["source_hashes"] = source_hashes
         pack_table = table("documents", "pack_versions")
         with database("documents").connect() as conn:
-            started = conn.execute(select(pack_table.c.id).where(pack_table.c.application_id == application_id,
-                pack_table.c.signing_started_at.is_not(None)).limit(1)).first()
+            started = any((hashes or {}).get("case_data_revision", 0) == source_hashes.get("case_data_revision", 0) for hashes in conn.execute(select(pack_table.c.source_hashes).where(pack_table.c.application_id == application_id, pack_table.c.signing_started_at.is_not(None))).scalars())
         if started:
             raise HTTPException(409, "Pack regeneration is closed after any e-sign session starts")
         template_table = table("documents", "template_versions")
@@ -859,7 +858,7 @@ def create_router(actor_dependency, identify, context_loader):
             raise HTTPException(422, detail)
         product = context.get("product") or {}
         from app.modules.documents.services.document_service import sha256_json
-        fingerprint = sha256_json({"templates": [(row["id"], row.get("mapping_revision_id"), row.get("signers")) for row in templates],
+        fingerprint = sha256_json({**({"case_data_revision": source_hashes["case_data_revision"]} if source_hashes.get("case_data_revision") else {}), "templates": [(row["id"], row.get("mapping_revision_id"), row.get("signers")) for row in templates],
             "values": context.get("template_values"),
             "font": product.get("telugu_font_path"), "letterhead": product.get("letterhead_html")})
         source_hashes["generation_fingerprint"] = fingerprint
@@ -887,10 +886,9 @@ def create_router(actor_dependency, identify, context_loader):
             with database("documents").begin() as conn:
                 latest = conn.execute(select(target).where(target.c.application_id == application_id)
                     .order_by(target.c.version.desc()).limit(1).with_for_update()).mappings().one_or_none()
-                if conn.execute(select(target.c.id).where(target.c.application_id == application_id,
-                        target.c.signing_started_at.is_not(None)).limit(1)).first():
+                if any((h or {}).get("case_data_revision", 0) == source_hashes.get("case_data_revision", 0) for h in conn.execute(select(target.c.source_hashes).where(target.c.application_id == application_id, target.c.signing_started_at.is_not(None))).scalars()):
                     raise HTTPException(409, "Pack regeneration is closed after any e-sign session starts")
-                if latest and latest["stage"] == data.stage and latest["language"] == data.language and latest["status"] == "GENERATED":
+                if latest and latest["stage"] == data.stage and latest["language"] == data.language and latest["status"] == "GENERATED" and (latest["source_hashes"] or {}).get("case_data_revision", 0) == source_hashes.get("case_data_revision", 0):
                     old_path = storage / (latest["storage_key"] or "")
                     old_ids = conn.execute(select(item_table.c.template_version_id).where(item_table.c.pack_id == latest["id"])
                         .order_by(item_table.c.first_page)).scalars().all()
@@ -976,6 +974,10 @@ def create_router(actor_dependency, identify, context_loader):
                 certificates.c.status == "SUCCESS")).first()
         if existing:
             raise HTTPException(409, "A stamp certificate already exists for this document. View the existing certificate.")
+        if pack:
+            from app.modules.los.public import current_revision
+            if (pack.get("source_hashes") or {}).get("case_data_revision", 0) != current_revision(application_id):
+                raise HTTPException(409, "This document pack is outdated. Generate the current documents.")
         if not pack or pack["status"] not in {"GENERATED", "STAMPED"}:
             raise HTTPException(409, "A generated pack is required before e-stamp")
         context = context_loader(application_id, user)
@@ -1018,6 +1020,10 @@ def create_router(actor_dependency, identify, context_loader):
         with database("documents").connect() as conn:
             pack = conn.execute(select(packs).where(packs.c.id == pack_id, packs.c.application_id == application_id)).mappings().one_or_none()
             stamped = conn.execute(select(certs.c.id).where(certs.c.pack_id == pack_id, certs.c.status == "SUCCESS")).first()
+        if pack:
+            from app.modules.los.public import current_revision
+            if (pack.get("source_hashes") or {}).get("case_data_revision", 0) != current_revision(application_id):
+                raise HTTPException(409, "This document pack is outdated. Generate the current documents.")
         if not pack or pack["status"] not in {"GENERATED", "STAMPED"}:
             raise HTTPException(409, "Generated pack required")
         if not stamped:
@@ -1105,11 +1111,13 @@ def create_router(actor_dependency, identify, context_loader):
         signed_reference = None
         with database("documents").begin() as conn:
             row = conn.execute(select(signer_table, session_table.c.status.label("session_status"), session_table.c.pack_id,
-                packs.c.application_id).select_from(signer_table.join(session_table, session_table.c.id == signer_table.c.session_id)
+                packs.c.application_id, packs.c.source_hashes).select_from(signer_table.join(session_table, session_table.c.id == signer_table.c.session_id)
                 .join(packs, packs.c.id == session_table.c.pack_id)).where(signer_table.c.id == signer_id,
                 session_table.c.id == session_id).with_for_update()).mappings().one_or_none()
             if not row: raise HTTPException(404, "Signer not found")
-            context_loader(row["application_id"], user)
+            context = context_loader(row["application_id"], user)
+            if (row["source_hashes"] or {}).get("case_data_revision", 0) != (context.get("source_hashes") or {}).get("case_data_revision", 0):
+                raise HTTPException(409, "This signing session is outdated. Generate and sign the current documents.")
             if row["session_status"] not in {"SENT", "RETRY"}: raise HTTPException(409, "Signing session is not active")
             if data.status == "Declined" and not data.decline_reason: raise HTTPException(422, "Decline reason is required")
             values = {"status": data.status, "ip_address": data.ip_address, "device_json": data.device}
@@ -1175,10 +1183,12 @@ def create_router(actor_dependency, identify, context_loader):
         signer_table, session_table, pack_table = table("documents", "signers"), table("documents", "signing_sessions"), table("documents", "pack_versions")
         with database("documents").connect() as conn:
             row = conn.execute(select(signer_table, session_table.c.id.label("sid"), session_table.c.status.label("session_status"),
-                pack_table.c.application_id).select_from(signer_table.join(session_table, session_table.c.id == signer_table.c.session_id)
+                pack_table.c.application_id, pack_table.c.source_hashes).select_from(signer_table.join(session_table, session_table.c.id == signer_table.c.session_id)
                 .join(pack_table, pack_table.c.id == session_table.c.pack_id)).where(signer_table.c.id == signer_id)).mappings().one_or_none()
         if not row: raise HTTPException(404, "Signer not found")
-        context_loader(row["application_id"], user)
+        context = context_loader(row["application_id"], user)
+        if (row["source_hashes"] or {}).get("case_data_revision", 0) != (context.get("source_hashes") or {}).get("case_data_revision", 0):
+            raise HTTPException(409, "This signing session is outdated. Generate and sign the current documents.")
         if row["session_status"] not in {"SENT", "RETRY"}: raise HTTPException(409, "Only an active signing session can be resent")
         send_sign_link({"channel": channel, "idempotency_key": f"{row['sid']}:{signer_id}:{row['resend_count']+1}"})
         with database("documents").begin() as conn:

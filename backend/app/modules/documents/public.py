@@ -10,10 +10,12 @@ def is_application_pack_signed(application_id):
     from sqlalchemy import select
     from app.shared.db import database, table
     packs = table("documents", "pack_versions")
+    from app.modules.los.public import current_revision
+    rev = current_revision(application_id)
     with database("documents").connect() as conn:
-        row = conn.execute(select(packs.c.id).where(packs.c.application_id == application_id,
-            packs.c.status == "SIGNED").limit(1)).first()
-    return bool(row)
+        rows = conn.execute(select(packs.c.source_hashes).where(packs.c.application_id == application_id,
+            packs.c.status == "SIGNED")).scalars().all()
+    return any((row or {}).get("case_data_revision", 0) == rev for row in rows)
 
 __all__ = ["create_router", "is_application_pack_signed", "approved_kfs_stamp_amount", "render_approved_sanction_documents", "render_configured_sanction_documents", "prepare_workflow_documents", "prepare_configured_postops", "has_approved_postops_policy", "render_post_disbursal", "render_configured_postops", "select_sanction_templates", "PDFRendererUnavailable"]
 

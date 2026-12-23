@@ -92,7 +92,8 @@ export default function ApplicationStage({request, branch, session, onBranchChan
     setError(applicationErrorToast(fields)||error.message);
   }
   const nomineeDirty=React.useRef(false), partyDirty=React.useRef(false);
-  const drafts=useEntryDraft(detail,request,setDetail,reportFields);
+  const [changeReason,setChangeReason]=useState("");
+  const drafts=useEntryDraft(detail,request,setDetail,reportFields,changeReason);
   useEffect(()=>{
     const first=Object.keys(fieldErrors)[0];
     if(first) document.querySelector('.application-stage-page [name="'+CSS.escape(first)+'"]')?.focus();
@@ -192,7 +193,7 @@ export default function ApplicationStage({request, branch, session, onBranchChan
       if(payload.communication_channels?.length===0)errors.communication_channels='Choose at least one communication channel.';
       if(Object.keys(errors).length){setBusy(false);setFieldErrors(errors);setError(applicationErrorToast(errors));const first=Object.keys(errors)[0];window.setTimeout(()=>form.querySelector(`[name="${CSS.escape(first)}"]`)?.focus(),0);return;}
     }
-    try {await drafts.flush(code);await request('/los/application/cases/'+activeCase+'/sections/'+code,{payload,completion_status},'PUT');setNotice(completion_status==='COMPLETE'?'Tab completed.':'Draft saved.');await loadCase(activeCase,true);drafts.setMessage('Saved '+new Date().toTimeString().slice(0,5));}
+    try {await drafts.flush(code);await request('/los/application/cases/'+activeCase+'/sections/'+code,{payload,completion_status,change_reason:changeReason},'PUT');setNotice(completion_status==='COMPLETE'?'Tab completed.':'Draft saved.');await loadCase(activeCase,true);drafts.setMessage('Saved '+new Date().toTimeString().slice(0,5));}
     catch(e){const mapped=mapApplicationFieldErrors(e);setFieldErrors(mapped);setError(Object.keys(mapped).length?applicationErrorToast(mapped):e.message);const first=Object.keys(mapped)[0];if(first)window.setTimeout(()=>form.querySelector(`[name="${CSS.escape(first)}"]`)?.focus(),0);}finally{setBusy(false);}
   }
   async function saveParties(event){
@@ -207,7 +208,7 @@ export default function ApplicationStage({request, branch, session, onBranchChan
     if(Object.keys(invalid).length){setFieldErrors(invalid);setError(applicationErrorToast(invalid));return;}
     const parties=partyDraft.map(item=>({...item,full_name:item.full_name.trim()}));
     setBusy(true);setError('');setFieldErrors({});
-    try{await drafts.flush('co_applicants_guarantors');await request('/los/application/cases/'+activeCase+'/sections/co_applicants_guarantors',{payload:{parties},completion_status},'PUT');setNotice(completion_status==='COMPLETE'?'Party details saved.':'Party draft saved.');await loadCase(activeCase,true);drafts.setMessage('Saved '+new Date().toTimeString().slice(0,5));}
+    try{await drafts.flush('co_applicants_guarantors');await request('/los/application/cases/'+activeCase+'/sections/co_applicants_guarantors',{payload:{parties},completion_status,change_reason:changeReason},'PUT');setNotice(completion_status==='COMPLETE'?'Party details saved.':'Party draft saved.');await loadCase(activeCase,true);drafts.setMessage('Saved '+new Date().toTimeString().slice(0,5));}
     catch(e){const mapped=mapApplicationFieldErrors(e);setFieldErrors(mapped);setError(Object.keys(mapped).length?applicationErrorToast(mapped):e.message);const first=Object.keys(mapped)[0];if(first)window.setTimeout(()=>form.querySelector(`[name="${CSS.escape(first)}"]`)?.focus(),0);}finally{setBusy(false);}
   }
   function updateParty(index,key,value){setPartyDraft(current=>current.map((party,partyIndex)=>partyIndex===index?{...party,[key]:value}:party));}
@@ -458,7 +459,7 @@ export default function ApplicationStage({request, branch, session, onBranchChan
         <div className="entry-clocks">
           <Clock label="Application" clock={detail.application_clocks?.stage}/>
           <Clock label={detail.step} clock={detail.application_clocks?.step}/>
-          <small role="status">{drafts.message}</small>
+          <small role="status">{drafts.message}</small>{!detail?.sales_locked&&<label>Reason for modifying saved data<input value={changeReason} maxLength={500} onChange={e=>setChangeReason(e.target.value)}/>{fieldErrors.change_reason&&<small role="alert">{fieldErrors.change_reason}</small>}</label>}
         </div>
         <ApplicationQueries key={activeCase+'-'+tab} detail={detail} tab={tab} roles={session?.role_codes||[]} request={request}
           parties={partyDraft} refresh={async()=>{await drafts.flush();await loadCase(activeCase,true);}}/>

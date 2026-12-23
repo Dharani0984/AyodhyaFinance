@@ -1175,10 +1175,21 @@ function App() {
     catch (failure) {setError(failure.message);}
   }
 
+  function correctionControls(code, access) {
+    return access.editable && !["agreement","disbursement","qc","deviation"].includes(code) ? <label className="field-wide">Reason for change<input name="change_reason" minLength={3} maxLength={500} required={detail.stage!=="Application"||Boolean(Object.keys(sections[code]?.payload||{}).length)}/>{fieldErrors.change_reason&&<small className="field-error" role="alert">{fieldErrors.change_reason}</small>}</label> : null;
+  }
+  function requestCorrection(code, access) {
+    if(access.editable || detail.stage==='Application' || ['agreement','disbursement','qc','deviation'].includes(code)) return null;
+    return <form className="case-correction-request" onSubmit={async event=>{
+      event.preventDefault();const reason=new FormData(event.currentTarget).get('reason');setBusy(true);
+      try{await request(base+'/cases/'+encodeURIComponent(number)+'/data-change-request',{section_code:code,reason},'POST');await load();setDetailTab('Stage');}catch(failure){setError(failure.message);}finally{setBusy(false);}
+    }}><label>Reason for requesting change<input name="reason" minLength={3} maxLength={500} required disabled={!detail.can_request_data_change}/></label><button disabled={busy||!detail.can_request_data_change} title={!detail.can_request_data_change?'Only the assigned officer can request a correction.':undefined}>Request change</button>{!detail.can_request_data_change&&<small>Only the assigned officer can request a correction.</small>}</form>;
+  }
   async function saveSection(event, code) {
     event.preventDefault(); setError('');
     const form=event.currentTarget;
     const payload = Object.fromEntries(new FormData(form));
+    const change_reason=payload.change_reason; delete payload.change_reason;
     const completion_status=event.nativeEvent.submitter?.value||'COMPLETE';
     if(code==='bureau'){
       const errors=validateBureauSection(payload,completion_status);
@@ -1203,7 +1214,7 @@ function App() {
     setBusy(true);
     try {
       await request(base + '/cases/' + encodeURIComponent(number) + '/sections/' + code,
-        {payload, completion_status}, 'PUT');
+        {payload, completion_status, change_reason}, 'PUT');
       await load(); setSectionDraft({});
     } catch (failure) {
       const mapped=mapApplicationFieldErrors(failure);
@@ -1251,7 +1262,7 @@ function App() {
   const sectionDefinitions = {
     Borrower: ['borrower', [
       ['full_name','Borrower full name','text'],['mobile','Mobile number','tel'],['email','Email address','email'],['customer_type','Customer type','select',['INDIVIDUAL','BUSINESS']],
-      ['date_of_birth','Date of birth / incorporation','date'],['pan_number','PAN','text'],['current_address','Current address','textarea'],
+      ['date_of_birth','Date of birth / incorporation','date'],['pan','PAN','text'],['current_address','Current address','textarea'],
       ['current_pincode','Current pincode','text'],['permanent_address','Permanent address','textarea'],['permanent_pincode','Permanent pincode','text'],
       ['aadhaar_last_four','Aadhaar last 4 digits','text'],['occupation','Occupation / business activity','text']]],
     Financial: ['employment_income', [
@@ -1275,8 +1286,9 @@ function App() {
   };
   sectionDefinitions['Product details'] = ['product_details', (detail?.product_configuration?.fields || detail?.configuration?.fields || []).map(field=>[field.key,field.label,field.type,field.options])];
   const psrFormTab = ({business:'PSR Business',residence:'PSR Residence',address:'PSR Address'})[psrSubTab];
+  sectionDefinitions['Nominee and communication']=['communication',[['nominee_name','Nominee name','text'],['nominee_relation','Relationship','text'],['nominee_date_of_birth','Date of birth','date'],['nominee_mobile','Mobile','tel'],['nominee_address','Address','textarea'],['communication_language','Language','select',['English','Telugu']]]];
   const detailTabSection = detailTab === 'PSR' && psrFormTab ? psrFormTab :
-    ({'Borrower':'Borrower','Guarantor':'Guarantor','Bureau':'Bureau','Bank summary':'Bank summary','Deviation':'Deviation','Agreement':'Agreement','Disbursal':'Disbursal','QC':'QC'}[detailTab]
+    ({'Borrower':'Borrower','Product details':'Product details','Nominee and communication':'Nominee and communication','Guarantor':'Guarantor','Bureau':'Bureau','Bank summary':'Bank summary','Deviation':'Deviation','Agreement':'Agreement','Disbursal':'Disbursal','QC':'QC'}[detailTab]
       || (viewedStage === 'Application' && (!detailTab||detailTab==='Borrower') && !selectedDetailMenu ? 'Borrower' : null));
   const productFormConfig = options?.products?.find(item=>String(item.id)===String(selectedProduct))?.configuration || {};
   const activeDocumentStage = documentStage || (detailTab === 'PSR' ? 'PSR' : detailTab === 'Guarantor' ? 'Guarantor' : detailTab === 'Stage' ? viewedStage : detail?.stage || 'Application');
@@ -1379,6 +1391,8 @@ function App() {
           </aside>
           <div className="application-detail-content">
           <div className="application-content">
+        <nav className="case-data-tabs" aria-label="Application data tabs">{['Stage','Borrower','Co-applicants and guarantors','Financial','Product details','Documents','Bureau','Bank summary','Bank accounts','Nominee and communication','PSR','Query'].map(tab=><button key={tab} type="button" aria-pressed={detailTab===tab} className={detailTab===tab?'accent':'secondary'} onClick={()=>{setSectionDraft({});setFieldErrors({});setDetailTab(tab);}}>{tab==='Stage'?'Current step':tab}</button>)}</nav>
+        {detail.data_rework?.outdated?.length>0&&<section className="panel case-return-banner" role="status"><strong>Outdated · redo before continuing</strong><ul>{detail.data_rework.outdated.map(label=><li key={label}>{label}</li>)}</ul><span>Last correction: {detail.data_rework.changes?.[0]?.reason}</span></section>}
         {detail.return_to_step&&<section className="panel case-return-banner" role="status"><strong>This case was returned for rework.</strong><span>Redo {detail.return_to_step.from_stage}{detail.return_to_step.from_step?` · ${detail.return_to_step.from_step}`:''} before continuing. Later steps are marked “Needs Redo”.</span><span>Reason: {detail.return_to_step.reason}</span></section>}
         {detail.fee_breakup && !(detailTab==='Stage'&&['Sanction','Post-Ops','QC','Disbursal'].includes(viewedStage)) && (detail.fee_breakup_locked || detailTab==='Financial' || detailTab==='Agreement' || detailTab==='Disbursal' || (detailTab==='Stage' && ['Sanction','Disbursal'].includes(viewedStage))) && <details className="panel fee-breakup-panel" open={detailTab==='Financial' || (detailTab==='Stage' && ['Sanction','Disbursal'].includes(viewedStage))}>
           <summary><strong>Fee breakup {detail.fee_breakup_locked?'· Accepted at sanction':'· Current estimate'}</strong><span>Gross {formatIndianAmount(detail.fee_breakup.gross_sanctioned_amount||detail.requested_amount)} · Net disbursal {formatIndianAmount(detail.fee_breakup.net_disbursal)}</span></summary>
@@ -1468,10 +1482,17 @@ function App() {
             <tbody>{history.map(item => <tr key={item.id}><td>{item.from_stage}{item.from_sub_stage?` · ${item.from_sub_stage}`:''}<small>{item.from_status||''}</small></td><td>{item.to_stage}{item.to_sub_stage?` · ${item.to_sub_stage}`:''}<small>{item.to_status||''}</small></td><td>{item.from_status||'—'} → {item.to_status||'—'}</td><td>{item.remarks || '—'}</td><td>{item.actor_id}</td><td>{item.elapsed_seconds} s</td></tr>)}</tbody>
           </table></div> : <p className="empty">No stage movements recorded yet.</p>}
         </section>}
+        {['Co-applicants and guarantors','Bank accounts'].includes(detailTab)&&(()=>{
+          const parties=detailTab==='Co-applicants and guarantors',code=parties?'co_applicants_guarantors':'employment_income',key=parties?'parties':'bank_accounts_json';
+          const saved=sections[code]?.payload||{};let storedRows=saved[key]??[];if(typeof storedRows==='string'){try{storedRows=JSON.parse(storedRows);}catch{storedRows=[];}}const rows=sectionDraft[key]??storedRows;
+          const access=applicationSectionEditAccess(code,detail,session?.role_codes||[],session?.employee_id);
+          const fields=parties?[['full_name','Full name'],['mobile','Mobile'],['pan','PAN'],['relationship','Relationship'],['date_of_birth','Date of birth'],['current_address','Address']]:[['bank_name','Bank'],['account_last_four','Account last four'],['ifsc','IFSC'],['holder_name','Account holder']];
+          return <section className="panel entry"><h2>{detailTab}</h2>{!access.editable&&<p role="status">{access.reason}</p>}{!Array.isArray(rows)||!rows.length?<p>No entries recorded.</p>:null}<form className="form-grid" onSubmit={async event=>{event.preventDefault();setBusy(true);const change_reason=new FormData(event.currentTarget).get('change_reason');try{await request(base+'/cases/'+encodeURIComponent(number)+'/sections/'+code,{payload:{...saved,[key]:parties?rows:JSON.stringify(rows)},completion_status:parties?'COMPLETE':'DRAFT',change_reason},'PUT');await load();setSectionDraft({});}catch(failure){setFieldErrors(mapApplicationFieldErrors(failure));setError(failure.message);}finally{setBusy(false);}}}>{Array.isArray(rows)&&rows.map((row,index)=><fieldset className="field-wide form-grid" key={row.party_id||index}><legend>{row.party_type||'Account'} {index+1}</legend>{fields.map(([id,label])=><label key={id}>{label}<input disabled={!access.editable} value={row[id]||''} onChange={e=>setSectionDraft({...sectionDraft,[key]:rows.map((r,i)=>i===index?{...r,[id]:e.target.value}:r)})}/></label>)}</fieldset>)}{correctionControls(code,access)}<button disabled={busy||!access.editable||!Array.isArray(rows)||!rows.length} title={!access.editable?access.reason:!rows.length?'No recorded entries to edit.':undefined}>Save changes</button></form>{requestCorrection(code,access)}</section>;
+        })()}
         {detailTabSection && (() => {
           const [code, fields] = sectionDefinitions[detailTabSection];
           const saved = sections[code]?.payload || {};
-          const sectionAccess = applicationSectionEditAccess(code, detail, session?.role_codes || []);
+          const sectionAccess = applicationSectionEditAccess(code, detail, session?.role_codes || [], session?.employee_id);
           return <section className="panel entry">
             <div className="section-title"><div><span className="eyebrow">APPLICATION DETAILS</span><h2>{detailTabSection}</h2></div><span className="status-pill">{sections[code]?.completion_status || 'Not entered'}</span></div>
             {(detailTab === 'Bureau' || detailTab === 'Bank summary') && <p className="integration-note">{detailTab === 'Bureau' ? 'CIBIL provider API is not connected yet. Values below are manual underwriting notes and are not a bureau response.' : 'Bank statement analysis API is not connected yet. Values below are manual underwriting notes and are not an automated account summary.'}</p>}
@@ -1486,8 +1507,8 @@ function App() {
                 const changeValue=next=>{setSectionDraft({...sectionDraft,[key]:next});clearError();};
                 return <label className={type==='textarea'?'field-wide':''} key={key}>{label}{type==='textarea' ? <textarea id={'field-'+key} name={key} value={value} disabled={!sectionAccess.editable} minLength={code==='bureau'&&key==='analyst_notes'?10:undefined} aria-invalid={Boolean(fieldErrors[key])} onChange={event=>changeValue(event.target.value)} /> : type==='select' ? <select id={'field-'+key} name={key} value={value} disabled={!sectionAccess.editable} aria-invalid={Boolean(fieldErrors[key])} onChange={event=>changeValue(event.target.value)}><option value="">Choose</option>{choices.map(choice=><option key={choice}>{choice}</option>)}</select> : <input id={'field-'+key} name={key} type={type} value={value} disabled={!sectionAccess.editable} {...(type==='number'?{step:'any'}:{})} {...bureauBounds} aria-invalid={Boolean(fieldErrors[key])} onChange={event=>changeValue(event.target.value)} />}{fieldErrors[key]&&<small className="field-error" role="alert">{fieldErrors[key]}</small>}</label>;
               })}
-              <div className="form-actions"><button type="submit" value="DRAFT" disabled={busy||!sectionAccess.editable}>Save draft</button><button className="accent" type="submit" value="COMPLETE" disabled={busy||!sectionAccess.editable}>Complete {detailTabSection}</button></div>
-            </form>
+              {correctionControls(code,sectionAccess)}<div className="form-actions"><button type="submit" value="DRAFT" disabled={busy||!sectionAccess.editable}>Save draft</button><button className="accent" type="submit" value="COMPLETE" disabled={busy||!sectionAccess.editable}>Complete {detailTabSection}</button></div>
+            </form>{requestCorrection(code,sectionAccess)}
           </section>;
         })()}
         {detailTab === 'Custom' && selectedDetailMenu && activeCustomSubmenu && (()=>{
@@ -1498,11 +1519,11 @@ function App() {
         })()}
         {detailTab === 'Financial' && (() => {
           const employmentCode='employment_income';const employmentFields=sectionDefinitions.Financial[1];
-          const employmentAccess=applicationSectionEditAccess(employmentCode, detail, session?.role_codes || []);
+          const employmentAccess=applicationSectionEditAccess(employmentCode, detail, session?.role_codes || [], session?.employee_id);
           const employmentSaved=sections[employmentCode]?.payload||{};const product=detail.product_fields||{};
           const productAlias={employment_since:'employment_start_date',gross_salary:'gross_monthly_salary',net_salary:'net_monthly_salary',salary_bank_name:'salary_account_bank'};
           const loanFields=sectionDefinitions['Loan details'][1];const loanSaved=sections.loan_details?.payload||{};
-          const loanAccess=applicationSectionEditAccess('loan_details', detail, session?.role_codes || []);
+          const loanAccess=applicationSectionEditAccess('loan_details', detail, session?.role_codes || [], session?.employee_id);
           return <>
             <section className="panel entry">
               <div className="section-title"><div><span className="eyebrow">APPLICATION DETAILS · FINANCIAL</span><h2>Employment &amp; Income</h2></div><span className="status-pill">{sections[employmentCode]?.completion_status||'Not entered'}</span></div>
@@ -1516,16 +1537,16 @@ function App() {
                   const clearFieldError=()=>setFieldErrors(current=>{const next={...current};delete next[key];return next;});
                   return <label className={fieldError?'field-has-error':''} key={key} htmlFor={fieldId}>{label}{type==='select'?<select id={fieldId} name={key} required={mandatory} disabled={!employmentAccess.editable} aria-invalid={Boolean(fieldError)} aria-describedby={fieldError?`${fieldId}-error`:undefined} value={value} onChange={event=>{setSectionDraft({...sectionDraft,[key]:event.target.value});clearFieldError();}}><option value="">Choose</option>{(choices||[]).map(choice=><option key={choice} value={choice}>{choice}</option>)}</select>:<input id={fieldId} name={key} type={type} required={mandatory} disabled={!employmentAccess.editable} aria-invalid={Boolean(fieldError)} aria-describedby={fieldError?`${fieldId}-error`:undefined} min={type==='number'?'0':undefined} step={type==='number'?'any':undefined} value={value} onChange={event=>{setSectionDraft({...sectionDraft,[key]:event.target.value});clearFieldError();}}/>}{fieldError&&<small id={`${fieldId}-error`} className="field-error" role="alert">{fieldError}</small>}</label>;
                 })}
-                <div className="form-actions"><button type="submit" value="DRAFT" disabled={busy||!employmentAccess.editable}>Save draft</button><button className="accent" type="submit" value="COMPLETE" disabled={busy||!employmentAccess.editable}>Complete Employment &amp; Income</button></div>
-              </form>
+                {correctionControls(employmentCode,employmentAccess)}<div className="form-actions"><button type="submit" value="DRAFT" disabled={busy||!employmentAccess.editable}>Save draft</button><button className="accent" type="submit" value="COMPLETE" disabled={busy||!employmentAccess.editable}>Complete Employment &amp; Income</button></div>
+              </form>{requestCorrection(employmentCode,employmentAccess)}
             </section>
             <section className="panel entry">
               <div className="section-title"><div><span className="eyebrow">APPLICATION DETAILS · FINANCIAL</span><h2>Loan details</h2></div><span className="status-pill">{sections.loan_details?.completion_status||'Not entered'}</span></div>
               {!loanAccess.editable && <p className="integration-note" role="status">{loanAccess.reason}</p>}
               <form className="form-grid section-fields" onSubmit={event=>saveSection(event,'loan_details')}>
                 {loanFields.map(([key,label,type,choices])=>{const value=sectionDraft[key]??loanSaved[key]??(key==='requested_amount'?detail.requested_amount:key==='tenure_months'?detail.tenure_months:'');return <label key={key}>{label}{type==='select'?<select name={key} value={value} disabled={!loanAccess.editable} onChange={event=>setSectionDraft({...sectionDraft,[key]:event.target.value})}><option value="">Choose</option>{choices.map(choice=><option key={choice}>{choice}</option>)}</select>:<input name={key} type={type} disabled={!loanAccess.editable} min={type==='number'?'0':undefined} step={type==='number'?'any':undefined} value={value} onChange={event=>setSectionDraft({...sectionDraft,[key]:event.target.value})}/>}</label>})}
-                <div className="form-actions"><button type="submit" value="DRAFT" disabled={busy||!loanAccess.editable}>Save draft</button><button className="accent" type="submit" value="COMPLETE" disabled={busy||!loanAccess.editable}>Complete Loan details</button></div>
-              </form>
+                {correctionControls("loan_details",loanAccess)}<div className="form-actions"><button type="submit" value="DRAFT" disabled={busy||!loanAccess.editable}>Save draft</button><button className="accent" type="submit" value="COMPLETE" disabled={busy||!loanAccess.editable}>Complete Loan details</button></div>
+              </form>{requestCorrection("loan_details",loanAccess)}
             </section>
           </>;
         })()}
