@@ -311,3 +311,18 @@ gate passed. Step 4 has not started.
 - Open: legal section source and actual case preview are not approved/verified;
   fixed pack issuance, signers, stamp policy and Post-Ops handoff are not yet
   switched to the consolidated flow. Existing legacy paths are unchanged.
+
+### Step 6 — PL Word source intake
+
+- Closed: editable source conversion lacked source-hash-bound occurrence references
+  and treated repeated blank marks as ambiguous. Local review tool now inventories
+  each occurrence and allows explicit per-occurrence data-key binding. Merged Word
+  table cells are preserved for review; invalid vertical merges fail rather than
+  silently discarding text. Source review markers are rejected by official approval,
+  direct-save, readiness and PDF rendering gates.
+- Open: actual blank LD-14, choice between the two declarations, final legal
+  approval, full dynamic mapping, conditional clauses, full-tenor KFS rows, exact
+  72-page pagination, original headers/footers, signature placement and Telugu
+  remain unverified. Current local conversion is an approximate review output,
+  not a customer-facing template or approved replica. Real case execution, live
+  SignDesk and automatic consolidated handoff remain pending; no deployment.

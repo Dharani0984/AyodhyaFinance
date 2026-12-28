@@ -644,3 +644,26 @@ a SHA-256 hash, not an issued document or signing evidence. Do not create
 document IDs, sign requests or workflow transitions from a preview. The fixed
 issue/acceptance flow stays gated until approved legal content and per-party
 signing/handoff are completed. No new product configuration path.
+
+### Step 6 — Editable PL legal-source intake (review only)
+
+The business-provided numbered PL Word sections (LD-01 through LD-13) are editable
+source candidates. The supplied 72-page filled/pre-ticked PDF is a layout reference,
+not reusable customer data or a blank legal template. LD-14 (main Loan Agreement)
+must be supplied/approved separately. The two declaration formats require a business
+choice; LD-10 is the election/consent document, not the original Kotak membership form.
+Post-disbursement/closure documents must remain at their respective stages.
+
+Use the local `scripts/review_pl_word_sources.py` source preparation tool. It
+preserves source paragraph order, common run emphasis and table row/column merges,
+records each distinct bracket/blank/choice occurrence with a stable reference,
+context and source SHA-256, and suggests a small set of already available backend
+values. Suggestions are not decisions; signatures, options, dates, fees, schedule
+rows and other ambiguous values require individual review. A reviewed binding file
+can associate individual source occurrences with template keys, but resulting
+HTML remains marked REVIEW ONLY. Neither the approval/direct-save API nor pack
+generation may activate/render this review content. No automatic template approval,
+case writes or vendor requests. Do not remove the review marker until the genuinely
+approved legal wording, mapping, conditional decisions, dynamic schedule, layout
+and signer/stamp requirements have been independently reviewed. Word page layout,
+headers/footers and numbering are not guaranteed identical by this local conversion.

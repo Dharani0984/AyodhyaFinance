@@ -23,7 +23,9 @@ from app.modules.integration_adapter.public import (
 from app.modules.documents.services.document_service import add_mock_signature_stamps, merge_html_templates, validate_document_pack, PDFRendererUnavailable
 from app.modules.documents.services.workflow_configuration import WorkflowConfigurationInput, personal_defaults, validate_rules, validate_execution_shape
 from app.modules.documents.services.pdf_form import is_pdf_form, read_form
-from app.modules.documents.services.document_service import missing_template_data
+from app.modules.documents.services.document_service import (
+    SOURCE_REVIEW_MESSAGE, is_source_review, missing_template_data,
+)
 from app.modules.documents.services.document_access import can_generate_pack
 from app.modules.documents.services.pack_diagnostics import build_pack_diagnostics
 
@@ -510,6 +512,8 @@ def create_router(actor_dependency, identify, context_loader):
         """Explicit admin save. Never mutate an issued template or its pack mappings."""
         require_admin(user)
         values = data.model_dump(exclude={"expected_revision"})
+        if is_source_review(values):
+            raise HTTPException(422, SOURCE_REVIEW_MESSAGE)
         validate_execution_assignment(values)
         validate_form_content(values)
         if not is_pdf_form(values) and not data.html_body.strip():
@@ -616,6 +620,8 @@ def create_router(actor_dependency, identify, context_loader):
                 raise HTTPException(409, "Only a draft document template can be approved")
             if data and data.expected_revision and data.expected_revision != draft_revision(row):
                 raise HTTPException(409, "Draft changed since you opened it; refresh and review before approval")
+            if is_source_review(row):
+                raise HTTPException(422, SOURCE_REVIEW_MESSAGE)
             validate_form_content(row)
             if not is_pdf_form(row) and not (row["html_body"] or "").strip():
                 raise HTTPException(422, {

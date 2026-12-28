@@ -38,6 +38,15 @@ def _path(source, path):
     return current
 
 
+SOURCE_REVIEW_MESSAGE = "This Word source is review-only. Complete the field mapping and legal layout review before approving or issuing it."
+
+
+def is_source_review(template):
+    """Local conversion output is not approved legal content, even if mislabelled."""
+    return bool((template.get("condition_json") or {}).get("source_review_only")
+                or "data-source-review-only" in (template.get("html_body") or "").lower())
+
+
 def template_data_keys(template):
     keys = set(template.get("required_fields") or [])
     if is_pdf_form(template):
@@ -71,6 +80,8 @@ def validate_document_pack(context: dict, templates: list[dict]) -> list[dict]:
     for template in templates:
         if template.get("approval_status") != "APPROVED":
             fail("TEMPLATE_NOT_APPROVED", f"Template {template.get('doc_code')} is not approved.", template.get("doc_code"))
+        if is_source_review(template):
+            fail("TEMPLATE_SOURCE_REVIEW", SOURCE_REVIEW_MESSAGE, template.get("doc_code"))
         body = template.get("html_body") or ""
         values = context.get("template_values") or {}
         missing = missing_template_data(template, values)
@@ -192,6 +203,8 @@ def merge_html_templates(templates: list[dict], template_values: dict, *, font_p
     """Render each HTML template, merge pages and add document bookmarks and a pack footer."""
     if not templates:
         raise ValueError("At least one approved template is required")
+    if any(is_source_review(template) for template in templates):
+        raise ValueError(SOURCE_REVIEW_MESSAGE)
     font_path = font_path or os.getenv("DOCUMENT_TELUGU_FONT_PATH")
     if pdf_renderer is None and any(not is_pdf_form(template) for template in templates):
         pdf_renderer = select_pdf_renderer()

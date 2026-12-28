@@ -83,3 +83,13 @@ def test_disabled_latest_section_does_not_fall_back_to_old_content():
     rows.append(dict(rows[0], id=99, version=2, condition_json={"active": False}))
     with pytest.raises(ValueError, match="not enabled"):
         fixed_pack_sections(context, rows, "EN")
+
+
+def test_fixed_pack_rejects_review_source_even_if_marked_approved():
+    context, rows = fixture()
+    rows[0]["html_body"] = '<section data-source-review-only="true">Source review</section>'
+    with pytest.raises(ValueError, match="review-only"):
+        fixed_pack_sections(context, rows, "EN")
+    from app.modules.documents.services.document_service import merge_html_templates
+    with pytest.raises(ValueError, match="review-only"):
+        merge_html_templates(rows, {})

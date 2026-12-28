@@ -336,3 +336,21 @@ def test_existing_stamp_certificate_blocks_repeat_after_rule_update(monkeypatch)
     assert response.status_code == 409
     assert "already exists" in response.json()["detail"]
     engine.dispose()
+
+
+def test_review_source_cannot_be_approved_or_direct_saved(monkeypatch):
+    body = '<section data-source-review-only="true">Blank legal review</section>'
+    client, engine, templates = _client(monkeypatch, body=body)
+    response = client.post("/api/documents/templates/1/approve")
+    assert response.status_code == 422
+    assert "review-only" in response.json()["detail"]
+    row = client.get("/api/documents/templates").json()["items"][0]
+    keys = ("doc_code", "title", "product_code", "stage", "language", "signers", "required",
+            "customer_facing", "include_in_pack", "condition_json", "sort_order", "required_fields")
+    payload = {key: row[key] for key in keys} | {"html_body": body,
+                "change_reason": "Review source", "expected_revision": row["draft_revision"]}
+    response = client.put("/api/documents/templates/1?direct=true", json=payload)
+    assert response.status_code == 422
+    assert "review-only" in response.json()["detail"]
+    with engine.connect() as conn:
+        assert conn.execute(templates.select()).mappings().one()["approval_status"] == "DRAFT"

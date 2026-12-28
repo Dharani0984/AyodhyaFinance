@@ -579,3 +579,45 @@ F401/F821 and compileall passed; full backend Ruff remains 600 findings.
 No live customer PDF, provider calls, actual MySQL end-to-end, Windows runtime,
 or fixed issuance/acceptance handoff verified. Step 6 remains partial; Step 7
 not started. No deployment.
+
+#### Step 6 increment — supplied editable PL sources
+
+Verified development parent ad579b0a5b8b52f0657390db248b3f71cc1104f3.
+Archive inspection: 13 numbered Word sources plus an unclassified second
+declarations file. Main LD-14 absent. Reference PDF is 72 A4 pages with an AcroForm;
+it is not used as a source of real customer values/signatures. No raw document
+bytes, legal source text or customer data checked into this repository.
+
+Added local source review HTML/JSON preparation, distinct reference/source digest
+per occurrence, merged table handling and explicit source-bound binding files.
+The actual source review found 762 markers/choices/blank lines across 45 tables;
+41 candidate occurrences were tested with explicit sample binding files. Local
+render of 13 review HTML files yielded 36 pages, with first pages visually
+inspected; this is not an exact final layout. Approval/direct-save and PDF
+readiness/render rejection regression ensures source drafts cannot be issued.
+
+Windows PowerShell 5.1 (from repository root, extracted archive at the path shown;
+choose a new output directory):
+```powershell
+python .\scripts\review_pl_word_sources.py "D:\Ayodhya\PL Documents" "D:\Ayodhya\PL-Review-01"
+Get-Content "D:\Ayodhya\PL-Review-01\review-summary.json"
+```
+Inspect each *.review.html and *.fields.json outside Git. To test explicitly
+confirmed mappings, use a separate directory containing LD-01.bindings.json etc.,
+each with doc_code, source_sha256 and bindings keyed by the exact field ref:
+each binding contains source_text and data_key. The command accepts
+`--mapping-directory` and a new output path, never an existing one. It remains
+review-only, not a template approval tool. Existing live cases and signing
+execution remain unchanged. Step 6 remains partial; Step 7 not started.
+
+Verification: full pytest 477 passed, 8 subtests passed, 20 warnings (full
+run started before the last two review-tool tests were added); final focused
+review-tool suite 4 passed, and approval/consolidated/source focused suite
+26 passed before the final explicit-binding test. Frontend Vitest 217 passed
+across 43 files, Vite build passed (existing chunk-size warning). Playwright
+23 passed, 4 live MySQL skipped; fixture viewport checks passed at 1366,
+1536 and 1920. Final source render: 13 PDFs/36 pages, each page checked for
+REVIEW ONLY text. New script/test Ruff passed, backend F821/F401 and compileall
+passed, full backend Ruff 600 existing findings; text source scan before/after
+commit. No actual MySQL/Windows, final legal approval, actual customer signing,
+or provider calls verified.
