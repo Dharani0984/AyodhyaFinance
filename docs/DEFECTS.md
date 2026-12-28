@@ -343,3 +343,23 @@ gate passed. Step 4 has not started.
   signing and transfer into Post-Ops remain disabled; do not bypass approvals
   or use review PDFs as evidence.
 - Open: full live MySQL/Windows and live SignDesk test; no UAT/prod deployment.
+
+### Step 6: consolidated manual execution increment
+
+- Fixed in code and synthetic API tests: approved consolidated source can be
+  issued separately from a review-only preview, reviewed and manually signed;
+  the final upload advances to Post-Ops mandate without producing a second
+  agreement. Source hashes, case revision, insurance election, review history,
+  signer attestations and applicable physical stamp references remain binding.
+- Fixed: earlier issue requires a reason for replacement; exact unchanged
+  issue requests are idempotent. Existing originals and copies are retained.
+- Fixed: consolidated acceptance and clearance cannot use legacy alternate
+  signing/generation routes or omit required uploaded evidence.
+- Open: actual legal LD-14 and confirmed field mappings, exact layout,
+  Telugu, joint-life insured party, insurer consent/submission and live SignDesk
+  operations are unverified. Digital consolidated signing intentionally blocked.
+- Open: end-to-end consolidated QC document rework needs a safe correction and
+  new-signature lifecycle. Current QC rejection explains the required correction
+  instead of replacing already signed documents. Actual MySQL and Windows
+  workflow, real physical signatures/stamp evidence and final compliance signoff
+  are unverified. No UAT or production deployment.

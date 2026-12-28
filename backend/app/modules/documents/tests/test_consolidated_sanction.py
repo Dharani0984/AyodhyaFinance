@@ -214,3 +214,33 @@ def test_insurer_review_is_not_rewritten(monkeypatch):
     payload = {"pdf": b"insurer original form bytes", "sha256": "hash", "page_count": 4}
     monkeypatch.setattr(consolidated_sanction, "render_pack_slot", lambda *args, **kwargs: payload)
     assert public.consolidated_sanction_preview(context, "EN", "insurance") is payload
+
+
+def test_issue_renderer_returns_unmarked_originals_and_exact_signer_plan(monkeypatch):
+    from app.modules.documents import public
+    from app.modules.documents.services import consolidated_sanction
+
+    context, rows = fixture()
+    context["signers"] = [{"role": "company", "name": "Authorized Test Signer"}]
+    context["source_hashes"] = {"case_data_revision": 9}
+    sections = fixed_pack_sections(context, rows, "EN")
+    monkeypatch.setattr(public, "prepare_consolidated_sanction", lambda *a, **kw: (context, sections))
+    monkeypatch.setattr(public, "consolidated_stamp_rule", lambda *a: {"id": 1, "required": False})
+    original_render = consolidated_sanction.render_pack_slot
+    def renderer(html):
+        buf = BytesIO()
+        pdf = canvas.Canvas(buf)
+        pdf.drawString(50, 700, "Synthetic approved section")
+        pdf.save()
+        return buf.getvalue()
+    monkeypatch.setattr(consolidated_sanction, "render_pack_slot",
+        lambda ctx, slot, items: original_render(ctx, slot, items, pdf_renderer=renderer))
+    result = public.render_consolidated_sanction_for_issue(context, "EN")
+    assert result["revision"] == 9
+    doc = result["documents"][0]
+    assert [p["key"] for p in doc["signers"]] == ["borrower", "company"]
+    assert [s["doc_code"] for s in doc["sections"]] == list(AGREEMENT_CODES)
+    assert all("REVIEW ONLY" not in page.extract_text() for page in PdfReader(BytesIO(doc["pdf"])).pages)
+    context["signers"] = []
+    with pytest.raises(ValueError, match="Company"):
+        public.render_consolidated_sanction_for_issue(context, "EN")

@@ -87,6 +87,8 @@ for (const scenario of ['decision','postops','acceptance']) test(scenario==='pos
       await expect(page.getByRole('link',{name:'Download review PDF'})).toBeVisible();
       await expect(page.getByText('Guarantor: Test Guarantor')).toBeVisible();
       await expect(page.getByText('Confirm insured co-applicant selection')).toBeVisible();
+      await expect(page.getByRole('button',{name:'Issue or re-issue consolidated originals'})).toBeDisabled();
+      await expect(page.getByText('Final issuance is blocked until signing requirements and the approved schedule are complete.')).toBeVisible();
       await expect(page.getByText('Approved stamp duty: ₹50.00 (TS)')).toBeVisible();
       expect(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth)).toBe(true);
     }

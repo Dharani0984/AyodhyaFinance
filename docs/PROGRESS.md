@@ -662,3 +662,38 @@ Ruff remains at 600 baseline findings. NUL/BOM source checks before and after
 commit. No live MySQL or Windows execution here. Demo logins: SUPER01 for
 master inspection, authorized assigned DEMO_WORKFLOW001 or SANCTION001 for
 readiness; use the existing local DEMO_EMPLOYEE_PASSWORD.
+
+### Step 6 continuation: consolidated originals and manual handoff
+
+| Existing path audited | Increment |
+| --- | --- |
+| Approved section preview and original form renderer | Reuse same readiness/rendering for immutable unmarked original issuance |
+| Existing Sanction review, upload and acceptance | Bind fixed signer roster, current election and case revision; physical stamp reference and uploader attestation |
+| Existing Post-Ops progression and clearance | Carry signed consolidated evidence to mandate; disallow duplicate agreement; validate all evidence again |
+| QC checklist and maker-checker | Actual signer labels; fail closed for agreement rework until correction workflow; approvals unchanged |
+
+No migration or seed changes; no old PDF deletion. No digital consolidated
+transport, no stamp purchase, and no new mandate integration (Step 7 not
+started). Manual test: SUPER01 inspects actual approved legal sections and
+Stamp Duty Rules master, using no fabricated template or amount. Assigned
+DEMO_WORKFLOW001 or SANCTION001 opens a Credit-approved Personal/Employee case
+with issued terms and selects Sanction Order + KFS, language, and Check
+consolidated pack. Missing legal sections, values or stamp/signers must block
+issue. With fully approved material in local development, issue originals,
+review and download each one; physically sign all required parties and upload
+PDFs with attestation and physical stamp reference if required. Last required
+upload should show Post-Ops eNACH Mandate and previous signed documents; do not
+regenerate an agreement. With explicit local MOCK mandate, clearance should
+require all accepted signed evidence before QC. Existing authorized owner and
+separate disbursement approver rules remain. Actual legal render, live signing,
+real MySQL/Windows and consolidated QC document rework remain unverified.
+
+Actual results: full backend 493 passed, 8 subtests passed, 20 warnings
+(run started before final election-ID binding); targeted final architecture,
+consolidated service and API selection 25 passed, 10 deselected, 1 warning;
+frontend 218 passed in 43 files; Vite build passed (large-chunk warning);
+Chromium Playwright 23 passed, 4 real-MySQL tests skipped, including Sanction
+and Post-Ops fixture views at 1366/1536/1920 px. Full Ruff still has 600
+baseline findings; targeted F821/F401 and compileall passed. This does not
+establish live vendor signing, actual customer PDF approval, or complete QC
+rework. Source and committed blob NUL/BOM scans required before publication.

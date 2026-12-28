@@ -94,6 +94,40 @@ def issued_sanction_documents(state):
 def sanction_document_manifest(state):
     docs = issued_sanction_documents(state)
     sanction = state.get("sanction") or {}
+    if sanction.get("document_mode") == "CONSOLIDATED_PACK":
+        ids = sanction.get("document_ids") or []
+        slots = {doc.get("slot"): doc for doc in docs}
+        expected_slots = {"agreement"} | ({"kfs"} if sanction.get("separate_kfs") else set()) | (
+            {"insurance"} if sanction.get("insurance_included") else set())
+        if (not sanction.get("approved_at") or not isinstance(sanction.get("pack_revision"), int)
+                or not ids or len(ids) != len(docs) or len(slots) != len(docs)
+                or len(set(ids)) != len(ids) or set(ids) != {doc.get("id") for doc in docs}
+                or set(slots) != expected_slots):
+            raise ValueError("Consolidated document manifest is incomplete.")
+        for slot, doc in slots.items():
+            signers = doc.get("signers") or []
+            roles = [person.get("key") for person in signers]
+            sections = doc.get("sections") or []
+            if (doc.get("language") != sanction.get("document_language") or not doc.get("sha256")
+                    or doc.get("signing_method") != "MANUAL" or not roles or None in roles
+                    or len(set(roles)) != len(roles) or roles != doc.get("signer_roles")
+                    or any(not person.get("name") for person in signers)
+                    or not sections or any(not section.get("template_version_id") for section in sections)
+                    or not isinstance(doc.get("estamp"), bool)):
+                raise ValueError("Consolidated document source or signer manifest is incomplete.")
+            stamp = doc.get("stamp_rule")
+            if slot=="agreement":
+                if (not stamp or not stamp.get("id") or stamp.get("document_type") != "AGREEMENT"
+                        or stamp.get("required") is not doc["estamp"]):
+                    raise ValueError("Approved agreement stamp rule is missing.")
+            elif stamp or doc["estamp"]:
+                raise ValueError("Unexpected stamp rule on the separate document.")
+        kfs_count = sum(section.get("doc_code") == "ABFPL/PL/LD-02"
+                        for doc in docs for section in doc["sections"])
+        if kfs_count != 1 or not any(section.get("doc_code") == "ABFPL/PL/LD-14"
+                                    for section in slots["agreement"]["sections"]):
+            raise ValueError("Consolidated agreement or KFS section is missing or duplicated.")
+        return {str(doc["id"]): doc["sha256"] for doc in docs}
     if sanction.get("document_mode") == "EXTERNAL_APPROVED_PDFS":
         ids = sanction.get("document_ids") or []
         if (not sanction.get("approved_at") or not sanction.get("external_issue_reference")

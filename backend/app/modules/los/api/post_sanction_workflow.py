@@ -79,6 +79,11 @@ def create_post_sanction_router(actor_dependency):
         confirm_manual: bool = False
         verified_signed_documents: dict[str, str] = Field(default_factory=dict)
 
+    class ConsolidatedIssueInput(BaseModel):
+        document_language: str = Field(pattern="^(English|Telugu)$")
+        separate_kfs: bool = False
+        reissue_reason: str | None = Field(default=None, min_length=2, max_length=1000)
+
     class SignDeskStartInput(BaseModel):
         document_language: str = Field(pattern="^(English|Telugu)$")
         execution_state: str | None = Field(default=None, pattern="^[A-Z]{2}$")
@@ -658,9 +663,22 @@ def create_post_sanction_router(actor_dependency):
             raise HTTPException(409, f"Original reviewed PDF failed integrity verification: {exc}. Re-issue approved documents.") from None
         return content
 
+    def require_consolidated_election(application_id, expected_id):
+        from app.modules.insurance.public import get_application_election
+
+        try:
+            election = get_application_election(application_id)
+        except (NoSuchTableError, OperationalError, ProgrammingError, RuntimeError) as exc:
+            message = agreement_configuration_error(exc)
+            if message is None:
+                raise
+            raise HTTPException(503, message) from exc
+        if (election or {}).get("id") != expected_id:
+            raise HTTPException(409, "Insurance election changed. Re-issue the current approved documents before signing or clearance.")
+
     def manual_pair(state, language):
         pair = execution_pair(state, language)
-        if (state.get("sanction") or {}).get("document_mode") == "CONFIGURED_TEMPLATES":
+        if (state.get("sanction") or {}).get("document_mode") in {"CONFIGURED_TEMPLATES", "CONSOLIDATED_PACK"}:
             return [doc for doc in pair if doc.get("signing_method") != "NONE"]
         if len(pair) != 2 or {doc["category"] for doc in pair} != {"SANCTION_ORDER", "KFS"}:
             raise ValueError("Manual acceptance requires the approved Sanction Order and KFS. Re-issue approved documents.")
@@ -672,6 +690,9 @@ def create_post_sanction_router(actor_dependency):
         documents = table("los", "application_documents")
         updated = dict(sanction, document_mode=mode, document_language=language,
                        document_ids=[doc["id"] for doc in issued])
+        if mode != "CONSOLIDATED_PACK":
+            for key in ("pack_revision", "separate_kfs", "insurance_included", "pack_insurance_election_id"):
+                updated.pop(key, None)
         if mode == "CONFIGURED_TEMPLATES":
             updated["workflow_configuration_id"] = issued[0]["workflow_configuration_id"]
             updated["workflow_configuration_version"] = issued[0]["workflow_configuration_version"]
@@ -724,8 +745,10 @@ def create_post_sanction_router(actor_dependency):
                 fee_input(record, sanction["amount"], sanction["tenure_months"], sanction["annual_interest_rate"])))
             result = consolidated_sanction_readiness(load_document_context(application_id, user),
                 "EN" if document_language == "English" else "TE", separate_kfs=separate_kfs)
-            return result | {"execution_enabled": False,
-                "message": "Approved sections are ready for review. Consolidated signing and stage transition are not enabled yet."}
+            enabled = bool(result.get("signing_requirements_complete") and (sanction.get("schedule") or {}).get("schedule"))
+            return result | {"execution_enabled": enabled,
+                "message": "Approved sections and signing requirements are ready. Generate final originals for manual signing."
+                if enabled else "Approved sections are ready for review. Complete signing requirements and the approved schedule before issuing."}
         except ValueError as exc:
             return {"ready": False, "message": str(exc), "execution_enabled": False}
         except (NoSuchTableError, OperationalError, ProgrammingError, RuntimeError) as exc:
@@ -775,6 +798,114 @@ def create_post_sanction_router(actor_dependency):
                 "sha256": result["sha256"], "page_count": result["page_count"],
                 "file_name": f"REVIEW-ONLY-{slot}-{document_language}.pdf", "review_only": True}
 
+    @router.post("/cases/{application_id}/sanction/documents/consolidated-issue")
+    def issue_consolidated_sanction(application_id: int, data: ConsolidatedIssueInput, request: Request,
+                                    user: int = Depends(actor_dependency)):
+        from app.modules.documents.public import render_consolidated_sanction_for_issue
+        from app.modules.los.public import current_revision, load_document_context
+
+        record = case_record(application_id, user)
+        guard(record, user, "Customer Acceptance")
+        require_sanction_permission(record, user, "acceptance", "Customer Acceptance")
+        state = read_state(application_id) or {}
+        sanction = state.get("sanction") or {}
+        if (not sanction or sanction.get("customer_acceptance") or sanction.get("signdesk_execution")
+                or date.today() > date.fromisoformat(sanction["valid_until"])):
+            raise HTTPException(409, "An active, unaccepted sanction without vendor activity is required.")
+        if state.get("agreement") or state.get("esign") or state.get("enach"):
+            raise HTTPException(409, "Resolve previous signing and mandate history through authorized rework before issuing.")
+        reason = (data.reissue_reason or "").strip()
+        if data.reissue_reason is not None and len(reason) < 2:
+            raise HTTPException(422, "Enter a re-issue reason.")
+        if issued_sanction_documents(state) and not reason:
+            if (sanction.get("document_mode") == "CONSOLIDATED_PACK"
+                    and sanction.get("document_language") == data.document_language
+                    and sanction.get("separate_kfs") == data.separate_kfs
+                    and sanction.get("pack_revision") == current_revision(application_id)):
+                require_consolidated_election(application_id, sanction.get("pack_insurance_election_id"))
+                with database("los").connect() as connection:
+                    for doc in issued_sanction_documents(state):
+                        docs = table("los", "application_documents")
+                        row = connection.execute(select(docs).where(docs.c.id == doc["id"],
+                            docs.c.application_id == application_id)).mappings().one_or_none()
+                        verify_manual_original(row, doc["sha256"])
+                return {"status": "ALREADY_ISSUED", "documents": issued_sanction_documents(state)}
+            raise HTTPException(409, "Enter a reason before replacing previously issued originals.")
+        try:
+            require_locked_fee_match(state.get("fee_breakup"), calculate_fee_breakup(
+                fee_input(record, sanction["amount"], sanction["tenure_months"], sanction["annual_interest_rate"])))
+            frozen = sanction.get("schedule") or {}
+            emi = Decimal(str(frozen.get("emi") or 0))
+            if not frozen.get("schedule") or not emi.is_finite() or emi <= 0:
+                raise ValueError("A checker-approved repayment schedule is required.")
+            plan = render_consolidated_sanction_for_issue(load_document_context(application_id, user),
+                "EN" if data.document_language == "English" else "TE", separate_kfs=data.separate_kfs)
+            current_schedule = plan.get("schedule") or {}
+            if any(frozen.get(key) != current_schedule.get(key) for key in ("emi", "apr_pct", "schedule", "repayment_type")):
+                raise ValueError("The repayment schedule changed since sanction approval. Request re-approval.")
+            if not isinstance(plan.get("revision"), int) or plan["revision"] != current_revision(application_id):
+                raise ValueError("Case data changed during generation. Refresh and retry.")
+            results = plan["documents"]
+            require_consolidated_election(application_id, plan.get("insurance_election_id"))
+            if len({doc["sha256"] for doc in results}) != len(results):
+                raise ValueError("The generated PDFs are identical. Review the approved formats.")
+            for doc in results:
+                if len(doc["pdf"]) > 25 * 1024 * 1024:
+                    raise ValueError("Each generated PDF must be at most 25 MB.")
+                verify_source(doc["pdf"], doc["sha256"])
+        except InvalidOperation:
+            raise HTTPException(422, "A valid checker-approved EMI is required.") from None
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        except PDFRendererUnavailable as exc:
+            raise HTTPException(503, str(exc)) from exc
+        except (NoSuchTableError, OperationalError, ProgrammingError, RuntimeError, ProductUnavailable) as exc:
+            message = agreement_configuration_error(exc)
+            if message is None:
+                raise
+            raise HTTPException(503, message) from exc
+        issued = []
+        documents = table("los", "application_documents")
+        with database("los").begin() as connection:
+            current = ensure_state(connection, record, user)
+            require_query_clearance(connection, record)
+            if current.get("sanction") != sanction or current.get("fee_breakup") != state.get("fee_breakup"):
+                raise HTTPException(409, "Sanction changed during generation. Refresh and retry.")
+            if plan["revision"] != current_revision(application_id):
+                raise HTTPException(409, "Case data changed during generation. Refresh and retry.")
+            for result in results:
+                slot = result["slot"]
+                stamp = result["stamp_rule"]
+                title = {"agreement": "Agreement pack", "kfs": "Key Facts Statement (KFS)",
+                         "insurance": "Insurance"}[slot]
+                category = "KFS" if slot == "kfs" else "SANCTION_TEMPLATE"
+                filename = f"{record['application_number']}-{slot}-{data.document_language}-{result['sha256'][:10]}.pdf"
+                key = put_private_object(f"application/{application_id}/generated/{uuid.uuid4().hex}.pdf",
+                                         result["pdf"], "application/pdf")
+                inserted = connection.execute(documents.insert().values(application_id=application_id,
+                    stage=record["stage"], sub_stage=record["sub_stage"], category=category,
+                    file_name=filename, storage_key=key, mime_type="application/pdf",
+                    size_bytes=len(result["pdf"]), sha256=result["sha256"], review_status="PENDING",
+                    uploaded_by=user, uploaded_at=now()))
+                issued.append({"id": inserted.inserted_primary_key[0], "category": category, "slot": slot,
+                    "title": title, "file_name": filename, "sha256": result["sha256"], "language": data.document_language,
+                    "sections": result["sections"], "page_count": result["page_count"], "signers": result["signers"],
+                    "signer_roles": [person["key"] for person in result["signers"]], "signing_method": "MANUAL",
+                    "stamp_rule": stamp, "estamp": bool(stamp and stamp["required"])})
+            updated = dict(sanction, pack_revision=plan["revision"], separate_kfs=data.separate_kfs,
+                           insurance_included=any(doc["slot"] == "insurance" for doc in issued),
+                           pack_insurance_election_id=plan.get("insurance_election_id"))
+            try:
+                sanction_document_manifest({"sanction": dict(updated, document_mode="CONSOLIDATED_PACK",
+                    document_language=data.document_language, document_ids=[doc["id"] for doc in issued]), "documents": issued})
+            except ValueError as exc:
+                raise HTTPException(422, str(exc)) from exc
+            save_issued_manifest(connection, record, current, updated, issued, data.document_language, user,
+                                 reason, mode="CONSOLIDATED_PACK")
+        audit_action(user, record, "CONSOLIDATED_SANCTION_ISSUED", request,
+            old={"documents": issued_sanction_documents(state)}, new={"documents": issued}, reason=reason or None)
+        return {"status": "PENDING_REVIEW", "documents": issued}
+
     @router.post("/cases/{application_id}/sanction/documents/generate")
     def generate_sanction_documents(application_id: int, data: dict, request: Request,
                                    user: int = Depends(actor_dependency)):
@@ -787,6 +918,8 @@ def create_post_sanction_router(actor_dependency):
             raise HTTPException(422, "Select the customer document language")
         state = read_state(application_id) or {}
         sanction = state.get("sanction") or {}
+        if sanction.get("document_mode") == "CONSOLIDATED_PACK":
+            raise HTTPException(409, "Re-issue the consolidated pack using its own generation action.")
         reissue_reason = data.get("reissue_reason")
         if reissue_reason is not None and (not isinstance(reissue_reason, str) or not 2 <= len(reissue_reason.strip()) <= 1000):
             raise HTTPException(422, "Enter a re-issue reason (2–1000 characters)")
@@ -930,6 +1063,8 @@ def create_post_sanction_router(actor_dependency):
         with database("los").begin() as connection:
             current = ensure_state(connection, record, user)
             sanction = current.get("sanction") or {}
+            if sanction.get("document_mode") == "CONSOLIDATED_PACK":
+                raise HTTPException(409, "Re-issue the consolidated pack using its own generation action.")
             if (not sanction or sanction.get("customer_acceptance") or sanction.get("signdesk_execution")
                     or date.today() > date.fromisoformat(sanction["valid_until"])):
                 raise HTTPException(409, "An active unaccepted sanction without vendor activity is required")
@@ -964,6 +1099,7 @@ def create_post_sanction_router(actor_dependency):
     def upload_sanction_signed_copy(application_id: int, source_id: int, request: Request,
                                    file: UploadFile = File(...), document_language: str | None = None,
                                    confirm_upload: bool = Form(False), original_sha256: str | None = Form(None),
+                                   stamp_reference: str | None = Form(None, max_length=160),
                                    user: int = Depends(actor_dependency)):
         record = case_record(application_id, user)
         guard(record, user, "Customer Acceptance")
@@ -995,6 +1131,11 @@ def create_post_sanction_router(actor_dependency):
                                      if doc.get("category") in {"SANCTION_ORDER", "KFS", "SANCTION_TEMPLATE"}}
             if source and source.get("signing_method") not in (None, "MANUAL", "BOTH"):
                 raise HTTPException(409, "This document is configured for digital signing only.")
+            if sanction.get("document_mode") == "CONSOLIDATED_PACK" and source:
+                if not confirm_upload:
+                    raise HTTPException(422, "Confirm all required signatures and stamp evidence before the upload.")
+                if source["estamp"] and not (stamp_reference or "").strip():
+                    raise HTTPException(422, "Enter the verified physical stamp reference for this agreement.")
             if not source or digest in prior_original_hashes:
                 raise HTTPException(422, "Upload a signed version of a current reviewed PDF, not the original")
             superseded_hashes = {copy.get("sha256") for entry in sanction.get("document_issue_history") or []
@@ -1025,6 +1166,8 @@ def create_post_sanction_router(actor_dependency):
                     "file_name": filename, "sha256": digest, "source_document_id": source_id,
                     "source_sha256": source["sha256"], "title": source.get("title", source["category"]),
                     "page_count": page_count}
+            if sanction.get("document_mode") == "CONSOLIDATED_PACK" and source["estamp"]:
+                copy["stamp_reference"] = stamp_reference.strip()
             if confirm_upload:
                 copy["uploader_attestation"] = {"actor_id": user, "at": now().isoformat(),
                     "source_sha256": source["sha256"], "signed_sha256": digest,
@@ -1137,8 +1280,8 @@ def create_post_sanction_router(actor_dependency):
         require_sanction_permission(record, user, "acceptance", "Customer Acceptance")
         state = read_state(application_id) or {}
         sanction = state.get("sanction") or {}
-        if sanction.get("document_mode") == "EXTERNAL_APPROVED_PDFS":
-            raise HTTPException(409, "Externally issued original PDFs require manual signing")
+        if sanction.get("document_mode") in {"EXTERNAL_APPROVED_PDFS", "CONSOLIDATED_PACK"}:
+            raise HTTPException(409, "These issued originals require manual signing")
         requires_stamp = not issued_sanction_documents(state) or any(doc.get("estamp", doc["category"] == "KFS") for doc in issued_sanction_documents(state))
         config = signdesk_configuration(record["product_code"], require_stamp=requires_stamp)
         if not config["start_ready"]:
@@ -1326,12 +1469,14 @@ def create_post_sanction_router(actor_dependency):
             void_expired_sanction_number(application_id)
             raise HTTPException(409, "Sanction has expired; return it for fresh maker-checker re-approval")
         if data.accepted_at.date() > date.today(): raise HTTPException(422, "Acceptance date cannot be in the future")
+        if sanction.get("document_mode") == "CONSOLIDATED_PACK":
+            require_consolidated_election(application_id, sanction.get("pack_insurance_election_id"))
         acceptance = {"mode": data.mode, "accepted_at": data.accepted_at.isoformat(), "recorded_by": user,
             "customer_reference": data.customer_reference}
         execution_outputs = []
         if data.mode == "ESIGN":
-            if sanction.get("document_mode") == "EXTERNAL_APPROVED_PDFS":
-                raise HTTPException(409, "Externally issued original PDFs require manual signing")
+            if sanction.get("document_mode") in {"EXTERNAL_APPROVED_PDFS", "CONSOLIDATED_PACK"}:
+                raise HTTPException(409, "These issued originals require manual signing")
             if sanction.get("manual_signed_documents"):
                 raise HTTPException(409, "Manual signing already started")
             config = signdesk_configuration(record["product_code"], require_stamp=any(
@@ -1346,7 +1491,7 @@ def create_post_sanction_router(actor_dependency):
                     raise ValueError("One or more documents require manual signing.")
             except ValueError as exc:
                 raise HTTPException(422, str(exc)) from exc
-            if sanction.get("document_mode") == "CONFIGURED_TEMPLATES":
+            if sanction.get("document_mode") in {"CONFIGURED_TEMPLATES", "CONSOLIDATED_PACK"}:
                 expected = {f"{doc['id']}:{role}" for doc in pair for role in doc["signer_roles"]}
                 if not expected or set(data.confirmed_mock_signers) != expected:
                     raise HTTPException(422, "Confirm the test simulation for every required signer.")
@@ -1400,11 +1545,19 @@ def create_post_sanction_router(actor_dependency):
                 manual_copies = validate_manual_copies(pair, sanction.get("manual_signed_documents") or {})
             except ValueError as exc:
                 raise HTTPException(422, str(exc)) from exc
-            if sanction.get("document_mode") == "CONFIGURED_TEMPLATES":
+            if sanction.get("document_mode") in {"CONFIGURED_TEMPLATES", "CONSOLIDATED_PACK"}:
                 expected = {f"{doc['id']}:{role}" for doc in pair for role in doc["signer_roles"]}
                 if not expected or set(data.confirmed_manual_signers) != expected:
                     raise HTTPException(422, "Verify every required signer against the signed PDFs.")
                 acceptance["verified_signers"] = sorted(expected)
+                if sanction.get("document_mode") == "CONSOLIDATED_PACK":
+                    for source in pair:
+                        copy = (sanction.get("manual_signed_documents") or {})[str(source["id"])]
+                        attest = copy.get("uploader_attestation") or {}
+                        if (attest.get("source_sha256") != source["sha256"] or attest.get("signed_sha256") != copy["sha256"]
+                                or attest.get("all_required_signatures_and_stamp_verified") is not True
+                                or (source["estamp"] and not copy.get("stamp_reference"))):
+                            raise HTTPException(409, "Complete the uploader attestation and applicable stamp evidence.")
             if data.verified_signed_documents != {str(copy["id"]): copy["sha256"] for copy in manual_copies}:
                 raise HTTPException(409, "Signed copies changed or were not individually verified; reload and review each PDF")
             acceptance.update(document_language=data.document_language, verified_by=user,
@@ -1431,7 +1584,7 @@ def create_post_sanction_router(actor_dependency):
             if current_sanction != sanction or not sanction_documents_reviewed(current):
                 raise HTTPException(409, "Sanction or review changed; refresh before acceptance")
             saved_documents = []
-            if sanction.get("document_mode") == "CONFIGURED_TEMPLATES":
+            if sanction.get("document_mode") in {"CONFIGURED_TEMPLATES", "CONSOLIDATED_PACK"}:
                 documents = table("los", "application_documents")
                 for doc in issued_sanction_documents(current):
                     original = connection.execute(select(documents).where(documents.c.id == doc["id"],
@@ -1484,15 +1637,39 @@ def create_post_sanction_router(actor_dependency):
                 acceptance["execution_documents"] = saved_documents
                 acceptance["provider_reference"] = saved_documents[0]["sign_reference"]
             steps = dict(current.get("step_state") or {})
-            steps["Customer Acceptance"] = "Completed"; steps["Agreement Generation"] = "In Progress"
+            steps["Customer Acceptance"] = "Completed"
+            next_step = "Agreement Generation"
+            handoff = {}
+            if sanction.get("document_mode") == "CONSOLIDATED_PACK":
+                from app.modules.los.public import current_revision
+                if sanction.get("pack_revision") != current_revision(application_id):
+                    raise HTTPException(409, "Case data changed. Re-issue and sign the current pack.")
+                target_stage, target_step = step_by_label(record, "eNACH Mandate")
+                if not target_step or target_stage.get("label") != "Post-Ops":
+                    raise HTTPException(409, "Enable the Post-Ops mandate step before accepting the pack.")
+                if current.get("agreement") or current.get("esign") or current.get("enach"):
+                    raise HTTPException(409, "Resolve earlier agreement and mandate evidence before accepting the new pack.")
+                frozen_schedule = sanction.get("schedule") or {}
+                if not frozen_schedule.get("schedule"):
+                    raise HTTPException(409, "Approved repayment schedule is required.")
+                next_step = "eNACH Mandate"
+                for label in ("Agreement Generation", "Agreement Verification", "eSign"):
+                    steps[label] = "Completed"
+                steps[next_step] = "In Progress"
+                handoff = {"agreement": {"mode": "CONSOLIDATED_SANCTION", "schedule": frozen_schedule,
+                    "verified_by": user, "verified_at": now().isoformat(), "source_document_ids": sanction["document_ids"]},
+                    "esign": {"status": "SUCCESS", "mode": "MANUAL", "source": "CONSOLIDATED_SANCTION"},
+                    "postops_maker_id": user}
+            else:
+                steps[next_step] = "In Progress"
             connection.execute(state_table().update().where(state_table().c.application_id == application_id).values(
                 sanction=dict(sanction, customer_acceptance=acceptance), fee_breakup=proposed_fee,
-                documents=[*(current.get("documents") or []), *saved_documents], step_state=steps, updated_by=user, updated_at=now()))
-            transition(connection, record, user, "Post-Ops", "Agreement Generation", "In Progress", "Customer acceptance recorded")
+                documents=[*(current.get("documents") or []), *saved_documents], step_state=steps, updated_by=user, updated_at=now(), **handoff))
+            transition(connection, record, user, "Post-Ops", next_step, "In Progress", "Customer acceptance recorded")
         audit_action(user, record, "CUSTOMER_ACCEPTANCE_RECORDED", request, new={"acceptance":acceptance,
             "fee_breakup_hash":hashlib.sha256(json.dumps(proposed_fee,sort_keys=True).encode()).hexdigest()}, reason=data.customer_reference)
-        notify_step(user, record, "Agreement Generation")
-        return {"accepted":True,"mode":data.mode,"fee_breakup_locked":True,"next_stage":"Post-Ops"}
+        notify_step(user, record, next_step)
+        return {"accepted":True,"mode":data.mode,"fee_breakup_locked":True,"next_stage":"Post-Ops","next_step":next_step}
 
     def agreement_configuration_error(exc):
         # Distinguish missing/outdated schema from business readiness. Never expose
@@ -2039,7 +2216,46 @@ def create_post_sanction_router(actor_dependency):
         if (state.get("sanction") or {}).get("customer_acceptance", {}).get("simulated") and not signdesk_configuration(require_stamp=False)["ready"]:
             raise HTTPException(409,"Test-only sanction acceptance cannot clear a non-MOCK case")
         agreement = state.get("agreement") or {}
-        if agreement.get("configured_documents"):
+        consolidated = (state.get("sanction") or {}).get("document_mode") == "CONSOLIDATED_PACK"
+        if consolidated:
+            sanction = state["sanction"]
+            acceptance = sanction.get("customer_acceptance") or {}
+            require_consolidated_election(application_id, sanction.get("pack_insurance_election_id"))
+            from app.modules.los.public import current_revision
+            if (agreement.get("mode") != "CONSOLIDATED_SANCTION" or agreement.get("schedule") != sanction.get("schedule")
+                    or agreement.get("source_document_ids") != sanction.get("document_ids")
+                    or signing.get("source") != "CONSOLIDATED_SANCTION" or acceptance.get("mode") != "SIGNED_COPY"
+                    or not sanction_documents_reviewed(state) or sanction.get("pack_revision") != current_revision(application_id)):
+                raise HTTPException(409, "Current accepted consolidated agreement evidence is required.")
+            originals = issued_sanction_documents(state)
+            evidence = acceptance.get("signed_documents") or []
+            copies = {str(copy.get("source_document_id")): copy for copy in evidence}
+            try:
+                if len(evidence) != len(copies):
+                    raise ValueError("Duplicate consolidated signing evidence.")
+                validate_manual_copies(originals, copies)
+                if set(acceptance.get("verified_signers") or []) != {f"{doc['id']}:{role}" for doc in originals for role in doc["signer_roles"]}:
+                    raise ValueError("Required signers are missing")
+            except ValueError as exc:
+                raise HTTPException(409, str(exc)) from exc
+            with database("los").connect() as connection:
+                for doc in originals:
+                    original = connection.execute(select(docs).where(docs.c.id == doc["id"],
+                        docs.c.application_id == application_id)).mappings().one_or_none()
+                    original_content = verify_manual_original(original, doc["sha256"])
+                    copy = copies[str(doc["id"])]
+                    row = connection.execute(select(docs).where(docs.c.id == copy["id"], docs.c.application_id == application_id,
+                        docs.c.category == "SANCTION_SIGNED_COPY")).mappings().one_or_none()
+                    try:
+                        if (original["review_status"] != "VERIFIED" or not row or row["review_status"] != "VERIFIED"
+                                or row["sha256"] != copy["sha256"] or (doc["estamp"] and not copy.get("stamp_reference"))):
+                            raise ValueError("Stale signed evidence")
+                        content = get_application_document(row["storage_key"])[0]
+                        verify_pdf_integrity(content, copy["sha256"])
+                        verify_signed_page_count(original_content, content, stamp_required=doc["estamp"])
+                    except (OSError, ValueError) as exc:
+                        raise HTTPException(409, "A signed consolidated PDF is missing or has changed.") from exc
+        elif agreement.get("configured_documents"):
             completed = agreement.get("signed_documents") or {}
             required = {str(doc["id"]) for doc in agreement["configured_documents"] if doc["signing_method"] != "NONE"}
             if set(completed) != required:
@@ -2084,7 +2300,7 @@ def create_post_sanction_router(actor_dependency):
             raise HTTPException(409, "Test-only mandate cannot clear a non-MOCK case.")
         if mandate.get("status") != "SUCCESS" and fallback.get("status") != "APPROVED":
             raise HTTPException(409, "Complete eNACH or obtain independent approval for the PDC/SI fallback.")
-        if not {"AGREEMENT","KFS"}.issubset(verified):raise HTTPException(409,"Verified Agreement and KFS are required")
+        if not consolidated and not {"AGREEMENT","KFS"}.issubset(verified):raise HTTPException(409,"Verified Agreement and KFS are required")
         if (state.get("sanction") or {}).get("document_mode") == "CONFIGURED_TEMPLATES":
             sanction = state["sanction"]
             acceptance = sanction.get("customer_acceptance") or {}
@@ -2132,8 +2348,13 @@ def create_post_sanction_router(actor_dependency):
             party_rows = connection.execute(select(sections.c.section_code, sections.c.payload).where(
                 sections.c.application_id == record["id"], sections.c.section_code.in_(("borrower", "co_borrower", "guarantor")))).all()
         parties = {"borrower", *[role for role, payload in party_rows if payload]}
+        signer_labels = {person["key"]: f"{person['role']}: {person['name']}"
+                         for doc in issued_sanction_documents(state) for person in doc.get("signers", [])
+                         if isinstance(person, dict) and person.get("key") and person.get("name")}
+        if (state.get("sanction") or {}).get("document_mode") == "CONSOLIDATED_PACK":
+            parties = {role for role in parties if role not in {"co_borrower", "guarantor"}} | set(signer_labels) - {"company"}
         for role in sorted(parties | signing_roles):
-            label = role.replace("_", " ").title()
+            label = signer_labels.get(role, role.replace("_", " ").title())
             if role != "company":
                 result.append({"code": f"PARTY_{role}_DOCUMENTS", "title": f"{label}: verify identity and required documents"})
             if role in signing_roles:
@@ -2168,6 +2389,8 @@ def create_post_sanction_router(actor_dependency):
             if data.failed_step not in order:
                 raise HTTPException(422, "Select a supported Post-Ops rework step.")
             rank = order.index(data.failed_step)
+            if rank <= 2 and (state.get("sanction") or {}).get("document_mode") == "CONSOLIDATED_PACK":
+                raise HTTPException(409, "The agreement was signed in Sanction. Request a case-data correction or fresh sanction for document rework; do not regenerate it in Post-Ops.")
             for label in order[rank+1:]:
                 steps[label] = "Pending"
             steps["QC Approval"] = "Pending"

@@ -17,7 +17,7 @@ def is_application_pack_signed(application_id):
             packs.c.status == "SIGNED")).scalars().all()
     return any((row or {}).get("case_data_revision", 0) == rev for row in rows)
 
-__all__ = ["create_router", "is_application_pack_signed", "approved_kfs_stamp_amount", "render_approved_sanction_documents", "render_configured_sanction_documents", "prepare_workflow_documents", "prepare_configured_postops", "has_approved_postops_policy", "render_post_disbursal", "render_configured_postops", "select_sanction_templates", "PDFRendererUnavailable", "consolidated_sanction_readiness", "consolidated_sanction_preview"]
+__all__ = ["create_router", "is_application_pack_signed", "approved_kfs_stamp_amount", "render_approved_sanction_documents", "render_configured_sanction_documents", "prepare_workflow_documents", "prepare_configured_postops", "has_approved_postops_policy", "render_post_disbursal", "render_configured_postops", "select_sanction_templates", "PDFRendererUnavailable", "consolidated_sanction_readiness", "consolidated_sanction_preview", "render_consolidated_sanction_for_issue"]
 
 
 def _active_approved_stamp_rule(state_code, document_type):
@@ -267,3 +267,23 @@ def consolidated_sanction_preview(context, language, slot, *, separate_kfs=False
     result = render_pack_slot(context, slot, sections[slot])
     # Do not write anything extra on an insurer's original form.
     return result if slot == "insurance" else mark_review_pdf(result)
+
+
+def render_consolidated_sanction_for_issue(context, language, *, separate_kfs=False):
+    """Render approved, unmarked original PDFs; no review bytes are reused."""
+    from app.modules.documents.services.consolidated_sanction import (
+        fixed_signer_plan,
+        render_pack_slot,
+    )
+
+    context, sections = prepare_consolidated_sanction(context, language, separate_kfs=separate_kfs)
+    signers, blockers = fixed_signer_plan(context, sections)
+    if blockers:
+        raise ValueError("; ".join(blockers))
+    stamp = consolidated_stamp_rule(context, "AGREEMENT")
+    return {"revision": context.get("source_hashes", {}).get("case_data_revision"),
+            "schedule": context.get("schedule"), "insurance_election_id": context.get("insurance_election_id"),
+            "documents": [{"slot": slot, "signers": signers[slot],
+                          "stamp_rule": stamp if slot == "agreement" else None,
+                          **render_pack_slot(context, slot, items)}
+                          for slot, items in sections.items()]}

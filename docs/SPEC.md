@@ -698,3 +698,37 @@ Consolidated final issuance, immutable execution manifest, signing and automatic
 Post-Ops transition remain disabled. This is not an approval of legal content,
 stamp values or insurer coverage; LD-14 blank agreement source and business
 approval of mappings remain outstanding.
+
+### Step 6: consolidated original issuance and manual signing
+
+The fixed Personal/Employee Loan consolidated workflow now supports original
+issuance (not the review watermark) through the same approved-section renderer.
+This supersedes the prior review-only execution limitation for manual signing
+only. It never approves a missing template or invents a stamp rule. Issue only
+for an authorized assigned Sanction owner after the approved fee breakup and
+repayment schedule match, approved content and placeholders resolve, actual
+signers and stamp rule are ready, and case revision and insurance election are
+current. KFS appears once, either inside Agreement or separately; insurance is
+conditional. Preserve earlier originals and audit the reissue reason. Identical
+requests for an unchanged already-issued pack return the verified originals.
+
+Each immutable original has its source template IDs, SHA-256, page count,
+language, actual signer roster and applicable approved stamp rule. The officer
+reviews the originals, downloads them for physical signing, and uploads changed
+PDF bytes bound to the original ID/hash with page-count and integrity checks,
+attesting every signature and applicable stamp and entering the physical stamp
+reference where required. No second acceptance checker and no SignDesk
+configuration are needed for this manual route. The final required copy triggers
+acceptance and the existing workflow handoff directly to Post-Ops eNACH Mandate;
+Agreement Generation, Verification and eSign are recorded complete using the
+already reviewed signed originals. No duplicate agreement generation. Clearance
+revalidates current pack revision, insurance election, source and signed bytes,
+all signer attestations and stamp evidence along with existing mandate and
+condition gates. Disbursement maker-checker is unchanged. Earlier-case routes
+remain available for earlier issues; no destructive migration is needed.
+
+Digital execution for consolidated originals is not enabled; provider status,
+retrieval, joint-life insured-party selection, approved LD-14 source and final
+legal mappings/layout are still outstanding. QC agreement rework is blocked
+rather than silently regenerating signed originals in Post-Ops; use a case-data
+correction/fresh sanction pending a complete consolidated rework workflow.

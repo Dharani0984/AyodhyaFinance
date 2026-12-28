@@ -22,7 +22,7 @@ def pdf(label):
     return buffer.getvalue()
 
 
-@pytest.mark.parametrize("agreement_mode,scenario", [("MANUAL","AUTO_UPLOAD"), ("MANUAL","AUTO_UPLOAD_BLOCKED"), ("MANUAL","RESTORE"), ("MOCK","REISSUE"), ("MANUAL","REISSUE"), ("MANUAL","EXTERNAL"), ("MOCK","DIGITAL"), ("MOCK","CONFIGURED_MOCK"), ("MOCK","CONFIGURED_UAT")])
+@pytest.mark.parametrize("agreement_mode,scenario", [("MANUAL","CONSOLIDATED"), ("MANUAL","CONSOLIDATED_NO_INSURANCE"), ("MANUAL","CONSOLIDATED_SEPARATE"), ("MANUAL","AUTO_UPLOAD"), ("MANUAL","AUTO_UPLOAD_BLOCKED"), ("MANUAL","RESTORE"), ("MOCK","REISSUE"), ("MANUAL","REISSUE"), ("MANUAL","EXTERNAL"), ("MOCK","DIGITAL"), ("MOCK","CONFIGURED_MOCK"), ("MOCK","CONFIGURED_UAT")])
 def test_manual_signed_copies_and_stage_transition(monkeypatch, tmp_path, agreement_mode, scenario):
     engine = create_engine(f"sqlite:///{tmp_path / 'los.sqlite'}")
     meta = MetaData()
@@ -131,6 +131,105 @@ def test_manual_signed_copies_and_stage_transition(monkeypatch, tmp_path, agreem
         c.execute(state.update().values(sanction=sanction))
     assert upload(1, pdf("signed"), user=6).status_code == 403
     assert upload(1, pdf("signed"), user=7).status_code == 403
+    if scenario.startswith("CONSOLIDATED"):
+        from app.modules.documents import public as documents_public
+        from app.modules.documents.services.consolidated_sanction import (
+            AGREEMENT_CODES,
+            INSURANCE_CODE,
+        )
+        from app.modules.insurance import public as insurance_public
+        from app.modules.los import public as los_public
+
+        election = {"id": 9, "election": "OPT_OUT" if scenario == "CONSOLIDATED_NO_INSURANCE" else "OPT_IN"}
+        monkeypatch.setattr(insurance_public, "get_application_election", lambda *_: election)
+        schedule = {"emi": "879.16", "schedule": [{"period": 1, "payment": "879.16"}],
+                    "apr_pct": 12, "repayment_type": "EMI"}
+        with engine.begin() as c:
+            sanction["schedule"] = schedule
+            c.execute(state.update().values(sanction=sanction))
+        monkeypatch.setattr(los_public, "current_revision", lambda *_: 0)
+        monkeypatch.setattr(los_public, "load_document_context", lambda *_: {})
+        borrower = {"key": "borrower", "role": "Borrower", "name": "Test Borrower"}
+        company = {"key": "company", "role": "Company", "name": "Test Officer"}
+        stamp = {"id": 1, "version": 1, "state_code": "TS", "amount": "50.00", "required": True,
+                 "document_type": "AGREEMENT"}
+        def rendered(slot, codes, signers, stamp_rule):
+            content = pdf("Synthetic " + slot)
+            return {"slot": slot, "pdf": content, "sha256": sha256(content).hexdigest(),
+                    "page_count": 1, "signers": signers, "stamp_rule": stamp_rule,
+                    "sections": [{"doc_code": code, "template_version_id": i+1} for i, code in enumerate(codes)]}
+        separate = scenario == "CONSOLIDATED_SEPARATE"
+        include_insurance = scenario != "CONSOLIDATED_NO_INSURANCE"
+        codes = [code for code in AGREEMENT_CODES if not (separate and code.endswith("LD-02"))]
+        plan = {"revision": 0, "schedule": schedule, "insurance_election_id": 9, "documents": [
+            rendered("agreement", codes, [borrower, company], stamp)]}
+        if include_insurance:
+            plan["documents"].append(rendered("insurance", [INSURANCE_CODE], [borrower], None))
+        if separate:
+            plan["documents"].append(rendered("kfs", ["ABFPL/PL/LD-02"], [borrower], None))
+        monkeypatch.setattr(documents_public, "render_consolidated_sanction_for_issue", lambda *a, **kw: plan)
+        path = base + "/sanction/documents/consolidated-issue"
+        request_data = {"document_language":"English", "separate_kfs":separate,
+                        "reissue_reason":"Switch to approved consolidated originals"}
+        assert client.post(path, json=request_data, headers={"X-User":"7"}).status_code == 403
+        assert client.post(path, json={"document_language":"English"}).status_code == 409
+        result = client.post(path, json=request_data)
+        assert result.status_code == 200, result.text
+        generated = result.json()["documents"]
+        assert len(generated) == 1 + include_insurance + separate
+        assert all(item["signing_method"] == "MANUAL" for item in generated)
+        assert client.post(path, json={"document_language":"English","separate_kfs":separate}).json()["status"] == "ALREADY_ISSUED"
+        election["id"] = 10
+        assert client.post(path, json={"document_language":"English","separate_kfs":separate}).status_code == 409
+        election["id"] = 9
+        assert client.post(base+"/sanction/documents/generate", json={"document_language":"English"}).status_code == 409
+        assert client.post(base+"/sanction/documents/review", json={"documents":
+            {str(doc["id"]):doc["sha256"] for doc in generated}, "remarks":"Reviewed approved terms"}).status_code == 200
+        assert client.post(base+"/acceptance", json={"mode":"ESIGN","accepted_at":date.today().isoformat()+"T00:00:00",
+            "document_language":"English","confirm_mock":True}).status_code == 409
+        def confirmed_upload(doc, reference=None):
+            form = {"confirm_upload":"true","original_sha256":doc["sha256"]}
+            if reference:
+                form["stamp_reference"] = reference
+            return client.post(base+f"/sanction/documents/{doc['id']}/signed-copy?document_language=English",
+                data=form, files={"file":("signed.pdf",pdf("Signed "+doc["slot"]),"application/pdf")})
+        assert confirmed_upload(generated[0]).status_code == 422
+        for doc in generated[:-1]:
+            assert confirmed_upload(doc, "TEST-STAMP" if doc["estamp"] else None).status_code == 200
+            with engine.connect() as c:
+                assert c.execute(select(summary.c.stage)).scalar_one() == "Sanction"
+        completed = confirmed_upload(generated[-1], "TEST-STAMP" if generated[-1]["estamp"] else None)
+        assert completed.status_code == 200, completed.text
+        assert completed.json()["next_stage"] == "Post-Ops"
+        assert completed.json()["next_step"] == "eNACH Mandate"
+        with engine.connect() as c:
+            saved = c.execute(select(state)).mappings().one()
+            assert saved["agreement"]["schedule"] == schedule
+            assert saved["esign"]["mode"] == "MANUAL"
+            assert c.execute(select(summary.c.sub_stage)).scalar_one() == "eNACH Mandate"
+            assert len(saved["sanction"]["customer_acceptance"]["signed_documents"]) == len(generated)
+            assert len(saved["sanction"]["document_issue_history"]) == 1
+            assert len(c.execute(select(docs)).all()) == 2+2*len(generated)
+        # Simulate the separately tested allocation outbox restoring the same owner.
+        monkeypatch.setattr(api, "role_codes", lambda user, *args: {"SANCTION", "POSTOPS"} if user == 5 else {"POSTOPS"})
+        with engine.begin() as c:
+            c.execute(summary.update().values(assignee_user_id=5))
+        assert client.post(base+"/agreement/generate").status_code == 409
+        monkeypatch.setenv("ENVIRONMENT", "local")
+        monkeypatch.setenv("EASEBUZZ_MODE", "MOCK")
+        mandate = client.post(base+"/enach", json={"account_reference":"TEST-ACCOUNT","remarks":"Fixture only"})
+        assert mandate.status_code == 200, mandate.text
+        assert mandate.json()["approved_emi"] == schedule["emi"]
+        signed_id = saved["sanction"]["customer_acceptance"]["signed_documents"][0]["id"]
+        with engine.begin() as c:
+            c.execute(docs.update().where(docs.c.id == signed_id).values(review_status="REJECTED"))
+        assert client.post(base+"/pre-disbursement-clearance", json={"remarks":"Fixture clearance"}).status_code == 409
+        with engine.begin() as c:
+            c.execute(docs.update().where(docs.c.id == signed_id).values(review_status="VERIFIED"))
+        cleared = client.post(base+"/pre-disbursement-clearance", json={"remarks":"Fixture clearance"})
+        assert cleared.status_code == 200, cleared.text
+        assert cleared.json()["stage"] == "QC"
+        return
     if scenario in ("CONFIGURED_MOCK", "CONFIGURED_UAT"):
         from app.modules.los import public as los_public
         people = [{"role":"borrower","name":"Test Borrower","email":"borrower@example.invalid","mobile":"9876543210"},

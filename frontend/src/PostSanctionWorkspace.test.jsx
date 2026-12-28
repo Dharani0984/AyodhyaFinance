@@ -488,3 +488,16 @@ it('renders a consolidated review PDF without issuing or advancing the case',asy
     expect(revoke).toHaveBeenCalledWith('blob:review-only');
   }finally{cleanup();URL.createObjectURL=oldCreate;URL.revokeObjectURL=oldRevoke;}
 });
+
+it('issues the approved consolidated originals, not the review PDF',async()=>{
+  const record={...base,product_code:'PERSONAL_EMPLOYEE',sub_stage:'Customer Acceptance',status:'In Progress',
+    state:{sanction:{document_language:'English',valid_until:'2099-01-01'}},sanction_access:{'los.sanction.acceptance':true}};
+  const request=vi.fn(async(path,payload)=>payload?{status:'PENDING_REVIEW'}:path.endsWith('/options')?{}:
+    path.includes('consolidated-readiness')?{ready:true,execution_enabled:true,message:'Ready to issue',slots:[]}:record);
+  render(<PostSanctionWorkspace request={request} applicationId={13} stage="Sanction" step="Sanction Order + KFS" session={{role_codes:['SANCTION']}}/>);
+  fireEvent.click(await screen.findByRole('button',{name:'Check consolidated pack'}));
+  expect(screen.queryByRole('button',{name:'Generate Sanction Order'})).toBeNull();
+  fireEvent.click(await screen.findByRole('button',{name:'Generate final documents'}));
+  await waitFor(()=>expect(request).toHaveBeenCalledWith('/los/post-sanction/cases/13/sanction/documents/consolidated-issue',
+    {document_language:'English',separate_kfs:false},'POST'));
+});
