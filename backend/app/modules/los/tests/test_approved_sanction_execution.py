@@ -48,7 +48,7 @@ def test_manual_requires_each_distinct_signed_artifact_bound_to_current_review()
     assert len(validate_manual_copies(pair,copies)) == 2
     with pytest.raises(ValueError):
         validate_manual_copies(pair, {"1":copies["1"]})
-    for invalid in ({"sha256":"source-2"},{"sha256":"signed-1"},{"source_sha256":"stale"},{"id":11}):
+    for invalid in ({"sha256":"source-2"},{"sha256":"signed-1"},{"source_sha256":"stale"},{"id":11},{"source_document_id":1}):
         with pytest.raises(ValueError):
             validate_manual_copies(pair,dict(copies,**{"2":dict(copies["2"],**invalid)}))
 

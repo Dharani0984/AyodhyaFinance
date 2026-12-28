@@ -93,3 +93,124 @@ def test_fixed_pack_rejects_review_source_even_if_marked_approved():
     from app.modules.documents.services.document_service import merge_html_templates
     with pytest.raises(ValueError, match="review-only"):
         merge_html_templates(rows, {})
+
+
+def test_signer_plan_includes_every_party_and_does_not_guess_insurance():
+    from app.modules.documents.services.consolidated_sanction import fixed_signer_plan
+    context, rows = fixture()
+    context.update(insurance_election="OPT_IN", co_applicants=[
+        {"party_id": "C1", "full_name": "Co A"}, {"party_id": "C2", "full_name": "Co B"}],
+        guarantors=[{"party_id": "G1", "full_name": "Guarantor A"},
+                    {"party_id": "G2", "full_name": "Guarantor B"}],
+        signers=[{"role": "company", "name": "Authorized Officer"}])
+    slots = fixed_pack_sections(context, rows, "EN", separate_kfs=True)
+    signers, blockers = fixed_signer_plan(context, slots)
+    assert [item["name"] for item in signers["agreement"]] == [
+        "Borrower", "Co A", "Co B", "Guarantor A", "Guarantor B", "Authorized Officer"]
+    assert [item["name"] for item in signers["kfs"]] == ["Borrower", "Co A", "Co B"]
+    assert [item["name"] for item in signers["insurance"]] == ["Borrower"]
+    assert len(blockers) == 1 and "joint-life" in blockers[0]
+
+
+def test_signer_plan_rejects_unidentified_legacy_and_duplicate_parties():
+    from app.modules.documents.services.consolidated_sanction import fixed_signer_plan
+    context, _ = fixture()
+    context.update(guarantor={"full_name": "Legacy Guarantor"}, co_applicants=[
+        {"party_id": "C1", "full_name": "Co A"}, {"party_id": "C1", "full_name": "Co B"}])
+    signers, blockers = fixed_signer_plan(context, {"agreement": []})
+    assert len(signers["agreement"]) == 2
+    assert len(blockers) == 3
+    assert any("Company" in message for message in blockers)
+
+
+def test_preview_marks_every_page_and_returns_new_hash():
+    from hashlib import sha256
+
+    from app.modules.documents.services.consolidated_sanction import mark_review_pdf
+    buf = BytesIO()
+    pdf = canvas.Canvas(buf)
+    for _ in range(2):
+        pdf.drawString(50, 700, "Synthetic agreement")
+        pdf.showPage()
+    pdf.save()
+    old = buf.getvalue()
+    result = mark_review_pdf({"pdf": old, "sha256": sha256(old).hexdigest(), "page_count": 2})
+    assert result["sha256"] == sha256(result["pdf"]).hexdigest() != sha256(old).hexdigest()
+    assert result["page_count"] == 2
+    assert all("REVIEW ONLY" in page.extract_text() for page in PdfReader(BytesIO(result["pdf"])).pages)
+
+
+@pytest.mark.parametrize("kind,value,expected", [("FLAT", "0", "0.00"),
+    ("PERCENT_OF_SANCTION", "0.5", "500.00"), ("FLAT", "-1", None),
+    ("FLAT", "NaN", None), ("UNKNOWN", "1", None)])
+def test_consolidated_stamp_rule_uses_approved_master(monkeypatch, kind, value, expected):
+    from datetime import date
+
+    from sqlalchemy import (
+        JSON,
+        Column,
+        Date,
+        Integer,
+        MetaData,
+        Numeric,
+        String,
+        Table,
+        create_engine,
+    )
+
+    from app.modules.documents.public import consolidated_stamp_rule
+    from app.shared import db
+    engine = create_engine("sqlite://")
+    metadata = MetaData()
+    rules = Table("stamp_rules", metadata, Column("id", Integer, primary_key=True),
+        Column("state_code", String), Column("document_type", String), Column("approval_status", String),
+        Column("version", Integer), Column("effective_from", Date), Column("effective_to", Date),
+        Column("rule_json", JSON), Column("cap_amount", Numeric))
+    metadata.create_all(engine)
+    monkeypatch.setattr(db, "database", lambda service: engine)
+    monkeypatch.setattr(db, "table", lambda service, name: rules)
+    context = fixture()[0] | {"execution_state": "TS"}
+    with engine.begin() as conn:
+        conn.execute(rules.insert(), [
+            {"id": 1, "state_code": "TS", "document_type": "AGREEMENT", "approval_status": "APPROVED",
+             "version": 1, "effective_from": date(2020, 1, 1), "effective_to": None, "cap_amount": None,
+             "rule_json": {"calculation": kind, "amount": value, "rate_pct": value}},
+            {"id": 2, "state_code": "TS", "document_type": "AGREEMENT", "approval_status": "DRAFT",
+             "version": 2, "effective_from": date(2020, 1, 1), "effective_to": None, "cap_amount": None,
+             "rule_json": {"calculation": "FLAT", "amount": "99"}}])
+    if expected is None:
+        with pytest.raises(ValueError, match="Correct"):
+            consolidated_stamp_rule(context, "AGREEMENT")
+    else:
+        result = consolidated_stamp_rule(context, "AGREEMENT")
+        assert result["id"] == 1 and result["amount"] == expected
+        assert result["required"] is (expected != "0.00")
+    with pytest.raises(ValueError, match="active approved"):
+        consolidated_stamp_rule(context, "KFS")
+
+
+def test_readiness_keeps_renderable_review_separate_from_signing(monkeypatch):
+    from app.modules.documents import public
+    context, rows = fixture()
+    sections = fixed_pack_sections(context, rows, "EN")
+    monkeypatch.setattr(public, "prepare_consolidated_sanction", lambda *args, **kwargs: (context, sections))
+    def missing(*args):
+        raise ValueError("No approved stamp rule")
+    monkeypatch.setattr(public, "consolidated_stamp_rule", missing)
+    result = public.consolidated_sanction_readiness(context, "EN")
+    assert result["ready"] and not result["signing_requirements_complete"]
+    assert "No approved stamp rule" in result["execution_blockers"]
+    assert result["slots"][0]["signers"][0]["key"] == "borrower"
+    assert result["slots"][0]["stamp_rule"] is None
+
+
+def test_insurer_review_is_not_rewritten(monkeypatch):
+    from app.modules.documents import public
+    from app.modules.documents.services import consolidated_sanction
+    context, rows = fixture()
+    context.update(insurance_election="OPT_IN")
+    slots = fixed_pack_sections(context, rows, "EN")
+    monkeypatch.setattr(public, "prepare_consolidated_sanction", lambda *args, **kwargs: (context, slots))
+    payload = {"pdf": b"insurer original form bytes", "sha256": "hash", "page_count": 4}
+    monkeypatch.setattr(consolidated_sanction, "render_pack_slot", lambda *args, **kwargs: payload)
+    assert public.consolidated_sanction_preview(context, "EN", "insurance") is payload

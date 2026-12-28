@@ -33,7 +33,7 @@ for (const scenario of ['decision','postops','acceptance']) test(scenario==='pos
     else if(path==='/api/workflow-master')body={configuration:{stages,products:{PERSONAL_EMPLOYEE:{...flow,tabs:['Summary','Borrower','Financial','Bureau','Bank Summary','Deviation','Query','Fees','TAT','Timeline']}}},menu_catalog:[],revision:3};
     else if(path==='/api/branches/1/cases/APP-DEMO-003')body=record;
     else if(path==='/api/branches/1/cases/APP-DEMO-003/history'||path==='/api/branches/1/cases/APP-DEMO-003/sections'||path==='/api/branches/1/cases/APP-DEMO-003/documents'||path==='/api/branches/1/cases/APP-DEMO-003/queries')body=[];
-    else if(path.endsWith('/consolidated-readiness'))body=packReady?{ready:true,execution_enabled:false,message:'Approved sections ready for review',slots:[{name:'agreement',sections:[{template_id:1,name:'Loan Agreement'}]}]}:{ready:false,execution_enabled:false,message:'Approve reusable legal section content: ABFPL/PL/LD-14'};
+    else if(path.endsWith('/consolidated-readiness'))body=packReady?{ready:true,execution_enabled:false,message:'Approved sections ready for review',execution_blockers:['Confirm insured co-applicant selection'],slots:[{name:'agreement',sections:[{template_id:1,name:'Loan Agreement'}],signers:[{key:'borrower',role:'Borrower',name:'Test Borrower'},{key:'guarantors:G1',role:'Guarantor',name:'Test Guarantor'}],stamp_rule:{state_code:'TS',required:true,amount:'50.00'}}]}:{ready:false,execution_enabled:false,message:'Approve reusable legal section content: ABFPL/PL/LD-14'};
     else if(path.endsWith('/consolidated-preview'))body={review_only:true,pdf_base64:Buffer.from('%PDF-test').toString('base64'),file_name:'REVIEW-ONLY-agreement-English.pdf',page_count:1,sha256:'a'.repeat(64)};
     else if(path.endsWith('/agreement/readiness'))body=openQueries?{ready:false,message:'Clear all outstanding case queries in the Query tab before continuing.'}:ready?{ready:true,language:'English',templates:[{id:1,title:'Consolidated loan document',version:1}]}:{ready:false,message:'Approve the Post-Ops document mapping first.'};
     else if(path.endsWith('/agreement/generate')){record.sub_stage='Agreement Verification';body={next_step:'Agreement Verification'};}
@@ -85,6 +85,9 @@ for (const scenario of ['decision','postops','acceptance']) test(scenario==='pos
     for(const width of [1366,1536,1920]){
       await page.setViewportSize({width,height:900});
       await expect(page.getByRole('link',{name:'Download review PDF'})).toBeVisible();
+      await expect(page.getByText('Guarantor: Test Guarantor')).toBeVisible();
+      await expect(page.getByText('Confirm insured co-applicant selection')).toBeVisible();
+      await expect(page.getByText('Approved stamp duty: ₹50.00 (TS)')).toBeVisible();
       expect(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth)).toBe(true);
     }
     await page.getByRole('button',{name:'Close review PDF'}).click();

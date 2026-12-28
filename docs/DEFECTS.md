@@ -326,3 +326,20 @@ gate passed. Step 4 has not started.
   remain unverified. Current local conversion is an approximate review output,
   not a customer-facing template or approved replica. Real case execution, live
   SignDesk and automatic consolidated handoff remain pending; no deployment.
+
+### Step 6: consolidated signing readiness increment
+
+- Fixed: preview readiness previously did not list actual individual signers,
+  or distinguish missing authorized company name, legacy party references,
+  joint-life insurance selection and missing approved agreement stamp rule.
+- Fixed: agreement/KFS review PDF bytes now explicitly say review-only on each
+  page, not just in the filename. Original insurer forms are not modified.
+- Fixed: explicit wrong source-document ID on a signed copy is rejected by the
+  existing manual acceptance gate (old data without this ID retains hash binding).
+- Fixed: discard a pending consolidated readiness result after switching the
+  case/language/settings.
+- Open: final approved LD-14 blank source, business confirmation of unresolved
+  fields and insurance insured-party selection; actual consolidated issue,
+  signing and transfer into Post-Ops remain disabled; do not bypass approvals
+  or use review PDFs as evidence.
+- Open: full live MySQL/Windows and live SignDesk test; no UAT/prod deployment.

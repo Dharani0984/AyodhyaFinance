@@ -667,3 +667,34 @@ case writes or vendor requests. Do not remove the review marker until the genuin
 approved legal wording, mapping, conditional decisions, dynamic schedule, layout
 and signer/stamp requirements have been independently reviewed. Word page layout,
 headers/footers and numbering are not guaranteed identical by this local conversion.
+
+### Step 6 increment: fixed per-party signing readiness
+
+Consolidated readiness now reports the required signer identities separately from
+the approved section/rendering readiness. Agreement requires the borrower, each
+saved co-applicant, each saved guarantor and the authorized company signer.
+A separate KFS lists borrower and co-applicants. Insurance lists the borrower
+and explicitly blocks signing preparation when insured co-applicant selection
+cannot be established from the existing election. A missing company signer,
+missing or duplicate party reference, or unresolved legacy singular party
+blocks signing preparation; do not guess a signer from a party's presence.
+
+The agreement uses the existing stamp-duty master with internal document type
+`AGREEMENT` and execution-state key. Require a currently approved rule, including
+an explicitly approved zero amount if no duty applies. Do not infer duty, seed
+a rate, or treat the internal document type as a vendor article/category.
+The read-only review displays rule identity and amount; it does not buy a stamp.
+Legacy KFS stamping keeps its existing policy and reads the same rule lookup.
+
+Agreement/KFS review PDFs carry an explicit review-only footer/header marking
+on every page and a hash of the resulting bytes. Preserve the standalone
+insurer original form without extra marks or pages. No review copy is registered
+as an issued PDF. Readiness and preview responses from an obsolete case/language
+selection must not populate the new selection. Existing manual copy validation
+rejects mismatched explicit source-document IDs, retaining support for legacy
+records bound by the original map key and hash.
+
+Consolidated final issuance, immutable execution manifest, signing and automatic
+Post-Ops transition remain disabled. This is not an approval of legal content,
+stamp values or insurer coverage; LD-14 blank agreement source and business
+approval of mappings remain outstanding.

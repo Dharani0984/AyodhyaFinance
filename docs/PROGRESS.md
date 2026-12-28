@@ -621,3 +621,44 @@ REVIEW ONLY text. New script/test Ruff passed, backend F821/F401 and compileall
 passed, full backend Ruff 600 existing findings; text source scan before/after
 commit. No actual MySQL/Windows, final legal approval, actual customer signing,
 or provider calls verified.
+
+### Step 6 continuation: signer and stamp validation
+
+| Existing path audited | Increment |
+| --- | --- |
+| Fixed approved-section preview | Same selection; explicit signer roster and separate signing blockers |
+| Legacy stamp rule master and KFS lookup | Shared active approved rule lookup; consolidated agreement reads its own state/type rule |
+| Existing manual signed-copy acceptance | Reject explicit source-ID mismatch without losing legacy evidence |
+| Review-only PDF rendering and UI | Distinct watermark/hash for agreement/KFS; preserve insurance; ignore stale readiness responses |
+
+No migrations, seed changes, existing signed-document mutation or new execution
+routes. No live transport or stamp purchase. Final legal agreement LD-14 blank
+source, confirmed mappings and insured-party/approved stamp details remain
+necessary for a complete operational Step 6.
+
+Manual check: log in with an Admin account and review the existing Stamp Duty
+Rules master for the actual approved execution state and internal AGREEMENT
+document type (no fabricated amount). Log in as the authorized Sanction officer,
+open a Credit-approved case with an issued sanction, go to Sanction Order + KFS,
+select language and Check consolidated pack. If content is absent, readiness must
+identify missing approved sections. With fully approved fixture content, expect
+the Agreement signer list including each saved co-applicant/guarantor and
+company, and a separate KFS list if selected. Missing stamp or insured-party
+details must appear in Before signing. Render and download the Agreement review
+copy; every page is marked REVIEW ONLY, and no issued records or stage changes
+occur. Existing manual acceptance still requires the reviewed original and
+correct signed copy for each document. Step 7 has not started.
+
+Verification: full backend pytest 487 passed, 8 subtests passed, 20 warnings
+(run started before the final two service tests and stamp-lookup refactor);
+focused backend API/service 33 passed, followed by final focused unit suite
+25 passed including the last two tests. Frontend initial run 216 passed and
+one existing unrelated template-editor test timed out with concurrent suites;
+full rerun with two workers and 15-second timeout: 217 passed (43 files).
+Vite build passed (existing large-chunk warning). Chromium Playwright 23
+passed, 4 skipped (real MySQL), with the changed Sanction view checked at
+1366, 1536 and 1920 px. Ruff F821/F401 and compileall passed; full backend
+Ruff remains at 600 baseline findings. NUL/BOM source checks before and after
+commit. No live MySQL or Windows execution here. Demo logins: SUPER01 for
+master inspection, authorized assigned DEMO_WORKFLOW001 or SANCTION001 for
+readiness; use the existing local DEMO_EMPLOYEE_PASSWORD.

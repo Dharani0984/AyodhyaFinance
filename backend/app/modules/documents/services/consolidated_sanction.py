@@ -3,6 +3,9 @@
 Use only server-approved legal section templates. Reference PDFs supplied by
 the business are samples, never an application-specific source of customer data.
 """
+from hashlib import sha256
+from io import BytesIO
+
 from app.modules.documents.services.document_service import (
     merge_html_templates,
     validate_document_pack,
@@ -93,3 +96,71 @@ def render_fixed_pack(context, templates, language, *, separate_kfs=False, pdf_r
     slots = fixed_pack_sections(context, templates, language, separate_kfs=separate_kfs)
     return {slot: render_pack_slot(context, slot, sections, pdf_renderer=pdf_renderer)
             for slot, sections in slots.items()}
+
+
+def fixed_signer_plan(context, slots):
+    """Describe actual parties, never collapse several people into one role."""
+    blockers = []
+    roster = {}
+    def party(role, item, key):
+        name = str(item.get("full_name") or item.get("name") or "").strip()
+        if not name or not key or key in roster:
+            blockers.append(f"Confirm the name and unique party reference for {role}.")
+            return None
+        roster[key] = {"key": key, "role": role, "name": name}
+        return roster[key]
+
+    borrower = party("Borrower", context.get("application") or {}, "borrower")
+    def group(role, source, legacy, required):
+        people = context.get(source) or []
+        if not people and context.get(legacy):
+            # Historic singular records remain visible but cannot silently stand
+            # in for a list of independently identified signing parties.
+            blockers.append(f"Confirm {role} identities in Co-applicants and guarantors.")
+            return []
+        if required and not people:
+            blockers.append(f"Add the required {role} in Application.")
+        result = []
+        for person in people:
+            identifier = str(person.get("party_id") or "").strip()
+            entry = party(role, person, f"{source}:{identifier}" if identifier else "")
+            if entry:
+                result.append(entry)
+        return result
+
+    co = group("Co-applicant", "co_applicants", "co_borrower", context.get("co_borrower_required"))
+    guarantors = group("Guarantor", "guarantors", "guarantor", context.get("guarantor_required"))
+    company_signers = [s for s in context.get("signers") or [] if s.get("role") == "company"]
+    company = party("Company", company_signers[0] if len(company_signers) == 1 else {}, "company")
+    primary = [borrower] if borrower else []
+    signers = {"agreement": primary + co + guarantors + ([company] if company else [])}
+    if "kfs" in slots:
+        signers["kfs"] = primary + co
+    if "insurance" in slots:
+        signers["insurance"] = primary[:]
+        if co:
+            # Existing election schema has no reliable joint-life party selection.
+            # Do not guess from a co-applicant's presence or first row.
+            blockers.append("Confirm the insured co-applicant selection with the insurance provider; joint-life details are not recorded.")
+    return signers, blockers
+
+
+def mark_review_pdf(result):
+    """Mark agreement/KFS preview bytes themselves, not just the download name."""
+    from pypdf import PdfReader, PdfWriter
+    from reportlab.pdfgen import canvas
+
+    writer = PdfWriter(clone_from=PdfReader(BytesIO(result["pdf"])))
+    for page in writer.pages:
+        overlay = BytesIO()
+        width, height = float(page.mediabox.width), float(page.mediabox.height)
+        pdf = canvas.Canvas(overlay, pagesize=(width, height))
+        pdf.setFillColorRGB(0.55, 0.1, 0.1)
+        pdf.setFont("Helvetica-Bold", 9)
+        pdf.drawCentredString(width / 2, height - 15, "REVIEW ONLY - NOT ISSUED FOR SIGNING")
+        pdf.save()
+        page.merge_page(PdfReader(BytesIO(overlay.getvalue())).pages[0])
+    output = BytesIO()
+    writer.write(output)
+    content = output.getvalue()
+    return dict(result, pdf=content, sha256=sha256(content).hexdigest())

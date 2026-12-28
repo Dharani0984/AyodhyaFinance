@@ -124,7 +124,8 @@ def validate_manual_copies(pair, copies):
     ids = set()
     for key, source in expected.items():
         copy = copies[key]
-        if (copy.get("source_sha256") != source["sha256"] or not copy.get("id")
+        if (copy.get("source_document_id", source["id"]) != source["id"]
+                or copy.get("source_sha256") != source["sha256"] or not copy.get("id")
                 or not copy.get("sha256") or copy["sha256"] == source["sha256"]
                 or copy["sha256"] in hashes or copy["id"] in ids):
             raise ValueError("Signed copies do not match the current reviewed documents")

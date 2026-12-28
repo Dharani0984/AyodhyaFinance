@@ -20,20 +20,29 @@ def is_application_pack_signed(application_id):
 __all__ = ["create_router", "is_application_pack_signed", "approved_kfs_stamp_amount", "render_approved_sanction_documents", "render_configured_sanction_documents", "prepare_workflow_documents", "prepare_configured_postops", "has_approved_postops_policy", "render_post_disbursal", "render_configured_postops", "select_sanction_templates", "PDFRendererUnavailable", "consolidated_sanction_readiness", "consolidated_sanction_preview"]
 
 
-def approved_kfs_stamp_amount(state_code, sanctioned_amount):
-    """Resolve only currently approved KFS stamp duty, using the existing master."""
+def _active_approved_stamp_rule(state_code, document_type):
     from datetime import date
-    from decimal import Decimal
+
     from sqlalchemy import select
+
     from app.shared.db import database, table
+
     rules = table("documents", "stamp_duty_rules")
     today = date.today()
     with database("documents").connect() as conn:
         rule = conn.execute(select(rules).where(
-            rules.c.state_code == state_code, rules.c.document_type == "KFS",
+            rules.c.state_code == state_code, rules.c.document_type == document_type,
             rules.c.approval_status == "APPROVED", rules.c.effective_from <= today
-        ).order_by(rules.c.version.desc()).limit(1)).mappings().one_or_none()
-    if not rule or (rule["effective_to"] and rule["effective_to"] < today):
+        ).order_by(rules.c.version.desc(), rules.c.id.desc()).limit(1)).mappings().one_or_none()
+    return rule if rule and (not rule["effective_to"] or rule["effective_to"] >= today) else None
+
+
+def approved_kfs_stamp_amount(state_code, sanctioned_amount):
+    """Resolve only currently approved KFS stamp duty, using the existing master."""
+    from decimal import Decimal
+
+    rule = _active_approved_stamp_rule(state_code, "KFS")
+    if not rule:
         raise ValueError("Configure an effective approved KFS stamp duty rule for this state")
     formula = rule["rule_json"]
     if formula.get("calculation") == "FLAT":
@@ -196,15 +205,65 @@ def prepare_consolidated_sanction(context, language, *, separate_kfs=False):
 
 
 def consolidated_sanction_readiness(context, language, *, separate_kfs=False):
-    _, sections = prepare_consolidated_sanction(context, language, separate_kfs=separate_kfs)
-    return {"ready": True, "slots": [{"name": slot, "sections": [
-        {"code": row["doc_code"], "name": row["title"], "template_id": row["id"]}
-        for row, _ in items]} for slot, items in sections.items()]}
+    from app.modules.documents.services.consolidated_sanction import fixed_signer_plan
+    context, sections = prepare_consolidated_sanction(context, language, separate_kfs=separate_kfs)
+    signers, blockers = fixed_signer_plan(context, sections)
+    stamp = {}
+    # The consolidated agreement is the stamped instrument; a separate KFS
+    # and insurer form retain their own approved content. Never infer duty.
+    try:
+        stamp["agreement"] = consolidated_stamp_rule(context, "AGREEMENT")
+    except ValueError as exc:
+        blockers.append(str(exc))
+    return {"ready": True, "signing_requirements_complete": not blockers, "execution_blockers": blockers,
+        "slots": [{"name": slot, "signers": signers[slot], "stamp_rule": stamp.get(slot),
+            "sections": [{"code": row["doc_code"], "name": row["title"], "template_id": row["id"]}
+                         for row, _ in items]} for slot, items in sections.items()]}
+
+
+def consolidated_stamp_rule(context, document_type):
+    """Read current approved stamp master; zero must be an explicit rule."""
+    from decimal import Decimal, InvalidOperation
+
+    state_code = context.get("execution_state")
+    if not state_code:
+        raise ValueError("Confirm the execution state in Application KYC before signing.")
+    rule = _active_approved_stamp_rule(state_code, document_type)
+    if not rule:
+        raise ValueError(f"Configure an active approved {document_type} stamp rule for the execution state.")
+    try:
+        formula = rule["rule_json"]
+        kind = formula.get("calculation")
+        if kind == "FLAT":
+            amount = Decimal(str(formula["amount"]))
+        elif kind == "PERCENT_OF_SANCTION":
+            rate = Decimal(str(formula["rate_pct"]))
+            principal = Decimal(str(context["approved_credit"]["amount"]))
+            if not rate.is_finite() or not 0 <= rate <= 100 or not principal.is_finite() or principal <= 0:
+                raise ValueError()
+            amount = principal * rate / 100
+        else:
+            raise ValueError()
+        if not amount.is_finite() or amount < 0:
+            raise ValueError()
+        if rule["cap_amount"] is not None:
+            cap = Decimal(str(rule["cap_amount"]))
+            if not cap.is_finite() or cap < 0:
+                raise ValueError()
+            amount = min(amount, cap)
+        amount = amount.quantize(Decimal("0.01"))
+    except (InvalidOperation, KeyError, TypeError, ValueError, AttributeError):
+        raise ValueError(f"Correct the approved {document_type} stamp rule in Masters.") from None
+    return {"id": rule["id"], "version": rule["version"], "state_code": state_code,
+            "document_type": document_type, "amount": str(amount), "required": amount > 0}
 
 
 def consolidated_sanction_preview(context, language, slot, *, separate_kfs=False):
-    from app.modules.documents.services.consolidated_sanction import render_pack_slot
+    from app.modules.documents.services.consolidated_sanction import mark_review_pdf, render_pack_slot
+
     context, sections = prepare_consolidated_sanction(context, language, separate_kfs=separate_kfs)
     if slot not in sections:
         raise ValueError("This document does not apply to the current case and language.")
-    return render_pack_slot(context, slot, sections[slot])
+    result = render_pack_slot(context, slot, sections[slot])
+    # Do not write anything extra on an insurer's original form.
+    return result if slot == "insurance" else mark_review_pdf(result)
