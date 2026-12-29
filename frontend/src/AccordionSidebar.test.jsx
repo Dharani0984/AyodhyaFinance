@@ -74,3 +74,14 @@ it('highlights only the viewed step when the workflow current step differs',()=>
   expect(screen.getByRole('button',{name:'Generation'}).getAttribute('aria-current')).toBeNull();
   expect(screen.getByRole('button',{name:'Verification'}).getAttribute('aria-current')).toBe('page');
 });
+
+it('keeps the mobile navigation open when selection is cancelled by a draft guard',()=>{
+  const onSelect=vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true);
+  const onNavigate=vi.fn(),onCloseMobile=vi.fn();
+  render(<AccordionSidebar items={[{id:'dashboard',label:'Dashboard',onSelect}]} mobileOpen onNavigate={onNavigate} onCloseMobile={onCloseMobile}/>);
+  const button=screen.getByRole('button',{name:'Dashboard'});
+  fireEvent.click(button);
+  expect(onNavigate).not.toHaveBeenCalled();expect(onCloseMobile).not.toHaveBeenCalled();
+  fireEvent.click(button);
+  expect(onNavigate).toHaveBeenCalledOnce();expect(onCloseMobile).toHaveBeenCalledOnce();
+});

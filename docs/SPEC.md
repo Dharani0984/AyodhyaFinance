@@ -840,3 +840,27 @@ requests and focus restoration. The Product variant and local master-tab
 switches and Open Documents master route entry also use the product guard.
 This does not introduce a global SPA navigation guard or change workflow
 approval actions, and is not exhaustive mobile or Windows/MySQL acceptance.
+
+### Step 8 — workspace navigation and inline master drafts
+
+The workspace shell checks registered open master editors before user-initiated
+sidebar/admin navigation (including admin screen changes), global search,
+workspace-register navigation, branch selection and explicit sign-out. A
+pending save/review prevents departure and shows a readable reason; dirty
+editors share one confirmation. Cancel preserves editors, values, branch
+and navigation UI; accepting discards the registered unsaved drafts without
+submitting them. A clean editor does not prompt. Browser reload/leave uses
+the existing native beforeunload warning; forced session expiry and loss of
+branch authorization are not intercepted. This is not a universal browser
+history or case autosave guard.
+
+Register the existing protected master drawers and the inline Loan Number
+Formats and Workflow Master editors. Loan format fields and change reason
+compare against the loaded product; switching product, Refresh/Retry and
+reviewing a pending revision cannot silently discard a local draft.
+Successful submission remains maker-checker controlled; a failed save
+retains the form, and pending writes disable competing editor inputs.
+Workflow Master retains edited configuration across its own stage/product
+tabs, tracks the acknowledged submitted configuration and unadded custom
+menu/submenu text, and protects pending review actions from silently
+overwriting edits. Existing approval predicates and payloads are unchanged.

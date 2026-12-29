@@ -417,3 +417,11 @@ gate passed. Step 4 has not started.
 | UI8-13 | High | Edit a bespoke master, product mapping, stamping rule or team name and close the editor with Close/Escape or its supported backdrop. | Shared draft comparison and discard confirmation for audited editors; generic drawer retains its existing dirty guard. Product variant/local master switches guarded. |
 | UI8-14 | Medium | Attempt to close an audited master while its save/action is pending, or leave/reload the browser with a dirty editor. | Busy close blocked and browser beforeunload registered only for open dirty/busy editors; native browser behavior applies. |
 | UI8-15 | Medium | Revert a numeric field or a document party/product selection to its original value. | Normalize product/charge numeric field values and compare document/mapping sets in stable order. Other un-audited field representations and global SPA navigation remain open. |
+
+### Step 8 — workspace navigation and inline master drafts
+
+| ID | Severity | Reproduction | Status |
+| --- | --- | --- | --- |
+| UI8-16 | High | Edit an audited master then use shell navigation/search, branch selection or explicit sign-out to leave without saving. | Workspace-scoped registration checks dirty and pending editors; one confirmation, cancellation keeps the editor and mobile navigation, busy departure is blocked. Browser history, forced session/branch changes and unaudited inline forms are outside this guard. |
+| UI8-17 | High | Edit Loan number formats, switch product or refresh; the value can be overwritten and the change reason can carry to another product. | Compare the loaded product values and reason, guard product switching/refresh/review and reset from the chosen product only after confirmation or an acknowledged save. Pending load/write disables competing controls. |
+| UI8-18 | High | Edit the Workflow master or type an unadded custom menu and leave through the shell or review a pending revision. | Track configuration and unadded menu text; protect departure/review, retain across in-editor tabs, mark acknowledged draft clean and prevent editing while save/review is pending. |

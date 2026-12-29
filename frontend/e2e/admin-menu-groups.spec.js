@@ -266,3 +266,70 @@ test('bespoke document editor retains focus across a blocking error and fits a n
   await expect(editor).toHaveCount(0);
   await expect(opener).toBeFocused();
 });
+
+test('loan format and workflow drafts are protected during shell navigation',async({page})=>{
+  await openAdmin(page);
+  const fixture={configuration:{products:{PERSONAL_EMPLOYEE:{credit_workspace:{loan_number_format:'AF{YY}{SEQ:05d}',enabled:true}}},stages:[{code:'Pre-Ops',label:'Pre-Ops',sort_order:1,menus:[],sub_stages:['KYC Verification'],entry_substage:'KYC Verification'}]},menu_catalog:[],revision:1,can_edit:true};
+  let releaseWrite,writeStarted=false;
+  const writeGate=new Promise(resolve=>{releaseWrite=resolve;});
+  await page.route('**/api/workflow-master',async route=>{
+    if(route.request().method()==='PUT'){
+      writeStarted=true;
+      await writeGate;
+      return route.fulfill({json:{pending:{id:2,revision:2,maker_id:1}}});
+    }
+    return route.fulfill({json:fixture});
+  });
+  // Reload the fixture session so the shared workflow master reads the same data.
+  await page.reload();
+  await page.getByRole('button',{name:'Masters',exact:true}).click();
+  await page.getByRole('button',{name:'Loan number formats',exact:true}).click();
+  const format=page.getByLabel(/Default format/);
+  await expect(format).toHaveValue('AF{YY}{SEQ:05d}');
+  await format.fill('FIXTURE{YY}{SEQ:05d}');
+  for(const [width,height] of [[1366,768],[1536,864],[1920,1080]]){
+    await page.setViewportSize({width,height});
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth+1)).toBeTruthy();
+  }
+  page.once('dialog',dialog=>dialog.dismiss());
+  await page.getByRole('button',{name:'Dashboard',exact:true}).click();
+  await expect(format).toHaveValue('FIXTURE{YY}{SEQ:05d}');
+  page.once('dialog',dialog=>dialog.dismiss());
+  await page.getByLabel('Search workspace').fill('fixture');
+  await page.getByLabel('Search workspace').press('Enter');
+  await expect(format).toHaveValue('FIXTURE{YY}{SEQ:05d}');
+  page.once('dialog',dialog=>dialog.accept());
+  await page.getByRole('button',{name:'Dashboard',exact:true}).click();
+  await expect(format).toHaveCount(0);
+  await page.getByRole('button',{name:'Settings',exact:true}).first().click();
+  await page.getByRole('button',{name:'Workflow master',exact:true}).click();
+  const enabled=page.getByRole('checkbox',{name:'Credit workspace enabled for this product'});
+  await expect(enabled).toBeChecked();
+  for(const [width,height] of [[1366,768],[1536,864],[1920,1080]]){
+    await page.setViewportSize({width,height});
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth+1)).toBeTruthy();
+    if(width===1366)await page.screenshot({path:test.info().outputPath('workflow-master-1366.png')});
+  }
+  await enabled.uncheck();
+  page.once('dialog',dialog=>dialog.dismiss());
+  await page.getByRole('button',{name:'Dashboard',exact:true}).click();
+  await expect(enabled).not.toBeChecked();
+  await enabled.check();
+  // Reverting to loaded values makes navigation clean, without any dialog.
+  await page.getByRole('button',{name:'Dashboard',exact:true}).click();
+  await expect(enabled).toHaveCount(0);
+  await page.getByRole('button',{name:'Settings',exact:true}).first().click();
+  await page.getByRole('button',{name:'Workflow master',exact:true}).click();
+  await enabled.uncheck();
+  await page.getByRole('button',{name:'Save workflow master'}).click();
+  await expect.poll(()=>writeStarted).toBe(true);
+  try{
+    await page.getByRole('button',{name:'Dashboard',exact:true}).click();
+    await expect(page.getByText('Wait for the current save or review action to finish before leaving.')).toBeVisible();
+    await expect(page.getByRole('heading',{name:'Workflow master',exact:true})).toBeVisible();
+  }finally{releaseWrite();}
+  await expect(page.getByText('Pending approval · not active')).toBeVisible();
+  // The acknowledged submission is clean even though the active revision is unchanged.
+  await page.getByRole('button',{name:'Dashboard',exact:true}).click();
+  await expect(enabled).toHaveCount(0);
+});

@@ -65,7 +65,7 @@ export default function AccordionSidebar({items = [], collapsed = false, ariaLab
 
   const navigate = item => {
     if (item.disabled || item.locked) return;
-    item.onSelect?.();
+    if(item.onSelect?.()===false)return;
     onNavigate?.(item);
     setFlyoutId(null);
     onCloseMobile?.();

@@ -960,3 +960,64 @@ Required desktop sizes exercised; inspected the narrow 390x844 document
 editor screenshot and confirmed the failed-save name remained. The test
 canceled then confirmed discard and restored focus. Text scan: 555 tracked
 files including HEAD, index and worktree; repeat before/after commit.
+
+## Step 8 — workspace navigation and inline master drafts
+
+Base development commit da70a8ed4f62cf1220feadd3c838488deb1bc180;
+local clean tree matched remote 45b29b3675d9ff30188703fdb18c0440a12028e4.
+Previous GitHub CI 52518806487 completed successfully.
+
+- Added workspace-local draft registration via a React provider. Existing
+  guarded Product, Charge, Documents, Policy, Template, Stamp Rule, Team Name
+  and generic master editors register when open. Shell navigation checks for
+  pending actions first, then asks once about unsaved drafts. Cancel leaves
+  the editor in place, including mobile navigation; confirm discards via
+  existing close/reset handlers without submitting. Explicit sign-out,
+  workspace search and branch selector use the same check.
+- Loan Number Formats compares loaded product fields and change reason;
+  product switch/refresh/review is guarded, switching resets reason and
+  previous values, pending inputs/actions are disabled and failure retains the
+  draft. Existing maker/checker payloads are unchanged.
+- Workflow Master registers configuration changes and typed, unadded custom
+  menu/submenu drafts. In-editor stage/product tabs keep the same draft;
+  acknowledged save marks the submitted configuration clean. Pending
+  save/review blocks editing and departure. Existing approval requests,
+  role predicates, routes and business rules remain unchanged.
+- No universal SPA/history guard, forced session expiry/authorization
+  override or customer autosave changes. Other inline forms still require
+  audit, including unmounted legacy routes. No backend, DB, UAT, production
+  or vendor changes.
+
+Verification: isolated Linux full backend (PYTHONPATH=backend python -m
+pytest -q) 494 passed, 8 subtests, 20 warnings (97.70s).
+Focused Vitest 20 passed in 4 files (8.66s); final full Vitest
+(npm test -- --maxWorkers=2 --testTimeout=15000) 234 passed in 44 files
+(80.29s). Focused Chromium navigation fixture passed (13.9s including startup).
+Ruff F821/F401 passed for backend and scripts/local_los.py; compileall passed;
+full backend Ruff remains 600 existing findings.
+
+Windows manual: in an existing clean development checkout,
+`git pull --ff-only origin development`, `npm --prefix frontend ci`,
+then `scripts/test.ps1`. Use SUPER01/authorized Super Admin and an isolated
+test DB, not actual customer records. Open Loan Number Formats and Workflow
+Master at 1366x768, 1536x864, 1920x1080; verify edit → sidebar/Search/branch
+switch/sign-out cancel retains the draft; accept discards without a request;
+revert to loaded values then leave without a prompt. On Loan Number Formats
+test product change and Refresh/Retry, failed save retention and pending
+action blocking. On Workflow Master test product/stage tabs retain edits,
+typed unadded custom menu, pending-action blocking and maker/checker gates.
+Repeat existing master drawers and assigned workflow-user checks. Real
+Windows/MySQL, full mobile, remaining unaudited inline controls and actual
+Easebuzz/provider integration remain pending. Stop before Step 9.
+
+Final npm run build passed (8.14s; existing lucide directive and bundle-size
+warnings). Full isolated Chromium fixture suite
+(PLAYWRIGHT_CHROMIUM_PATH=/tmp/chromium npx playwright test --workers=2
+--timeout=60000) 30 passed, 4 real-MySQL skips (1.4m). Following this run,
+expanded the navigation regression test only (no production source change)
+to cover Workflow Master at 1366x768, 1536x864, 1920x1080, a fixture pending
+write blocking shell departure and an acknowledged maker submission allowing
+clean departure. Extended focused test passed (13.4s); inspected 1366x768
+Workflow Master screenshot. Both inline masters checked at all three desktop
+sizes. NUL/BOM scan: 557 tracked text files in HEAD/index/worktree; repeat
+before/after commit.

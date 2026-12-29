@@ -1,4 +1,5 @@
 import React, {useEffect, useId, useMemo, useRef, useState} from 'react';
+import {useRegisterDraftGuard} from '../DraftNavigation';
 
 export function StatusChip({value, needsReview=false}) {
   const raw = String(value || 'ACTIVE').toUpperCase();
@@ -130,6 +131,7 @@ export function useDraftBaseline(value,normalize=value=>value){
 // All user-initiated ways of leaving an editor use the same guard.
 // Programmatic close after a successful save does not ask to discard.
 export function useDiscardGuard({open,dirty=false,busy=false,onClose}){
+  useRegisterDraftGuard({open,dirty,busy,discard:onClose});
   function allowDiscard(){return !busy&&(!dirty||window.confirm('Discard unsaved changes?'));}
   function close(){if(allowDiscard()){onClose?.();return true;}return false;}
   useEffect(()=>{if(!open||(!dirty&&!busy))return;const before=event=>{event.preventDefault();event.returnValue='';};window.addEventListener('beforeunload',before);return()=>window.removeEventListener('beforeunload',before);},[open,dirty,busy]);
