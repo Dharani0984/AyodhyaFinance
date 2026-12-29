@@ -1,4 +1,4 @@
-import React, {useEffect, useMemo, useState} from 'react';
+import React, {useEffect, useId, useMemo, useRef, useState} from 'react';
 
 export function StatusChip({value, needsReview=false}) {
   const raw = String(value || 'ACTIVE').toUpperCase();
@@ -65,16 +65,67 @@ export function DataTable({rows=[], columns=[], rowKey='id', onOpen, onDelete, l
   </section>;
 }
 
+// Treat stacked drawers/confirmations as modal keyboard scopes. Only the
+// topmost scope handles Tab, Escape and focus recovery.
+const modalStack=[];
+const focusSelector='button:not(:disabled), [href], input:not(:disabled):not([type="hidden"]), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
+function modalFocusables(root){
+  return Array.from(root.querySelectorAll(focusSelector)).filter(node=>{
+    if(node.tabIndex<0||node.closest('[hidden],[inert],[aria-hidden="true"]'))return false;
+    for(let current=node;current&&current!==root;current=current.parentElement){
+      const style=window.getComputedStyle(current);
+      if(style.display==='none'||style.visibility==='hidden')return false;
+    }
+    return true;
+  });
+}
+function useModalFocus(open,onEscape){
+  const rootRef=useRef(null),escapeRef=useRef(onEscape);
+  escapeRef.current=onEscape;
+  useEffect(()=>{
+    if(!open||!rootRef.current)return;
+    const root=rootRef.current,previous=document.activeElement;
+    modalStack.push(root);
+    const isTop=()=>modalStack.at(-1)===root;
+    const focusStart=()=>{(root.querySelector('[data-modal-initial-focus]')||modalFocusables(root)[0]||root).focus();};
+    focusStart();
+    const keydown=event=>{
+      if(!isTop())return;
+      if(event.key==='Escape'){event.preventDefault();escapeRef.current?.();return;}
+      if(event.key!=='Tab')return;
+      const candidates=modalFocusables(root),first=candidates[0],last=candidates.at(-1);
+      if(!first){event.preventDefault();root.focus();return;}
+      if(!root.contains(document.activeElement)||(event.shiftKey&&document.activeElement===first)||(!event.shiftKey&&document.activeElement===last)){
+        event.preventDefault();(event.shiftKey?last:first).focus();
+      }
+    };
+    const focusin=event=>{if(isTop()&&!root.contains(event.target))focusStart();};
+    document.addEventListener('keydown',keydown);
+    document.addEventListener('focusin',focusin);
+    return ()=>{
+      document.removeEventListener('keydown',keydown);
+      document.removeEventListener('focusin',focusin);
+      const index=modalStack.lastIndexOf(root);
+      if(index>=0)modalStack.splice(index,1);
+      if(previous?.isConnected&&(!modalStack.length||modalStack.at(-1).contains(previous)))previous.focus();
+    };
+  },[open]);
+  return rootRef;
+}
+
 export function FormDrawer({title,open,dirty=false,onClose,children,footer}) {
+  function close(){if(dirty&&!window.confirm('Discard unsaved changes?'))return;onClose?.();}
+  const ref=useModalFocus(open,close);
   useEffect(()=>{if(!open||!dirty)return;const before=event=>{event.preventDefault();event.returnValue='';};window.addEventListener('beforeunload',before);return()=>window.removeEventListener('beforeunload',before);},[open,dirty]);
   if(!open)return null;
-  function close(){if(dirty&&!window.confirm('Discard unsaved changes?'))return;onClose?.();}
-  return <div className="admin-drawer-backdrop" onMouseDown={event=>event.target===event.currentTarget&&close()}><aside className="admin-drawer" role="dialog" aria-modal="true" aria-label={title}><header><div><span className="eyebrow">MASTER RECORD</span><h2>{title}</h2></div><button type="button" aria-label="Close drawer" className="secondary" onClick={close}>Close</button></header><div className="admin-drawer-content">{children}</div>{footer&&<footer>{footer}</footer>}</aside></div>;
+  return <div className="admin-drawer-backdrop" onMouseDown={event=>event.target===event.currentTarget&&close()}><aside ref={ref} tabIndex={-1} className="admin-drawer" role="dialog" aria-modal="true" aria-label={title}><header><div><span className="eyebrow">MASTER RECORD</span><h2>{title}</h2></div><button type="button" aria-label="Close drawer" className="secondary" data-modal-initial-focus onClick={close}>Close</button></header><div className="admin-drawer-content">{children}</div>{footer&&<footer>{typeof footer==='function'?footer(close):footer}</footer>}</aside></div>;
 }
 
 export function ConfirmDialog({open,title='Confirm change',message,reason,requiresReason=false,onReasonChange,onCancel,onConfirm,busy=false}) {
+  const id=useId(),ref=useModalFocus(open,onCancel);
+  const disabled=busy||(requiresReason&&(reason||'').trim().length<5);
   if(!open)return null;
-  return <div className="admin-dialog-backdrop"><section className="admin-confirm" role="alertdialog" aria-modal="true" aria-labelledby="confirm-title"><h2 id="confirm-title">{title}</h2><p>{message}</p>{requiresReason&&<label>Reason<textarea required minLength="5" maxLength="1000" value={reason||''} onChange={event=>onReasonChange?.(event.target.value)} placeholder="Enter a clear reason"/></label>}<div className="button-row"><button type="button" className="secondary" onClick={onCancel}>Cancel</button><button type="button" className="accent" disabled={busy||(requiresReason&&(reason||'').trim().length<5)} onClick={onConfirm}>{busy?'Working…':'Confirm'}</button></div></section></div>;
+  return <div className="admin-dialog-backdrop"><section ref={ref} tabIndex={-1} className="admin-confirm" role="alertdialog" aria-modal="true" aria-labelledby={id} aria-describedby={id+'-message'}><h2 id={id}>{title}</h2><p id={id+'-message'}>{message}</p>{requiresReason&&<label>Reason<textarea required minLength="5" maxLength="1000" value={reason||''} onChange={event=>onReasonChange?.(event.target.value)} placeholder="Enter a clear reason"/></label>}<div className="button-row"><button type="button" className="secondary" data-modal-initial-focus onClick={onCancel}>Cancel</button><button type="button" className="accent" disabled={disabled} aria-describedby={disabled?id+'-blocked':undefined} onClick={onConfirm}>{busy?'Working…':'Confirm'}</button>{disabled&&<small id={id+'-blocked'} className="workflow-reason action-block-reason">{busy?'An action is in progress.':'Enter a reason of at least five characters.'}</small>}</div></section></div>;
 }
 
 export function DiffViewer({oldValue,newValue}) {

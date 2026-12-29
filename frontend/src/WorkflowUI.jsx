@@ -141,6 +141,16 @@ export function ExplainedAction({reason,children,...props}) {
     {reason&&<small role="status" id={id} className="workflow-reason">{reason}</small>}</>;
 }
 
+// Keep business predicates explicit: explanations never enable or disable
+// the action independently of its original disabled value.
+export function GuardedAction({disabled,reason,children,...props}) {
+  const id=useId();
+  const explanation=disabled&&reason;
+  const description=[props['aria-describedby'],explanation?id:null].filter(Boolean).join(' ')||undefined;
+  return <><button {...props} disabled={disabled} aria-describedby={description}>{children}</button>
+    {explanation&&<small id={id} className="workflow-reason action-block-reason">{reason}</small>}</>;
+}
+
 // A presentation-only reminder of the server-reported workflow position.
 // Inspecting another step never changes the current workflow or its access rules.
 export function CurrentWorkflowPosition({stage,step,viewedStage,viewedStep}) {

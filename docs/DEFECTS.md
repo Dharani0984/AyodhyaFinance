@@ -392,3 +392,11 @@ gate passed. Step 4 has not started.
 | UI8-03 | Medium | Open Credit Allocation without choosing an analyst, or Pre-Sanction without a condition and remarks; disabled controls lack a clear inline explanation. | Current predicates unchanged; explanatory notices added and fixture tests cover missing selection/conditions. Other disabled actions remain to be audited. |
 | UI8-04 | Medium | Run CI binary-download test in an environment where Response and global Blob use different constructors. | Existing GitHub CI failure observed before Step 8; updated test to verify bytes/size/media type rather than constructor identity, without altering production API client. Windows CI rerun pending. |
 | UI8-05 | Medium | Audit every screen/drawer, action reason, focus order, mobile layout and seeded live workflow at all required desktop widths. | Open: representative fixture case screens covered; exhaustive live screen and accessibility review not complete. |
+
+### Step 8 — action feedback and master drawer increment
+
+| ID | Severity | Reproduction | Status |
+| --- | --- | --- | --- |
+| UI8-06 | Medium | Inspect gated CAM, Credit Approval, Application, Pre-Ops, Sanction, Post-Ops, QC and Disbursal actions without the required inputs/permission. The disabled button alone does not tell the operator what to do. | Added accessible inline reasons to audited controls without changing existing predicates. Tests exercise a blocked QC action and pinned eNACH owner. Other controls remain to be audited. |
+| UI8-07 | High | Edit a generic master record and close it using the footer rather than the header; unsaved changes can be discarded without the existing warning. | Footer now delegates to the drawer's existing dirty-confirmation handler. |
+| UI8-08 | Medium | Open a shared master drawer or confirmation and navigate by keyboard. Focus may leave the modal; Escape and returning focus to the opener are inconsistent. | Added modal focus management, initial safe control, keyboard containment and restoration. Shared component tests and browser coverage added. Bespoke dialogs remain open for review. |

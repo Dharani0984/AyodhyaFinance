@@ -35,6 +35,7 @@ describe('shared admin components',()=>{
     fireEvent.click(screen.getByRole('button',{name:'Close drawer'}));
     expect(window.confirm).toHaveBeenCalled();
     expect(onClose).not.toHaveBeenCalled();
+    vi.restoreAllMocks();
   });
 });
 
@@ -44,4 +45,32 @@ it('filters current references by type without exposing a draft filter',()=>{
   fireEvent.change(screen.getByLabelText('Filter by Type'),{target:{value:'PARTNER'}});
   expect(screen.queryByText('Bank One')).toBeNull();
   expect(screen.getByText('Partner Two')).toBeTruthy();
+});
+
+it('traps keyboard focus, guards footer and Escape, and restores the opener',()=>{
+  const confirm=vi.spyOn(window,'confirm').mockReturnValue(false);
+  function Harness(){
+    const [open,setOpen]=React.useState(false);
+    return <><button onClick={()=>setOpen(true)}>Open editor</button><FormDrawer open={open} dirty title="Edit branch" onClose={()=>setOpen(false)} footer={close=><button onClick={close}>Cancel changes</button>}><input aria-label="Name"/></FormDrawer></>;
+  }
+  try{
+    render(<Harness/>);
+    const opener=screen.getByRole('button',{name:'Open editor'});
+    opener.focus();
+    fireEvent.click(opener);
+    const header=screen.getByRole('button',{name:'Close drawer'}),footer=screen.getByRole('button',{name:'Cancel changes'});
+    expect(document.activeElement).toBe(header);
+    fireEvent.keyDown(header,{key:'Tab',shiftKey:true});
+    expect(document.activeElement).toBe(footer);
+    fireEvent.keyDown(footer,{key:'Tab'});
+    expect(document.activeElement).toBe(header);
+    fireEvent.click(footer);
+    fireEvent.keyDown(header,{key:'Escape'});
+    expect(confirm).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole('dialog')).toBeTruthy();
+    confirm.mockReturnValue(true);
+    fireEvent.keyDown(header,{key:'Escape'});
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(document.activeElement).toBe(opener);
+  }finally{confirm.mockRestore();}
 });

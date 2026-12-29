@@ -57,6 +57,11 @@ for (const scenario of ['decision','postops','acceptance','mandate','qc','disbur
   if(scenario==='qc'||scenario==='disbursal'){
     await expect(page.getByRole('heading',{name:record.sub_stage,exact:true}).first()).toBeVisible();
     await expect(page.locator('.post-sanction-workspace')).toBeVisible();
+    if(scenario==='qc'){
+      const submit=page.getByRole('button',{name:'Submit QC checklist'});
+      await expect(submit).toBeDisabled();
+      await expect(submit).toHaveAccessibleDescription(/No QC checklist is configured/);
+    }
     if(scenario==='disbursal'){
       const checklist=page.getByRole('region',{name:'Bank Verification verification checklist'});
       await expect(checklist).toHaveCSS('display','grid');

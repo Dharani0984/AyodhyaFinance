@@ -783,3 +783,20 @@ No backend, migration, seed, vendor, or deployment changes. This is the shared
 layout increment, not exhaustive Step 8 acceptance: the dedicated screen and
 drawer audit, all disabled-action reasons, keyboard navigation and a live
 Windows/MySQL walkthrough still need completion. Do not begin Step 9 yet.
+
+### Step 8 — action feedback and master drawer increment
+
+Use inline, accessible disabled-action explanations for the audited Application,
+Pre-Ops, CAM, Credit Approval, Sanction, Post-Ops, QC and Disbursal actions.
+The existing explicit disabled predicate remains the sole UI gate; a reason
+must not grant permission, change workflow state or replace backend validation.
+Where multiple requirements are unmet, explain the first actionable blocker;
+preserve the original action, enabled state, submit semantics and API requests.
+For the shared master drawer and confirmation dialog, focus an initial safe
+control, contain keyboard focus in the topmost open modal, support Escape
+through the existing cancel/dirty-discard path, restore the opener on close,
+and keep the header/footer usable while the content scrolls. The master
+editor footer Close must use the same unsaved-change guard as header Close.
+Confirmation reason/busy explanations must not relax the existing minimum.
+Other bespoke dialogs, all remaining controls and actual Windows/MySQL
+workflows are still subject to review. Step 9 is not authorized.

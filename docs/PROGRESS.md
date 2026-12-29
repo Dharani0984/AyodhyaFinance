@@ -794,3 +794,55 @@ full dedicated screen/drawer design audit, exhaustive disabled-control and
 accessibility checks, long real data/mobile layouts, actual Windows/MySQL and
 provider flows, and final CI verification. Stop here; await next Step 8 increment
 authorization. Do not treat any prior partial step as complete acceptance.
+
+## Step 8 — action feedback and master drawer increment (29 Dec 2026)
+
+Verified development base: `98dc85cab212c8a42583dcc7f78ff7f8229f773a`;
+the preceding commit's Actions run 52461657211 completed successfully.
+Continued Step 8 only; not Step 9.
+
+- Added accessible inline reasons to 38 audited disabled action declarations
+  across Application, Pre-Ops, CAM, Credit Approval, Sanction, Post-Ops, QC
+  and Disbursal. The original disabled predicates, button types/submit
+  behavior, existing role gates and API calls are unchanged.
+- Shared master drawer and confirmation now provide initial focus, topmost
+  modal keyboard containment, Escape and focus restoration; dirty generic
+  master editor footer Close now uses the existing discard confirmation.
+  Confirmation explains required remarks or an in-progress operation.
+- Kept modal header/footer bounded and scrollable content readable.
+  Added component tests and a browser test for the editable notification
+  template drawer, including rejected Escape, accepted footer Close,
+  restoring focus to its opener, and QC disabled accessible description.
+
+Verification in isolated Linux workspace: full backend 494 passed, 8 subtests,
+20 warnings (95.95s); full frontend 224 passed across 43 files (104.09s);
+focused component tests 50 passed (19.85s). The initial frontend run
+encountered an ambiguous text query due to the added explanation; the
+updated assertion checks the button's accessible description and retained
+fallback guidance. The initial Playwright run had 27 passed, 4 skipped and
+one failure because the bank fixture offered no Add Bank button. Replaced
+that test setup with an existing editable Notification Template fixture;
+focused browser rerun passed. Final full Chromium fixture run: 28 passed,
+4 skipped (requires isolated MySQL); representative desktop layout checks
+at 1366×768, 1536×864 and 1920×1080. Build passed (existing lucide
+module-directive and bundle-size warnings). F821/F401 passed for backend
+and scripts/local_los.py; compileall passed; full backend Ruff still has
+600 baseline findings. NUL/BOM check on all 555 tracked text files required
+before and after commit. No backend, provider, database or deployment changes.
+
+Windows manual checks: use an existing clean development checkout and
+`git pull --ff-only origin development`, `npm --prefix frontend ci`,
+`scripts/test.ps1`; use existing configured passwords and role assignments.
+With DEMO_BM_HYD/SM001, PREOPS001, CREDITANALYST001/CREDITMGR001, SANCTION001,
+assigned POSTOPS001, QC and Disbursal roles, visit existing matching cases
+and check the reasons for missing inputs, denied ownership or incomplete
+readiness; confirm a blocked action does not advance workflow. With an
+authorized admin, edit a non-production notification template without saving,
+test Shift+Tab/Tab, Escape (cancel discard), footer Close (confirm discard),
+and focus restoration. At the three desktop sizes, confirm reasons wrap
+and drawer controls remain reachable. Do not reset or mutate real records.
+
+Remaining: audit other bespoke screens/dialogs and disabled controls,
+mobile/long-data/accessibility verification, Windows/MySQL and actual
+provider-contract checks. Step 8 remains partial, not complete acceptance.
+No UAT or production deployment; stop and await next increment approval.

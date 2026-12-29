@@ -538,6 +538,8 @@ it('does not let another Post-Ops officer initiate a pinned mandate',async()=>{
     enach_configuration:{mock_ready:true,bank:{name:'Test Bank',last_four:'1234'}}};
   const request=vi.fn(async path=>path.endsWith('/options')?{}:record);
   render(<PostSanctionWorkspace request={request} applicationId={13} stage="Post-Ops" step="eNACH Mandate" session={{role_codes:['POSTOPS']}}/>);
-  expect((await screen.findByRole('button',{name:'Register test mandate'})).disabled).toBe(true);
-  expect(screen.getByText(/Only the assigned workflow owner/)).toBeTruthy();
+  const action=await screen.findByRole('button',{name:'Register test mandate'});
+  expect(action.disabled).toBe(true);
+  expect(document.getElementById(action.getAttribute('aria-describedby')).textContent).toContain('Only the assigned workflow owner');
+  expect(screen.getByText(/An independent authorized officer can decide fallback/)).toBeTruthy();
 });

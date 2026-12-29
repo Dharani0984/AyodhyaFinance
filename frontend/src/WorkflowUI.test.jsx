@@ -1,7 +1,7 @@
 import React from 'react';
 import {act,fireEvent,render,screen} from '@testing-library/react';
 import {describe,it,expect,vi} from 'vitest';
-import {FeedbackProvider,useToast,ExplainedAction,LoadState,ConfirmAction,FieldError,CurrentWorkflowPosition} from './WorkflowUI';
+import {FeedbackProvider,useToast,ExplainedAction,GuardedAction,LoadState,ConfirmAction,FieldError,CurrentWorkflowPosition} from './WorkflowUI';
 
 function Trigger(){
   const toast=useToast();
@@ -71,4 +71,19 @@ describe('Current workflow position',()=>{
     render(<CurrentWorkflowPosition/>);
     expect(screen.queryByRole('region',{name:'Current workflow position'})).toBeNull();
   });
+});
+
+it('keeps the original action gate and removes its description when enabled',()=>{
+  const action=vi.fn();
+  const {rerender}=render(<GuardedAction disabled reason="QC checklist is incomplete." onClick={action}>Submit QC</GuardedAction>);
+  const button=screen.getByRole('button',{name:'Submit QC'});
+  expect(button.disabled).toBe(true);
+  expect(document.getElementById(button.getAttribute('aria-describedby')).textContent).toBe('QC checklist is incomplete.');
+  fireEvent.click(button);
+  expect(action).not.toHaveBeenCalled();
+  rerender(<GuardedAction disabled={false} reason="QC checklist is incomplete." onClick={action}>Submit QC</GuardedAction>);
+  expect(button.disabled).toBe(false);
+  expect(screen.queryByText('QC checklist is incomplete.')).toBeNull();
+  fireEvent.click(button);
+  expect(action).toHaveBeenCalledOnce();
 });

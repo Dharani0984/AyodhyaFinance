@@ -157,3 +157,9 @@
   .workflow-position-label, .app-shell .case-summary-strip :is(.case-summary-item,.case-id-chip)>span { color: #b8c9df; }
   .workflow-position-inspected { border-color: #55729e; }
 }
+
+/* Explicit action explanations remain readable beside a disabled control,
+   including when multiple maker/checker actions share one row. */
+.app-shell .action-block-reason { font-size: 12px; flex-basis: 100%; max-width: 100%; }
+.app-shell .form-grid > .action-block-reason { grid-column: 1 / -1; }
+.app-shell .button-row { flex-wrap: wrap; }

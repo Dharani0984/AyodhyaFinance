@@ -186,3 +186,26 @@ test('admin team rename and current checklist mapping fit desktop widths',async(
     expect(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth)).toBeTruthy();
   }
 });
+
+test('master drawer keeps keyboard focus and confirms discarding edits',async({page})=>{
+  await openAdmin(page);
+  await page.route('**/api/notification/templates?*',route=>route.fulfill({json:{items:[{id:1,template_code:'CASE_READY',channel:'SMS',event_name:'case.ready',language:'English',variables:['customer_name'],body:'Hello {customer_name}',status:'ACTIVE',approval_status:'APPROVED'}],total:1}}));
+  await page.getByRole('button',{name:'Masters',exact:true}).click();
+  await page.getByRole('button',{name:'Notification Templates',exact:true}).click();
+  const opener=page.getByRole('button',{name:'Open',exact:true});
+  await opener.click();
+  const drawer=page.getByRole('dialog'),close=drawer.getByRole('button',{name:'Close drawer'});
+  await expect(close).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(drawer.getByRole('button',{name:'Save changes'})).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(close).toBeFocused();
+  await drawer.getByLabel('Change reason').fill('Unsaved fixture edit');
+  page.once('dialog',dialog=>dialog.dismiss());
+  await page.keyboard.press('Escape');
+  await expect(drawer).toBeVisible();
+  page.once('dialog',dialog=>dialog.accept());
+  await drawer.getByRole('button',{name:'Close',exact:true}).click();
+  await expect(drawer).toHaveCount(0);
+  await expect(opener).toBeFocused();
+});
