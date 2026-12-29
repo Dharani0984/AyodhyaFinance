@@ -1,0 +1,14 @@
+{
+  "source": "easebuzz-auto-collect.postman_collection.json and Enach - New.txt (user-provided); only observed request field names, with invented test values",
+  "access_key_request": {
+    "transaction_id": "TEST-TRANSACTION-001",
+    "amount": "879.16"
+  },
+  "register_mandate_request": {
+    "account_number": "000000001234"
+  },
+  "mandate_retrieve_request": {
+    "transaction_id": "TEST-TRANSACTION-001"
+  },
+  "response_note": "The collection has no captured responses. No real authorization link, UMRN, credentials, card details or live account values are included."
+}

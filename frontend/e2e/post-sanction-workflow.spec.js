@@ -1,8 +1,9 @@
 import {test,expect} from '@playwright/test';
 
-for (const scenario of ['decision','postops','acceptance']) test(scenario==='postops'?'Post-Ops readiness blocker and agreement verification at three widths':scenario==='acceptance'?'Sanction consolidated readiness and upload attestation fit three widths':'Sanction case opens its configured maker-checker workspace',async({page})=>{
-  const postOps=scenario==='postops', manual=scenario==='acceptance';
-  let ready=false, packReady=false, openQueries=postOps?1:0;
+for (const scenario of ['decision','postops','acceptance','mandate']) test(scenario==='mandate'?'Post-Ops eNACH pending status and retry controls fit three widths':scenario==='postops'?'Post-Ops readiness blocker and agreement verification at three widths':scenario==='acceptance'?'Sanction consolidated readiness and upload attestation fit three widths':'Sanction case opens its configured maker-checker workspace',async({page})=>{
+  const mandateScenario=scenario==='mandate', postOps=scenario==='postops'||mandateScenario, manual=scenario==='acceptance';
+  let mandateState={};
+  let ready=false, packReady=false, openQueries=scenario==='postops'?1:0;
   const labels=['Application','Pre-Ops','Credit','Pre-Sanction','Sanction','Post-Ops','QC','Disbursal'];
   const stageSteps={
     Application:['Lead Registration','Application Entry','Documents Upload','PSR Upload','Sales Submission'],
@@ -19,7 +20,7 @@ for (const scenario of ['decision','postops','acceptance']) test(scenario==='pos
   const record={id:3,application_number:'APP-DEMO-003',branch_id:1,branch_name:'Branch 1',product_code:'PERSONAL_EMPLOYEE',product_name:'Personal / Employee Loan',sub_product_code:'STANDARD',requested_amount:'300000',tenure_months:17,stage:'Sanction',sub_stage:'Sanction Decision',status:'Awaiting Decision',created_at:'2026-12-11T10:00:00Z',step_state:{}};
   if(postOps){
     Object.assign(session,{role_codes:['POSTOPS'],full_name:'Post-Ops Owner',review_roles:[[1,'POSTOPS']]});
-    Object.assign(record,{stage:'Post-Ops',sub_stage:'Agreement Generation',status:'In Progress'});
+    Object.assign(record,{stage:'Post-Ops',sub_stage:mandateScenario?'eNACH Mandate':'Agreement Generation',status:'In Progress'});
   }
   if(manual)Object.assign(record,{sub_stage:'Customer Acceptance',status:'In Progress'});
   const issued=[{id:21, category:'SANCTION_ORDER',language:'English',file_name:'order.pdf',sha256:'order-hash'},
@@ -37,13 +38,30 @@ for (const scenario of ['decision','postops','acceptance']) test(scenario==='pos
     else if(path.endsWith('/consolidated-preview'))body={review_only:true,pdf_base64:Buffer.from('%PDF-test').toString('base64'),file_name:'REVIEW-ONLY-agreement-English.pdf',page_count:1,sha256:'a'.repeat(64)};
     else if(path.endsWith('/agreement/readiness'))body=openQueries?{ready:false,message:'Clear all outstanding case queries in the Query tab before continuing.'}:ready?{ready:true,language:'English',templates:[{id:1,title:'Consolidated loan document',version:1}]}:{ready:false,message:'Approve the Post-Ops document mapping first.'};
     else if(path.endsWith('/agreement/generate')){record.sub_stage='Agreement Verification';body={next_step:'Agreement Verification'};}
-    else if(path==='/api/los/post-sanction/cases/3')body={application_id:3,open_query_count:openQueries,application_number:record.application_number,stage:record.stage,sub_stage:record.sub_stage,status:record.status,flow,settings:flow.post_sanction_workflow,roles:session.role_codes,actor_id:41,branch_id:1,assignee_user_id:41,approved_credit_terms:{amount:'300000',tenure_months:17,annual_interest_rate:'24'},...(manual?{issued_sanction_documents:issued,sanction_documents_reviewed:true}:{}),state:{step_state:{'Sanction Decision':'Pending'},documents:[],conditions:[],approvals:[],...(postOps?{sanction:{workflow_owner_id:41,customer_acceptance:{document_language:'English'}},agreement:record.sub_stage==='Agreement Verification'?{configured_documents:[{id:18,title:'Consolidated loan document'}]}:{}}:manual?{sanction:{amount:'300000',tenure_months:17,annual_interest_rate:'24',valid_until:'2099-01-01',document_mode:'APPROVED_TEMPLATES',document_language:'English'},documents:issued}:{})},conditions:[],documents:[],templates:{}};
+    else if(path.endsWith('/enach/refresh')){mandateState={status:'FAILED',mandate_reference:'NACH-TEST',attempts:[{attempt:1,status:'FAILED',mandate_reference:'NACH-TEST',timeline:[{status:'PENDING'},{status:'FAILED'}]}]};body=mandateState;}
+    else if(path.endsWith('/enach')){mandateState={status:'PENDING',mandate_reference:'NACH-TEST',attempts:[{attempt:1,status:'PENDING',mandate_reference:'NACH-TEST'}]};body=mandateState;}
+    else if(path==='/api/los/post-sanction/cases/3')body={application_id:3,open_query_count:openQueries,application_number:record.application_number,stage:record.stage,sub_stage:record.sub_stage,status:record.status,flow,settings:flow.post_sanction_workflow,roles:session.role_codes,actor_id:41,branch_id:1,assignee_user_id:41,approved_credit_terms:{amount:'300000',tenure_months:17,annual_interest_rate:'24'},...(manual?{issued_sanction_documents:issued,sanction_documents_reviewed:true}:{}),...(mandateScenario?{enach_configuration:{mock_ready:true,bank:{name:'Test Bank',last_four:'1234'}}}:{}),state:{step_state:{'Sanction Decision':'Pending'},documents:[],conditions:[],approvals:[],...(postOps?{sanction:{workflow_owner_id:41,customer_acceptance:{document_language:'English'}},enach:mandateState,esign:mandateScenario?{status:'SUCCESS'}:{},agreement:mandateScenario?{schedule:{emi:'879.16'}}:record.sub_stage==='Agreement Verification'?{configured_documents:[{id:18,title:'Consolidated loan document'}]}:{}}:manual?{sanction:{amount:'300000',tenure_months:17,annual_interest_rate:'24',valid_until:'2099-01-01',document_mode:'APPROVED_TEMPLATES',document_language:'English'},documents:issued}:{})},conditions:[],documents:[],templates:{}};
     else if(path==='/api/los/post-sanction/cases/3/options')body={qc_reasons:[],sanction_validity_days:null,payment_mode_rules:[]};
     await route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(body)});
   });
   await page.goto('/?branch=1&case=APP-DEMO-003');
   await expect(page.getByLabel('Page breadcrumb')).toContainText('APP-DEMO-003');
   await page.getByRole('button',{name:'Expand stage panel'}).click();
+  if(mandateScenario){
+    await expect(page.getByRole('heading',{name:'eNACH mandate · test only'})).toBeVisible();
+    await expect(page.getByLabel('Test account reference')).toHaveValue('TEST-1234');
+    await page.getByRole('button',{name:'Register test mandate'}).click();
+    await expect(page.getByRole('button',{name:'Check test authorization status'})).toBeEnabled();
+    for(const width of [1366,1536,1920]){
+      await page.setViewportSize({width,height:900});
+      await expect(page.getByText(/Test authorization reference: NACH-TEST/)).toBeVisible();
+      expect(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth)).toBe(true);
+    }
+    await page.getByRole('button',{name:'Check test authorization status'}).click();
+    await expect(page.getByRole('button',{name:'Retry failed test mandate'})).toBeEnabled();
+    await expect(page.getByText('Attempt 1 · FAILED')).toBeVisible();
+    return;
+  }
   if(postOps){
     await expect(page.getByText('1 outstanding query')).toBeVisible();
     await expect(page.getByRole('button',{name:'Generate agreement PDF'})).toBeDisabled();

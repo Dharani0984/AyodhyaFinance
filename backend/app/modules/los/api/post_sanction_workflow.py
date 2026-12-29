@@ -105,6 +105,10 @@ def create_post_sanction_router(actor_dependency):
         remarks: str = Field(min_length=2, max_length=500)
         retry: bool = False
 
+    class ENachRefreshInput(BaseModel):
+        mandate_reference: str = Field(min_length=4, max_length=80)
+        remarks: str = Field(min_length=2, max_length=500)
+
     class FallbackDecision(BaseModel):
         approve: bool
         remarks: str = Field(min_length=2, max_length=500)
@@ -481,7 +485,8 @@ def create_post_sanction_router(actor_dependency):
             "state": state, "issued_sanction_documents": issued_sanction_documents(state),
             "sanction_documents_reviewed": sanction_documents_reviewed(state),
             "sanction_execution_configuration": signdesk_configuration(record["product_code"], require_stamp=requires_stamp),
-            "enach_configuration": {"mock_ready": enach_mock_enabled(), "live_ready": False}, "payout_configuration": {"mock_ready": payout_mock_ready()}, "conditions": [dict(row) for row in condition_rows],
+            "enach_configuration": {"mock_ready": enach_mock_enabled(), "live_ready": False,
+                                    "bank": mandate_bank(record)}, "payout_configuration": {"mock_ready": payout_mock_ready()}, "conditions": [dict(row) for row in condition_rows],
             "approvals": [dict(row) for row in approval_rows],
             "documents": [dict(row) for row in document_rows],
             "templates": {key: list_workflow_templates(key, record["product_code"])
@@ -2070,6 +2075,23 @@ def create_post_sanction_router(actor_dependency):
     def enach_mock_enabled():
         return os.getenv("ENVIRONMENT", "").lower() in ("local", "development", "test", "uat") and os.getenv("EASEBUZZ_MODE", "").upper() == "MOCK"
 
+    def mandate_bank(record):
+        verified = (record.get("customer_details") or {}).get("kyc_verified") or {}
+        last_four = str(verified.get("account_last_four") or "")
+        return {"name": str(verified.get("bank_name") or ""),
+                "last_four": last_four if len(last_four) == 4 and last_four.isascii() and last_four.isdigit() else ""}
+
+    def mandate_terms(state):
+        schedule = (state.get("agreement") or {}).get("schedule") or {}
+        try:
+            emi = Decimal(str(schedule.get("emi")))
+            if not emi.is_finite() or emi <= 0 or (state.get("esign") or {}).get("status") != "SUCCESS":
+                raise ValueError()
+        except (InvalidOperation, ValueError):
+            raise HTTPException(409, "A verified signed agreement with approved EMI is required.") from None
+        digest = hashlib.sha256(json.dumps(schedule, sort_keys=True, default=str).encode()).hexdigest()
+        return emi, digest
+
     def advance_mandate(connection, record, user, state, mandate, fallback, remarks):
         steps = dict(state.get("step_state") or {})
         steps.update({"eNACH Mandate": "Completed", "Pre-disbursement Clearance": "In Progress"})
@@ -2088,41 +2110,85 @@ def create_post_sanction_router(actor_dependency):
         state = read_state(application_id) or {}
         if (state.get("fallback_payment") or {}).get("status") == "PENDING":
             raise HTTPException(409, "Resolve the pending fallback approval before retrying.")
-        schedule = (state.get("agreement") or {}).get("schedule") or {}
-        try:
-            emi = Decimal(str(schedule.get("emi")))
-            if not emi.is_finite() or emi <= 0:
-                raise ValueError()
-        except (InvalidOperation, ValueError):
-            raise HTTPException(409, "A verified agreement schedule with approved EMI is required.")
+        emi, schedule_hash = mandate_terms(state)
+        bank = mandate_bank(record)
+        account_reference = data.account_reference.strip()
+        if not account_reference or len(account_reference) < 4:
+            raise HTTPException(422, "Enter a test account reference.")
+        if bank["last_four"] and not account_reference.endswith(bank["last_four"]):
+            raise HTTPException(422, "The test reference must end with the verified KYC account digits.")
         old = state.get("enach") or {}
         attempts = list(old.get("attempts") or [])
-        if old.get("status") in ("FAILED", "PENDING") and not data.retry:
-            raise HTTPException(409, "An attempt already exists. Use Retry to start a new test attempt.")
+        if old.get("status") == "PENDING":
+            raise HTTPException(409, "A test mandate is pending. Check its status before starting another.")
+        if old.get("status") == "FAILED" and not data.retry:
+            raise HTTPException(409, "The test mandate failed. Use Retry to start a new test attempt.")
         if old.get("status") == "SUCCESS":
             raise HTTPException(409, "A successful mandate already exists.")
         if data.retry and old.get("status") not in ("FAILED",):
             raise HTTPException(409, "Only failed test mandates can be retried; pending attempts must be reconciled.")
-        outcome=(record["product_configuration"].get("integration_mock") or {}).get("enach","success")
         attempt_no = len(attempts) + 1
         with database("los").begin() as connection:
             current = ensure_state(connection, record, user)
-            if current.get("enach") != state.get("enach") or current.get("fallback_payment") != state.get("fallback_payment"):
-                raise HTTPException(409, "Mandate changed; refresh before retrying.")
+            if any(current.get(key) != state.get(key) for key in ("enach", "fallback_payment", "agreement", "esign")):
+                raise HTTPException(409, "Mandate or agreement changed; refresh before retrying.")
             require_query_clearance(connection, record)
-            result=register_enach_mandate({"idempotency_key":f"{application_id}:nach:{attempt_no}:{uuid.uuid4().hex}",
-                "account_reference":data.account_reference,"approved_emi":str(emi)},outcome=outcome)
-            attempt = {**result, "attempt": attempt_no, "approved_emi": str(emi), "recorded_at": now().isoformat(),
-                       "account_last4": data.account_reference[-4:], "remarks": data.remarks}
+            result = register_enach_mandate({"idempotency_key": f"{application_id}:nach:{attempt_no}:{uuid.uuid4().hex}",
+                "account_reference": "TEST-" + account_reference[-4:], "approved_emi": str(emi)}, outcome="pending")
+            timestamp = now().isoformat()
+            attempt = {**result, "attempt": attempt_no, "approved_emi": str(emi), "recorded_at": timestamp,
+                       "account_last4": account_reference[-4:], "remarks": data.remarks,
+                       "schedule_hash": schedule_hash,
+                       "timeline": [{"status": "PENDING", "recorded_at": timestamp}]}
             result = dict(attempt, attempts=[*attempts, attempt], provider="EASEBUZZ_MOCK")
-            if result["status"] == "SUCCESS":
+            connection.execute(state_table().update().where(state_table().c.application_id == application_id).values(
+                enach=result, updated_by=user, updated_at=now()))
+        audit_action(user, record, "ENACH_PENDING", request, new=result, reason=data.remarks)
+        return result
+
+    @router.post("/cases/{application_id}/enach/refresh")
+    def refresh_enach(application_id: int, data: ENachRefreshInput, request: Request, user: int = Depends(actor_dependency)):
+        record = case_record(application_id, user)
+        guard(record, user, "eNACH Mandate")
+        require_pinned_owner(record, user)
+        if not enach_mock_enabled():
+            raise HTTPException(409, "Easebuzz status retrieval is not configured. No live request was sent.")
+        with database("los").begin() as connection:
+            state = ensure_state(connection, record, user)
+            require_query_clearance(connection, record)
+            old = state.get("enach") or {}
+            if old.get("mode") != "MOCK" or old.get("mandate_reference") != data.mandate_reference:
+                raise HTTPException(409, "The test attempt changed. Refresh the case before checking status.")
+            if old.get("status") != "PENDING":
+                raise HTTPException(409, "Only a pending test attempt can be reconciled.")
+            if (state.get("fallback_payment") or {}).get("status") == "PENDING":
+                raise HTTPException(409, "Resolve the pending fallback approval first.")
+            emi, schedule_hash = mandate_terms(state)
+            bank = mandate_bank(record)
+            if (old.get("approved_emi") != str(emi) or old.get("schedule_hash", schedule_hash) != schedule_hash
+                    or (bank["last_four"] and old.get("account_last4") != bank["last_four"])):
+                raise HTTPException(409, "Approved terms or bank details changed. Request correction before continuing.")
+            attempts = list(old.get("attempts") or [])
+            if not attempts or attempts[-1].get("mandate_reference") != data.mandate_reference:
+                raise HTTPException(409, "The attempt history is incomplete. Ask an administrator to reconcile it.")
+            outcome = str((record["product_configuration"].get("integration_mock") or {}).get("enach", "success")).upper()
+            if outcome not in {"PENDING", "FAILED", "SUCCESS"}:
+                raise HTTPException(409, "The configured test mandate outcome is invalid.")
+            if outcome == "PENDING":
+                return old
+            timestamp = now().isoformat()
+            attempt = dict(attempts[-1], status=outcome, resolved_at=timestamp, schedule_hash=schedule_hash,
+                timeline=[*(attempts[-1].get("timeline") or [{"status": "PENDING", "recorded_at": old.get("recorded_at")}]),
+                          {"status": outcome, "recorded_at": timestamp}])
+            result = dict(attempt, attempts=[*attempts[:-1], attempt], provider="EASEBUZZ_MOCK")
+            if outcome == "SUCCESS":
                 advance_mandate(connection, record, user, state, result, None, data.remarks)
             else:
-                connection.execute(state_table().update().where(state_table().c.application_id==application_id).values(
+                connection.execute(state_table().update().where(state_table().c.application_id == application_id).values(
                     enach=result, updated_by=user, updated_at=now()))
-        audit_action(user,record,"ENACH_"+result["status"],request,new=result,reason=data.remarks)
-        if result["status"] == "SUCCESS":
-            notify_step(user,record,"Pre-disbursement Clearance")
+        audit_action(user, record, "ENACH_" + outcome, request, new=result, reason=data.remarks)
+        if outcome == "SUCCESS":
+            notify_step(user, record, "Pre-disbursement Clearance")
         return result
 
     @router.post("/cases/{application_id}/enach/fallback")
@@ -2136,8 +2202,10 @@ def create_post_sanction_router(actor_dependency):
             raise HTTPException(422, "Choose a fallback method and enter its evidence reference.")
         with database("los").begin() as connection:
             state = ensure_state(connection, record, user)
+            require_query_clearance(connection, record)
             if (state.get("enach") or {}).get("status") != "FAILED":
                 raise HTTPException(409, "A failed mandate is required before requesting fallback.")
+            mandate_terms(state)
             previous = state.get("fallback_payment") or {}
             if previous.get("status") == "PENDING":
                 raise HTTPException(409, "A fallback approval is already pending.")
@@ -2298,6 +2366,12 @@ def create_post_sanction_router(actor_dependency):
         fallback = state.get("fallback_payment") or {}
         if mandate.get("mode") == "MOCK" and not enach_mock_enabled():
             raise HTTPException(409, "Test-only mandate cannot clear a non-MOCK case.")
+        if mandate.get("schedule_hash"):
+            emi, schedule_hash = mandate_terms(state)
+            bank = mandate_bank(record)
+            if (mandate["schedule_hash"] != schedule_hash or mandate.get("approved_emi") != str(emi)
+                    or (bank["last_four"] and mandate.get("account_last4") != bank["last_four"])):
+                raise HTTPException(409, "Mandate evidence is outdated. Request correction before clearance.")
         if mandate.get("status") != "SUCCESS" and fallback.get("status") != "APPROVED":
             raise HTTPException(409, "Complete eNACH or obtain independent approval for the PDC/SI fallback.")
         if not consolidated and not {"AGREEMENT","KFS"}.issubset(verified):raise HTTPException(409,"Verified Agreement and KFS are required")

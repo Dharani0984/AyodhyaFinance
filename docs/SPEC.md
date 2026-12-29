@@ -732,3 +732,32 @@ retrieval, joint-life insured-party selection, approved LD-14 source and final
 legal mappings/layout are still outstanding. QC agreement rework is blocked
 rather than silently regenerating signed originals in Post-Ops; use a case-data
 correction/fresh sanction pending a complete consolidated rework workflow.
+
+### Step 7: Post-Ops eNACH mandate status and retry (MOCK only)
+
+The existing eNACH step follows agreement signing and precedes clearance. The
+case workspace reads the existing borrower KYC verified bank name and last four
+account digits; no full account is newly retrieved or entered into the adapter.
+The installment is the approved signed-agreement EMI. An authorized assigned
+owner registers a test attempt; it initially remains PENDING. Refresh recorded
+status is read-only; POST /enach/refresh checks the current reference using the
+server-configured MOCK outcome. PENDING cannot create a new request, FAILED can
+retry with a new reference, SUCCESS moves to clearance. Each attempt stores its
+status timeline, masked account suffix, schedule digest and approved EMI. On
+refresh and clearance the digest/EMI and available KYC suffix must still match.
+No real authorization, debit, SMS, UMRN or customer link is fabricated. Existing
+fallback requests remain separate PDC/SI maker-checker decisions and block retry
+while pending, with query and signed-agreement gates. No deployment or schema
+migration is required.
+
+Easebuzz transport remains disabled. The supplied Autocollect Postman collection
+contains older Generate Access Key and Mandate Retrieve scripts (respectively
+key|rounded amount|transaction_id|salt and key|transaction_id|salt, SHA-512) and
+no captured responses. The supplied Enach - New command is a register mandate
+sample, not the newer seamless authorization link API contract. Do not assume
+these formulas carry over to the newer merchant_txn/pay_hash_url flow. Obtain
+current Create/Update Seamless Authorization Link, Mandate List and Retrieve
+request/response examples, exact hash and Authorization construction per call,
+bank/auth enumerations, link expiry, status and UMRN semantics, and authenticated
+callback verification before enabling a vendor route. No live credentials or
+card fields from the samples are included in tests.

@@ -501,3 +501,43 @@ it('issues the approved consolidated originals, not the review PDF',async()=>{
   await waitFor(()=>expect(request).toHaveBeenCalledWith('/los/post-sanction/cases/13/sanction/documents/consolidated-issue',
     {document_language:'English',separate_kfs:false},'POST'));
 });
+
+it('prefills masked KYC bank details and checks the same pending test mandate',async()=>{
+  const record={...base,actor_id:8,assignee_user_id:8,stage:'Post-Ops',sub_stage:'eNACH Mandate',roles:['POSTOPS'],
+    flow:{stages:[{label:'Post-Ops',steps:[{label:'eNACH Mandate',owner_role:'POSTOPS'}]}]},
+    state:{sanction:{workflow_owner_id:8},agreement:{schedule:{emi:'879.16'}},esign:{status:'SUCCESS'}},
+    enach_configuration:{mock_ready:true,live_ready:false,bank:{name:'Test Bank',last_four:'1234'}}};
+  const request=vi.fn(async(path,payload)=>{
+    if(path.endsWith('/options'))return {};
+    if(path.endsWith('/enach')){
+      record.state.enach={status:'PENDING',mandate_reference:'NACH-TEST',attempts:[{attempt:1,status:'PENDING',mandate_reference:'NACH-TEST'}]};
+      return record.state.enach;
+    }
+    if(path.endsWith('/enach/refresh'))return record.state.enach;
+    return {...record,state:{...record.state}};
+  });
+  render(<PostSanctionWorkspace request={request} applicationId={13} stage="Post-Ops" step="eNACH Mandate" session={{role_codes:['POSTOPS']}}/>);
+  expect(await screen.findByText(/Test Bank.*1234/)).toBeTruthy();
+  const input=screen.getByLabelText('Test account reference');
+  expect(input.value).toBe('TEST-1234');
+  fireEvent.change(input,{target:{value:'TEST-9999'}});
+  expect(screen.getByRole('button',{name:'Register test mandate'}).disabled).toBe(true);
+  fireEvent.change(input,{target:{value:'TEST-1234'}});
+  fireEvent.click(screen.getByRole('button',{name:'Register test mandate'}));
+  await waitFor(()=>expect(request).toHaveBeenCalledWith('/los/post-sanction/cases/13/enach',{account_reference:'TEST-1234',remarks:'Test only',retry:false},'POST'));
+  const refresh=await screen.findByRole('button',{name:'Check test authorization status'});
+  expect(screen.queryByRole('button',{name:'Register test mandate'})).toBeNull();
+  fireEvent.click(refresh);
+  await waitFor(()=>expect(request).toHaveBeenCalledWith('/los/post-sanction/cases/13/enach/refresh',{mandate_reference:'NACH-TEST',remarks:'Check test authorization status'},'POST'));
+});
+
+it('does not let another Post-Ops officer initiate a pinned mandate',async()=>{
+  const record={...base,actor_id:9,assignee_user_id:8,stage:'Post-Ops',sub_stage:'eNACH Mandate',roles:['POSTOPS'],
+    flow:{stages:[{label:'Post-Ops',steps:[{label:'eNACH Mandate',owner_role:'POSTOPS'}]}]},
+    state:{sanction:{workflow_owner_id:8},agreement:{schedule:{emi:'879.16'}},esign:{status:'SUCCESS'}},
+    enach_configuration:{mock_ready:true,bank:{name:'Test Bank',last_four:'1234'}}};
+  const request=vi.fn(async path=>path.endsWith('/options')?{}:record);
+  render(<PostSanctionWorkspace request={request} applicationId={13} stage="Post-Ops" step="eNACH Mandate" session={{role_codes:['POSTOPS']}}/>);
+  expect((await screen.findByRole('button',{name:'Register test mandate'})).disabled).toBe(true);
+  expect(screen.getByText(/Only the assigned workflow owner/)).toBeTruthy();
+});

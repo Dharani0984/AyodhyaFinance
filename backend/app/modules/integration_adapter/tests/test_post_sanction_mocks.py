@@ -1,3 +1,6 @@
+import json
+from pathlib import Path
+
 from app.modules.integration_adapter.public import (
     create_esign_request,
     register_enach_mandate,
@@ -38,3 +41,15 @@ def test_mock_adapter_rejects_unknown_outcomes():
         assert "Unsupported" in str(error)
     else:
         raise AssertionError("Unsupported MOCK outcomes must be rejected")
+
+
+def test_enach_pending_from_sanitized_autocollect_request_sample():
+    sample = json.loads((Path(__file__).parent / "fixtures/easebuzz_autocollect_sample.json").read_text())
+    transaction = sample["access_key_request"]
+    assert transaction["transaction_id"] == sample["mandate_retrieve_request"]["transaction_id"]
+    reference = register_enach_mandate({"idempotency_key": transaction["transaction_id"],
+        "approved_emi": transaction["amount"],
+        "account_reference": "TEST-" + sample["register_mandate_request"]["account_number"][-4:]}, outcome="pending")
+    assert reference["status"] == "PENDING"
+    assert reference["mode"] == "MOCK"
+    assert "pay_hash_url" not in reference and "umrn" not in reference

@@ -697,3 +697,49 @@ and Post-Ops fixture views at 1366/1536/1920 px. Full Ruff still has 600
 baseline findings; targeted F821/F401 and compileall passed. This does not
 establish live vendor signing, actual customer PDF approval, or complete QC
 rework. Source and committed blob NUL/BOM scans required before publication.
+
+### Step 7: eNACH MOCK status lifecycle
+
+| Existing code audited | Increment |
+| --- | --- |
+| Post-Ops already has mandate step and MOCK adapter | Reuse registration; persist PENDING and reconcile same attempt |
+| KYC saves verified bank and last four | Display/prefill masked digits, block mismatch; never send actual full account to adapter |
+| Existing signed agreement, clearance, owner and fallback guards | Bind schedule and EMI; retain independent fallback checker and query gates |
+| Existing frontend action alerts | Status-specific feedback, attempt timeline, refresh/retry controls |
+| User's Autocollect collection and Enach - New command | Sanitized request-shaped fixture only; no captured provider response or current seamless-link hash contract |
+
+Verified remote parent 64f3631279b79113318263f9d300ba5171e80cfd on development.
+No migration or seed change, no real vendor transport. Local manual script:
+set ENVIRONMENT=development and EASEBUZZ_MODE=MOCK before starting backend;
+log in as the case's assigned DEMO_WORKFLOW001 or Post-Ops officer. Open a case
+with signed agreement at eNACH Mandate. Check approved EMI and masked bank,
+register the test mandate; expect PENDING and no retry button. Check test
+status; with the existing default success mock outcome, expect clearance. In an
+isolated test product configured with integration_mock.enach=failed, expect
+FAILED, retry gets a new pending reference, and prior attempt remains. Request
+PDC/SI with evidence only after a failure; maker cannot decide. Independent
+branch-authorized Post-Ops officer can decide; no super-admin approval.
+No real test link or UMRN is generated. Actual provider docs and live status
+retrieval remain blocked. Step 8 has not started.
+
+Actual verification (implementation run, 28 Dec 2026):
+full backend pytest 493 passed, 8 subtests, 20 warnings (started before final
+fixture test and account masking adjustment). Focused API/adapter 18 passed;
+final focused retry/fallback 2 passed (11 deselected). Frontend 220 passed in
+43 files (before final status notice), final component 36 passed; build passed.
+Initial Playwright run had 28 browser launch failures (missing system Chromium);
+standalone Chromium rerun 24 passed, 4 skipped requiring real MySQL, including
+the mandate screen at 1366/1536/1920 px. Full Ruff 600 existing findings;
+F821/F401 and compileall passed.
+
+Publication verification (29 Dec 2026): same staged code, remote parent unchanged.
+Fresh isolated Python dependencies installed; focused API/adapter suite 18 passed
+(1 warning, 58.69s). Full frontend 220 passed in 43 files (241.54s), targeted
+PostSanctionWorkspace 36 passed (16.09s), Vite build passed (existing lucide
+and large-chunk warnings), compileall and F821/F401 passed; full Ruff remains
+600 findings. Full backend and Playwright not rerun on publication day; earlier
+implementation results above apply, not a fresh full-suite result. Windows,
+existing MySQL and actual vendor/customer links remain unverified. No rollout
+to UAT or production. Step 7 mock increment only; live provider contract still
+pending. Text source check covers 553 tracked files in HEAD/index/worktree
+before and after local commit, and publication requires matching Git tree.

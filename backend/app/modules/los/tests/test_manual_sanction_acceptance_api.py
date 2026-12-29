@@ -220,6 +220,9 @@ def test_manual_signed_copies_and_stage_transition(monkeypatch, tmp_path, agreem
         mandate = client.post(base+"/enach", json={"account_reference":"TEST-ACCOUNT","remarks":"Fixture only"})
         assert mandate.status_code == 200, mandate.text
         assert mandate.json()["approved_emi"] == schedule["emi"]
+        assert mandate.json()["status"] == "PENDING"
+        refreshed = client.post(base+"/enach/refresh", json={"mandate_reference":mandate.json()["mandate_reference"], "remarks":"Fixture refresh"})
+        assert refreshed.status_code == 200 and refreshed.json()["status"] == "SUCCESS", refreshed.text
         signed_id = saved["sanction"]["customer_acceptance"]["signed_documents"][0]["id"]
         with engine.begin() as c:
             c.execute(docs.update().where(docs.c.id == signed_id).values(review_status="REJECTED"))
@@ -655,17 +658,50 @@ def test_manual_signed_copies_and_stage_transition(monkeypatch, tmp_path, agreem
     monkeypatch.setenv("ENVIRONMENT","local")
     monkeypatch.setenv("SIGNDESK_ENVIRONMENT","LOCAL")
     monkeypatch.setenv("SIGNDESK_LOCAL_MODE","MOCK")
-    body={"account_reference":"TEST-ACCOUNT","remarks":"Test only"}
+    with engine.begin() as c:
+        c.execute(meta.tables["application_sections"].insert().values(application_id=13,section_code="borrower",
+            payload={"kyc_verified":{"bank_name":"Test Bank","account_last_four":"1234"}}))
+    body={"account_reference":"TEST-1234","remarks":"Test only"}
     monkeypatch.setenv("EASEBUZZ_MODE","DISABLED")
     assert client.post(base+"/enach",headers=headers,json=body).status_code == 409
     monkeypatch.setenv("EASEBUZZ_MODE","MOCK")
+    assert client.post(base+"/enach",headers=headers,json={**body,"account_reference":"TEST-9999"}).status_code == 422
+    def register_and_refresh(data, expected):
+        created = client.post(base+"/enach", headers=headers, json=data)
+        assert created.status_code == 200, created.text
+        pending = created.json()
+        assert pending["status"] == "PENDING"
+        reference = pending["mandate_reference"]
+        refresh_body = {"mandate_reference": reference, "remarks": "Check test authorization"}
+        with engine.connect() as c:
+            assert c.execute(select(summary.c.sub_stage)).scalar_one() == "eNACH Mandate"
+        assert client.post(base+"/enach", headers=headers, json={**data,"retry":True}).status_code == 409
+        assert client.post(base+"/enach/refresh", headers=headers, json={**refresh_body,"mandate_reference":"NACH-STALE"}).status_code == 409
+        assert client.post(base+"/enach/refresh", headers={"X-User":"8"}, json=refresh_body).status_code == 403
+        with engine.begin() as c:
+            old_agreement=c.execute(select(state.c.agreement)).scalar_one()
+            c.execute(state.update().values(agreement=dict(old_agreement,schedule=dict(old_agreement["schedule"],emi="999"))))
+        assert client.post(base+"/enach/refresh", headers=headers, json=refresh_body).status_code == 409
+        with engine.begin() as c:
+            c.execute(state.update().values(agreement=old_agreement))
+        monkeypatch.setenv("EASEBUZZ_MODE","DISABLED")
+        assert client.post(base+"/enach/refresh", headers=headers, json=refresh_body).status_code == 409
+        monkeypatch.setenv("EASEBUZZ_MODE","MOCK")
+        result = client.post(base+"/enach/refresh", headers=headers, json=refresh_body)
+        assert result.status_code == 200, result.text
+        assert result.json()["status"] == expected
+        assert result.json()["mandate_reference"] == reference
+        assert result.json()["timeline"][0]["status"] == "PENDING"
+        if expected != "PENDING":
+            assert result.json()["timeline"][-1]["status"] == expected
+            assert client.post(base+"/enach/refresh", headers=headers, json=refresh_body).status_code == 409
+        return result
     if scenario == "RESTORE":
         with engine.begin() as c:
             c.execute(products.update().values(configuration={"integration_mock":{"enach":"failed"}}))
-        mandate=client.post(base+"/enach",headers=headers,json=body)
-        assert mandate.json()["status"] == "FAILED"
+        mandate=register_and_refresh(body, "FAILED")
         assert client.post(base+"/enach",headers=headers,json=body).status_code == 409
-        mandate=client.post(base+"/enach",headers=headers,json={**body,"retry":True})
+        mandate=register_and_refresh({**body,"retry":True}, "FAILED")
         assert len(mandate.json()["attempts"]) == 2
         fallback=client.post(base+"/enach/fallback",headers=headers,json={**body,"fallback_mode":"PDC","fallback_details":{"evidence_reference":"TEST-PDC"}})
         assert fallback.status_code == 200, fallback.text
@@ -674,17 +710,18 @@ def test_manual_signed_copies_and_stage_transition(monkeypatch, tmp_path, agreem
     else:
         if scenario == "EXTERNAL":
             with engine.begin() as c:
+                c.execute(products.update().values(configuration={"integration_mock":{"enach":"pending"}}))
+            pending=register_and_refresh(body, "PENDING")
+            with engine.begin() as c:
                 c.execute(products.update().values(configuration={"integration_mock":{"enach":"failed"}}))
-            failed=client.post(base+"/enach",headers=headers,json=body)
-            assert failed.json()["status"] == "FAILED"
+            failed=client.post(base+"/enach/refresh",headers=headers,json={"mandate_reference":pending.json()["mandate_reference"],"remarks":"Fixture failure"})
+            assert failed.status_code == 200 and failed.json()["status"] == "FAILED", failed.text
             with engine.begin() as c:
                 c.execute(products.update().values(configuration={"integration_mock":{"enach":"success"}}))
             body["retry"] = True
-        mandate=client.post(base+"/enach",headers=headers,json=body)
-        assert mandate.status_code==200, mandate.text
+        mandate=register_and_refresh(body, "SUCCESS")
         assert mandate.json()["approved_emi"] == "879.16"
         if scenario == "EXTERNAL":
-            assert mandate.json()["status"] == "SUCCESS"
             assert [item["status"] for item in mandate.json()["attempts"]] == ["FAILED","SUCCESS"]
     with engine.begin() as c:
         c.execute(docs.update().where(docs.c.category=="KFS").values(review_status="REJECTED"))

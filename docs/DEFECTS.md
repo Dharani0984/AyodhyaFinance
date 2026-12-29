@@ -363,3 +363,22 @@ gate passed. Step 4 has not started.
   instead of replacing already signed documents. Actual MySQL and Windows
   workflow, real physical signatures/stamp evidence and final compliance signoff
   are unverified. No UAT or production deployment.
+
+### Step 7: eNACH status lifecycle
+
+- Fixed: registering a MOCK mandate previously returned the configured terminal
+  state immediately. Registration now persists PENDING; reconciliation on the
+  same reference records status and advances only on SUCCESS. Pending attempts
+  cannot be retried, while failed attempts retain their history.
+- Fixed: KYC verified bank name and masked last four are reused; mismatch blocks
+  registration. Term/schedule changes block refresh and clearance rather than
+  silently accepting old evidence. UI explains disabled actions and shows a
+  timeline. The independently approved fallback route is retained.
+- Open: the live vendor contract is unverified. The official Easebuzz home page
+  linked to a retired eNACH URL (404); Autocollect overview loaded but its Mandate
+  APIs page timed out. Earlier user-supplied Postman scripts include legacy
+  access-key/retrieve hash order but no newer seamless authorization link script
+  or sample response. Need the exact newer contract, including bank codes,
+  status/UMRN and callback verification. No real customer link, provider call
+  or debit is enabled. Actual full bank data collection remains unverified;
+  current KYC stores only bank name and last four. No UAT/production deployment.
