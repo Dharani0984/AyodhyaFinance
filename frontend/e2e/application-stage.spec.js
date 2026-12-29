@@ -1,5 +1,6 @@
 import {completeCustomer} from './customer-onboarding';
 import {test,expect} from '@playwright/test';
+import {checkCaseLayout} from './case-layout-checks.js';
 
 test('SM completes Personal Loan Application stage from lead to Sales Submission',async({page})=>{
   test.setTimeout(60000);
@@ -95,6 +96,7 @@ test('SM completes Personal Loan Application stage from lead to Sales Submission
   await expect(page.locator('[name="current_address"]')).toBeVisible();
   await page.goto('/?branch=1&case=BR1-PERSONA-2026-000001');
   await expect(page).toHaveURL(/application_lead=10/);
+  await checkCaseLayout(page,'Application',null);
 
 
   const applicationsNav=page.getByRole('navigation',{name:'Application sections'});

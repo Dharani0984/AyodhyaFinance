@@ -12,8 +12,8 @@
 .workflow-confirm footer{justify-content:flex-end}
 .workflow-confirm .danger{background:#aa2424;color:white}
 .workflow-skeleton{padding:24px;color:#405170;background:linear-gradient(110deg,#f1f5fb,#fff,#ecf1fa);border-radius:8px;min-height:96px}
-.workflow-step{min-width:0;padding:var(--pad)}
-.workflow-step .is-done{background:#d7f6ed;color:#105544}
+.workflow-step-panel{min-width:0;padding:var(--pad)}
+.workflow-step-panel .is-done{background:#d7f6ed;color:#105544}
 .workflow-reason{display:block;color:#556276;overflow-wrap:anywhere}
 .app-shell .workspace .page-heading>div:first-child{display:block!important}
 .app-shell .app-sidebar .accordion-sidebar{display:flex;flex-direction:column;min-height:0;height:100%}

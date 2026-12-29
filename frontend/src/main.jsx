@@ -1,5 +1,5 @@
 import CaseDocumentPolicy from './CaseDocumentPolicy';
-import {FeedbackProvider, LoadState, useToast} from './WorkflowUI.jsx';
+import {CurrentWorkflowPosition, FeedbackProvider, LoadState, useToast} from './WorkflowUI.jsx';
 import React, {useEffect, useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {request} from './apiClient';
@@ -36,6 +36,7 @@ import {applicationSectionEditAccess} from './applicationSectionAccess.js';
 import {DocumentPartyFilter,DocumentPartySelect,documentPartyOptions,evidenceForParty,evidencePartyLabel} from './DocumentPartyControls';
 import './style.css';
 import './shell.css';
+import './case-workspace.css';
 
 function PackStatus({packId}) {
   const [status,setStatus]=useState(null);
@@ -1391,6 +1392,7 @@ function App() {
           </aside>
           <div className="application-detail-content">
           <div className="application-content">
+        <CurrentWorkflowPosition stage={stageLabels[effectiveCaseStage]||effectiveCaseStage} step={currentCaseSubstage} viewedStage={detailTab==='Stage'?(stageLabels[viewedStage]||viewedStage):undefined} viewedStep={detailTab==='Stage'?activeSubstage:undefined}/>
         <nav className="case-data-tabs" aria-label="Application data tabs">{['Stage','Borrower','Co-applicants and guarantors','Financial','Product details','Documents','Bureau','Bank summary','Bank accounts','Nominee and communication','PSR','Query'].map(tab=><button key={tab} type="button" aria-pressed={detailTab===tab} className={detailTab===tab?'accent':'secondary'} onClick={()=>{setSectionDraft({});setFieldErrors({});setDetailTab(tab);}}>{tab==='Stage'?'Current step':tab}</button>)}</nav>
         {detail.data_rework?.outdated?.length>0&&<section className="panel case-return-banner" role="status"><strong>Outdated · redo before continuing</strong><ul>{detail.data_rework.outdated.map(label=><li key={label}>{label}</li>)}</ul><span>Last correction: {detail.data_rework.changes?.[0]?.reason}</span></section>}
         {detail.return_to_step&&<section className="panel case-return-banner" role="status"><strong>This case was returned for rework.</strong><span>Redo {detail.return_to_step.from_stage}{detail.return_to_step.from_step?` · ${detail.return_to_step.from_step}`:''} before continuing. Later steps are marked “Needs Redo”.</span><span>Reason: {detail.return_to_step.reason}</span></section>}

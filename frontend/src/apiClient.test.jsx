@@ -62,7 +62,12 @@ describe('central API feedback',()=>{
       vi.stubGlobal('fetch',vi.fn().mockRejectedValueOnce(new Error('private')).mockResolvedValueOnce(new Response('pdf',{status:200})));
       await expect(request('/generate',{})).rejects.toThrow('Unable to reach the service');
       expect(listener).toHaveBeenCalledWith(expect.objectContaining({blocking:true,type:'error'}));
-      await act(async()=>expect(await request('/download',undefined,'GET',{binary:true})).toBeInstanceOf(Blob));
+      await act(async()=>{
+        const downloaded=await request('/download',undefined,'GET',{binary:true});
+        expect(downloaded.size).toBe(3);
+        expect(downloaded.type).toBe('text/plain;charset=utf-8');
+        expect(await downloaded.text()).toBe('pdf');
+      });
       expect(listener).toHaveBeenCalledWith(expect.objectContaining({text:'Download completed.',type:'success'}));
     }finally{unsubscribe();}
   });

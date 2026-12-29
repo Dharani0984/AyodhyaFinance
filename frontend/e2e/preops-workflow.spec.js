@@ -1,4 +1,5 @@
 import {test, expect} from '@playwright/test';
+import {checkCaseLayout} from './case-layout-checks.js';
 
 test('submitted Personal/Employee case completes Pre-Ops through real screens and clears a query', async ({page}) => {
   test.setTimeout(60000);
@@ -64,6 +65,8 @@ test('submitted Personal/Employee case completes Pre-Ops through real screens an
   if(await stageToggle.getAttribute('aria-expanded')!=='true') await stageToggle.click();
   await page.getByRole('button',{name:'Document Scrutiny'}).click();
   await expect(page.getByRole('heading',{name:'Document Scrutiny'})).toBeVisible();
+  await expect(page.getByRole('region',{name:'Document Scrutiny verification checklist'})).toHaveCSS('clip-path','none');
+  await checkCaseLayout(page,'Pre-Ops','Document Scrutiny',width=>test.info().outputPath('preops-'+width+'.png'));
   await page.getByRole('button',{name:'Show application details'}).click();
   await page.getByRole('tab',{name:'Co-applicants & guarantors'}).click();
   await expect(page.getByText('Test Co-borrower',{exact:true})).toBeVisible();

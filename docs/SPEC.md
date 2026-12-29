@@ -761,3 +761,25 @@ request/response examples, exact hash and Authorization construction per call,
 bank/auth enumerations, link expiry, status and UMRN semantics, and authenticated
 callback verification before enabling a vendor route. No live credentials or
 card fields from the samples are included in tests.
+
+### Step 8 — all-stage screen design (shared workspace increment)
+
+Retain the configured workflow and existing role/owner gates. Across both the
+intake and canonical case shells, display the server-reported current workflow
+stage/step and distinguish an inspected step from the actual current step.
+This is a visual indicator only, never an instruction to bypass requirements.
+Use readable case identifiers, requested amount and stage/status with wrapping
+rather than truncating important values, a consistent tab strip, compact
+workspace cards, bounded tables and inputs, accessible keyboard focus, and
+reduced-motion styling. The shared styles apply to Application, Pre-Ops,
+Credit, Pre-Sanction, Sanction, Post-Ops, QC and Disbursal; keep Login for Step 9.
+The existing verification checklist panel must not inherit the old navigation
+arrow's clipped shape, background, flex layout or white text.
+
+Explain blocked manual Credit assignment/reassignment and Pre-Sanction condition
+review in the UI using the existing action predicates. Preserve existing
+requests, route selection, ownership, maker-checker, and historical evidence.
+No backend, migration, seed, vendor, or deployment changes. This is the shared
+layout increment, not exhaustive Step 8 acceptance: the dedicated screen and
+drawer audit, all disabled-action reasons, keyboard navigation and a live
+Windows/MySQL walkthrough still need completion. Do not begin Step 9 yet.

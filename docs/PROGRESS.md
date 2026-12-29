@@ -743,3 +743,54 @@ existing MySQL and actual vendor/customer links remain unverified. No rollout
 to UAT or production. Step 7 mock increment only; live provider contract still
 pending. Text source check covers 553 tracked files in HEAD/index/worktree
 before and after local commit, and publication requires matching Git tree.
+
+## Step 8 — shared case screen design increment (29 Dec 2026)
+
+Verified base: development `975345c3108c033d1134f107e90c09ddb1dc9d1c` (Step 7
+MOCK delivery). The initial step is a shared presentation increment. Step 8
+remains partial; Step 9 has not started.
+
+| Existing path audited | Increment |
+| --- | --- |
+| Intake and canonical case shells, summary and section tabs | Added one reusable current workflow position indicator, with distinct inspected position; readable wrapping identifiers, amount and status; bounded tabs and focus styles. |
+| Shared stage panels and verification checklist | Consistent card spacing and headings; responsive tables/fields; separated the checklist panel from legacy arrow styling after screenshot inspection. |
+| Credit queue and Pre-Sanction Review | Explicit reasons for disabled assignment/reassignment and conditions review, using unchanged predicates. |
+| CI binary download test | Assert Blob size, media type and contents instead of runtime-specific constructor identity. |
+| Browser fixtures | Shared 1366×768, 1536×864 and 1920×1080 bounds checks on representative Application, Pre-Ops, Credit, Pre-Sanction, Sanction, Post-Ops, QC and Disbursal screens; added dedicated Pre-Sanction, QC, Disbursal cases. |
+
+No changes to backend, database schemas, seeds, endpoints, ownership, financial
+calculation or maker-checker. No provider calls. No UAT or production rollout.
+
+Verification in isolated Linux workspace: Python 3.12, Node 24, SQLite-backed
+pytest and fixture-driven Chromium. Full backend `PYTHONPATH=backend python -m
+pytest -q`: 494 passed, 8 subtests, 20 warnings (80.49s; no backend changes
+after this run). `npm test -- --maxWorkers=2 --testTimeout=15000`: 222 passed
+in 43 files (48.06s, final run). `PLAYWRIGHT_CHROMIUM_PATH=/tmp/chromium npx
+playwright test --workers=2`: 27 passed, 4 skipped requiring real MySQL (50.2s,
+final run). Initially the system Chromium launcher lacked its binary (28 launch
+failures); standalone Chromium recovered the baseline (24 passed, 4 skipped).
+The final test set covers the new stage fixtures. Narrow desktop screenshots
+were visually inspected; fixed the legacy checklist class collision and verified
+the corrected bank verification screenshot and clip-path assertions.
+F821/F401 and compileall passed. Full Ruff still has 600 baseline findings.
+Production build passed (lucide module-directive and existing large-chunk warnings).
+Tracked source NUL/BOM scans required before and after commit.
+
+Manual Windows verification: from the existing development checkout, verify
+`git status --short` is clean and `git remote -v` is the intended remote;
+`git pull --ff-only origin development`, then `npm --prefix frontend ci`,
+`scripts/test.ps1`. Start existing approved local DB/API and Vite with existing
+credentials (no reset). At 1366×768, 1536×864 and 1920×1080, check:
+- DEMO_BM_HYD / SM001: lead and Application, data tabs, save and disabled reasons.
+- PREOPS001: document and KYC verification cards, result tabs and preview.
+- CREDITANALYST001 / CREDITMGR001: allocation, CAM, historic inspection, and
+  manual assignment reason; assigned PRESANCTION role checks conditions review.
+- SANCTION001 and assigned POSTOPS001: existing manual document and MOCK mandate
+  screens, current step display and approval restrictions.
+- Assigned QC and Disbursal users: checklist and Bank Verification without
+  clipped arrow styling; no real payout.
+Use existing configured demo password and role/branch assignments. Remaining:
+full dedicated screen/drawer design audit, exhaustive disabled-control and
+accessibility checks, long real data/mobile layouts, actual Windows/MySQL and
+provider flows, and final CI verification. Stop here; await next Step 8 increment
+authorization. Do not treat any prior partial step as complete acceptance.

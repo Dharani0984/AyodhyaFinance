@@ -382,3 +382,13 @@ gate passed. Step 4 has not started.
   status/UMRN and callback verification. No real customer link, provider call
   or debit is enabled. Actual full bank data collection remains unverified;
   current KYC stores only bank name and last four. No UAT/production deployment.
+
+## Step 8 — shared workspace design increment
+
+| ID | Severity | Reproduction | Status |
+| --- | --- | --- | --- |
+| UI8-01 | Medium | Open a case at 1366 px with customer number, product, loan amount and current stage: fixed summary cells may ellipsize important values, and inspecting previous steps makes the actual current step less obvious. | Shared summary wraps values; distinct current/inspected workflow indicator in both intake and canonical case shells. Fixture desktop checks added; live existing cases unverified. |
+| UI8-02 | High | Open a verification checklist, including Disbursal Bank Verification; the legacy navigation `workflow-step` CSS also styles the checklist panel, giving it a clipped arrow and incorrect flex layout. | Reproduced in fixture screenshot; separated panel class from legacy navigation styling. Browser checks require grid and no clip-path. |
+| UI8-03 | Medium | Open Credit Allocation without choosing an analyst, or Pre-Sanction without a condition and remarks; disabled controls lack a clear inline explanation. | Current predicates unchanged; explanatory notices added and fixture tests cover missing selection/conditions. Other disabled actions remain to be audited. |
+| UI8-04 | Medium | Run CI binary-download test in an environment where Response and global Blob use different constructors. | Existing GitHub CI failure observed before Step 8; updated test to verify bytes/size/media type rather than constructor identity, without altering production API client. Windows CI rerun pending. |
+| UI8-05 | Medium | Audit every screen/drawer, action reason, focus order, mobile layout and seeded live workflow at all required desktop widths. | Open: representative fixture case screens covered; exhaustive live screen and accessibility review not complete. |

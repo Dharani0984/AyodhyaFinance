@@ -1,0 +1,159 @@
+/* Step 8: shared case presentation, deliberately scoped to the authenticated LOS case screens.
+   Workflow permissions, stage navigation and form submission remain in the existing components. */
+.app-shell .application-detail-content {
+  --case-ink: #20334e;
+  --case-muted: #52637b;
+  --case-border: #dbe3ef;
+  --case-surface: #fff;
+  --case-highlight: #edf3ff;
+  min-width: 0;
+  max-width: 100%;
+  align-content: start;
+}
+.app-shell .workflow-position {
+  display: flex;
+  align-items: stretch;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+  border: 1px solid #c5d6f4;
+  border-inline-start: 4px solid #315fe8;
+  background: var(--case-highlight);
+  color: var(--case-ink);
+  border-radius: 8px;
+  padding: 9px 13px;
+  margin-block: 0 8px;
+  min-width: 0;
+}
+.workflow-position-current, .workflow-position-inspected {
+  display: grid;
+  align-content: center;
+  gap: 2px;
+  flex: 1 1 230px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.workflow-position-inspected {
+  border-inline-start: 1px solid #b6c9e8;
+  padding-inline-start: 16px;
+}
+.workflow-position-label { color: #455a76; font-size: 11px; font-weight: 650; }
+.workflow-position strong { font-size: 14px; line-height: 1.35; }
+
+/* Keep identifiers and financial values readable instead of shrinking text
+   or hiding essential digits behind ellipses. The strip wraps when necessary. */
+.app-shell .case-summary-strip { gap: 4px; padding: 8px; flex-wrap: wrap; }
+.app-shell .case-summary-strip .case-id-chip { flex: 0 1 170px; min-width: 150px; max-width: 200px; }
+.app-shell .case-summary-strip .case-summary-item { flex: 1 1 90px; min-width: 78px; }
+.app-shell .case-summary-strip .case-summary-item.product-summary { flex: 1.5 1 135px; }
+.app-shell .case-summary-strip .case-summary-item.loan-number-summary { flex: 1 1 110px!important; }
+.app-shell .case-summary-strip .case-summary-item.case-stage-value { flex: 1.5 1 155px!important; min-width: 150px; }
+.app-shell .case-summary-strip .case-more-details { flex: none; }
+.app-shell .case-summary-strip .case-summary-item > span,
+.app-shell .case-summary-strip .case-id-chip > span {
+  font-size: 11px;
+  color: #52637b;
+  line-height: 1.25;
+  white-space: normal;
+}
+.app-shell .case-summary-strip .case-summary-item > strong,
+.app-shell .case-summary-strip .case-id-chip > strong {
+  font-size: 12px;
+  line-height: 1.35;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  overflow: visible;
+}
+.app-shell .case-summary-strip .case-stage-value strong { flex-wrap: wrap; gap: 4px; }
+.app-shell .case-summary-strip :is(.case-stage-chip,.case-status-chip) {
+  font-size: 11px;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.app-shell .case-data-tabs {
+  background: var(--case-surface);
+  border: 1px solid var(--case-border);
+  border-radius: 8px;
+  padding: 6px;
+  gap: 5px;
+  margin-block: 0 12px;
+}
+.app-shell .case-data-tabs button,
+.app-shell .application-section-strip button {
+  min-height: 34px;
+  font-size: 12px;
+  line-height: 1.3;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.app-shell .case-data-tabs button[aria-pressed="true"] {
+  background: #244ebd;
+  border-color: #244ebd;
+  color: #fff;
+}
+.app-shell .application-detail-content :is(.preops-workspace,.credit-workspace,.post-sanction-workspace,.cam-workspace) {
+  display: grid;
+  align-content: start;
+  gap: 12px;
+  min-width: 0;
+  max-width: 100%;
+}
+.app-shell .application-detail-content :is(.preops-workspace,.credit-workspace,.post-sanction-workspace,.cam-workspace) > .panel {
+  min-width: 0;
+  margin-block: 0;
+  border: 1px solid var(--case-border);
+  border-radius: 10px;
+  padding: 14px;
+}
+.app-shell .application-detail-content :is(.section-title,.credit-workspace-heading,.cam-header,.document-panel-header) {
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  min-width: 0;
+}
+.app-shell .application-detail-content :is(.section-title,.credit-workspace-heading,.cam-header,.document-panel-header) > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.app-shell .application-detail-content :is(.section-title h2,.credit-workspace-heading h2,.cam-header h2,.document-panel-header h2) {
+  font-size: 18px;
+  line-height: 1.35;
+}
+.app-shell .application-detail-content :is(.credit-tat,.credit-owner-banner,.credit-assigned-banner) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.app-shell .application-detail-content :is(.table-scroll,.form-grid,.entry-fields,.verification-document-preview,.verification-preview-frame) {
+  min-width: 0;
+  max-width: 100%;
+}
+.app-shell .application-detail-content .table-scroll { overflow: auto; }
+.app-shell .application-detail-content .credit-queue-actions > .workflow-reason { grid-column: 1 / -1; }
+.app-shell .application-detail-content :is(th, td) { font-size: 12px; }
+.app-shell .application-detail-content :is(.form-grid,.entry-fields) label { min-width: 0; overflow-wrap: anywhere; }
+.app-shell .application-detail-content :is(input:not([type=checkbox]):not([type=radio]),select,textarea) { max-width: 100%; min-width: 0; }
+.app-shell .application-detail-content :is(.workflow-reason,.form-disabled-reason,.field-error,.muted-copy) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.app-shell .application-detail-content :is(button,a,input,select,textarea):focus-visible {
+  outline: 2px solid #244ebd;
+  outline-offset: 2px;
+}
+@media (min-width: 1025px) {
+  .app-shell .application-detail-content .case-data-tabs { position: sticky; top: 0; z-index: 6; }
+}
+@media (max-width: 1100px) {
+  .app-shell .case-summary-strip { flex-wrap: wrap; }
+}
+@media (max-width: 560px) {
+  .workflow-position-inspected { border-inline-start: 0; border-block-start: 1px solid #b6c9e8; padding-inline-start: 0; padding-block-start: 8px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .app-shell .application-detail-content :is(button,a,input,select,textarea) { transition: none; scroll-behavior: auto; }
+}
+@media (prefers-color-scheme: dark) {
+  .app-shell .application-detail-content { --case-ink: #edf3ff; --case-muted: #c0cbdd; --case-border: #3b4960; --case-surface: #1b2432; --case-highlight: #283a56; }
+  .app-shell .workflow-position { border-color: #55729e; }
+  .workflow-position-label, .app-shell .case-summary-strip :is(.case-summary-item,.case-id-chip)>span { color: #b8c9df; }
+  .workflow-position-inspected { border-color: #55729e; }
+}

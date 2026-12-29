@@ -108,7 +108,7 @@ export function ConfirmAction({title,children,onCancel,onConfirm,action}) {
 }
 
 export function StepLayout({children, ...props}) {
-  return <section {...props} className={'workflow-step '+(props.className||'')}>{children}</section>;
+  return <section {...props} className={'workflow-step-panel '+(props.className||'')}>{children}</section>;
 }
 export function StatusChip({done,children}) {
   return <span className={'status-pill'+(done?' is-done':'')}>{children}</span>;
@@ -139,4 +139,22 @@ export function ExplainedAction({reason,children,...props}) {
   const id=useId();
   return <><button {...props} disabled={Boolean(reason)} aria-describedby={reason?id:undefined}>{children}</button>
     {reason&&<small role="status" id={id} className="workflow-reason">{reason}</small>}</>;
+}
+
+// A presentation-only reminder of the server-reported workflow position.
+// Inspecting another step never changes the current workflow or its access rules.
+export function CurrentWorkflowPosition({stage,step,viewedStage,viewedStep}) {
+  if(!stage && !step)return null;
+  const different=(a,b)=>Boolean(a&&b&&String(a).toLowerCase()!==String(b).toLowerCase());
+  const inspecting=different(stage,viewedStage)||different(step,viewedStep);
+  return <section className="workflow-position" aria-label="Current workflow position">
+    <div className="workflow-position-current">
+      <span className="workflow-position-label">Current workflow step</span>
+      <strong>{[stage,step].filter(Boolean).join(' · ')}</strong>
+    </div>
+    {inspecting&&<div className="workflow-position-inspected">
+      <span className="workflow-position-label">Viewing</span>
+      <strong>{[viewedStage||stage,viewedStep].filter(Boolean).join(' · ')}</strong>
+    </div>}
+  </section>;
 }

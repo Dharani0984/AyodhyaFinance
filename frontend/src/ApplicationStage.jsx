@@ -3,7 +3,7 @@ import {DocumentPartyFilter,DocumentPartySelect,documentPartyOptions,evidenceFor
 import CustomerOnboarding,{RegisteredCustomerProfile} from './CustomerOnboarding';
 import ApplicationQueries,{Clock} from './ApplicationQueries';
 import {readSection,useEntryDraft} from './useEntryDraft';
-import {ConfirmAction, LoadState, PartyCard, useToast} from './WorkflowUI.jsx';
+import {ConfirmAction, CurrentWorkflowPosition, LoadState, PartyCard, useToast} from './WorkflowUI.jsx';
 import React, {useEffect, useMemo, useState} from 'react';
 import AccordionSidebar from './AccordionSidebar';
 import {displayName, formatDate, formatIndianAmount, maskMobile} from './formatters';
@@ -451,6 +451,7 @@ export default function ApplicationStage({request, branch, session, onBranchChan
       <AccordionSidebar items={stageMenuItems} ariaLabel="Case workflow stages" defaultOpenId={`stage-${currentStage?.code||currentStage?.label}`} activeId={`step-${selectedWorkflowStage||currentStage?.code||currentStage?.label}-${workflowStages.find(stage=>stage.code===(selectedWorkflowStage||currentStage?.code||currentStage?.label)||stage.label===(selectedWorkflowStage||currentStage?.code||currentStage?.label))?.steps?.find(step=>step.label===selectedWorkflowStep)?.code||''}`} className="case-workflow-accordion"/>
 
       </aside><main className="application-detail-content">
+      <CurrentWorkflowPosition stage={detail.stage} step={detail.step} viewedStage={selectedWorkflowStage?(workflowStages.find(item=>(item.code||item.label)===selectedWorkflowStage)?.label||selectedWorkflowStage):undefined} viewedStep={selectedWorkflowStep}/>
       {!detail.application_number&&!detail.legacy_application_id&&tab==='Summary'&&<section className="panel application-lead-preview"><h2>Lead details</h2><dl><div><dt>Customer</dt><dd>{detail.customer_name||'—'}</dd></div><div><dt>Mobile</dt><dd>{maskMobile(detail.mobile)}</dd></div><div><dt>PAN</dt><dd>{detail.pan||'Not provided'}</dd></div><div><dt>Email</dt><dd>{detail.email||'—'}</dd></div><div><dt>Purpose</dt><dd>{detail.loan_purpose||'—'}</dd></div><div><dt>Source</dt><dd>{detail.source||'—'}</dd></div></dl></section>}
       {!detail.application_number&&!detail.legacy_application_id&&<CustomerOnboarding key={detail.id} detail={detail} request={request} onComplete={completeCustomer} onError={setError} onNotice={setNotice}/>}
       {detail.application_number&&<>

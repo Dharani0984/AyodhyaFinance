@@ -1,6 +1,7 @@
 import {test,expect} from '@playwright/test';
+import {checkCaseLayout} from './case-layout-checks.js';
 
-for (const scenario of ['decision','postops','acceptance','mandate']) test(scenario==='mandate'?'Post-Ops eNACH pending status and retry controls fit three widths':scenario==='postops'?'Post-Ops readiness blocker and agreement verification at three widths':scenario==='acceptance'?'Sanction consolidated readiness and upload attestation fit three widths':'Sanction case opens its configured maker-checker workspace',async({page})=>{
+for (const scenario of ['decision','postops','acceptance','mandate','qc','disbursal']) test(scenario==='qc'?'QC checklist fits all desktop widths':scenario==='disbursal'?'Disbursal bank verification fits all desktop widths':scenario==='mandate'?'Post-Ops eNACH pending status and retry controls fit three widths':scenario==='postops'?'Post-Ops readiness blocker and agreement verification at three widths':scenario==='acceptance'?'Sanction consolidated readiness and upload attestation fit three widths':'Sanction case opens its configured maker-checker workspace',async({page})=>{
   const mandateScenario=scenario==='mandate', postOps=scenario==='postops'||mandateScenario, manual=scenario==='acceptance';
   let mandateState={};
   let ready=false, packReady=false, openQueries=scenario==='postops'?1:0;
@@ -21,6 +22,11 @@ for (const scenario of ['decision','postops','acceptance','mandate']) test(scena
   if(postOps){
     Object.assign(session,{role_codes:['POSTOPS'],full_name:'Post-Ops Owner',review_roles:[[1,'POSTOPS']]});
     Object.assign(record,{stage:'Post-Ops',sub_stage:mandateScenario?'eNACH Mandate':'Agreement Generation',status:'In Progress'});
+  }
+  if(scenario==='qc'||scenario==='disbursal'){
+    const role=scenario==='qc'?'QC':'DISBURSEMENT';
+    Object.assign(session,{role_codes:[role],review_roles:[[1,role]]});
+    Object.assign(record,{stage:scenario==='qc'?'QC':'Disbursal',sub_stage:scenario==='qc'?'QC Checklist':'Bank Verification',status:'In Progress'});
   }
   if(manual)Object.assign(record,{sub_stage:'Customer Acceptance',status:'In Progress'});
   const issued=[{id:21, category:'SANCTION_ORDER',language:'English',file_name:'order.pdf',sha256:'order-hash'},
@@ -47,6 +53,19 @@ for (const scenario of ['decision','postops','acceptance','mandate']) test(scena
   await page.goto('/?branch=1&case=APP-DEMO-003');
   await expect(page.getByLabel('Page breadcrumb')).toContainText('APP-DEMO-003');
   await page.getByRole('button',{name:'Expand stage panel'}).click();
+  await checkCaseLayout(page,record.stage,record.sub_stage,width=>test.info().outputPath(scenario+'-'+width+'.png'));
+  if(scenario==='qc'||scenario==='disbursal'){
+    await expect(page.getByRole('heading',{name:record.sub_stage,exact:true}).first()).toBeVisible();
+    await expect(page.locator('.post-sanction-workspace')).toBeVisible();
+    if(scenario==='disbursal'){
+      const checklist=page.getByRole('region',{name:'Bank Verification verification checklist'});
+      await expect(checklist).toHaveCSS('display','grid');
+      await expect(checklist).toHaveCSS('clip-path','none');
+      await checkCaseLayout(page,record.stage,record.sub_stage,width=>test.info().outputPath(scenario+'-'+width+'.png'));
+    }
+    return;
+  }
+
   if(mandateScenario){
     await expect(page.getByRole('heading',{name:'eNACH mandate · test only'})).toBeVisible();
     await expect(page.getByLabel('Test account reference')).toHaveValue('TEST-1234');

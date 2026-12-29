@@ -1,7 +1,7 @@
 import React from 'react';
 import {act,fireEvent,render,screen} from '@testing-library/react';
 import {describe,it,expect,vi} from 'vitest';
-import {FeedbackProvider,useToast,ExplainedAction,LoadState,ConfirmAction,FieldError} from './WorkflowUI';
+import {FeedbackProvider,useToast,ExplainedAction,LoadState,ConfirmAction,FieldError,CurrentWorkflowPosition} from './WorkflowUI';
 
 function Trigger(){
   const toast=useToast();
@@ -52,5 +52,23 @@ describe('Workflow feedback',()=>{
     fireEvent.click(screen.getByText('Remove'));
     expect(confirm).toHaveBeenCalledOnce();
     unmount();
+  });
+});
+
+describe('Current workflow position',()=>{
+  it('shows the current step without implying a new action or duplicate viewed step',()=>{
+    const {rerender}=render(<CurrentWorkflowPosition stage="Credit" step="Credit Approval" viewedStage="Credit" viewedStep="Credit Approval"/>);
+    const region=screen.getByRole('region',{name:'Current workflow position'});
+    expect(region.textContent).toContain('Credit · Credit Approval');
+    expect(screen.queryByText('Viewing')).toBeNull();
+    rerender(<CurrentWorkflowPosition stage="Credit" step="Credit Approval" viewedStage="Pre-Ops" viewedStep="Document Scrutiny"/>);
+    expect(region.textContent).toContain('Credit · Credit Approval');
+    expect(region.textContent).toContain('Pre-Ops · Document Scrutiny');
+    expect(screen.getByText('Viewing')).toBeTruthy();
+    expect(screen.queryByRole('button')).toBeNull();
+  });
+  it('does not invent a stage or step while data is absent',()=>{
+    render(<CurrentWorkflowPosition/>);
+    expect(screen.queryByRole('region',{name:'Current workflow position'})).toBeNull();
   });
 });
