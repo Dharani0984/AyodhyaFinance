@@ -185,7 +185,57 @@ it('explains missing document parties and restores focus on Escape',async()=>{
   const save=within(editor).getByRole('button',{name:'Save changes'});
   expect(save.disabled).toBe(true);
   expect(document.getElementById(save.getAttribute('aria-describedby')).textContent).toBe('Select at least one applicable party.');
-  fireEvent.keyDown(document.activeElement,{key:'Escape'});
+  const confirm=vi.spyOn(window,'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
+  try {
+    fireEvent.keyDown(document.activeElement,{key:'Escape'});
+    expect(screen.getByRole('dialog',{name:'Document details'})).toBe(editor);
+    expect(party.checked).toBe(false);
+    fireEvent.keyDown(document.activeElement,{key:'Escape'});
+    expect(confirm).toHaveBeenCalledTimes(2);
+  } finally {confirm.mockRestore();}
   expect(screen.queryByRole('dialog')).toBeNull();
   expect(document.activeElement).toBe(opener);
+});
+
+it('protects product edits and closes without prompting after reverting the value',async()=>{
+  const request=vi.fn(async path=>path==='/masters/products'?{items:[approved]}:path.endsWith('/mappings')?{charges:[],documents:[]}:{items:[]});
+  render(<ProductMasters request={request} session={{role_codes:['SUPER_ADMIN'],access_admin:true}}/>);
+  fireEvent.click(await screen.findByRole('button',{name:'Personal / Employee Loan',exact:true}));
+  const dialog=await screen.findByRole('dialog',{name:'Product details'});
+  const rate=within(dialog).getByLabelText('Rate max (% p.a.)');
+  const original=rate.value;
+  await waitFor(()=>expect(request).toHaveBeenCalledWith('/masters/products/10/mappings'));
+  const confirm=vi.spyOn(window,'confirm').mockReturnValue(false);
+  try{
+    fireEvent.change(rate,{target:{value:'37'}});
+    fireEvent.keyDown(rate,{key:'Escape'});
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(rate.value).toBe('37');
+    fireEvent.change(rate,{target:{value:original}});
+    fireEvent.keyDown(rate,{key:'Escape'});
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(request.mock.calls.some(([, ,method])=>method==='PUT'||method==='POST')).toBe(false);
+  }finally{confirm.mockRestore();}
+});
+
+it('prevents leaving product charge mappings while there are unsaved assignments',async()=>{
+  const fee={id:21,charge_code:'FEE',name:'Fixture fee',version:1,status:'APPROVED'};
+  const request=vi.fn(async path=>path==='/masters/products'?{items:[approved]}:path==='/masters/charges'?{items:[fee]}:path.endsWith('/mappings')?{charges:[],documents:[]}:{items:[]});
+  render(<ProductMasters request={request} session={{role_codes:['SUPER_ADMIN'],access_admin:true}}/>);
+  fireEvent.click(await screen.findByRole('button',{name:'Personal / Employee Loan',exact:true}));
+  const dialog=await screen.findByRole('dialog',{name:'Product details'});
+  fireEvent.click(within(dialog).getByRole('button',{name:'Charges',exact:true}));
+  const feeInput=await within(dialog).findByRole('checkbox',{name:/Fixture fee/});
+  fireEvent.click(feeInput);
+  const confirm=vi.spyOn(window,'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
+  try{
+    fireEvent.click(within(dialog).getByRole('button',{name:'Close product details'}));
+    expect(feeInput.checked).toBe(true);
+    expect(screen.getByRole('dialog')).toBe(dialog);
+    fireEvent.click(within(dialog).getByRole('button',{name:'Close product details'}));
+    expect(confirm).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(request.mock.calls.some(([, ,method])=>method==='PUT'||method==='POST')).toBe(false);
+  }finally{confirm.mockRestore();}
 });

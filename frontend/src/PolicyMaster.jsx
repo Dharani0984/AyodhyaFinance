@@ -1,6 +1,6 @@
 import {GuardedAction} from './WorkflowUI';
 import React, {useEffect, useMemo, useState} from 'react';
-import {DataTable,DiffViewer,useModalFocus} from './admin/SharedComponents';
+import {DataTable,DiffViewer,useModalFocus,useDraftBaseline,useDiscardGuard} from './admin/SharedComponents';
 
 const today=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kolkata'}).format(new Date());
 const EXCEL_PRODUCTS=[
@@ -43,9 +43,11 @@ export default function PolicyMaster({request,session}) {
   const [search,setSearch]=useState('');const [keyFilter,setKeyFilter]=useState('ALL');
   const [page,setPage]=useState(1);const [pageSize,setPageSize]=useState(10);
   const [selected,setSelected]=useState(null);const [history,setHistory]=useState([]);
-  const dialogRef=useModalFocus(Boolean(selected),()=>setSelected(null));
   const [value,setValue]=useState('');const [reason,setReason]=useState('');
   const [busy,setBusy]=useState(false);const [error,setError]=useState('');const [loadError,setLoadError]=useState('');
+  const draft=useDraftBaseline({value,reason});
+  const {close}=useDiscardGuard({open:Boolean(selected),dirty:draft.dirty,busy,onClose:()=>setSelected(null)});
+  const dialogRef=useModalFocus(Boolean(selected),close);
   const [newPolicy,setNewPolicy]=useState({product_code:'GLOBAL_DEFAULT',policy_key:'age_min_at_application_years',description:POLICY_BY_KEY.age_min_at_application_years.description,policy_value:'',effective_from:today(),change_reason:''});
   const direct=Boolean(session?.role_codes?.some(role=>['ADMIN','SUPER_ADMIN'].includes(role)));
   const canEdit=direct||Boolean(session?.can_edit_policy);const canApprove=Boolean(session?.can_approve_policy);
@@ -84,7 +86,7 @@ export default function PolicyMaster({request,session}) {
   const firstRow=filtered.length?(currentPage-1)*pageSize+1:0;
   const lastRow=Math.min(currentPage*pageSize,filtered.length);
 
-  function open(row){setSelected({...row,status:row.legacy_status||row.status});setValue(JSON.stringify(POLICY_BY_KEY[row.policy_key]&&!JSON_POLICIES.includes(row.policy_key)?(row.policy_value?.value??row.policy_value):row.policy_value,null,2));setReason('');setHistory([]);setError('');}
+  function open(row){const next=JSON.stringify(POLICY_BY_KEY[row.policy_key]&&!JSON_POLICIES.includes(row.policy_key)?(row.policy_value?.value??row.policy_value):row.policy_value,null,2);draft.markClean({value:next,reason:''});setSelected({...row,status:row.legacy_status||row.status});setValue(next);setReason('');setHistory([]);setError('');}
   async function loadHistory(row){
     if(selected?.id!==row.id)open(row);setBusy(true);
     try{const response=await request(`/policies/${row.product_code}/${row.policy_key}/history`);setHistory(response.items||[]);}
@@ -165,9 +167,9 @@ export default function PolicyMaster({request,session}) {
       </table></div>
       <div className="policy-pagination"><span>Page {currentPage} of {pageCount}</span><label>Rows<select value={pageSize} onChange={event=>setPageSize(Number(event.target.value))}><option value={10}>10</option><option value={25}>25</option><option value={50}>50</option></select></label><div><button className="secondary" type="button" disabled={currentPage<=1} onClick={()=>setPage(currentPage-1)}>Previous</button><button className="secondary" type="button" disabled={currentPage>=pageCount} onClick={()=>setPage(currentPage+1)}>Next</button></div></div>
     </section>}
-    {selected&&<div className="policy-detail-backdrop" onMouseDown={event=>{if(event.target===event.currentTarget)setSelected(null);}}>
+    {selected&&<div className="policy-detail-backdrop" onMouseDown={event=>{if(event.target===event.currentTarget)close();}}>
       <section className="panel policy-detail-dialog" ref={dialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="policy-detail-title">
-        <div className="section-title"><div><span className="eyebrow">{productLabel(selected.product_code)} · POLICY DETAILS</span><h2 id="policy-detail-title">{policyLabel(selected)}</h2></div><button className="secondary" type="button" data-modal-initial-focus onClick={()=>setSelected(null)}>Close</button></div>
+        <div className="section-title"><div><span className="eyebrow">{productLabel(selected.product_code)} · POLICY DETAILS</span><h2 id="policy-detail-title">{policyLabel(selected)}</h2></div><GuardedAction className="secondary" type="button" data-modal-initial-focus disabled={busy} reason="Wait for the current action to finish before closing." onClick={close}>Close</GuardedAction></div>
         {error&&<p className="policy-error" role="alert">{error}</p>}
         <div className="policy-detail-grid">
           <div><small>Policy key</small><strong>{selected.policy_key}</strong></div>{!directSelected&&<div><small>Version</small><strong>v{selected.version}</strong></div>}

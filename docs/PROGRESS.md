@@ -903,3 +903,60 @@ long-data screen review, live Windows/MySQL and actual provider contracts.
 This is a verified Step 8 increment, not final business acceptance.
 No backend, database, vendor transport, UAT or production changes. Stop;
 await next authorization; Step 9 not started.
+
+## Step 8 — master draft protection increment
+
+Base: verified development commit 80aa46b015487acff89502a0d23d1134f107e90c09ddb1dc9d1c.
+Previous GitHub CI run 52516455366 completed successfully.
+
+- Audited Product and Charge settings, Documents, Policy, Document Template,
+  Stamping rules, team-name and generic master record drawers. Reused the
+  shared discard guard on supported close actions and retained focus scope.
+  Compare loaded/current saved drafts (including change reasons) and product
+  mapping selections; normalize numeric input representations and unordered
+  document/mapping selections. Cancel retains the draft; confirmed discard
+  does not save. An unchanged editor closes without confirmation.
+- Disable audited close controls during pending actions; Escape and supported
+  backdrop close also decline while busy. A browser beforeunload handler is
+  scoped to open dirty/busy editors. Template asynchronous file imports use
+  a generation guard to prevent late callbacks replacing a different draft.
+- Preserve all existing save/approval predicates, payloads, permissions and
+  API routes. This increment does not block every SPA navigation or change
+  explicit approval actions. Other inline forms and screens remain open.
+- Added tests for canceled/confirmed discard, numeric input reversion,
+  product charge assignment preservation, busy close, beforeunload cleanup,
+  template close and browser document editor error/discard behavior.
+
+Verification: isolated Linux full backend (PYTHONPATH=backend python -m
+pytest -q) 494 passed, 8 subtests, 20 warnings (93.54s). Initial frontend
+test caught numeric reversion comparison issue; corrected normalization,
+focused rerun 21 passed. Final full Vitest (npm test -- --maxWorkers=2
+--testTimeout=15000) 230 passed in 43 files (89.13s). Final npm run build
+passed (12.44s) with existing lucide directive and chunk size warnings.
+Ruff F821/F401 passed for backend and scripts/local_los.py; compileall
+passed. Full backend Ruff remains 600 existing findings.
+
+Windows manual checks (existing clean development checkout): pull using
+`git pull --ff-only origin development`, `npm --prefix frontend ci`,
+then `scripts/test.ps1`. With SUPER01/authorized Admin on an isolated local
+DB, open the audited master editors at 1366x768, 1536x864 and 1920x1080;
+verify Cancel retains edits, confirmed discard writes nothing, clean/reverted
+draft closes without a prompt, successful save retains history, and failed
+save retains the form. Use disposable fixture records and existing demo
+credentials, never real customer/legal records. Verify read-only roles do
+not gain edit rights. Check the browser reload warning and repeat previous
+workflow role checks. Real Windows/MySQL, full mobile and all non-audited
+controls, actual Easebuzz contract/integration and other provider contracts
+remain pending. No backend, database, UAT or production changes; no actual
+provider calls. This is one Step 8 increment and not final acceptance;
+stop before Step 9.
+
+Browser verification: initial concurrent run had timing failures (blocking
+alert, Products menu and case detail) and was stopped before completion.
+Final isolated Chromium fixture run (PLAYWRIGHT_CHROMIUM_PATH=/tmp/chromium
+npx playwright test --workers=2 --timeout=60000) 29 passed, 4 real-MySQL
+skipped (1.8m). All initial failing scenarios passed in the final run.
+Required desktop sizes exercised; inspected the narrow 390x844 document
+editor screenshot and confirmed the failed-save name remained. The test
+canceled then confirmed discard and restored focus. Text scan: 555 tracked
+files including HEAD, index and worktree; repeat before/after commit.

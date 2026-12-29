@@ -1,6 +1,6 @@
 import {GuardedAction} from './WorkflowUI';
 import React,{useState} from 'react';
-import {DataTable,DiffViewer,useModalFocus} from './admin/SharedComponents';
+import {DataTable,DiffViewer,useModalFocus,useDraftBaseline,useDiscardGuard} from './admin/SharedComponents';
 
 const types={KYC_PRE_SANCTION:'KYC and Pre-Sanction',POST_SANCTION:'Post-Sanction'};
 const categories={KYC_PRE_SANCTION:['Identity','Address','Income','Bank','Property or Asset','Photographs','Other'],POST_SANCTION:['Agreement','Insurance','Welcome letter','Repayment schedule','Other']};
@@ -32,11 +32,13 @@ function currentRows(documents){
 const empty=()=>({name:'',phase:'KYC_PRE_SANCTION',category:'Identity',sub_category:'',applies_to:['BORROWER'],products:[],mandatory:false,active:true,change_reason:'Created document master record'});
 export default function DocumentsMaster({documents,products,request,onSaved,canEdit}){
   const [editor,setEditor]=useState(null),[history,setHistory]=useState(null),[error,setError]=useState(''),[field,setField]=useState(''),[busy,setBusy]=useState(false),[productFilter,setProductFilter]=useState('');
-  const editorRef=useModalFocus(Boolean(editor),()=>setEditor(null));
+  const draft=useDraftBaseline(editor,row=>row?{...row,applies_to:[...row.applies_to].sort(),products:[...row.products].sort()}:row);
+  const {close}=useDiscardGuard({open:Boolean(editor),dirty:draft.dirty,busy,onClose:()=>setEditor(null)});
+  const editorRef=useModalFocus(Boolean(editor),close);
   const variants=[...new Map(products.filter(p=>p.is_active).map(p=>[p.product_code+'|'+p.sub_product_code,p])).entries()];
   const productLabel=scope=>{const p=variants.find(([key])=>key===scope)?.[1];return p?p.product_name+' / '+p.sub_product_code:scope;};
   const rows=currentRows(documents).filter(row=>!productFilter||(!row.products.length&&row.active)||row.products.includes(productFilter)||row.products.includes(productFilter.split('|')[0]));
-  const open=row=>{setEditor({...row,change_reason:row.change_reason||'Updated document master record'});setHistory(null);setError('');setField('');};
+  const open=row=>{const next={...row,change_reason:row.change_reason||'Updated document master record'};draft.markClean(next);setEditor(next);setHistory(null);setError('');setField('');};
   const change=(key,value)=>setEditor(old=>({...old,[key]:value}));
   const toggle=(key,value,checked)=>change(key,checked?[...editor[key],value]:editor[key].filter(x=>x!==value));
   async function save(event){event.preventDefault();setBusy(true);setError('');setField('');
@@ -60,7 +62,7 @@ export default function DocumentsMaster({documents,products,request,onSaved,canE
       {key:'products',label:'Products',render:r=>r.products.length?r.products.map(productLabel).join(', '):r.active?'All products':'Not assigned'},
       {key:'status',label:'Status'}]} onOpen={open} pageSize={12} emptyText="No matching documents."/>
     {editor&&<div className="master-editor-backdrop"><form className="panel catalog-editor master-editor-modal" ref={editorRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Document details" onSubmit={save}>
-      <div className="section-title"><h2>{editor.id?'Document details':'New document'}</h2><button className="secondary" type="button" data-modal-initial-focus onClick={()=>setEditor(null)}>Close</button></div>
+      <div className="section-title"><h2>{editor.id?'Document details':'New document'}</h2><GuardedAction className="secondary" type="button" data-modal-initial-focus disabled={busy} reason="Wait for the current action to finish before closing." onClick={close}>Close</GuardedAction></div>
       {error&&<p role="alert" className="policy-error">{error}</p>}
       <div className="form-grid">
       <label>Document name<input name="name" required minLength={2} maxLength={180} readOnly={!canEdit} value={editor.name} onChange={e=>change('name',e.target.value)}/>{field==='name'&&error}</label>

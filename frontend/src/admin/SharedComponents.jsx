@@ -87,7 +87,7 @@ export function useModalFocus(open,onEscape){
     const root=rootRef.current,previous=document.activeElement;
     modalStack.push(root);
     const isTop=()=>modalStack.at(-1)===root;
-    const focusStart=()=>{(root.querySelector('[data-modal-initial-focus]')||modalFocusables(root)[0]||root).focus();};
+    const focusStart=()=>{const candidates=modalFocusables(root);(candidates.find(node=>node.hasAttribute('data-modal-initial-focus'))||candidates[0]||root).focus();};
     focusStart();
     const keydown=event=>{
       if(!isTop()||document.querySelector("dialog[open]"))return;
@@ -115,12 +115,32 @@ export function useModalFocus(open,onEscape){
   return rootRef;
 }
 
-export function FormDrawer({title,open,dirty=false,onClose,children,footer}) {
-  function close(){if(dirty&&!window.confirm('Discard unsaved changes?'))return;onClose?.();}
-  const ref=useModalFocus(open,close);
-  useEffect(()=>{if(!open||!dirty)return;const before=event=>{event.preventDefault();event.returnValue='';};window.addEventListener('beforeunload',before);return()=>window.removeEventListener('beforeunload',before);},[open,dirty]);
+// Draft values are immutable React state. Compare actual values against the
+// explicitly loaded/saved baseline, without serializing large PDF/HTML fields.
+function sameDraft(left,right){
+  if(Object.is(left,right))return true;
+  if(!left||!right||typeof left!=='object'||typeof right!=='object'||Array.isArray(left)!==Array.isArray(right))return false;
+  const keys=Object.keys(left);
+  return keys.length===Object.keys(right).length&&keys.every(key=>Object.hasOwn(right,key)&&sameDraft(left[key],right[key]));
+}
+export function useDraftBaseline(value,normalize=value=>value){
+  const [baseline,markClean]=useState(null);
+  return {dirty:baseline!==null&&!sameDraft(normalize(value),normalize(baseline)),markClean};
+}
+// All user-initiated ways of leaving an editor use the same guard.
+// Programmatic close after a successful save does not ask to discard.
+export function useDiscardGuard({open,dirty=false,busy=false,onClose}){
+  function allowDiscard(){return !busy&&(!dirty||window.confirm('Discard unsaved changes?'));}
+  function close(){if(allowDiscard()){onClose?.();return true;}return false;}
+  useEffect(()=>{if(!open||(!dirty&&!busy))return;const before=event=>{event.preventDefault();event.returnValue='';};window.addEventListener('beforeunload',before);return()=>window.removeEventListener('beforeunload',before);},[open,dirty,busy]);
+  return {close,allowDiscard};
+}
+
+export function FormDrawer({title,open,dirty=false,busy=false,onClose,children,footer}) {
+  const {close}=useDiscardGuard({open,dirty,busy,onClose});
+  const id=useId(),ref=useModalFocus(open,close);
   if(!open)return null;
-  return <div className="admin-drawer-backdrop" onMouseDown={event=>event.target===event.currentTarget&&close()}><aside ref={ref} tabIndex={-1} className="admin-drawer" role="dialog" aria-modal="true" aria-label={title}><header><div><span className="eyebrow">MASTER RECORD</span><h2>{title}</h2></div><button type="button" aria-label="Close drawer" className="secondary" data-modal-initial-focus onClick={close}>Close</button></header><div className="admin-drawer-content">{children}</div>{footer&&<footer>{typeof footer==='function'?footer(close):footer}</footer>}</aside></div>;
+  return <div className="admin-drawer-backdrop" onMouseDown={event=>event.target===event.currentTarget&&close()}><aside ref={ref} tabIndex={-1} className="admin-drawer" role="dialog" aria-modal="true" aria-label={title}><header><div><span className="eyebrow">MASTER RECORD</span><h2>{title}</h2></div><button type="button" aria-label="Close drawer" className="secondary" data-modal-initial-focus disabled={busy} aria-describedby={busy?id:undefined} onClick={close}>Close</button>{busy&&<small id={id} role="status">Wait for the current action to finish before closing.</small>}</header><div className="admin-drawer-content">{children}</div>{footer&&<footer>{typeof footer==='function'?footer(close):footer}</footer>}</aside></div>;
 }
 
 export function ConfirmDialog({open,title='Confirm change',message,reason,requiresReason=false,onReasonChange,onCancel,onConfirm,busy=false}) {

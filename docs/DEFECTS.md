@@ -409,3 +409,11 @@ gate passed. Step 4 has not started.
 | UI8-10 | High | An API blocking alert opens over a custom modal: custom focus enforcement or Escape may interfere with the native alert and underlying editor. | Custom scope yields while a native dialog is open; native confirmation explicitly starts on Cancel and restores prior focus. Added regression tests for alert Escape and editor retention. |
 | UI8-11 | Medium | Missing document party, mapping readiness, template permission/approval or policy change reason leaves disabled master action without a readable explanation. | Added accessible descriptions to audited controls without changing predicates; other controls remain under review. |
 | UI8-12 | Medium | Open a custom dialog on a narrow or short viewport, especially with long policy/template values. | Bounded dialog height/width within backdrop padding and allowed wrapping. Representative narrow document editor fixture coverage added; broader device and live data review remains open. |
+
+### Step 8 — master draft protection increment
+
+| ID | Severity | Reproduction | Status |
+| --- | --- | --- | --- |
+| UI8-13 | High | Edit a bespoke master, product mapping, stamping rule or team name and close the editor with Close/Escape or its supported backdrop. | Shared draft comparison and discard confirmation for audited editors; generic drawer retains its existing dirty guard. Product variant/local master switches guarded. |
+| UI8-14 | Medium | Attempt to close an audited master while its save/action is pending, or leave/reload the browser with a dirty editor. | Busy close blocked and browser beforeunload registered only for open dirty/busy editors; native browser behavior applies. |
+| UI8-15 | Medium | Revert a numeric field or a document party/product selection to its original value. | Normalize product/charge numeric field values and compare document/mapping sets in stable order. Other un-audited field representations and global SPA navigation remain open. |

@@ -95,3 +95,25 @@ it('lets native blocking dialogs own focus and Escape over a master editor',()=>
   fireEvent.keyDown(show,{key:'Escape'});
   expect(close).toHaveBeenCalledOnce();
 });
+
+it('blocks closing and browser unload while saving, without a discard prompt',()=>{
+  const close=vi.fn(),confirm=vi.spyOn(window,'confirm').mockReturnValue(true);
+  try{
+    const {rerender}=render(<FormDrawer open busy dirty title="Master editor" onClose={close}><input aria-label="Name"/></FormDrawer>);
+    expect(screen.getByRole('button',{name:'Close drawer'}).disabled).toBe(true);
+    fireEvent.keyDown(document.activeElement,{key:'Escape'});
+    fireEvent.mouseDown(screen.getByRole('dialog').parentElement);
+    const event=new Event('beforeunload',{cancelable:true});
+    window.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(true);
+    expect(close).not.toHaveBeenCalled();
+    expect(confirm).not.toHaveBeenCalled();
+    rerender(<FormDrawer open title="Master editor" onClose={close}><input aria-label="Name"/></FormDrawer>);
+    const cleanEvent=new Event('beforeunload',{cancelable:true});
+    window.dispatchEvent(cleanEvent);
+    expect(cleanEvent.defaultPrevented).toBe(false);
+    fireEvent.click(screen.getByRole('button',{name:'Close drawer'}));
+    expect(close).toHaveBeenCalledOnce();
+    expect(confirm).not.toHaveBeenCalled();
+  }finally{confirm.mockRestore();}
+});

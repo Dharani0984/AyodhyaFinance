@@ -821,3 +821,22 @@ viewport and allow long content to wrap/scroll. The existing bespoke editor
 Close/discard semantics are not redesigned in this increment; dirty-state
 warnings for those editors, exhaustive responsive and field/control coverage
 and real Windows/MySQL workflows still require verification.
+
+### Step 8 — master draft protection increment
+
+Product and Charge details, Documents master, Policy details, Document
+Template editor, Stamping rules, team-name drawer and generic record drawers
+must protect unsaved values on their supported Close/Escape paths (including
+backdrop and footer where available). Compare against the explicitly opened
+or acknowledged saved draft; for product mappings compare the loaded sets of
+assignments. Normalize number-input representations and unordered document
+party/product selections when comparing. Canceling the confirmation must
+retain the editor and values, and accepting it must not write anything.
+An unchanged editor may close without a discard prompt. Busy actions prevent
+user-initiated close; a browser reload/leave uses the browser's standard
+beforeunload warning while an audited editor is dirty or busy. Preserve
+native blocking alert precedence, authorization, existing save/approval
+requests and focus restoration. The Product variant and local master-tab
+switches and Open Documents master route entry also use the product guard.
+This does not introduce a global SPA navigation guard or change workflow
+approval actions, and is not exhaustive mobile or Windows/MySQL acceptance.

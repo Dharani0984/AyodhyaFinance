@@ -136,3 +136,24 @@ it('admin saves current approved wording while older records remain available in
   await waitFor(()=>expect(request).toHaveBeenCalledWith('/documents/templates/4?direct=true',
     expect.objectContaining({html_body:'<p>Current wording</p>',expected_revision:'revision'}),'PUT'));
 });
+
+it('guards changed template content and allows an unchanged draft to close',async()=>{
+  const request=vi.fn(async()=>({items:[]}));
+  render(<DocumentTemplateStudio request={request} session={{...admin,role_codes:['ADMIN']}}/>);
+  const open=await screen.findByRole('button',{name:'New template'});
+  const confirm=vi.spyOn(window,'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
+  try{
+    fireEvent.click(open);
+    fireEvent.click(screen.getByRole('button',{name:'Close',exact:true}));
+    expect(confirm).not.toHaveBeenCalled();
+    fireEvent.click(open);
+    const body=screen.getByLabelText('HTML body');
+    fireEvent.change(body,{target:{value:'<p>Unsaved fixture wording</p>'}});
+    fireEvent.keyDown(body,{key:'Escape'});
+    expect(body.value).toBe('<p>Unsaved fixture wording</p>');
+    expect(screen.getByRole('dialog')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button',{name:'Close',exact:true}));
+    expect(confirm).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole('dialog')).toBeNull();
+  }finally{confirm.mockRestore();}
+});

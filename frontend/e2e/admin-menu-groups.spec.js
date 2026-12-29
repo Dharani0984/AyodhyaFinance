@@ -257,6 +257,11 @@ test('bespoke document editor retains focus across a blocking error and fits a n
   await expect(close).toBeVisible();
   await page.screenshot({path:test.info().outputPath('document-editor-narrow.png')});
   await page.setViewportSize({width:1366,height:768});
+  page.once('dialog',dialog=>dialog.dismiss());
+  await page.keyboard.press('Escape');
+  await expect(editor).toBeVisible();
+  await expect(editor.getByLabel('Document name')).toHaveValue('Fixture document');
+  page.once('dialog',dialog=>dialog.accept());
   await page.keyboard.press('Escape');
   await expect(editor).toHaveCount(0);
   await expect(opener).toBeFocused();

@@ -1,6 +1,6 @@
 import {GuardedAction} from './WorkflowUI';
 import React, {useEffect, useMemo, useRef, useState} from 'react';
-import {DataTable,StatusChip,DiffViewer,useModalFocus} from './admin/SharedComponents';
+import {DataTable,StatusChip,DiffViewer,useModalFocus,useDraftBaseline,useDiscardGuard} from './admin/SharedComponents';
 
 const FIELDS = [
   ['application.application_number','Application number','Application'],
@@ -64,13 +64,15 @@ export default function DocumentTemplateStudio({request,products=[],session,init
   const [editor,setEditor]=useState(null);const [busy,setBusy]=useState(false);const [error,setError]=useState('');const [notice,setNotice]=useState('');
   const [caseId,setCaseId]=useState(''),[preview,setPreview]=useState(null);
   const [customPath,setCustomPath]=useState('credit.');
-  const bodyRef=useRef(null);
+  const bodyRef=useRef(null);const fileGeneration=useRef(0);
   const productCodes=useMemo(()=>['*',...new Set(products.filter(row=>row.is_active!==false).map(row=>row.product_code).filter(Boolean))],[products]);
   const isAdmin=Boolean(session?.access_admin||session?.role_codes?.some(role=>['ADMIN','SUPER_ADMIN'].includes(role)));
   const direct=Boolean(session?.role_codes?.some(role=>['ADMIN','SUPER_ADMIN'].includes(role)));
   const [history,setHistory]=useState(null);
   const historyRef=useModalFocus(direct&&Boolean(history),()=>setHistory(null));
-  const editorRef=useModalFocus(Boolean(editor),()=>setEditor(null));
+  const draft=useDraftBaseline(editor);
+  const {close}=useDiscardGuard({open:Boolean(editor),dirty:draft.dirty,busy,onClose:()=>{fileGeneration.current++;setEditor(null);}});
+  const editorRef=useModalFocus(Boolean(editor),close);
   const currentRows=useMemo(()=>{
     if(!direct)return rows;
     const identities=new Map();
@@ -97,11 +99,12 @@ export default function DocumentTemplateStudio({request,products=[],session,init
   }
   useEffect(()=>{reload().catch(failure=>setError(failure.message));},[productCode]);
   function openEditor(row=null, editCurrent=false) {
+    fileGeneration.current++;
     setError('');setNotice('');setHistory(null);
-    if(!row){setEditor(blankTemplate(productCode==='*'?(productCodes[1]||'PERSONAL_EMPLOYEE'):productCode));return;}
-    setEditor({...row,template_format:row.condition_json?.template_format||'HTML',pdf_base64:row.condition_json?.pdf_base64||'',pdf_field_map:JSON.stringify(row.condition_json?.pdf_field_map||{},null,2),active:row.condition_json?.active!==false,execution_stage:workflowStage(row),id:editCurrent?row.id:null,signers:(row.signers||[]).join(', '),condition_json:JSON.stringify(Object.fromEntries(Object.entries(row.condition_json||{}).filter(([key])=>!['pdf_base64','pdf_field_map','template_format','active'].includes(key))),null,2),
+    if(!row){const next=blankTemplate(productCode==='*'?(productCodes[1]||'PERSONAL_EMPLOYEE'):productCode);draft.markClean(next);setEditor(next);return;}
+    const next={...row,template_format:row.condition_json?.template_format||'HTML',pdf_base64:row.condition_json?.pdf_base64||'',pdf_field_map:JSON.stringify(row.condition_json?.pdf_field_map||{},null,2),active:row.condition_json?.active!==false,execution_stage:workflowStage(row),id:editCurrent?row.id:null,signers:(row.signers||[]).join(', '),condition_json:JSON.stringify(Object.fromEntries(Object.entries(row.condition_json||{}).filter(([key])=>!['pdf_base64','pdf_field_map','template_format','active'].includes(key))),null,2),
       required_fields:JSON.stringify(row.required_fields||[],null,2),sort_order:String(row.sort_order||10),
-      change_reason:direct?'':editCurrent?'Update current draft wording':`Create new version from ${row.doc_code} v${row.version}`});
+      change_reason:direct?'':editCurrent?'Update current draft wording':`Create new version from ${row.doc_code} v${row.version}`};draft.markClean(next);setEditor(next);
   }
   function insertField(key) {
     const target=bodyRef.current;
@@ -149,7 +152,7 @@ export default function DocumentTemplateStudio({request,products=[],session,init
       const editing=Boolean(editor.id);
       if(editing)await request(`/documents/templates/${editor.id}${direct?'?direct=true':''}`,{...payload,expected_revision:editor.draft_revision},'PUT');
       else await request('/documents/templates'+(direct?'?direct=true':''),payload,'POST');
-      setEditor(null);setNotice(direct?'Saved current template. Existing issued files and assigned template references are unchanged.':editing?`Draft v${editor.version} updated. A different Admin must approve it before PDF generation.`:'Draft template saved. A different Admin must approve it before it can appear in a PDF pack.');
+      fileGeneration.current++;setEditor(null);setNotice(direct?'Saved current template. Existing issued files and assigned template references are unchanged.':editing?`Draft v${editor.version} updated. A different Admin must approve it before PDF generation.`:'Draft template saved. A different Admin must approve it before it can appear in a PDF pack.');
       await reload();
     } catch(failure) {setError(failure.message);} finally {setBusy(false);}
   }
@@ -185,9 +188,9 @@ export default function DocumentTemplateStudio({request,products=[],session,init
       ]} pageSize={10} emptyText="No HTML templates are configured for this product yet."/>
     </section>
     {direct&&history&&<div className="master-editor-backdrop"><section className="panel master-editor-modal" ref={historyRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Template history"><div className="section-title"><h2>Template history</h2><button type="button" className="secondary" data-modal-initial-focus onClick={()=>setHistory(null)}>Close</button></div>{history.map((row,index)=><article key={row.id}><strong>{row.approved_at||row.created_at||'Date unavailable'} · Employee {row.checker_id||row.maker_id||'System'}</strong><p>{row.change_reason}</p><DiffViewer oldValue={historyValue(history[index+1])} newValue={historyValue(row)}/></article>)}</section></div>}
-    {editor&&<div className="master-editor-backdrop document-template-backdrop" role="presentation" onMouseDown={event=>event.target===event.currentTarget&&setEditor(null)}>
+    {editor&&<div className="master-editor-backdrop document-template-backdrop" role="presentation" onMouseDown={event=>event.target===event.currentTarget&&close()}>
       <form className="panel document-template-editor" ref={editorRef} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="template-editor-title" onSubmit={save} onMouseDown={event=>event.stopPropagation()}>
-        <div className="section-title"><div><span className="eyebrow">{direct?'DOCUMENT TEMPLATE':editor.id?`EDIT DRAFT · v${editor.version}`:'NEW VERSION · MAKER-CHECKER'}</span><h2 id="template-editor-title">{editor.id?(direct?'Edit '+editor.title:`Edit ${editor.title} · v${editor.version}`):'Configure HTML template'}</h2></div><button type="button" className="secondary" data-modal-initial-focus onClick={()=>setEditor(null)}>Close</button></div>
+        <div className="section-title"><div><span className="eyebrow">{direct?'DOCUMENT TEMPLATE':editor.id?`EDIT DRAFT · v${editor.version}`:'NEW VERSION · MAKER-CHECKER'}</span><h2 id="template-editor-title">{editor.id?(direct?'Edit '+editor.title:`Edit ${editor.title} · v${editor.version}`):'Configure HTML template'}</h2></div><GuardedAction type="button" className="secondary" data-modal-initial-focus disabled={busy} reason="Wait for the current action to finish before closing." onClick={close}>Close</GuardedAction></div>
         {(error||notice)&&<p className={error?'policy-error':'catalog-notice'} role={error?'alert':'status'}>{error||notice}</p>}
         <div className="document-template-fields">
           <label>Template format<select value={editor.template_format||'HTML'} onChange={e=>setEditor({...editor,template_format:e.target.value})}><option value="HTML">HTML</option><option value="PDF_FORM">Fillable PDF</option></select></label>
@@ -203,9 +206,9 @@ export default function DocumentTemplateStudio({request,products=[],session,init
           {editor.product_code!=='PERSONAL_EMPLOYEE'&&<><label>Signer roles<input value={editor.signers} onChange={event=>setEditor({...editor,signers:event.target.value})} placeholder="borrower, guarantor, company"/><small>Comma-separated: borrower, co_borrower, guarantor, company</small></label>
           <label>Condition JSON<input value={editor.condition_json} onChange={event=>setEditor({...editor,condition_json:event.target.value})} placeholder="{}"/><small>Optional condition, e.g. insurance_elected (opt-in only) or insurance_offered (offer/election form).</small></label></>}
           <label className="document-template-wide">Required fields JSON<input value={editor.required_fields} onChange={event=>setEditor({...editor,required_fields:event.target.value})} placeholder={'["borrower.full_name"]'}/></label>
-          {editor.template_format==='PDF_FORM'?<><label className="document-template-wide">Fillable PDF (max 3 MB)<input type="file" accept="application/pdf" onChange={async e=>{const file=e.target.files?.[0];if(!file)return;if(file.size>3*1024*1024){setError('Choose a PDF no larger than 3 MB.');return;}const reader=new FileReader();reader.onload=()=>setEditor(current=>({...current,pdf_base64:String(reader.result).split(',')[1]}));reader.onerror=()=>setError('Could not read the PDF.');reader.readAsDataURL(file);}}/><small>{editor.pdf_base64?'PDF selected.':'Select approved fillable PDF.'}</small></label><label className="document-template-wide">PDF field mapping<textarea rows="8" value={editor.pdf_field_map} onChange={e=>setEditor({...editor,pdf_field_map:e.target.value})}/><small>Exact PDF field names mapped to saved data keys. Checkboxes and radio choices require the original PDF export value (for example /On). Leave signatures, consent and fields for manual completion as null.</small></label></>:<>
+          {editor.template_format==='PDF_FORM'?<><label className="document-template-wide">Fillable PDF (max 3 MB)<input type="file" accept="application/pdf" onChange={async e=>{const file=e.target.files?.[0];if(!file)return;if(file.size>3*1024*1024){setError('Choose a PDF no larger than 3 MB.');return;}const generation=++fileGeneration.current;const reader=new FileReader();reader.onload=()=>{if(generation===fileGeneration.current)setEditor(current=>current?({...current,pdf_base64:String(reader.result).split(',')[1]}):current);};reader.onerror=()=>{if(generation===fileGeneration.current)setError('Could not read the PDF.');};reader.readAsDataURL(file);}}/><small>{editor.pdf_base64?'PDF selected.':'Select approved fillable PDF.'}</small></label><label className="document-template-wide">PDF field mapping<textarea rows="8" value={editor.pdf_field_map} onChange={e=>setEditor({...editor,pdf_field_map:e.target.value})}/><small>Exact PDF field names mapped to saved data keys. Checkboxes and radio choices require the original PDF export value (for example /On). Leave signatures, consent and fields for manual completion as null.</small></label></>:<>
           <div className="document-template-wide document-variable-picker"><strong>Insert dynamic value</strong><div>{FIELDS.map(([key,label,source])=><button key={key} type="button" className="secondary" title={`${source} · {{${key}}}`} onClick={()=>insertField(key)}>{label}</button>)}</div><label className="document-custom-variable">Add a custom Pre-Ops/Credit field path<input value={customPath} onChange={event=>setCustomPath(event.target.value)} placeholder="credit.employer_reference"/><GuardedAction type="button" className="secondary" disabled={!/^(preops|credit)\.[A-Za-z0-9_.-]+$/.test(customPath)} reason={'Enter a field path beginning with preops. or credit.'} onClick={()=>{try{insertCustomField();}catch(failure){setError(failure.message);}}}>Insert and collect this field</GuardedAction><small>Fields under <code>preops.*</code> appear in Pre-Ops; <code>credit.*</code> appear in Credit. They are required and saved against the application.</small></label></div>
-          <label className="document-template-wide">Import HTML file<input type="file" accept=".html,.htm,text/html" onChange={async event=>{const file=event.target.files?.[0];if(!file)return;try{const body=await file.text();setEditor(current=>({...current,html_body:body}));setError('');}catch{setError('Could not read the selected HTML file.');}event.target.value='';}}/><small>Choose a locally saved .html or .htm template. Uploading a PDF or Word sample is not supported here.</small></label>
+          <label className="document-template-wide">Import HTML file<input type="file" accept=".html,.htm,text/html" onChange={async event=>{const file=event.target.files?.[0];if(!file)return;const generation=++fileGeneration.current;try{const body=await file.text();if(generation===fileGeneration.current){setEditor(current=>current?({...current,html_body:body}):current);setError('');}}catch{if(generation===fileGeneration.current)setError('Could not read the selected HTML file.');}event.target.value='';}}/><small>Choose a locally saved .html or .htm template. Uploading a PDF or Word sample is not supported here.</small></label>
           <label className="document-template-wide">HTML body<textarea ref={bodyRef} required rows="14" spellCheck="false" value={editor.html_body} onChange={event=>setEditor({...editor,html_body:event.target.value})} placeholder="Paste the approved document HTML here. Insert placeholders from the list above."/></label>
           <div className="document-template-wide"><strong>Preview with sample values</strong><iframe className="document-template-preview" title="Template preview" sandbox="" srcDoc={previewHtml(editor.html_body)}/></div>
           </>}
