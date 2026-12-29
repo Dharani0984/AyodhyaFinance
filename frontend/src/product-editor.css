@@ -68,3 +68,22 @@
 .master-editor-modal>.button-row{margin:16px 0 0;padding:13px 0;bottom:0}
 .document-template-backdrop{z-index:2000}
 .document-template-editor>.section-title{margin:0 0 12px;padding:12px 0;top:0}
+
+/* Keep modal controls reachable on narrow/short viewports, not underneath
+   sticky headers or beyond backdrop padding. */
+.master-editor-backdrop > :is(.master-editor-modal,.document-template-editor){
+  max-width:100%;min-width:0;max-height:100%;max-height:calc(100dvh - 2 * clamp(10px,3vh,28px));
+  overflow-wrap:anywhere;scroll-padding-block:100px;
+}
+.master-editor-backdrop > :is(.master-editor-modal,.document-template-editor) .section-title{flex-wrap:wrap}
+.master-editor-backdrop .action-block-reason,.document-template-actions .action-block-reason{flex-basis:100%;max-width:100%;white-space:normal}
+.document-template-intro .action-block-reason{flex-basis:100%}
+@media(max-width:800px){
+  .master-editor-backdrop > :is(.master-editor-modal,.document-template-editor){max-height:calc(100dvh - 16px)}
+}
+@media(max-width:600px){
+  /* Keep the editor's Close control beside its wrapping title on phones. */
+  .master-editor-backdrop > :is(.master-editor-modal,.document-template-editor) > .section-title{flex-wrap:nowrap;align-items:flex-start}
+  .master-editor-backdrop > :is(.master-editor-modal,.document-template-editor) > .section-title > :first-child{flex:1;min-width:0;overflow-wrap:anywhere}
+  .master-editor-backdrop > :is(.master-editor-modal,.document-template-editor) > .section-title > :last-child{flex:none}
+}

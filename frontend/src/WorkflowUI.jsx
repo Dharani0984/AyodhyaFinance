@@ -95,12 +95,13 @@ export function ConfirmAction({title,children,onCancel,onConfirm,action}) {
   const ref=useRef(null);
   const id=useId();
   useEffect(()=>{
-    const dialog=ref.current;
+    const dialog=ref.current,previous=document.activeElement;
     if(dialog.showModal)dialog.showModal();
     else dialog.setAttribute("open","");
-    return ()=>dialog.close?.();
+    dialog.querySelector("button")?.focus();
+    return ()=>{dialog.close?.();if(previous?.isConnected)previous.focus();};
   },[]);
-  return <dialog className="workflow-confirm" ref={ref} aria-labelledby={id} onCancel={onCancel}>
+  return <dialog className="workflow-confirm" ref={ref} aria-labelledby={id} onCancel={event=>{event.preventDefault();onCancel();}}>
     <h2 id={id}>{title}</h2><p>{children}</p>
     <footer><button type="button" onClick={onCancel}>Cancel</button>
       <button type="button" className="danger" onClick={onConfirm}>{action}</button></footer>

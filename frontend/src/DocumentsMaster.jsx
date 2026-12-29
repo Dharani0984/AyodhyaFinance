@@ -1,5 +1,6 @@
+import {GuardedAction} from './WorkflowUI';
 import React,{useState} from 'react';
-import {DataTable,DiffViewer} from './admin/SharedComponents';
+import {DataTable,DiffViewer,useModalFocus} from './admin/SharedComponents';
 
 const types={KYC_PRE_SANCTION:'KYC and Pre-Sanction',POST_SANCTION:'Post-Sanction'};
 const categories={KYC_PRE_SANCTION:['Identity','Address','Income','Bank','Property or Asset','Photographs','Other'],POST_SANCTION:['Agreement','Insurance','Welcome letter','Repayment schedule','Other']};
@@ -31,6 +32,7 @@ function currentRows(documents){
 const empty=()=>({name:'',phase:'KYC_PRE_SANCTION',category:'Identity',sub_category:'',applies_to:['BORROWER'],products:[],mandatory:false,active:true,change_reason:'Created document master record'});
 export default function DocumentsMaster({documents,products,request,onSaved,canEdit}){
   const [editor,setEditor]=useState(null),[history,setHistory]=useState(null),[error,setError]=useState(''),[field,setField]=useState(''),[busy,setBusy]=useState(false),[productFilter,setProductFilter]=useState('');
+  const editorRef=useModalFocus(Boolean(editor),()=>setEditor(null));
   const variants=[...new Map(products.filter(p=>p.is_active).map(p=>[p.product_code+'|'+p.sub_product_code,p])).entries()];
   const productLabel=scope=>{const p=variants.find(([key])=>key===scope)?.[1];return p?p.product_name+' / '+p.sub_product_code:scope;};
   const rows=currentRows(documents).filter(row=>!productFilter||(!row.products.length&&row.active)||row.products.includes(productFilter)||row.products.includes(productFilter.split('|')[0]));
@@ -57,8 +59,8 @@ export default function DocumentsMaster({documents,products,request,onSaved,canE
       {key:'mandatory',label:'Mandatory',render:r=>r.mandatory?'Yes':'No'},
       {key:'products',label:'Products',render:r=>r.products.length?r.products.map(productLabel).join(', '):r.active?'All products':'Not assigned'},
       {key:'status',label:'Status'}]} onOpen={open} pageSize={12} emptyText="No matching documents."/>
-    {editor&&<div className="master-editor-backdrop"><form className="panel catalog-editor master-editor-modal" role="dialog" aria-modal="true" aria-label="Document details" onSubmit={save}>
-      <div className="section-title"><h2>{editor.id?'Document details':'New document'}</h2><button className="secondary" type="button" onClick={()=>setEditor(null)}>Close</button></div>
+    {editor&&<div className="master-editor-backdrop"><form className="panel catalog-editor master-editor-modal" ref={editorRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Document details" onSubmit={save}>
+      <div className="section-title"><h2>{editor.id?'Document details':'New document'}</h2><button className="secondary" type="button" data-modal-initial-focus onClick={()=>setEditor(null)}>Close</button></div>
       {error&&<p role="alert" className="policy-error">{error}</p>}
       <div className="form-grid">
       <label>Document name<input name="name" required minLength={2} maxLength={180} readOnly={!canEdit} value={editor.name} onChange={e=>change('name',e.target.value)}/>{field==='name'&&error}</label>
@@ -71,7 +73,7 @@ export default function DocumentsMaster({documents,products,request,onSaved,canE
       <label className="check-row"><input name="active" type="checkbox" checked={editor.active} disabled={!canEdit} onChange={e=>change('active',e.target.checked)}/> Active</label>
       {field==='mandatory'&&<p role="alert">{error}</p>}
       {canEdit&&<label className="field-wide">Change reason<input name="change_reason" required minLength={5} value={editor.change_reason} onChange={e=>change('change_reason',e.target.value)}/></label>}
-      </div><div className="button-row">{canEdit&&<button className="accent" disabled={busy||!editor.applies_to.length} title={busy?'Saving':!editor.applies_to.length?'Select at least one party':undefined}>{busy?'Saving…':'Save changes'}</button>}{editor.id&&<button type="button" className="secondary" onClick={async()=>{try{setHistory((await request('/masters/documents/'+editor.document_type+'/history')).items||[]);}catch(e){setError(e.message);}}}>History</button>}</div>
+      </div><div className="button-row">{canEdit&&<GuardedAction className="accent" disabled={busy||!editor.applies_to.length} reason={busy?'An action is in progress.':'Select at least one applicable party.'} title={busy?'Saving':!editor.applies_to.length?'Select at least one party':undefined}>{busy?'Saving…':'Save changes'}</GuardedAction>}{editor.id&&<button type="button" className="secondary" onClick={async()=>{try{setHistory((await request('/masters/documents/'+editor.document_type+'/history')).items||[]);}catch(e){setError(e.message);}}}>History</button>}</div>
       {history&&<section><h3>History</h3>{history.map((r,i)=><article key={r.id}><p>{r.created_at} · User {r.created_by} · {r.change_reason}</p><DiffViewer oldValue={history[i+1]||{}} newValue={r}/></article>)}</section>}
     </form></div>}
   </section>;

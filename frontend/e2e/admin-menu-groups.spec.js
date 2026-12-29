@@ -209,3 +209,55 @@ test('master drawer keeps keyboard focus and confirms discarding edits',async({p
   await expect(drawer).toHaveCount(0);
   await expect(opener).toBeFocused();
 });
+
+test('bespoke document editor retains focus across a blocking error and fits a narrow viewport',async({page})=>{
+  await openAdmin(page);
+  await page.route(/\/api\/masters\/documents(?:\?.*)?$/,async route=>{
+    if(route.request().method()==='POST')return route.fulfill({status:500,headers:{'X-Request-ID':'fixture-doc-error'},json:{detail:'Fixture save error'}});
+    return route.fulfill({json:{items:[]}});
+  });
+  await page.getByRole('button',{name:'Masters',exact:true}).click();
+  await page.getByRole('button',{name:'Products',exact:true}).click();
+  await page.getByRole('button',{name:'Documents',exact:true}).last().click();
+  const opener=page.getByRole('button',{name:'New document'});
+  await opener.click();
+  const editor=page.getByRole('dialog',{name:'Document details'});
+  const close=editor.getByRole('button',{name:'Close',exact:true});
+  await expect(close).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  const save=editor.getByRole('button',{name:'Save changes'});
+  await expect(save).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(close).toBeFocused();
+  await editor.getByRole('checkbox',{name:'Applicant',exact:true}).uncheck();
+  await expect(save).toBeDisabled();
+  await expect(save).toHaveAccessibleDescription('Select at least one applicable party.');
+  await editor.getByRole('checkbox',{name:'Applicant',exact:true}).check();
+  await editor.getByLabel('Document name').fill('Fixture document');
+  await save.click();
+  const error=page.getByRole('alertdialog');
+  await expect(error).toContainText('fixture-doc-error');
+  await page.keyboard.press('Escape');
+  await expect(error).toHaveCount(0);
+  await expect(editor).toBeVisible();
+  await expect(editor.getByLabel('Document name')).toHaveValue('Fixture document');
+  for(const [width,height] of [[1366,768],[1536,864],[1920,1080],[390,844]]){
+    await page.setViewportSize({width,height});
+    const box=await editor.boundingBox();
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.y).toBeGreaterThanOrEqual(0);
+    expect(box.x+box.width).toBeLessThanOrEqual(width+1);
+    expect(box.y+box.height).toBeLessThanOrEqual(height+1);
+    expect(await editor.evaluate(node=>node.scrollWidth<=node.clientWidth+1)).toBeTruthy();
+  }
+  // Error feedback stays available until dismissed; inspect the underlying editor
+  // after explicitly clearing the overlaid notices.
+  const notices=page.locator('.feedback-item').getByRole('button',{name:'Dismiss message'});
+  while(await notices.count())await notices.first().click();
+  await expect(close).toBeVisible();
+  await page.screenshot({path:test.info().outputPath('document-editor-narrow.png')});
+  await page.setViewportSize({width:1366,height:768});
+  await page.keyboard.press('Escape');
+  await expect(editor).toHaveCount(0);
+  await expect(opener).toBeFocused();
+});

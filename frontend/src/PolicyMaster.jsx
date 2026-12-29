@@ -1,5 +1,6 @@
+import {GuardedAction} from './WorkflowUI';
 import React, {useEffect, useMemo, useState} from 'react';
-import {DataTable,DiffViewer} from './admin/SharedComponents';
+import {DataTable,DiffViewer,useModalFocus} from './admin/SharedComponents';
 
 const today=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kolkata'}).format(new Date());
 const EXCEL_PRODUCTS=[
@@ -42,6 +43,7 @@ export default function PolicyMaster({request,session}) {
   const [search,setSearch]=useState('');const [keyFilter,setKeyFilter]=useState('ALL');
   const [page,setPage]=useState(1);const [pageSize,setPageSize]=useState(10);
   const [selected,setSelected]=useState(null);const [history,setHistory]=useState([]);
+  const dialogRef=useModalFocus(Boolean(selected),()=>setSelected(null));
   const [value,setValue]=useState('');const [reason,setReason]=useState('');
   const [busy,setBusy]=useState(false);const [error,setError]=useState('');const [loadError,setLoadError]=useState('');
   const [newPolicy,setNewPolicy]=useState({product_code:'GLOBAL_DEFAULT',policy_key:'age_min_at_application_years',description:POLICY_BY_KEY.age_min_at_application_years.description,policy_value:'',effective_from:today(),change_reason:''});
@@ -154,7 +156,7 @@ export default function PolicyMaster({request,session}) {
         {(!direct||!supportsDirect(newPolicy.policy_key))&&<label>Effective from<input required type="date" value={newPolicy.effective_from} onChange={event=>setNewPolicy({...newPolicy,effective_from:event.target.value})} /></label>}
         <label className="policy-reason-field">Change reason<input required minLength="5" value={newPolicy.change_reason} onChange={event=>setNewPolicy({...newPolicy,change_reason:event.target.value})} /></label>
       </div>
-      <div className="policy-form-actions"><button className="accent" disabled={busy} title={busy?"Saving policy":undefined}>{direct&&supportsDirect(newPolicy.policy_key)?'Save policy':'Create draft'}</button></div>
+      <div className="policy-form-actions"><GuardedAction className="accent" disabled={busy} reason={'An action is in progress.'} title={busy?"Saving policy":undefined}>{direct&&supportsDirect(newPolicy.policy_key)?'Save policy':'Create draft'}</GuardedAction></div>
     </form>}
     {direct?<DataTable rows={filtered.map(row=>({...row,scope_name:productLabel(row.product_code),policy_name:policyLabel(row),legacy_status:row.status,status:row.status==='APPROVED'&&row.effective_from<=today()&&(!row.effective_to||row.effective_to>=today())?'ACTIVE':'INACTIVE'}))} columns={[{key:"scope_name",label:"Product"},{key:"policy_name",label:"Policy"},{key:"policy_key",label:"Key"},{key:"status",label:"Status"},{key:"history",label:"History",render:row=><button type="button" className="secondary" onClick={()=>loadHistory(row)}>History</button>}]} onOpen={open} currentOnly pageSize={12}/>:<section className="panel">
       <div className="policy-table-wrap"><table className="policy-table"><thead><tr><th>Product / policy</th><th>Policy key</th><th>Version</th><th>Status</th><th>Effective from</th><th>Action</th></tr></thead>
@@ -164,8 +166,8 @@ export default function PolicyMaster({request,session}) {
       <div className="policy-pagination"><span>Page {currentPage} of {pageCount}</span><label>Rows<select value={pageSize} onChange={event=>setPageSize(Number(event.target.value))}><option value={10}>10</option><option value={25}>25</option><option value={50}>50</option></select></label><div><button className="secondary" type="button" disabled={currentPage<=1} onClick={()=>setPage(currentPage-1)}>Previous</button><button className="secondary" type="button" disabled={currentPage>=pageCount} onClick={()=>setPage(currentPage+1)}>Next</button></div></div>
     </section>}
     {selected&&<div className="policy-detail-backdrop" onMouseDown={event=>{if(event.target===event.currentTarget)setSelected(null);}}>
-      <section className="panel policy-detail-dialog" role="dialog" aria-modal="true" aria-labelledby="policy-detail-title">
-        <div className="section-title"><div><span className="eyebrow">{productLabel(selected.product_code)} · POLICY DETAILS</span><h2 id="policy-detail-title">{policyLabel(selected)}</h2></div><button className="secondary" type="button" onClick={()=>setSelected(null)}>Close</button></div>
+      <section className="panel policy-detail-dialog" ref={dialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="policy-detail-title">
+        <div className="section-title"><div><span className="eyebrow">{productLabel(selected.product_code)} · POLICY DETAILS</span><h2 id="policy-detail-title">{policyLabel(selected)}</h2></div><button className="secondary" type="button" data-modal-initial-focus onClick={()=>setSelected(null)}>Close</button></div>
         {error&&<p className="policy-error" role="alert">{error}</p>}
         <div className="policy-detail-grid">
           <div><small>Policy key</small><strong>{selected.policy_key}</strong></div>{!directSelected&&<div><small>Version</small><strong>v{selected.version}</strong></div>}
@@ -177,12 +179,12 @@ export default function PolicyMaster({request,session}) {
         <label className="policy-detail-value">Policy value{POLICY_BY_KEY[selected.policy_key]&&!JSON_POLICIES.includes(selected.policy_key)?<input type="number" step="any" name="policy_value" disabled={!directSelected&&(!canEdit||selected.status!=='DRAFT_PENDING_APPROVAL')} title={!directSelected&&(!canEdit||selected.status!=='DRAFT_PENDING_APPROVAL')?'Only editable through the policy review process':undefined} value={value} onChange={event=>setValue(event.target.value)} />:<textarea rows={9} spellCheck="false" name="policy_value" disabled={!directSelected&&(!canEdit||selected.status!=='DRAFT_PENDING_APPROVAL')} title={!directSelected&&(!canEdit||selected.status!=='DRAFT_PENDING_APPROVAL')?'Only editable through the policy review process':undefined} value={value} onChange={event=>setValue(event.target.value)} />}</label>
         <div className="form-grid"><label>Change / decision reason<input name="change_reason" value={reason} onChange={event=>setReason(event.target.value)} placeholder="Reason for change or decision" /></label></div>
         {history.length>0&&<div className="policy-history"><h3>Change history</h3>{history.map((row,index)=><article key={row.id}><strong>{prettyDate(row.approved_at||row.created_at)} · Employee {row.approved_by??row.created_by??'System'}</strong><p>{row.change_reason||'—'} · {row.status==='APPROVED'?'Saved':row.status.replaceAll('_',' ')}</p><DiffViewer oldValue={history[index+1]?.policy_value} newValue={row.policy_value}/></article>)}</div>}
-        <div className="button-row policy-detail-actions">{directSelected&&<button className="accent" disabled={busy||reason.trim().length<5} title={busy?"Saving policy":reason.trim().length<5?"Enter a change reason of at least five characters":undefined} onClick={save}>Save changes</button>}
-          {!directSelected&&canEdit&&selected.status==='DRAFT_PENDING_APPROVAL'&&<button className="accent" disabled={busy} onClick={save}>Save draft version</button>}
-          {!directSelected&&canEdit&&selected.status==='APPROVED'&&<button className="accent" disabled={busy} onClick={startDraft}>Create next version</button>}
-          {!directSelected&&canApprove&&selected.status==='DRAFT_PENDING_APPROVAL'&&<><button className="accent" disabled={busy} onClick={()=>decide('approve')}>Approve</button><button className="secondary" disabled={busy} onClick={()=>decide('reject')}>Reject</button></>}
-          {!directSelected&&canEdit&&selected.status!=='INACTIVE'&&<button className="secondary" disabled={busy} onClick={deactivate}>Deactivate</button>}
-          <button className="secondary" disabled={busy} onClick={()=>loadHistory(selected)}>View history</button>
+        <div className="button-row policy-detail-actions">{directSelected&&<GuardedAction className="accent" disabled={busy||reason.trim().length<5} reason={busy?'An action is in progress.':'Enter a change reason of at least five characters.'} title={busy?"Saving policy":reason.trim().length<5?"Enter a change reason of at least five characters":undefined} onClick={save}>Save changes</GuardedAction>}
+          {!directSelected&&canEdit&&selected.status==='DRAFT_PENDING_APPROVAL'&&<GuardedAction className="accent" disabled={busy} reason={'An action is in progress.'} onClick={save}>Save draft version</GuardedAction>}
+          {!directSelected&&canEdit&&selected.status==='APPROVED'&&<GuardedAction className="accent" disabled={busy} reason={'An action is in progress.'} onClick={startDraft}>Create next version</GuardedAction>}
+          {!directSelected&&canApprove&&selected.status==='DRAFT_PENDING_APPROVAL'&&<><GuardedAction className="accent" disabled={busy} reason={'An action is in progress.'} onClick={()=>decide('approve')}>Approve</GuardedAction><GuardedAction className="secondary" disabled={busy} reason={'An action is in progress.'} onClick={()=>decide('reject')}>Reject</GuardedAction></>}
+          {!directSelected&&canEdit&&selected.status!=='INACTIVE'&&<GuardedAction className="secondary" disabled={busy} reason={'An action is in progress.'} onClick={deactivate}>Deactivate</GuardedAction>}
+          <GuardedAction className="secondary" disabled={busy} reason={'An action is in progress.'} onClick={()=>loadHistory(selected)}>View history</GuardedAction>
         </div>
       </section>
     </div>}

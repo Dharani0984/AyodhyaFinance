@@ -172,3 +172,20 @@ it('creates an administrator document with selected parties and product scope',a
     document_type:'EXTRA_BANK_STATEMENT',master_config:expect.objectContaining({applies_to:['BORROWER','CO_BORROWER'],products:['PERSONAL_EMPLOYEE|STANDARD'],active:true})
   }),'POST'));
 });
+
+it('explains missing document parties and restores focus on Escape',async()=>{
+  setup({role_codes:['SUPER_ADMIN']});
+  await screen.findByRole('row',{name:/Aadhaar/});
+  const opener=screen.getByRole('button',{name:'New document'});
+  opener.focus();fireEvent.click(opener);
+  const editor=screen.getByRole('dialog',{name:'Document details'});
+  expect(document.activeElement).toBe(within(editor).getByRole('button',{name:'Close'}));
+  const party=within(editor).getByRole('checkbox',{name:'Applicant',exact:true});
+  fireEvent.click(party);
+  const save=within(editor).getByRole('button',{name:'Save changes'});
+  expect(save.disabled).toBe(true);
+  expect(document.getElementById(save.getAttribute('aria-describedby')).textContent).toBe('Select at least one applicable party.');
+  fireEvent.keyDown(document.activeElement,{key:'Escape'});
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(document.activeElement).toBe(opener);
+});

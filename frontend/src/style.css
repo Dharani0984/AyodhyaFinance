@@ -892,3 +892,9 @@ button,input,select{border-radius:6px}
 .admin-confirm{max-height:calc(100dvh - 32px);overflow:auto;min-width:0}
 .admin-confirm .action-block-reason{flex-basis:100%;width:100%}
 @media(max-width:600px){.admin-drawer > header,.admin-drawer > footer,.admin-drawer-content{padding:12px 16px}.admin-drawer > footer{gap:8px}}
+
+/* Custom dialog boundaries and action descriptions. */
+.policy-detail-dialog,.branch-source-preview{max-width:100%;min-width:0;max-height:calc(100dvh - 44px);overflow-wrap:anywhere}
+.policy-detail-dialog .section-title,.branch-source-preview .section-title,.policy-form-actions{flex-wrap:wrap}
+.policy-form-actions .action-block-reason{flex-basis:100%}
+@media(max-width:600px){.policy-detail-dialog,.branch-source-preview{max-height:calc(100dvh - 32px)}}

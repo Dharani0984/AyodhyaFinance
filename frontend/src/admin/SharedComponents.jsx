@@ -79,7 +79,7 @@ function modalFocusables(root){
     return true;
   });
 }
-function useModalFocus(open,onEscape){
+export function useModalFocus(open,onEscape){
   const rootRef=useRef(null),escapeRef=useRef(onEscape);
   escapeRef.current=onEscape;
   useEffect(()=>{
@@ -90,7 +90,7 @@ function useModalFocus(open,onEscape){
     const focusStart=()=>{(root.querySelector('[data-modal-initial-focus]')||modalFocusables(root)[0]||root).focus();};
     focusStart();
     const keydown=event=>{
-      if(!isTop())return;
+      if(!isTop()||document.querySelector("dialog[open]"))return;
       if(event.key==='Escape'){event.preventDefault();escapeRef.current?.();return;}
       if(event.key!=='Tab')return;
       const candidates=modalFocusables(root),first=candidates[0],last=candidates.at(-1);
@@ -99,7 +99,9 @@ function useModalFocus(open,onEscape){
         event.preventDefault();(event.shiftKey?last:first).focus();
       }
     };
-    const focusin=event=>{if(isTop()&&!root.contains(event.target))focusStart();};
+    // Native workflow alerts use the browser top layer. Do not steal focus
+    // from them or consume their Escape, including the test fallback.
+    const focusin=event=>{if(isTop()&&!document.querySelector('dialog[open]')&&!root.contains(event.target))focusStart();};
     document.addEventListener('keydown',keydown);
     document.addEventListener('focusin',focusin);
     return ()=>{

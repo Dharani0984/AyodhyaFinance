@@ -800,3 +800,24 @@ editor footer Close must use the same unsaved-change guard as header Close.
 Confirmation reason/busy explanations must not relax the existing minimum.
 Other bespoke dialogs, all remaining controls and actual Windows/MySQL
 workflows are still subject to review. Step 9 is not authorized.
+
+### Step 8 — bespoke master dialog increment
+
+Use the same modal focus scope for Product details, Charge details, Documents
+master, Policy details, Document Template editor/history and Branch lead-user
+preview. Initial focus is a safe Close control; keyboard Tab/Shift+Tab remain
+within the active editor; Escape uses its existing Close semantics and focus
+returns to the previously focused opener. Native blocking feedback and
+confirmation dialogs must keep their browser top-layer focus and receive
+Escape before the underlying master editor. Native confirmation starts on
+Cancel and restores its opener. Do not modify business actions or permissions.
+
+Expose accessible inline reasons alongside audited master action buttons,
+including missing document parties, unavailable product mapping, missing
+policy decision reason, template maker/checker restrictions, and bulk-import
+dry-run readiness. Existing button disabled predicates and action requests
+remain unchanged. Bound the custom dialog dimensions inside the padded
+viewport and allow long content to wrap/scroll. The existing bespoke editor
+Close/discard semantics are not redesigned in this increment; dirty-state
+warnings for those editors, exhaustive responsive and field/control coverage
+and real Windows/MySQL workflows still require verification.

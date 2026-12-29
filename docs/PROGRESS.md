@@ -846,3 +846,60 @@ Remaining: audit other bespoke screens/dialogs and disabled controls,
 mobile/long-data/accessibility verification, Windows/MySQL and actual
 provider-contract checks. Step 8 remains partial, not complete acceptance.
 No UAT or production deployment; stop and await next increment approval.
+
+## Step 8 — bespoke master dialog increment (29 Dec 2026)
+
+Verified development base `6e658cc6ccbeebceb426d4a7336265260ccf5d0c`.
+Its GitHub Actions CI run 52514570586 completed successfully.
+Continued the authorized Step 8 only.
+
+- Reused the shared modal keyboard scope in Product and Charge details,
+  Documents master, Policy details, Template editor/history and Branch
+  lead-user preview. Close is the initial focus; Tab containment, Escape
+  and focus restoration apply. Removed the separate Product window Escape
+  listener. Native workflow alerts/confirmations retain priority over custom
+  modal focus and Escape; native confirmation starts on Cancel.
+- Added accessible disabled reasons to 30 audited master action button
+  declarations, including document party, product mapping, policy reason,
+  template maker/checker and import validation readiness. No changes to
+  the existing predicates, approval gates, payloads or API routes.
+- Bounded custom dialogs within padded desktop and mobile viewports;
+  narrow header Close remains beside its wrapping title. Test verifies
+  missing document party, keyboard containment, simulated failed save,
+  Escape closes the native alert without closing the editor or losing
+  entered document name, and opener restoration. The document editor
+  screenshot was inspected at 390x844 after explicit toast dismissal.
+
+Verification in isolated Linux: full backend (PYTHONPATH=backend python -m
+pytest -q) 494 passed, 8 subtests, 20 warnings (100.14s); frontend
+(npm test -- --maxWorkers=2 --testTimeout=15000) 226 passed in 43 files
+(126.99s). Initial browser run 28 passed, 4 skipped, 1 failed because the
+test POST matcher did not cover the direct=true query string. Corrected
+fixture matcher, focused browser rerun passed (10.9s); following narrow
+header CSS adjustment and explicit toast dismissal assertion, the final
+full Chromium fixture run (PLAYWRIGHT_CHROMIUM_PATH=/tmp/chromium npx
+playwright test --workers=2) passed 29, 4 skipped for real MySQL (1.9m).
+Representative three-desktop checks and 390x844 document editor confirmed.
+Final npm run build passed (14.80s), existing lucide/module and bundle
+warnings. Ruff F821/F401 passed for backend and scripts/local_los.py;
+compileall passed; full backend Ruff remains 600 baseline findings.
+555 tracked text files require pre/post-commit NUL/BOM scans.
+
+Windows manual checks: from existing clean development checkout,
+`git pull --ff-only origin development`, `npm --prefix frontend ci`,
+`scripts/test.ps1`. With SUPER01/authorized Admin on a disposable case
+environment, inspect Product, Charge, Document, Policy, Template and Branch
+Preview at 1366x768, 1536x864 and 1920x1080; test Close/Tab/Shift+Tab/Escape,
+opener restoration, missing party/mapping/decision reason and long values.
+Check read-only users do not gain edit/approval access. Simulated save
+failure may be exercised using the fixture test; do not generate real
+errors or mutate real legal or finance records. Assigned workflow users
+repeat the prior increment's case-stage action checks. Use existing
+configured demo credentials and correct local DB, without resetting it.
+
+Remaining: bespoke editor dirty-discard warnings (existing Close behavior
+preserved), remaining non-audited action/field controls, full mobile and
+long-data screen review, live Windows/MySQL and actual provider contracts.
+This is a verified Step 8 increment, not final business acceptance.
+No backend, database, vendor transport, UAT or production changes. Stop;
+await next authorization; Step 9 not started.

@@ -74,3 +74,24 @@ it('traps keyboard focus, guards footer and Escape, and restores the opener',()=
     expect(document.activeElement).toBe(opener);
   }finally{confirm.mockRestore();}
 });
+
+it('lets native blocking dialogs own focus and Escape over a master editor',()=>{
+  const close=vi.fn();
+  function Harness(){
+    const [alert,setAlert]=React.useState(false);
+    return <><FormDrawer open title="Master editor" onClose={close}><button onClick={()=>setAlert(true)}>Show alert</button></FormDrawer>
+      {alert&&<dialog open aria-label="Blocking alert"><button onClick={()=>setAlert(false)}>Dismiss alert</button></dialog>}</>;
+  }
+  render(<Harness/>);
+  const show=screen.getByRole('button',{name:'Show alert'});
+  fireEvent.click(show);
+  const dismiss=screen.getByRole('button',{name:'Dismiss alert'});
+  dismiss.focus();
+  expect(document.activeElement).toBe(dismiss);
+  fireEvent.keyDown(dismiss,{key:'Escape'});
+  expect(close).not.toHaveBeenCalled();
+  fireEvent.click(dismiss);
+  show.focus();
+  fireEvent.keyDown(show,{key:'Escape'});
+  expect(close).toHaveBeenCalledOnce();
+});

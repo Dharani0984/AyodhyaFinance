@@ -400,3 +400,12 @@ gate passed. Step 4 has not started.
 | UI8-06 | Medium | Inspect gated CAM, Credit Approval, Application, Pre-Ops, Sanction, Post-Ops, QC and Disbursal actions without the required inputs/permission. The disabled button alone does not tell the operator what to do. | Added accessible inline reasons to audited controls without changing existing predicates. Tests exercise a blocked QC action and pinned eNACH owner. Other controls remain to be audited. |
 | UI8-07 | High | Edit a generic master record and close it using the footer rather than the header; unsaved changes can be discarded without the existing warning. | Footer now delegates to the drawer's existing dirty-confirmation handler. |
 | UI8-08 | Medium | Open a shared master drawer or confirmation and navigate by keyboard. Focus may leave the modal; Escape and returning focus to the opener are inconsistent. | Added modal focus management, initial safe control, keyboard containment and restoration. Shared component tests and browser coverage added. Bespoke dialogs remain open for review. |
+
+### Step 8 — bespoke master dialog increment
+
+| ID | Severity | Reproduction | Status |
+| --- | --- | --- | --- |
+| UI8-09 | Medium | Open Product, Charge, Document, Policy, Template editor/history or Branch preview and navigate by keyboard; focus can move into the workspace behind the dialog. | Reused shared modal focus scope and initial Close control, Escape and opener restoration. Removed Product's separate window Escape handler. |
+| UI8-10 | High | An API blocking alert opens over a custom modal: custom focus enforcement or Escape may interfere with the native alert and underlying editor. | Custom scope yields while a native dialog is open; native confirmation explicitly starts on Cancel and restores prior focus. Added regression tests for alert Escape and editor retention. |
+| UI8-11 | Medium | Missing document party, mapping readiness, template permission/approval or policy change reason leaves disabled master action without a readable explanation. | Added accessible descriptions to audited controls without changing predicates; other controls remain under review. |
+| UI8-12 | Medium | Open a custom dialog on a narrow or short viewport, especially with long policy/template values. | Bounded dialog height/width within backdrop padding and allowed wrapping. Representative narrow document editor fixture coverage added; broader device and live data review remains open. |
