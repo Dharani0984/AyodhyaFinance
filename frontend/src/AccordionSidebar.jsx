@@ -1,4 +1,4 @@
-import React, {useEffect, useMemo, useRef, useState} from 'react';
+import React, {useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {Activity, Archive, ArrowLeftRight, BadgeIndianRupee, Banknote, Bell, BookOpen, BriefcaseBusiness, Building2, CalendarDays, Check, ChevronDown, Circle, ClipboardCheck, ClipboardList, CreditCard, FileClock, FileText, FolderKanban, Gauge, GitBranch, Home, Landmark, ListChecks, LockKeyhole, MapPin, Menu, Package, PanelLeftClose, PanelLeftOpen, Search, Settings, ShieldCheck, Users, Workflow, AlertTriangle, RotateCcw, CircleDot} from 'lucide-react';
 
 const iconMap = {dashboard: Gauge, register: ClipboardList, access: ShieldCheck, checklist: ListChecks,
@@ -45,11 +45,21 @@ export default function AccordionSidebar({items = [], collapsed = false, ariaLab
   const [flyoutId, setFlyoutId] = useState(null);
   const rootRef = useRef(null);
   const buttonRefs = useRef(new Map());
+  const focusAfterOpen = useRef(null);
   useEffect(() => { if (routeParent) setOpenId(routeParent); else if (defaultOpenId) setOpenId(defaultOpenId); }, [routeParent, defaultOpenId]);
+  useEffect(() => { if (!collapsed) setFlyoutId(null); }, [collapsed]);
+  useLayoutEffect(() => {
+    if (!focusAfterOpen.current) return;
+    buttonRefs.current.get(focusAfterOpen.current)?.focus();
+    focusAfterOpen.current = null;
+  }, [openId, flyoutId, collapsed]);
   useEffect(() => {
     if (!flyoutId) return undefined;
     const close = event => {
-      if (event.type === 'keydown' && event.key === 'Escape') setFlyoutId(null);
+      if (event.type === 'keydown' && event.key === 'Escape') {
+        if (rootRef.current?.contains(document.activeElement)) buttonRefs.current.get(flyoutId)?.focus();
+        setFlyoutId(null);
+      }
       if (event.type === 'pointerdown' && !rootRef.current?.contains(event.target)) setFlyoutId(null);
     };
     document.addEventListener('keydown', close);
@@ -77,23 +87,37 @@ export default function AccordionSidebar({items = [], collapsed = false, ariaLab
     item.onToggle?.();
   };
   const focusAt = (list, current, delta) => {
+    if (!list.length) return;
     const index = list.indexOf(current);
-    const next = list[(index + delta + list.length) % list.length];
+    const next = list[index < 0 ? (delta > 0 ? 0 : list.length - 1) : (index + delta + list.length) % list.length];
     buttonRefs.current.get(next)?.focus();
   };
-  const visibleFocusable = visibleItems.flatMap(item => [item.id, ...(openId === item.id && !collapsed ? item.children.map(child => child.id) : [])]);
+  const enabledChildren = item => item.children.filter(child => !child.disabled && !child.locked);
+  const visibleFocusable = visibleItems.flatMap(item => [
+    ...(!item.disabled ? [item.id] : []),
+    ...((collapsed ? flyoutId : openId) === item.id ? enabledChildren(item).map(child => child.id) : [])
+  ]);
   const flyoutItem = collapsed ? visibleItems.find(item => item.id === flyoutId) : null;
   const flyoutAnchor = flyoutItem ? buttonRefs.current.get(flyoutItem.id)?.getBoundingClientRect() : null;
   const navBounds = flyoutItem ? rootRef.current?.getBoundingClientRect() : null;
+  const navTop = Math.max(0, navBounds?.top || 0);
+  const flyoutOffset = Math.max(6, (flyoutAnchor?.top || 0) - (navBounds?.top || 0));
+  const flyoutTop = `clamp(6px, ${flyoutOffset}px, max(6px, calc(100dvh - ${navTop + 240}px)))`;
   const handleKey = (event, item, isChild = false) => {
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault(); focusAt(visibleFocusable, item.id, event.key === 'ArrowDown' ? 1 : -1);
     } else if (event.key === 'ArrowRight' && item.children?.length) {
-      event.preventDefault(); if (collapsed) setFlyoutId(item.id); else setOpenId(item.id);
-      if (!collapsed) requestAnimationFrame(() => buttonRefs.current.get(item.children[0].id)?.focus());
+      event.preventDefault();
+      const firstChild = enabledChildren(item)[0]?.id;
+      const expanded = (collapsed ? flyoutId : openId) === item.id;
+      if (expanded) { if (firstChild) buttonRefs.current.get(firstChild)?.focus(); }
+      else {
+        focusAfterOpen.current = firstChild || null;
+        if (collapsed) setFlyoutId(item.id); else setOpenId(item.id);
+      }
     } else if (event.key === 'ArrowLeft') {
       event.preventDefault();
-      if (isChild) { setOpenId(null); buttonRefs.current.get(item.parentId)?.focus(); }
+      if (isChild) { if (collapsed) setFlyoutId(null); else setOpenId(null); buttonRefs.current.get(item.parentId)?.focus(); }
       else if (collapsed) setFlyoutId(null); else setOpenId(null);
     } else if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault(); isChild ? navigate(item) : toggle(item);
@@ -136,7 +160,7 @@ export default function AccordionSidebar({items = [], collapsed = false, ariaLab
       })}
     </div>
     {flyoutItem && <div className="accordion-flyout" role="group" aria-label={`${flyoutItem.label} options`}
-      style={{top:Math.max(6,(flyoutAnchor?.top||0)-(navBounds?.top||0)),left:'calc(100% + 7px)'}}>
+      style={{'--flyout-top':flyoutTop,top:'var(--flyout-top)',maxHeight:`max(0px, calc(100dvh - ${navTop + 6}px - var(--flyout-top)))`,left:'calc(100% + 7px)'}}>
       <strong>{flyoutItem.label}</strong>{flyoutItem.children.map(child => renderChild(child, flyoutItem, true))}
     </div>}
   </nav>;

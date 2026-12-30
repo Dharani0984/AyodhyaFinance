@@ -1084,3 +1084,62 @@ Windows acceptance (test database and existing authorized credentials only):
   Remote publication paused by connector safety review of SPEC.md;
   explicit authorization requested for internal documentation publication.
   No development ref update, UAT or production deployment.
+
+## Step 8 — shared accordion navigation
+
+Previous increment explicitly authorized and published at
+4019b33d82844729fc1168b862dab49dfaaa19d6; GitHub CI 52678355519 success.
+Local starting tree c69d8d0d340821d38922daf27dbc06f85be9283e matched the
+previous verified published tree. No new API, provider, permission or schema
+changes; reuse the existing shared accordion.
+
+- Previous Negative List pointer regression UI8-22: direct pointer click
+  passed on the baseline rerun after standalone Chromium setup (the system
+  Chromium wrapper could not launch because its executable was absent).
+  Retain pointer coverage and add explicit scrolling at three screen sizes.
+  Earlier intermittent failure root cause not established.
+- Reproduced three failing keyboard/flyout unit tests against unchanged
+  sidebar: disabled item traversal, collapsed child focus/escape and stale
+  flyout reuse. All 10 sidebar tests passed after fixing shared focus
+  behavior and clearing previous flyout on expanded mode.
+- Full backend 494 passed, 20 warnings, 8 subtests (98.51s). Selected Ruff
+  F821/F401 and compileall passed. Full backend Ruff 600 baseline findings;
+  backend plus scripts/local_los.py 602 findings (two additional existing
+  script findings). No backend source changed.
+- Initial focused browser run: 2 passed (26.9s); screenshot audit revealed
+  rail flyout extended below viewport and clipped focus outline (UI8-26).
+  Bounded top/max-height with internal scroll and inset focus ring; final
+  focused recheck 2 passed (26.7s), with pointer selection in expanded and
+  collapsed Masters and keyboard Right/Down/Left/Escape at 1366x768,
+  1536x864, 1920x1080. Inspected 1366 screenshot after fix. Earlier UI8-22
+  intermittent pointer issue did not recur; Windows and real-browser
+  acceptance remains open.
+- Full frontend Vitest 243 passed in 46 files (64.31s; started before
+  final viewport refinement); final focused sidebar unit rerun recorded
+  separately. Build passed (9.57s) with existing lucide and chunk warnings.
+- Windows manual: after publication, use existing repo root, clean
+  development checkout, `git pull --ff-only origin development`,
+  `npm --prefix frontend ci`, activate existing .venv, run
+  `.\scripts\test.ps1`. SUPER01/authorized Admin: open Masters and
+  scroll to Negative List at all three desktop sizes, collapse rail,
+  use Right/Down/Left/Escape (focus should return), scroll flyout to
+  Negative List and pointer-select. Verify no old flyout reappears after
+  expand/re-collapse. Assigned workflow user: navigate enabled workflow
+  steps and verify locked steps are not traversed or actionable.
+  Use isolated test database and existing approved credentials; no
+  real screening inputs or access changes needed.
+- Final focused sidebar component rerun: 10 passed (3.33s).
+- First full Chromium suite: 31 passed, 4 skips, 1 failed (1.3m):
+  UI8-22 reproduced at expanded Negative List viewport assertion following
+  scrollIntoViewIfNeeded. Removed grid-track transition (opacity only) so
+  submenu height settles immediately. This is the working hypothesis for
+  the intermittent scroll mismatch. Repeat targeted regression with two
+  workers/repeat-each=3: 3 passed (39.5s). Final build 12.68s, existing
+  warnings unchanged. Full Chromium rerun recorded below.
+- Final full Playwright: 32 passed, 4 actual-MySQL skips, zero failures
+  (1.5m). New long-menu test passed (12.5s). Fixture server logged refused
+  requests to the absent local API; no actual DB/provider inference.
+  Verified isolated desktop Chromium; Windows pointer verification, full
+  mobile review, actual MySQL, Easebuzz contract and existing lint findings
+  remain open. No UAT/production deployment or Step 9.
+- Pre/post-commit text scan checks 559 tracked source files.

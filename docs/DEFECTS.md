@@ -434,3 +434,13 @@ gate passed. Step 4 has not started.
 | UI8-20 | Medium | Submit role grant or transfer; inputs remain editable while the request is pending and a sent grant selection persists. | Disable competing inputs/actions with readable busy reason, retain failed values and clear the acknowledged grant selection. Maker-checker behavior unchanged. |
 | UI8-21 | High | Type a Negative List manual entry, navigate away, or edit the fields while add/upload/removal is pending. | Register authorized draft locally, guard departure and pending actions, clear acknowledged add, retain failure and independent upload/removal draft; no raw identifier persistence. |
 | UI8-22 | Medium | In a focused Chromium run, pointer activation of the low-in-sidebar Negative List item did not navigate after expanding Masters; keyboard Enter activation succeeded on the rerun. | Open: confirm pointer scrolling/activation on Windows and actual browser; this increment uses accessible keyboard navigation rather than claiming pointer fix. Root cause unconfirmed. |
+
+### Step 8 — shared accordion navigation
+
+| ID | Severity | Reproduction | Status |
+| --- | --- | --- | --- |
+| UI8-23 | Medium | Use Up/Down with a disabled or locked navigation button between enabled controls. Focus cannot move past the disabled button. | Arrow traversal skips disabled/locked controls while preserving existing disabled explanation and permission checks. |
+| UI8-24 | Medium | In collapsed rail use Right Arrow, then Down/Left/Escape from the flyout. Child focus is omitted and Left does not dismiss the flyout. | Focus first enabled child after render, traverse visible enabled children, close and restore parent focus on Left/Escape; pointer outside still closes without focus theft. |
+| UI8-25 | Medium | Open a collapsed flyout, expand the rail and collapse it again. Earlier flyout reappears. | Clear stale flyout on expanded layout transition. |
+| UI8-26 | Medium | Open the long Masters flyout at 1366x768; its outer panel extends beyond the viewport and the right focus outline is clipped. | Bound the flyout top and max height to the available viewport, keep independent scrolling, and inset focus ring inside the child button. |
+| UI8-22 (recheck) | Medium | Full parallel fixture run reproduced low Masters item failing viewport check after expansion/scroll; standalone runs passed. | Removed animated grid-track height change so scroll geometry settles immediately; retain opacity transition and repeat pointer regression. Real Windows verification pending. |

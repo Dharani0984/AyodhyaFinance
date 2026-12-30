@@ -380,7 +380,7 @@ test('employee access and negative list retain drafts on cancelled navigation',a
   await expect(page.getByLabel('Transfer reason')).toHaveCount(0);
   expect(mutations).toEqual([]);
   await page.getByRole('button',{name:'Masters',exact:true}).click();
-  await page.getByRole('button',{name:'Negative list',exact:true}).press('Enter');
+  await page.getByRole('button',{name:'Negative list',exact:true}).click();
   await expect(page.getByRole('heading',{name:'Negative list',exact:true})).toBeVisible();
   for(const [width,height] of [[1366,768],[1536,864],[1920,1080],[390,844]]){
     await page.setViewportSize({width,height});
@@ -405,4 +405,51 @@ test('employee access and negative list retain drafts on cancelled navigation',a
   await page.getByRole('button',{name:'Dashboard',exact:true}).click();
   await expect(page.getByRole('heading',{name:'Negative list',exact:true})).toHaveCount(0);
   expect(mutations).toEqual(['POST']);
+});
+
+test('long Masters menu works by pointer and rail keyboard at three desktop sizes',async({page})=>{
+  await openAdmin(page);
+  const nav=page.getByRole('navigation',{name:'Main navigation'});
+  const masters=nav.getByRole('button',{name:'Masters',exact:true});
+  const negative=nav.getByRole('button',{name:'Negative list',exact:true});
+  const dashboard=nav.getByRole('button',{name:'Dashboard',exact:true});
+  for(const [width,height] of [[1366,768],[1536,864],[1920,1080]]){
+    await page.setViewportSize({width,height});
+    await dashboard.click();
+    await masters.click();
+    await negative.scrollIntoViewIfNeeded();
+    await expect(negative).toBeInViewport();
+    await negative.click();
+    await expect(page.getByRole('heading',{name:'Negative list',exact:true})).toBeVisible();
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth+1)).toBeTruthy();
+    await nav.getByRole('button',{name:'Collapse navigation'}).click();
+    await masters.press('ArrowRight');
+    const flyout=nav.getByRole('group',{name:'Masters options'});
+    await expect(flyout).toBeVisible();
+    const bounds=await flyout.boundingBox();
+    expect(bounds.y).toBeGreaterThanOrEqual(0);
+    expect(bounds.y+bounds.height).toBeLessThanOrEqual(height+1);
+    const first=flyout.getByRole('button',{name:'Branches',exact:true});
+    await expect(first).toBeFocused();
+    await first.press('ArrowDown');
+    const second=flyout.getByRole('button',{name:'Employees',exact:true});
+    await expect(second).toBeFocused();
+    await second.press('ArrowLeft');
+    await expect(flyout).toHaveCount(0);
+    await expect(masters).toBeFocused();
+    await masters.press('ArrowRight');
+    await expect(first).toBeFocused();
+    if(width===1366)await page.screenshot({path:test.info().outputPath('masters-rail-1366.png')});
+    await first.press('Escape');
+    await expect(flyout).toHaveCount(0);
+    await expect(masters).toBeFocused();
+    await dashboard.click();
+    await masters.click();
+    const railNegative=flyout.getByRole('button',{name:'Negative list',exact:true});
+    await railNegative.scrollIntoViewIfNeeded();
+    await expect(railNegative).toBeInViewport();
+    await railNegative.click();
+    await expect(page.getByRole('heading',{name:'Negative list',exact:true})).toBeVisible();
+    await nav.getByRole('button',{name:'Expand navigation'}).click();
+  }
 });

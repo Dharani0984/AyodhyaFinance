@@ -885,3 +885,18 @@ any unfinished manual entry. Pending add/upload/removal disables inputs and
 competing actions and blocks supported departure. Existing match validation,
 CSV upload and masked-list API contracts are unchanged; no actual screening
 identifiers are used as test data.
+
+### Step 8 — shared navigation keyboard behavior
+
+The shared accordion excludes disabled or locked controls from arrow-key
+focus movement without hiding their explanatory state or altering access
+predicates. Right Arrow opens a group and focuses its first enabled child;
+Up/Down follow visible enabled controls in expanded and collapsed layouts.
+Left Arrow from a child closes its group and restores parent focus. Escape
+closes a rail flyout with focus restoration when focus is inside navigation;
+outside pointer activation closes without stealing focus. Expanding the
+rail clears its previous flyout so it cannot reappear on a later collapse.
+The rail flyout is bounded to the available viewport, with its own scrolling
+for long menu groups and a visible inset keyboard focus ring.
+Expanded menu height changes immediately before pointer scrolling; only opacity
+may transition. This avoids a moving scroll target during group expansion.

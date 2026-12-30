@@ -85,3 +85,43 @@ it('keeps the mobile navigation open when selection is cancelled by a draft guar
   fireEvent.click(button);
   expect(onNavigate).toHaveBeenCalledOnce();expect(onCloseMobile).toHaveBeenCalledOnce();
 });
+
+it('skips disabled navigation items when moving in either direction',()=>{
+  const items=[{id:'a',label:'A',children:[{id:'locked',label:'Locked',locked:true},{id:'available',label:'Available'}]},
+    {id:'disabled',label:'Disabled',disabled:true,onSelect:vi.fn()},{id:'b',label:'B',onSelect:vi.fn()}];
+  render(<AccordionSidebar items={items} defaultOpenId="a"/>);
+  const parent=screen.getByRole('button',{name:'A'}),available=screen.getByRole('button',{name:'Available'}),last=screen.getByRole('button',{name:'B'});
+  parent.focus();
+  fireEvent.keyDown(parent,{key:'ArrowDown'});
+  expect(document.activeElement).toBe(available);
+  fireEvent.keyDown(available,{key:'ArrowDown'});
+  expect(document.activeElement).toBe(last);
+  fireEvent.keyDown(last,{key:'ArrowUp'});
+  expect(document.activeElement).toBe(available);
+});
+
+it('allows arrow navigation inside the collapsed flyout and restores focus on close',()=>{
+  render(<AccordionSidebar items={menu} collapsed/>);
+  const parent=screen.getByRole('button',{name:'First'});
+  parent.focus();fireEvent.keyDown(parent,{key:'ArrowRight'});
+  const first=screen.getByRole('button',{name:'One'}),second=screen.getByRole('button',{name:'Two'});
+  expect(document.activeElement).toBe(first);
+  fireEvent.keyDown(first,{key:'ArrowDown'});
+  expect(document.activeElement).toBe(second);
+  fireEvent.keyDown(second,{key:'ArrowLeft'});
+  expect(screen.queryByRole('group',{name:'First options'})).toBeNull();
+  expect(document.activeElement).toBe(parent);
+  fireEvent.keyDown(parent,{key:'ArrowRight'});
+  fireEvent.keyDown(screen.getByRole('button',{name:'One'}),{key:'Escape'});
+  expect(screen.queryByRole('group',{name:'First options'})).toBeNull();
+  expect(document.activeElement).toBe(parent);
+});
+
+it('does not restore a stale flyout when the mobile drawer or expanded layout replaces the rail',()=>{
+  const {rerender}=render(<AccordionSidebar items={menu} collapsed/>);
+  fireEvent.click(screen.getByRole('button',{name:'First'}));
+  expect(screen.getByRole('group',{name:'First options'})).not.toBeNull();
+  rerender(<AccordionSidebar items={menu} collapsed={false}/>);
+  rerender(<AccordionSidebar items={menu} collapsed/>);
+  expect(screen.queryByRole('group',{name:'First options'})).toBeNull();
+});
