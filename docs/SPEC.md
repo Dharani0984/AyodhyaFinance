@@ -993,3 +993,25 @@ permissions and different assigned owners are distinguished in read-only
 views; neither exposes acceptance write controls. No role grants,
 authorization changes, provider calls, or changes to evidence/approval
 predicates, request payloads or database schema are made.
+
+### Step 8 — Sanction issuance and SignDesk start accessibility
+
+Sanction issuance/re-issue, consolidated readiness and review rendering,
+original-PDF import and identical-backup restoration, configuration refresh,
+and UAT start/stamp refresh and saved invitation reload expose their
+existing disabled prerequisites through visible accessible descriptions.
+A selection locked to an existing execution or unavailable configuration
+has its own reason. As inputs become valid the current reason is removed
+or replaced by the next applicable prerequisite.
+
+The Order + KFS UI and Customer Acceptance mirror the existing backend
+assigned-owner check, including the legacy assignee fallback when no
+workflow owner is pinned. Explicit branch permission remains required;
+the non-owner can still review existing PDFs but cannot issue, import,
+restore or verify. Lapsed/Expired are read-only in the post-sanction
+workspace, matching the backend terminal-status guard. Final consolidated
+issuance is blocked when a provider execution already exists, even if the
+review-only readiness check returns ready. This mirrors the existing
+server rejection and does not prevent viewing review copies. No provider
+contract, authority grant, API payload, server-side policy, or schema
+changes are introduced.

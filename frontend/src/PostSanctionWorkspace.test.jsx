@@ -5,6 +5,7 @@ import {cleanup, fireEvent, render, screen, waitFor} from '@testing-library/reac
 import PostSanctionWorkspace from './PostSanctionWorkspace';
 
 afterEach(cleanup);
+const description=control=>document.getElementById(control.getAttribute('aria-describedby'))?.textContent;
 const terms={amount:'450000',tenure_months:24,annual_interest_rate:'24'};
 const decision={id:19,approval_type:'SANCTION',status:'PENDING',maker_id:11,proposed:terms};
 const base={application_id:13,application_number:'HYDERABAD-PL-1',branch_id:5,actor_id:11,roles:['SANCTION'],
@@ -86,6 +87,7 @@ describe('Sanction workflow',()=>{
     const start=await screen.findByRole('button',{name:'Start UAT e-Stamp and e-Sign'});
     expect(screen.queryByText('Read-only view')).toBeNull();
     fireEvent.change(screen.getByLabelText('Execution state (two-letter stamp code)'),{target:{value:'TS'}});
+    expect(description(start)).toMatch(/Confirm the use of test customer data/);
     fireEvent.click(screen.getByRole('checkbox',{name:/I confirm the execution state/}));
     fireEvent.click(start);
     await waitFor(()=>expect(request).toHaveBeenCalledWith('/los/post-sanction/cases/13/sanction/signdesk/start',
@@ -126,6 +128,8 @@ describe('Sanction workflow',()=>{
       ]}},'Customer Acceptance');
     const start=await screen.findByRole('button',{name:'Start UAT e-Stamp and e-Sign'});
     expect(start.disabled).toBe(true);
+    expect(description(start)).toMatch(/SignDesk UAT configuration is not ready/);
+    expect(description(screen.getByLabelText('Execution state (two-letter stamp code)'))).toMatch(/SignDesk UAT configuration is not ready/);
     expect(screen.getByRole('list',{name:'SignDesk configuration checks'})).toBeTruthy();
     expect(screen.getByText('SIGNDESK_UAT_ESIGN_REQUEST_URL')).toBeTruthy();
     expect(screen.getByText('SIGNDESK_UAT_COMPANY_JSON')).toBeTruthy();
@@ -139,10 +143,12 @@ describe('Sanction workflow',()=>{
     const request=workspace({...issued,sanction_documents_reviewed:true,sanction_execution_configuration:{environment:'UAT',mode:'SIGNDESK',ready:false,start_ready:true,configured_execution_states:['TS'],message:'UAT configured'}},'Customer Acceptance');
     const start=await screen.findByRole('button',{name:'Start UAT e-Stamp and e-Sign'});
     expect(start.disabled).toBe(true);
+    expect(description(start)).toMatch(/Select an approved execution state/);
     expect(screen.queryByRole('option',{name:'AP'})).toBeNull();
     fireEvent.change(screen.getByLabelText('Execution state (two-letter stamp code)'),{target:{value:'TS'}});
     fireEvent.click(screen.getByRole('checkbox',{name:/I confirm the execution state/}));
     expect(start.disabled).toBe(false);
+    expect(description(start)).toBeUndefined();
     fireEvent.click(start);
     await waitFor(()=>expect(request).toHaveBeenCalledWith('/los/post-sanction/cases/13/sanction/signdesk/start',{document_language:'English',execution_state:'TS',confirm_uat:true},'POST'));
     expect(screen.getByRole('button',{name:'Record acceptance and lock KFS fees'}).disabled).toBe(true);
@@ -277,6 +283,7 @@ it('allows authorized recovery of a missing original from an identical backup', 
   fireEvent.change(screen.getByLabelText('Original backup PDF'),{target:{files:[backup]}});
   const restore=screen.getByRole('button',{name:'Restore identical original'});
   expect(restore.disabled).toBe(true);
+  expect(description(restore)).toMatch(/Enter a restoration reason/);
   fireEvent.change(screen.getByLabelText('Restoration reason'),{target:{value:'Restore original backup'}});
   fireEvent.click(restore);
   await waitFor(()=>expect(request).toHaveBeenCalledWith('/los/post-sanction/cases/13/sanction/documents/71/restore-original',expect.any(FormData),'POST'));
@@ -298,7 +305,9 @@ it('imports two externally approved originals with a reference and explicit conf
   fireEvent.change(screen.getByLabelText('Import reason'),{target:{value:'Missing originals'}});
   const button=screen.getByRole('button',{name:'Import original PDF pair'});
   expect(button.disabled).toBe(true);
+  expect(description(button)).toMatch(/Confirm the company-approved unsigned documents/);
   fireEvent.click(screen.getByLabelText(/I confirm these are the company-approved unsigned documents/));
+  expect(description(button)).toBeUndefined();
   fireEvent.click(button);
   await waitFor(()=>expect(request).toHaveBeenCalledWith('/los/post-sanction/cases/13/sanction/documents/import-originals',expect.any(FormData),'POST'));
   const sent=request.mock.calls.find(call=>call[0].endsWith('/import-originals'))[1];
@@ -486,6 +495,7 @@ it('renders a consolidated review PDF without issuing or advancing the case',asy
     render(<PostSanctionWorkspace request={request} applicationId={13} stage="Sanction" step="Sanction Order + KFS" session={{role_codes:['SANCTION']}}/>);
     fireEvent.click(await screen.findByRole('button',{name:'Check consolidated pack'}));
     expect(await screen.findByText('Confirm insured parties')).toBeTruthy();
+    expect(description(screen.getByRole('button',{name:'Generate final documents'}))).toMatch(/Final issuance is blocked/);
     expect(screen.getByText('Borrower: Sample Applicant')).toBeTruthy();
     expect(screen.getByText('Co-applicant: Sample Co-applicant')).toBeTruthy();
     expect(screen.getByText('Approved stamp duty: ₹50.00 (TS)')).toBeTruthy();
@@ -598,4 +608,65 @@ it('explains missing physical stamp reference after attestation on consolidated 
   expect(upload.disabled).toBe(false);
   expect(upload.hasAttribute('aria-describedby')).toBe(false);
   expect(request.mock.calls.some(([,payload])=>payload)).toBe(false);
+});
+
+it('keeps Sanction re-issue blocked until a reason is provided when signed copies exist',async()=>{
+  const record={...base,sub_stage:'Customer Acceptance',
+    issued_sanction_documents:[{id:71,category:'SANCTION_ORDER',sha256:'order'}],
+    state:{sanction:{...terms,valid_until:'2099-01-01',manual_signed_documents:{71:{id:81,sha256:'signed'}}}}};
+  const request=workspace(record,'Sanction Order + KFS');
+  const issue=await screen.findByRole('button',{name:'Re-issue approved documents'});
+  expect(issue.disabled).toBe(true);
+  expect(description(issue)).toMatch(/Enter a re-issue reason/);
+  fireEvent.change(screen.getByLabelText('Re-issue reason'),{target:{value:'Approved correction'}});
+  expect(issue.disabled).toBe(false);
+  expect(description(issue)).toBeUndefined();
+  expect(request.mock.calls.some(call=>call[2]==='POST')).toBe(false);
+});
+
+it('hides issuance and restore actions when explicit Sanction acceptance permission is denied',async()=>{
+  const request=workspace({...base,sub_stage:'Customer Acceptance',sanction_access:{'los.sanction.acceptance':false},
+    issued_sanction_documents:[{id:71,category:'SANCTION_ORDER',sha256:'order'}],
+    state:{sanction:{...terms,valid_until:'2099-01-01'}}},'Sanction Order + KFS');
+  expect(await screen.findByText('Read-only view')).toBeTruthy();
+  expect(screen.queryByRole('button',{name:'Check consolidated pack'})).toBeNull();
+  expect(screen.queryByRole('button',{name:'Re-issue approved documents'})).toBeNull();
+  expect(screen.queryByRole('button',{name:'Restore original from backup'})).toBeNull();
+  expect(request.mock.calls.some(call=>call[2]==='POST')).toBe(false);
+});
+
+it.each([['pinned owner',{workflow_owner_id:12}],['legacy assignment',{}]])('shows the order read-only for a different %s',async(_name,owner)=>{
+  const request=workspace({...base,sub_stage:'Customer Acceptance',assignee_user_id:12,sanction_access:{'los.sanction.acceptance':true},
+    issued_sanction_documents:[{id:71,category:'SANCTION_ORDER',sha256:'order'}],
+    state:{sanction:{...terms,valid_until:'2099-01-01',...owner}}},'Sanction Order + KFS');
+  expect(await screen.findByText('Read-only view')).toBeTruthy();
+  expect(screen.getByText(/assigned workflow owner/)).toBeTruthy();
+  expect(screen.queryByRole('button',{name:'Check consolidated pack'})).toBeNull();
+  expect(screen.queryByRole('button',{name:'Restore original from backup'})).toBeNull();
+  expect(screen.getByRole('button',{name:'Preview PDF'})).toBeTruthy();
+  expect(request.mock.calls.some(call=>call[2]==='POST')).toBe(false);
+});
+
+it('does not offer final consolidated issuance after provider execution starts',async()=>{
+  const record={...base,sub_stage:'Customer Acceptance',assignee_user_id:11,
+    state:{sanction:{...terms,valid_until:'2099-01-01',signdesk_execution:{status:'SIGNING_PENDING',reference:'TEST-REF'}}}};
+  const request=vi.fn(async path=>path.endsWith('/options')?{}:path.includes('consolidated-readiness')?
+    {ready:true,execution_enabled:true,slots:[],message:'Ready for review'}:record);
+  render(<PostSanctionWorkspace request={request} applicationId={13} stage="Sanction" step="Sanction Order + KFS" session={{role_codes:['SANCTION']}}/>);
+  fireEvent.click(await screen.findByRole('button',{name:'Check consolidated pack'}));
+  const issue=await screen.findByRole('button',{name:'Generate final documents'});
+  expect(issue.disabled).toBe(true);
+  expect(description(issue)).toMatch(/Provider execution already exists/);
+  expect(request.mock.calls.every(call=>call.length===1)).toBe(true);
+});
+
+it.each(['Lapsed','Expired'])('keeps %s Sanction documents read-only like the backend',async status=>{
+  const request=workspace({...base,sub_stage:'Customer Acceptance',status,assignee_user_id:11,
+    sanction_access:{'los.sanction.acceptance':true},
+    issued_sanction_documents:[{id:71,category:'SANCTION_ORDER',sha256:'order'}],
+    state:{sanction:{...terms,valid_until:'2099-01-01'}}},'Sanction Order + KFS');
+  expect(await screen.findByText('Case closed')).toBeTruthy();
+  expect(screen.queryByRole('button',{name:'Check consolidated pack'})).toBeNull();
+  expect(screen.getByRole('button',{name:'Preview PDF'})).toBeTruthy();
+  expect(request.mock.calls.some(call=>call[2]==='POST')).toBe(false);
 });

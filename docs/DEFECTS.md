@@ -494,3 +494,16 @@ Native PDF display and actual device/Windows/MySQL acceptance remain open.
 
 Other Sanction issuance/digital start actions and remaining substep/role
 combinations, real device and Windows/MySQL checks remain open.
+
+### Step 8 — Sanction issuance, provider start, owner and terminal state
+
+| ID | Severity | Reproduction | Status |
+| --- | --- | --- | --- |
+| UI8-42 | Medium | Open Sanction Order + KFS with missing external PDFs, approval reference/confirmation, backup or re-issue reason, or a ready review pack with signing blockers. Disabled issue/import/restore actions lack linked accessible explanations. | Shared guarded actions with prerequisite-specific reasons, retaining request and evidence checks. |
+| UI8-43 | Medium | Open the digital acceptance screen with missing UAT configuration, unselected stamp state, unconfirmed test data or existing provider activity. Start and state selector lack linked accessible reasons. | Current blocker is linked; state lock, ready state and confirmation remain governed by existing provider-start predicates. |
+| UI8-44 | High | A Sanction user with acceptance permission but a different pinned or legacy assigned owner can see Order + KFS write actions that the backend will reject. | UI mirrors existing owner guard (including assignee fallback); read-only PDF preview remains available. |
+| UI8-45 | High | Consolidated readiness returns ready although a provider execution already exists; final issue is enabled but the server rejects it. | Disable final issuance with provider-execution reason; review-only preview unchanged. |
+| UI8-46 | Medium | Lapsed/Expired case may still show post-sanction write controls despite the backend terminal-state guard. | Add both terminal statuses to the UI read-only condition. |
+
+Real vendor authentication, legal content, provider reconciliation, Windows/
+MySQL and remaining stage/role/substep acceptance remain open.

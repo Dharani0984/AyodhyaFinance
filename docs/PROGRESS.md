@@ -1348,3 +1348,48 @@ Scope: shared global navigation only, not full mobile case-stage or login redesi
   Fixture-only browser run; no real PDF evidence, provider or live MySQL.
 - Source integrity verification: 559 tracked text files; publication
   requires clean local commit and matching remote tree (no force push).
+
+### Step 8 increment — Sanction issuance and digital-start actions (2026-12-30)
+
+- Remote base `8dbce21e618308728c5db5db4221764b784235ef` with
+  matching local tree `3b5bdaf0196ed9b27ca8874fb0d5606f5d5c5af2`;
+  prior CI run 52715763252 completed successfully.
+- Sanction Order + KFS and Customer Acceptance audit: accessible descriptions
+  for issuance/re-issue, consolidated readiness/review rendering/final issue,
+  external approval import, identical-backup restore, UAT start/stamp refresh,
+  state selector and configuration/invitation refresh. Initial focused
+  regression run: 7 failed, 36 passed (missing descriptions).
+- Found and reproduced additional UI/server mismatch: authorized branch role
+  could see write actions as a non-owner, including legacy assignment. Final
+  consolidated issue could be offered while a vendor request already existed.
+  Additional baseline: 3 failed, 43 passed. Aligned frontend with existing
+  backend guard and consolidated-issue rejection; Lapsed/Expired now
+  read-only like the backend. No server changes, authority grants, new
+  requests, provider calls, or signing evidence modifications.
+- Backend: 494 passed, 20 warnings, 8 subtests (40.13s). Ruff F821/F401
+  and compileall passed, full backend Ruff still 600 existing findings.
+- First full Vitest: 251 passed in 46 files (31.60s); first full Playwright:
+  36 passed, 4 isolated MySQL skips (43.8s). Followed by owner/provider/closed
+  alignment and final full reruns. Synthetic UAT configuration fixture tests
+  start button gates only; no provider start is sent. Desktop 1366x768,
+  1536x864, 1920x1080 and narrow 390x844/680x900 exercised for review
+  copy/issuance, UAT start and manual evidence.
+- Manual Windows follow-up: clean development checkout, run
+  `git pull --ff-only origin development`, `npm --prefix frontend ci`,
+  activate existing virtual environment and run `.\scripts\test.ps1`.
+  Assigned Sanction user on synthetic cases: check issuance readiness,
+  re-issue reason, review-only PDF, original import and backup restore inputs;
+  verify stale/provider-existing issue is blocked. Test missing configuration,
+  approved state selection and test confirmation without initiating real
+  signing. Different owner (pinned or legacy assignment) and branch user
+  without acceptance permission: view PDFs, no write actions. Lapsed/expired
+  cases read-only. Repeat at all five viewport sizes. No real provider,
+  genuine customer PDFs or live database changes.
+- Remaining: other stage-specific role/substep and disabled control audit,
+  genuine vendor integration, real Windows/MySQL and legal verification.
+  No Step 9, UAT or production deployment.
+- Final full Vitest: 256 passed in 46 files (32.35s), including 48
+  Sanction workspace tests. Final full Playwright: 36 passed, 4 isolated
+  MySQL skips (42.7s). Final build: passed (3.42s, existing lucide
+  and large-chunk warnings). Source integrity scan: 559 tracked text files
+  in worktree/index/HEAD; require matching remote Git tree at publication.

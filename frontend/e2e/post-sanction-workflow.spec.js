@@ -1,7 +1,7 @@
 import {test,expect} from '@playwright/test';
 import {checkCaseLayout} from './case-layout-checks.js';
 
-for (const scenario of ['decision','postops','acceptance','mandate','qc','disbursal']) test(scenario==='qc'?'QC checklist fits all desktop widths':scenario==='disbursal'?'Disbursal bank verification fits all desktop widths':scenario==='mandate'?'Post-Ops eNACH pending status and retry controls fit three widths':scenario==='postops'?'Post-Ops readiness blocker and agreement verification at three widths':scenario==='acceptance'?'Sanction consolidated readiness and upload attestation fit three widths':'Sanction case opens its configured maker-checker workspace',async({page})=>{
+for (const scenario of ['decision','postops','acceptance','mandate','qc','disbursal']) test(scenario==='qc'?'QC checklist fits all desktop widths':scenario==='disbursal'?'Disbursal bank verification fits all desktop widths':scenario==='mandate'?'Post-Ops eNACH pending status and retry controls fit three widths':scenario==='postops'?'Post-Ops readiness blocker and agreement verification at three widths':scenario==='acceptance'?'Sanction issuance, digital start and manual evidence fit five widths':'Sanction case opens its configured maker-checker workspace',async({page})=>{
   const mandateScenario=scenario==='mandate', postOps=scenario==='postops'||mandateScenario, manual=scenario==='acceptance';
   let mandateState={};
   let ready=false, packReady=false, openQueries=scenario==='postops'?1:0;
@@ -46,7 +46,7 @@ for (const scenario of ['decision','postops','acceptance','mandate','qc','disbur
     else if(path.endsWith('/agreement/generate')){record.sub_stage='Agreement Verification';body={next_step:'Agreement Verification'};}
     else if(path.endsWith('/enach/refresh')){mandateState={status:'FAILED',mandate_reference:'NACH-TEST',attempts:[{attempt:1,status:'FAILED',mandate_reference:'NACH-TEST',timeline:[{status:'PENDING'},{status:'FAILED'}]}]};body=mandateState;}
     else if(path.endsWith('/enach')){mandateState={status:'PENDING',mandate_reference:'NACH-TEST',attempts:[{attempt:1,status:'PENDING',mandate_reference:'NACH-TEST'}]};body=mandateState;}
-    else if(path==='/api/los/post-sanction/cases/3')body={application_id:3,open_query_count:openQueries,application_number:record.application_number,stage:record.stage,sub_stage:record.sub_stage,status:record.status,flow,settings:flow.post_sanction_workflow,roles:session.role_codes,actor_id:41,branch_id:1,assignee_user_id:41,approved_credit_terms:{amount:'300000',tenure_months:17,annual_interest_rate:'24'},...(manual?{issued_sanction_documents:issued,sanction_documents_reviewed:true}:{}),...(mandateScenario?{enach_configuration:{mock_ready:true,bank:{name:'Test Bank',last_four:'1234'}}}:{}),state:{step_state:{'Sanction Decision':'Pending'},documents:[],conditions:[],approvals:[],...(postOps?{sanction:{workflow_owner_id:41,customer_acceptance:{document_language:'English'}},enach:mandateState,esign:mandateScenario?{status:'SUCCESS'}:{},agreement:mandateScenario?{schedule:{emi:'879.16'}}:record.sub_stage==='Agreement Verification'?{configured_documents:[{id:18,title:'Consolidated loan document'}]}:{}}:manual?{sanction:{amount:'300000',tenure_months:17,annual_interest_rate:'24',valid_until:'2099-01-01',document_mode:'APPROVED_TEMPLATES',document_language:'English'},documents:issued}:{})},conditions:[],documents:[],templates:{}};
+    else if(path==='/api/los/post-sanction/cases/3')body={application_id:3,open_query_count:openQueries,application_number:record.application_number,stage:record.stage,sub_stage:record.sub_stage,status:record.status,flow,settings:flow.post_sanction_workflow,roles:session.role_codes,actor_id:41,branch_id:1,assignee_user_id:41,approved_credit_terms:{amount:'300000',tenure_months:17,annual_interest_rate:'24'},...(manual?{issued_sanction_documents:issued,sanction_documents_reviewed:true,sanction_execution_configuration:{environment:'UAT',mode:'SIGNDESK',ready:false,start_ready:true,configured_execution_states:['TS'],message:'Synthetic configuration only'}}:{}),...(mandateScenario?{enach_configuration:{mock_ready:true,bank:{name:'Test Bank',last_four:'1234'}}}:{}),state:{step_state:{'Sanction Decision':'Pending'},documents:[],conditions:[],approvals:[],...(postOps?{sanction:{workflow_owner_id:41,customer_acceptance:{document_language:'English'}},enach:mandateState,esign:mandateScenario?{status:'SUCCESS'}:{},agreement:mandateScenario?{schedule:{emi:'879.16'}}:record.sub_stage==='Agreement Verification'?{configured_documents:[{id:18,title:'Consolidated loan document'}]}:{}}:manual?{sanction:{amount:'300000',tenure_months:17,annual_interest_rate:'24',valid_until:'2099-01-01',document_mode:'APPROVED_TEMPLATES',document_language:'English'},documents:issued}:{})},conditions:[],documents:[],templates:{}};
     else if(path==='/api/los/post-sanction/cases/3/options')body={qc_reasons:[],sanction_validity_days:null,payment_mode_rules:[]};
     await route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(body)});
   });
@@ -124,12 +124,13 @@ for (const scenario of ['decision','postops','acceptance','mandate','qc','disbur
     await page.getByRole('button',{name:'Check consolidated pack'}).click();
     await page.getByRole('button',{name:'Render agreement review PDF'}).click();
     await expect(page.getByText('Review copy only · 1 pages')).toBeVisible();
-    for(const width of [1366,1536,1920]){
-      await page.setViewportSize({width,height:900});
+    for(const [width,height] of [[390,844],[680,900],[1366,768],[1536,864],[1920,1080]]){
+      await page.setViewportSize({width,height});
       await expect(page.getByRole('link',{name:'Download review PDF'})).toBeVisible();
       await expect(page.getByText('Guarantor: Test Guarantor')).toBeVisible();
       await expect(page.getByText('Confirm insured co-applicant selection')).toBeVisible();
       await expect(page.getByRole('button',{name:'Issue or re-issue consolidated originals'})).toBeDisabled();
+      await expect(page.getByRole('button',{name:'Issue or re-issue consolidated originals'})).toHaveAccessibleDescription(/Final issuance is blocked/);
       await expect(page.getByText('Final issuance is blocked until signing requirements and the approved schedule are complete.')).toBeVisible();
       await expect(page.getByText('Approved stamp duty: ₹50.00 (TS)')).toBeVisible();
       expect(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth)).toBe(true);
@@ -137,6 +138,19 @@ for (const scenario of ['decision','postops','acceptance','mandate','qc','disbur
     await page.getByRole('button',{name:'Close review PDF'}).click();
 
     await page.getByRole('button',{name:'Customer Acceptance',exact:true}).click();
+    const start=page.getByRole('button',{name:'Start UAT e-Stamp and e-Sign'});
+    for(const [width,height] of [[390,844],[680,900],[1366,768],[1536,864],[1920,1080]]){
+      await page.setViewportSize({width,height});
+      await expect(start).toBeDisabled();
+      await expect(start).toHaveAccessibleDescription(/Select an approved execution state/);
+      expect(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth)).toBe(true);
+    }
+    await page.getByLabel('Execution state (two-letter stamp code)').selectOption('TS');
+    await expect(start).toHaveAccessibleDescription(/Confirm the use of test customer data/);
+    await page.getByRole('checkbox',{name:/I confirm the execution state/}).check();
+    await expect(start).toBeEnabled();
+    await expect(start).not.toHaveAttribute('aria-describedby');
+    // The fixture only verifies gates; it never starts provider execution.
     await page.getByLabel('Acceptance mode').selectOption('SIGNED_COPY');
     for(const [width,height] of [[390,844],[680,900],[1366,768],[1536,864],[1920,1080]]){
       await page.setViewportSize({width,height});
