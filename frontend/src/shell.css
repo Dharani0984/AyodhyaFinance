@@ -228,3 +228,20 @@
 /* Settle the expanded scroll geometry immediately; a delayed grid-track
    transition can move low items after scrollIntoView or pointer hit-testing. */
 .accordion-subitems{transition:opacity .16s ease}
+
+/* Mobile drawer is an overlay, independent of the saved desktop rail mode. */
+@media(max-width:680px){
+  .branch-layout.app-shell:has(.app-sidebar){grid-template-columns:minmax(0,1fr)!important}
+  .app-sidebar:not(.drawer-open){visibility:hidden}
+  .app-sidebar.drawer-open{visibility:visible}
+  body:has(.app-sidebar.drawer-open){overflow:hidden}
+}
+@media(max-width:680px){
+  .branch-layout.app-shell .app-sidebar{
+    top:56px!important;bottom:auto!important;
+    height:calc(100dvh - 56px)!important;max-height:calc(100dvh - 56px)!important;
+    box-sizing:border-box;
+  }
+  .app-sidebar .accordion-child{width:calc(100% - 15px)!important;min-width:0}
+  body:has(.app-sidebar.drawer-open) .feedback-stack:not(:has(.feedback-item.warning,.feedback-item.error)){z-index:119}
+}

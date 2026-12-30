@@ -1143,3 +1143,50 @@ changes; reuse the existing shared accordion.
   mobile review, actual MySQL, Easebuzz contract and existing lint findings
   remain open. No UAT/production deployment or Step 9.
 - Pre/post-commit text scan checks 559 tracked source files.
+
+## Step 8 — modal mobile workspace navigation
+
+Base development 21f0b0e573edf6a5693f497666a36e496db3ef64; previous CI
+52685723541 success; local clean tree dd9d3516c1f0b4342df958619cf8f6739c9c6dd7.
+Scope: shared global navigation only, not full mobile case-stage or login redesign.
+
+- Baseline Chromium regression failed because closed mobile nav remained in
+  accessibility tree. Mobile open uses existing modal focus with inert
+  header/workspace, safe Escape/backdrop, and explicit focus return; existing
+  selection discard guard remains authoritative. Remove duplicate sidebar
+  Escape handler. Desktop rail preference independent from mobile state;
+  desktop resize closes overlay and restores rail focus. Session loss resets
+  mobile drawer state. No change to backend, route or auth privileges.
+- First focused rerun reached pointer navigation but failed to scroll to
+  lower Masters item. Measured 390x844: drawer 1046px tall with scroll
+  region clientHeight=scrollHeight=1002px. Bounded fixed height to viewport
+  minus ribbon, corrected mobile child width, retained independent scroll.
+  Passive info/success notifications behind drawer (warnings/errors remain
+  above it); no removal of notifications. First screenshot captured during
+  transform; final test waits for drawer to settle before screenshot.
+- Full backend 494 passed, 20 warnings, 8 subtests (88.98s), Ruff
+  F821/F401 and compileall passed, full backend Ruff 600 existing findings.
+  Full Vitest 243 passed in 46 files (75.58s; started before final CSS
+  bounds refinement). Focused mobile test after height fix 1 passed (12.9s).
+- Final repeated focused Chromium regression 2 passed (19.4s, two
+  workers). Includes 390x844, 680x900, desktop 1366x768, 1536x864 and
+  1920x1080, viewport-bound drawer, pointer navigation, modal Tab/Escape
+  and backdrop, confirmed/cancelled draft departure and responsive rail
+  preference. Reviewed settled 390px drawer screenshot. Final build
+  passed (9.94s, existing lucide and large-chunk warnings).
+- Windows manual once published: clean existing development checkout,
+  `git pull --ff-only origin development`, `npm --prefix frontend ci`,
+  activate existing .venv and run `.\scripts\test.ps1`.
+  SUPER01 / authorized Admin: collapse desktop sidebar, resize Chrome/Edge
+  to 390x844 and 680x900; open drawer, navigate Masters > Negative List,
+  type synthetic test reason, cancel navigation then close; verify draft
+  retained, accepted discard sends no write. Test Tab/Shift+Tab/Escape,
+  outside click and desktop resize, confirm desktop rail preference.
+  Assigned workflow user: same drawer test at role-specific menu; do not
+  alter genuine records or use production credentials.
+- Final full Playwright 33 passed, 4 real-MySQL skips, zero failures
+  (1.9m). Mobile regression passed (12.6s); prior long-menu regression
+  also passed (10.4s). Isolated fixtures only, not actual devices/MySQL.
+- Pre/post-commit integrity scan: 559 text sources. Remaining full mobile
+  case-stage and ribbon control audit, actual Windows/MySQL, vendor/legal
+  blockers and lint findings not closed. No Step 9 or UAT/production.

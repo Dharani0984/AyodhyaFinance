@@ -444,3 +444,11 @@ gate passed. Step 4 has not started.
 | UI8-25 | Medium | Open a collapsed flyout, expand the rail and collapse it again. Earlier flyout reappears. | Clear stale flyout on expanded layout transition. |
 | UI8-26 | Medium | Open the long Masters flyout at 1366x768; its outer panel extends beyond the viewport and the right focus outline is clipped. | Bound the flyout top and max height to the available viewport, keep independent scrolling, and inset focus ring inside the child button. |
 | UI8-22 (recheck) | Medium | Full parallel fixture run reproduced low Masters item failing viewport check after expansion/scroll; standalone runs passed. | Removed animated grid-track height change so scroll geometry settles immediately; retain opacity transition and repeat pointer regression. Real Windows verification pending. |
+
+### Step 8 — mobile workspace navigation
+
+| ID | Severity | Reproduction | Status |
+| --- | --- | --- | --- |
+| UI8-27 | High | At mobile width, inspect or Tab through the closed offscreen navigation; opening does not contain keyboard focus or isolate the workspace. | Closed drawer inert/hidden; open drawer is a labelled modal using shared modal focus, inert header/workspace, safe Escape/backdrop and opener restoration. |
+| UI8-28 | Medium | Save desktop collapsed rail preference, resize to mobile and open menu, then resize back while open. Desktop grid/rail rules can affect mobile; drawer state can remain stale. | Separate viewport-aware drawer state from persisted desktop preference; full-width workspace, labelled mobile rows, close on desktop resize. |
+| UI8-29 | High | Expand long Masters list in 390x844 mobile drawer and scroll to Negative List. Observed drawer/scroll area extends beyond viewport (1046px total drawer height), so lower item cannot be clicked. | Bound drawer height to viewport minus ribbon and its flex scroll list, ensure full-width child buttons. |

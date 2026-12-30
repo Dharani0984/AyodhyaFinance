@@ -1,8 +1,8 @@
 import CaseDocumentPolicy from './CaseDocumentPolicy';
 import {CurrentWorkflowPosition, FeedbackProvider, GuardedAction, LoadState, useToast} from './WorkflowUI.jsx';
 import {DraftNavigationProvider,useWorkspaceNavigation} from './DraftNavigation';
-import {useDiscardGuard,useDraftBaseline} from './admin/SharedComponents';
-import React, {useEffect, useState} from 'react';
+import {useDiscardGuard,useDraftBaseline,useModalFocus} from './admin/SharedComponents';
+import React, {useEffect, useRef, useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {request} from './apiClient';
 import logo from './assets/ayodhya-finance.webp';
@@ -486,6 +486,25 @@ function App() {
     catch { return initialCase; }
   });
   const [mobileDrawerOpen,setMobileDrawerOpen]=useState(false);
+  const [mobileViewport,setMobileViewport]=useState(()=>window.matchMedia('(max-width: 680px)').matches);
+  const mobileNavOpen=Boolean(session&&mobileViewport&&mobileDrawerOpen);
+  const mobileNavTrigger=useRef(null),wasMobileNavOpen=useRef(false);
+  const closeMobileNavigation=()=>setMobileDrawerOpen(false);
+  const mobileNavRef=useModalFocus(mobileNavOpen,closeMobileNavigation);
+  useEffect(()=>{
+    const query=window.matchMedia('(max-width: 680px)');
+    const sync=()=>{setMobileViewport(query.matches);if(!query.matches)setMobileDrawerOpen(false);};
+    sync();query.addEventListener('change',sync);
+    return()=>query.removeEventListener('change',sync);
+  },[]);
+  useEffect(()=>{if(!session)setMobileDrawerOpen(false);},[session]);
+  useEffect(()=>{
+    if(wasMobileNavOpen.current&&!mobileNavOpen&&session){
+      if(mobileViewport)mobileNavTrigger.current?.focus();
+      else mobileNavRef.current?.querySelector('.sidebar-collapse-toggle')?.focus();
+    }
+    wasMobileNavOpen.current=mobileNavOpen;
+  },[mobileNavOpen,mobileViewport,session,mobileNavRef]);
   const [globalSearch,setGlobalSearch]=useState('');
   const [ribbonContext,setRibbonContext]=useState(null);
   const [copiedApplicationId,setCopiedApplicationId]=useState(false);
@@ -1342,8 +1361,8 @@ function App() {
   </main>;
 
   return <>
-    <header className="topbar app-ribbon">
-      <button className="ribbon-hamburger" type="button" aria-label="Open navigation" onClick={()=>setMobileDrawerOpen(true)}><SidebarIcon name="nav"/></button>
+    <header className="topbar app-ribbon" inert={mobileNavOpen}>
+      <button ref={mobileNavTrigger} className="ribbon-hamburger" type="button" aria-label="Open navigation" aria-controls="workspace-navigation" aria-expanded={mobileNavOpen} onClick={()=>setMobileDrawerOpen(true)}><SidebarIcon name="nav"/></button>
       <a href={location.pathname} className="wordmark"><img src={logo} alt="Ayodhya Finance" /><span>Ayodhya Finance</span></a>
       <div className="ribbon-breadcrumb" aria-label="Page breadcrumb"><span>{globalTitle}</span>{(number&&detail||ribbonContext?.stageChip)&&<small>{ribbonContext?.stageChip||(stageLabels[effectiveCaseStage]||effectiveCaseStage)+' · '+(activeSubstage||detail.sub_stage||'Current step')}</small>}</div>
       <div className="top-tools">
@@ -1356,10 +1375,10 @@ function App() {
         </details>
       </div>
     </header>
-    <div className={`branch-layout app-shell${sidebarCollapsed?' admin-sidebar-collapsed':''}`}>
-    {mobileDrawerOpen&&<button type="button" className="drawer-backdrop" aria-label="Close navigation" onClick={()=>setMobileDrawerOpen(false)}/>}
-    <aside className={`branch-sidebar admin-sidebar app-sidebar${mobileDrawerOpen?' drawer-open':''}`}><AccordionSidebar items={visibleGlobalNavItems} collapsed={sidebarCollapsed&&!mobileDrawerOpen} activeId={activeGlobalNavId} permissions={session?.permissions||[]} ariaLabel="Main navigation" onToggleCollapsed={toggleSidebar} mobileOpen={mobileDrawerOpen} onCloseMobile={()=>setMobileDrawerOpen(false)}/></aside>
-    <main className="workspace">
+    <div className={`branch-layout app-shell${sidebarCollapsed&&!mobileViewport?' admin-sidebar-collapsed':''}`}>
+    {mobileNavOpen&&<button type="button" className="drawer-backdrop" aria-hidden="true" tabIndex={-1} onClick={closeMobileNavigation}/>}
+    <aside ref={mobileNavRef} id="workspace-navigation" tabIndex={mobileNavOpen?-1:undefined} role={mobileNavOpen?'dialog':undefined} aria-label={mobileNavOpen?'Navigation':undefined} aria-modal={mobileNavOpen||undefined} inert={mobileViewport&&!mobileNavOpen} aria-hidden={mobileViewport&&!mobileNavOpen||undefined} className={`branch-sidebar admin-sidebar app-sidebar${mobileNavOpen?' drawer-open':''}`}><AccordionSidebar items={visibleGlobalNavItems} collapsed={sidebarCollapsed&&!mobileViewport} activeId={activeGlobalNavId} permissions={session?.permissions||[]} ariaLabel="Main navigation" onToggleCollapsed={toggleSidebar} mobileOpen={mobileNavOpen} onCloseMobile={closeMobileNavigation}/></aside>
+    <main className="workspace" inert={mobileNavOpen}>
       {loadError?<LoadState error="Could not load the workspace." onRetry={load}/>:number&&!detail&&<LoadState pending/>}
       {number&&detail&&!session?.view_as&&(session?.role_codes||[]).includes('SUPER_ADMIN')&&<div className="view-as-banner" role="status">You can view this case. Decisions are made by the assigned authority role.</div>}
       {session?.view_as&&<div className="view-as-banner" role="status">Viewing as {session.full_name} · testing only <button className="secondary" disabled={busy} onClick={exitViewAs}>Exit</button></div>}

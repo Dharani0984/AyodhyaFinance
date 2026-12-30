@@ -900,3 +900,18 @@ The rail flyout is bounded to the available viewport, with its own scrolling
 for long menu groups and a visible inset keyboard focus ring.
 Expanded menu height changes immediately before pointer scrolling; only opacity
 may transition. This avoids a moving scroll target during group expansion.
+
+### Step 8 — modal mobile workspace navigation
+
+At viewport widths up to 680px the shell uses a full-width workspace and
+a separate overlay navigation drawer. The saved desktop collapsed/expanded
+rail preference remains unchanged and does not hide mobile menu labels.
+When closed the mobile navigation is not exposed to keyboard or assistive
+technology; when opened the drawer is a labelled modal, with focus on Close,
+contained Tab traversal and inert header/workspace. Escape or backdrop close
+only the navigation without discarding form data; a successful guarded menu
+selection closes the drawer, while a cancelled selection keeps it open.
+Closing returns focus to the opener; resizing to desktop closes the overlay
+and restores desktop rail focus/preference. The drawer scrolls within the
+available viewport; passive notifications remain behind the open drawer
+while warning/error notifications remain visible.

@@ -453,3 +453,77 @@ test('long Masters menu works by pointer and rail keyboard at three desktop size
     await nav.getByRole('button',{name:'Expand navigation'}).click();
   }
 });
+
+test('mobile navigation is modal, preserves drafts and restores desktop rail on resize',async({page})=>{
+  await openAdmin(page);
+  const main=page.locator('main.workspace');
+  const desktopNav=page.getByRole('navigation',{name:'Main navigation'});
+  await desktopNav.getByRole('button',{name:'Collapse navigation'}).click();
+  for(const [width,height] of [[390,844],[680,900]]){
+    await page.setViewportSize({width,height});
+    const opener=page.getByRole('button',{name:'Open navigation'});
+    await expect(opener).toBeVisible();
+    await expect(desktopNav).toHaveCount(0);
+    const workspace=await main.boundingBox();
+    expect(workspace.x).toBeLessThanOrEqual(1);
+    expect(workspace.width).toBeGreaterThanOrEqual(width-2);
+    await opener.click();
+    const dialog=page.getByRole('dialog',{name:'Navigation'});
+    const nav=dialog.getByRole('navigation',{name:'Main navigation'});
+    const close=nav.getByRole('button',{name:'Close navigation'});
+    await expect(dialog).toBeVisible();
+    await expect.poll(async()=>Math.abs((await dialog.boundingBox()).x)).toBeLessThanOrEqual(1);
+    await expect(close).toBeFocused();
+    await expect(main).toHaveAttribute('inert','');
+    await expect(page.locator('header.app-ribbon')).toHaveAttribute('inert','');
+    await close.press('Shift+Tab');
+    expect(await dialog.evaluate(el=>el.contains(document.activeElement))).toBeTruthy();
+    await page.keyboard.press('Tab');
+    await expect(close).toBeFocused();
+    await nav.getByRole('button',{name:'Masters',exact:true}).click();
+    await expect(nav.getByRole('button',{name:'Masters',exact:true}).locator('.accordion-main-label')).toBeVisible();
+    const negative=nav.getByRole('button',{name:'Negative list',exact:true});
+    await negative.scrollIntoViewIfNeeded();
+    await expect(negative).toBeInViewport();
+    const bounds=await dialog.boundingBox();
+    expect(bounds.y+bounds.height).toBeLessThanOrEqual(height+1);
+    await negative.click({timeout:5000});
+    await expect(dialog).toHaveCount(0);
+    await expect(opener).toBeFocused();
+    await expect(page.getByRole('heading',{name:'Negative list',exact:true})).toBeVisible();
+    await page.getByLabel('Reason',{exact:true}).fill('Synthetic mobile draft');
+    await opener.click();
+    // Cancelling a navigation confirmation keeps the modal and form.
+    page.once('dialog',d=>d.dismiss());
+    await nav.getByRole('button',{name:'Dashboard',exact:true}).click();
+    await expect(dialog).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    await expect(opener).toBeFocused();
+    await expect(page.getByLabel('Reason',{exact:true})).toHaveValue('Synthetic mobile draft');
+    await opener.click();
+    page.once('dialog',d=>d.accept());
+    await nav.getByRole('button',{name:'Dashboard',exact:true}).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(page.getByLabel('Reason',{exact:true})).toHaveCount(0);
+    await opener.click();
+    await expect.poll(async()=>Math.abs((await dialog.boundingBox()).x)).toBeLessThanOrEqual(1);
+    if(width===390)await page.screenshot({path:test.info().outputPath('mobile-navigation-390.png')});
+    await page.locator('.drawer-backdrop').click({position:{x:width-8,y:50}});
+    await expect(dialog).toHaveCount(0);
+    await expect(opener).toBeFocused();
+  }
+  await page.getByRole('button',{name:'Open navigation'}).click();
+  await page.setViewportSize({width:1366,height:768});
+  await expect(page.getByRole('dialog',{name:'Navigation'})).toHaveCount(0);
+  await expect(desktopNav.getByRole('button',{name:'Expand navigation'})).toBeVisible();
+  await expect(main).not.toHaveAttribute('inert','');
+  for(const [width,height] of [[1536,864],[1920,1080]]){
+    await page.setViewportSize({width,height});
+    await expect(desktopNav.getByRole('button',{name:'Expand navigation'})).toBeVisible();
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth+1)).toBeTruthy();
+  }
+  await page.setViewportSize({width:390,height:844});
+  await expect(page.getByRole('button',{name:'Open navigation'})).toBeVisible();
+  await expect(desktopNav).toHaveCount(0);
+});

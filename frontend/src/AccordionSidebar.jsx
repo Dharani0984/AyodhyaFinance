@@ -66,13 +66,6 @@ export default function AccordionSidebar({items = [], collapsed = false, ariaLab
     document.addEventListener('pointerdown', close);
     return () => { document.removeEventListener('keydown', close); document.removeEventListener('pointerdown', close); };
   }, [flyoutId]);
-  useEffect(() => {
-    if (!mobileOpen) return undefined;
-    const close = event => { if (event.key === 'Escape') onCloseMobile?.(); };
-    document.addEventListener('keydown', close);
-    return () => document.removeEventListener('keydown', close);
-  }, [mobileOpen, onCloseMobile]);
-
   const navigate = item => {
     if (item.disabled || item.locked) return;
     if(item.onSelect?.()===false)return;
