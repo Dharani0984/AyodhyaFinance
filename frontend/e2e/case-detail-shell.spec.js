@@ -28,6 +28,7 @@ test('application case opens with compact ribbon, summary and configured workflo
     let body={};
     if(path==='/api/session') body=session;
     else if(path==='/api/workflow-master')body={configuration:{stages,products:{PERSONAL_LOAN:{stages,tabs:['Summary','Borrower','Documents','Timeline']}}},revision:1};
+    else if(path==='/api/branches/1/cases')body=[record];
     else if(path==='/api/branches/1/cases/APP-DEMO-003')body=record;
     else if(path==='/api/branches/1/cases/APP-DEMO-003/history')body=[];
     else if(path==='/api/branches/1/cases/APP-DEMO-003/sections'||path==='/api/branches/1/cases/APP-DEMO-003/queries')body=[];
@@ -110,4 +111,11 @@ test('application case opens with compact ribbon, summary and configured workflo
   await expect(page.locator('.app-shell .app-sidebar')).toHaveCSS('width','56px');
   const wideContentWidth=await page.locator('.application-detail-content').evaluate(element=>element.getBoundingClientRect().width);
   expect(wideContentWidth).toBeGreaterThan(1500);
+  await page.getByLabel('Search workspace',{exact:true}).fill('APP-DEMO-003');
+  await page.getByLabel('Search workspace',{exact:true}).press('Enter');
+  await expect(page.getByRole('heading',{name:'Application register',level:1})).toBeVisible();
+  await expect(page.getByLabel('Search applications',{exact:true})).toHaveValue('APP-DEMO-003');
+  await expect(page.getByRole('link',{name:'APP-DEMO-003',exact:true})).toBeVisible();
+  expect(new URL(page.url()).searchParams.has('case')).toBeFalsy();
+
 });

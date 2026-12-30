@@ -915,3 +915,23 @@ Closing returns focus to the opener; resizing to desktop closes the overlay
 and restores desktop rail focus/preference. The drawer scrolls within the
 available viewport; passive notifications remain behind the open drawer
 while warning/error notifications remain visible.
+
+### Step 8 — mobile workspace tools and global search
+
+At widths up to 680px the ribbon exposes a labelled Workspace tools button
+instead of a non-interactive search icon and hidden branch control. The modal
+contains the shared workspace search and, outside a case, the same permitted
+branch options as the desktop ribbon. It uses the existing draft/pending-action
+guard before submitting a search or switching branches; cancelled actions keep
+the modal and current draft intact. Escape, Close or backdrop dismiss the
+modal without discarding data. The workspace and ribbon are inert while the
+modal is open, focus stays within it, and dismissal restores the opener
+(or desktop search on resize). The profile icon retains the employee name
+in its accessible label when the visible name is hidden.
+
+A submitted workspace search exits case/lead context in the current branch,
+clears stage, substage, date, product, subproduct and dashboard-metric filters,
+and displays matching records in the application register. Search remains
+limited to the existing branch and role-authorized records; there is no new
+API, permission, cross-branch lookup or persistent search history. The modal
+does not add a case-level branch-switch operation.

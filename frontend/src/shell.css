@@ -245,3 +245,22 @@
   .app-sidebar .accordion-child{width:calc(100% - 15px)!important;min-width:0}
   body:has(.app-sidebar.drawer-open) .feedback-stack:not(:has(.feedback-item.warning,.feedback-item.error)){z-index:119}
 }
+
+/* The mobile ribbon exposes real search and branch controls in a modal. */
+.ribbon-tools-trigger{display:none}
+.mobile-tools-backdrop{position:fixed;inset:0;z-index:130;display:flex;align-items:flex-start;justify-content:center;padding:12px;background:#14203366;box-sizing:border-box}
+.mobile-tools-dialog{width:min(420px,100%);max-height:calc(100dvh - 24px);overflow:auto;box-sizing:border-box;background:#fff;color:#26364c;border:1px solid #e2e7ef;border-radius:12px;padding:16px;display:grid;gap:16px;box-shadow:0 12px 32px #14203333}
+.mobile-tools-heading{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.mobile-tools-heading h2{margin:0;font-size:18px}
+.mobile-tools-dialog form,.mobile-tools-dialog label{display:grid;gap:8px;min-width:0}
+.mobile-tools-dialog input,.mobile-tools-dialog select{width:100%;box-sizing:border-box;min-height:40px;font-size:16px}
+.mobile-tools-dialog button{min-height:36px}
+body:has(.mobile-tools-backdrop){overflow:hidden}
+body:has(.mobile-tools-backdrop) .feedback-stack:not(:has(.feedback-item.warning,.feedback-item.error)){z-index:129}
+@media(max-width:680px){
+  .app-ribbon .ribbon-search{display:none}
+  .ribbon-tools-trigger{display:grid;place-items:center;flex:none;width:32px;height:32px;padding:0;border:1px solid #e2e7ef;border-radius:8px;background:#fafbfd;color:#40516a}
+}
+@media(prefers-color-scheme:dark){
+  .mobile-tools-dialog,.ribbon-tools-trigger{background:#1c2635;color:#e3e9f3;border-color:#344154}
+}

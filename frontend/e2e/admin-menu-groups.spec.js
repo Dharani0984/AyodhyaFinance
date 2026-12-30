@@ -1,6 +1,6 @@
 import {test,expect} from '@playwright/test';
 
-async function openAdmin(page){
+async function openAdmin(page,branches=[1]){
   await page.route('**/api/**',async route=>{
     const url=new URL(route.request().url());const path=url.pathname;
     let data={items:[],total:0,page:1,page_size:200};
@@ -11,7 +11,7 @@ async function openAdmin(page){
     if(path.endsWith('/workflow-master'))data={configuration:{stages:[]},menu_catalog:[],revision:1,can_edit:true};
     if(path.endsWith('/project-checklist'))data={items:[],can_edit:true};
     if(path.endsWith('/source-users'))data={items:[]};
-    if(path.endsWith('/login')||path.endsWith('/session'))data={employee_id:1,employee_code:'ADMIN01',full_name:'Admin User',role_codes:['SUPER_ADMIN'],permissions:['*'],branches:[1],access_admin:true,policy_admin:true,can_check_approvals:true,can_edit_policy:true,can_approve_policy:true};
+    if(path.endsWith('/login')||path.endsWith('/session'))data={employee_id:1,employee_code:'ADMIN01',full_name:'Admin User',role_codes:['SUPER_ADMIN'],permissions:['*'],branches,branch_options:branches.map(id=>({id,name:'Branch '+id})),access_admin:true,policy_admin:true,can_check_approvals:true,can_edit_policy:true,can_approve_policy:true};
     await route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(data)});
   });
   await page.addInitScript(()=>localStorage.setItem('employee',JSON.stringify({employee_id:1,employee_code:'ADMIN01',full_name:'Admin User',role_codes:['SUPER_ADMIN'],permissions:['*'],branches:[1],access_admin:true,policy_admin:true,can_check_approvals:true,can_edit_policy:true,can_approve_policy:true})));
@@ -526,4 +526,69 @@ test('mobile navigation is modal, preserves drafts and restores desktop rail on 
   await page.setViewportSize({width:390,height:844});
   await expect(page.getByRole('button',{name:'Open navigation'})).toBeVisible();
   await expect(desktopNav).toHaveCount(0);
+});
+
+test('mobile workspace tools preserve drafts and support scoped search and branch changes',async({page})=>{
+  const writes=[];
+  page.on('request',request=>{if(request.url().includes('/api/')&&['POST','PUT','PATCH','DELETE'].includes(request.method()))writes.push(request.url());});
+  await openAdmin(page,[1,2]);
+  await page.getByRole('button',{name:'Masters',exact:true}).click();
+  await page.getByRole('button',{name:'Negative list',exact:true}).click();
+  await page.getByLabel('Reason',{exact:true}).fill('Synthetic tools draft');
+  for(const [width,height] of [[390,844],[680,900]]){
+    await page.setViewportSize({width,height});
+    const opener=page.getByRole('button',{name:'Open workspace tools'});
+    await expect(opener).toBeVisible();
+    await opener.click();
+    const modal=page.getByRole('dialog',{name:'Workspace tools'});
+    const input=modal.getByLabel('Search workspace');
+    await expect(input).toBeFocused();
+    await page.keyboard.press('Shift+Tab');
+    await expect(modal.getByRole('button',{name:'Close',exact:true})).toBeFocused();
+    await page.keyboard.press('Shift+Tab');
+    await expect(modal.getByLabel('Branch',{exact:true})).toBeFocused();
+    await expect(page.locator('main.workspace')).toHaveAttribute('inert','');
+    const bounds=await modal.boundingBox();
+    expect(bounds.x).toBeGreaterThanOrEqual(0);
+    expect(bounds.x+bounds.width).toBeLessThanOrEqual(width);
+    expect(bounds.y+bounds.height).toBeLessThanOrEqual(height);
+    await input.fill('Synthetic application');
+    page.once('dialog',d=>d.dismiss());
+    await input.press('Enter');
+    await expect(modal).toBeVisible();
+    await expect(input).toHaveValue('Synthetic application');
+    const branch=modal.getByLabel('Branch',{exact:true});
+    page.once('dialog',d=>d.dismiss());
+    await branch.selectOption('2');
+    await expect(branch).toHaveValue('1');
+    await expect(modal).toBeVisible();
+    if(width===390)await page.screenshot({path:test.info().outputPath('mobile-workspace-tools.png')});
+    await page.keyboard.press('Escape');
+    await expect(opener).toBeFocused();
+    await expect(page.locator('.profile-menu summary')).toHaveAccessibleName('Employee profile: Admin User');
+    await expect(page.getByLabel('Reason',{exact:true})).toHaveValue('Synthetic tools draft');
+  }
+  const opener=page.getByRole('button',{name:'Open workspace tools'});
+  await opener.click();
+  const modal=page.getByRole('dialog',{name:'Workspace tools'});
+  page.once('dialog',d=>d.accept());
+  await modal.getByRole('button',{name:'Search',exact:true}).click();
+  await expect(modal).toHaveCount(0);
+  await expect(page.getByRole('heading',{name:'Application register',level:1})).toBeVisible();
+  await expect(page.getByLabel('Search applications',{exact:true})).toHaveValue('Synthetic application');
+  await opener.click();
+  await modal.getByLabel('Branch',{exact:true}).selectOption('2');
+  await expect(modal).toHaveCount(0);
+  await expect.poll(()=>new URL(page.url()).searchParams.get('branch')).toBe('2');
+  await opener.click();
+  await page.setViewportSize({width:1366,height:768});
+  await expect(modal).toHaveCount(0);
+  await expect(page.getByLabel('Search workspace',{exact:true})).toBeFocused();
+  await expect(page.locator('header.app-ribbon').getByLabel('Branch',{exact:true})).toHaveValue('2');
+  for(const [width,height] of [[1536,864],[1920,1080]]){
+    await page.setViewportSize({width,height});
+    await expect(page.getByLabel('Search workspace',{exact:true})).toBeVisible();
+    await expect(opener).toHaveCount(0);
+  }
+  expect(writes).toEqual([]);
 });

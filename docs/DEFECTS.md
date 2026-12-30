@@ -452,3 +452,13 @@ gate passed. Step 4 has not started.
 | UI8-27 | High | At mobile width, inspect or Tab through the closed offscreen navigation; opening does not contain keyboard focus or isolate the workspace. | Closed drawer inert/hidden; open drawer is a labelled modal using shared modal focus, inert header/workspace, safe Escape/backdrop and opener restoration. |
 | UI8-28 | Medium | Save desktop collapsed rail preference, resize to mobile and open menu, then resize back while open. Desktop grid/rail rules can affect mobile; drawer state can remain stale. | Separate viewport-aware drawer state from persisted desktop preference; full-width workspace, labelled mobile rows, close on desktop resize. |
 | UI8-29 | High | Expand long Masters list in 390x844 mobile drawer and scroll to Negative List. Observed drawer/scroll area extends beyond viewport (1046px total drawer height), so lower item cannot be clicked. | Bound drawer height to viewport minus ribbon and its flex scroll list, ensure full-width child buttons. |
+
+### Step 8 — mobile ribbon and workspace search
+
+| ID | Severity | Reproduction | Status |
+| --- | --- | --- | --- |
+| UI8-30 | High | At 390/680px, the ribbon search input is hidden and its icon is not actionable; the branch selector is also hidden outside case context. | Replace icon with labelled modal trigger; provide existing scoped search and permitted branch choices, with draft guards and focus isolation. |
+| UI8-31 | High | Submit global search from an open case; the case query parameter remains, so case rendering takes precedence over register. Prior dashboard filters can also hide global matches. | Clear case/lead URL context and register filters on accepted search; preserve branch and authorization, reload register when case context changes. |
+| UI8-32 | Medium | Mobile employee profile hides its visible name while avatar is aria-hidden. | Add accessible employee profile name to the summary control. |
+
+Full mobile case-stage layout and real device/Windows verification remain open.

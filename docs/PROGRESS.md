@@ -1190,3 +1190,42 @@ Scope: shared global navigation only, not full mobile case-stage or login redesi
 - Pre/post-commit integrity scan: 559 text sources. Remaining full mobile
   case-stage and ribbon control audit, actual Windows/MySQL, vendor/legal
   blockers and lint findings not closed. No Step 9 or UAT/production.
+
+## Step 8 — mobile ribbon tools and scoped global search (increment)
+
+- Audited the mobile ribbon and case route; the baseline Chromium regression
+  failed because the Workspace tools button did not exist. Existing search
+  left the case query parameter intact and prior register filters in place.
+- Added labelled mobile search/branch modal, shared draft/pending guard,
+  inert background, focus containment/restoration, responsive dismissal and
+  accessible profile label. Accepted global search resets case/lead URL and
+  register filters while preserving branch and existing role authorization.
+  Branch selection uses existing session options only and is unavailable
+  inside a case. No API, vendor, migration or permission changes.
+- First focused mobile Chromium regression passed (1 test, 14.6s total);
+  inspected the 390px screenshot with visible search and branch controls.
+  Browser fixtures cover cancelled/confirmed draft navigation at 390x844
+  and 680x900, then desktop widths. Final suite also checks keyboard
+  containment, profile name, no write requests and case-to-register search.
+- Full backend: 494 passed, 20 warnings, 8 subtests (123.43s).
+  Ruff F821/F401 and compileall passed; full backend Ruff remains at 600
+  existing findings. Frontend build passed (18.48s; existing lucide and
+  large-chunk warnings).
+- Full Vitest: 243 passed in 46 files (104.59s). Previous development
+  commit 97af187d8106b36afbb59e1959549c029e47f83d CI completed successfully
+  (run 52691507404).
+- Windows follow-up after publication: clean development checkout,
+  git pull --ff-only origin development, npm --prefix frontend ci,
+  then .\scripts\test.ps1 with the existing virtual environment. On
+  390x844 or 680x900 Chrome/Edge, confirm scoped search, authorized branch
+  selection, keyboard focus, and cancellation using only synthetic drafts.
+  Open a synthetic case, search for its exact application ID and confirm
+  the register result and removal of the case query parameter. Actual
+  mobile devices, Windows/MySQL, remaining mobile case layout, vendor
+  integrations and UAT/production remain pending; no Step 9 started.
+- Final full Playwright: 34 passed, 4 isolated real-MySQL skips, zero
+  failures (2.3m). Final mobile tools regression passed (7.6s) and
+  case-to-register result regression passed (15.4s), with no API mutation
+  in the mobile tools test. All three required desktop widths checked.
+- Pre/post-commit source integrity gate: 559 tracked text files in
+  worktree, index and HEAD; publication requires identical remote tree.

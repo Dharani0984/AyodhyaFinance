@@ -486,18 +486,24 @@ function App() {
     catch { return initialCase; }
   });
   const [mobileDrawerOpen,setMobileDrawerOpen]=useState(false);
+  const [mobileToolsOpen,setMobileToolsOpen]=useState(false);
   const [mobileViewport,setMobileViewport]=useState(()=>window.matchMedia('(max-width: 680px)').matches);
   const mobileNavOpen=Boolean(session&&mobileViewport&&mobileDrawerOpen);
+  const mobileToolsVisible=Boolean(session&&mobileViewport&&mobileToolsOpen);
+  const mobileOverlayOpen=mobileNavOpen||mobileToolsVisible;
   const mobileNavTrigger=useRef(null),wasMobileNavOpen=useRef(false);
+  const mobileToolsTrigger=useRef(null),desktopSearch=useRef(null),wasMobileToolsOpen=useRef(false);
+  const closeMobileTools=()=>setMobileToolsOpen(false);
+  const mobileToolsRef=useModalFocus(mobileToolsVisible,closeMobileTools);
   const closeMobileNavigation=()=>setMobileDrawerOpen(false);
   const mobileNavRef=useModalFocus(mobileNavOpen,closeMobileNavigation);
   useEffect(()=>{
     const query=window.matchMedia('(max-width: 680px)');
-    const sync=()=>{setMobileViewport(query.matches);if(!query.matches)setMobileDrawerOpen(false);};
+    const sync=()=>{setMobileViewport(query.matches);if(!query.matches){setMobileDrawerOpen(false);setMobileToolsOpen(false);}};
     sync();query.addEventListener('change',sync);
     return()=>query.removeEventListener('change',sync);
   },[]);
-  useEffect(()=>{if(!session)setMobileDrawerOpen(false);},[session]);
+  useEffect(()=>{if(!session){setMobileDrawerOpen(false);setMobileToolsOpen(false);}},[session]);
   useEffect(()=>{
     if(wasMobileNavOpen.current&&!mobileNavOpen&&session){
       if(mobileViewport)mobileNavTrigger.current?.focus();
@@ -505,6 +511,12 @@ function App() {
     }
     wasMobileNavOpen.current=mobileNavOpen;
   },[mobileNavOpen,mobileViewport,session,mobileNavRef]);
+  useEffect(()=>{
+    if(wasMobileToolsOpen.current&&!mobileToolsVisible&&session){
+      (mobileViewport?mobileToolsTrigger:desktopSearch).current?.focus();
+    }
+    wasMobileToolsOpen.current=mobileToolsVisible;
+  },[mobileToolsVisible,mobileViewport,session]);
   const [globalSearch,setGlobalSearch]=useState('');
   const [ribbonContext,setRibbonContext]=useState(null);
   const [copiedApplicationId,setCopiedApplicationId]=useState(false);
@@ -687,7 +699,7 @@ function App() {
   useEffect(() => {
     setOptions(null); setCases([]); setApplicationLeads([]); setDetail(null); setError('');setReadinessResult(null);setReadinessError('');
     load();
-  }, [session, branch, page]);
+  }, [session, branch, page, number]);
   useEffect(()=>{
     const expire=()=>{
       localStorage.removeItem('employee');
@@ -1186,9 +1198,19 @@ function App() {
 
   const goGlobalSearch=event=>{
     event?.preventDefault?.();
-    if(!globalSearch.trim()||!canLeaveDraft())return;
+    if(!globalSearch.trim()||!canLeaveDraft())return false;
+    replaceBranchRoute(branch);setRibbonContext(null);setDetailTab('');setOptions(null);
     setSearch(globalSearch.trim());setPage('register');setRegisterMetric('');setStage('');
+    setPeriod('All dates');setSubStageFilter('');setProductFilter('');setSubProductFilter('');
+    return true;
   };
+
+  const switchWorkspaceBranch=value=>{
+    const next=Number(value);
+    if(next===Number(branch)||!session?.branches?.includes(next)||!canLeaveDraft())return false;
+    replaceBranchRoute(next);setBranch(next);setRibbonContext(null);return true;
+  };
+  const branchChoices=()=>session?.branches.map(id=><option key={id} value={id}>{session?.branch_options?.find(item=>item.id===id)?.name||`Branch ${id}`}</option>);
 
   async function signOut() {
     if(!canLeaveDraft())return;
@@ -1361,24 +1383,35 @@ function App() {
   </main>;
 
   return <>
-    <header className="topbar app-ribbon" inert={mobileNavOpen}>
+    <header className="topbar app-ribbon" inert={mobileOverlayOpen}>
       <button ref={mobileNavTrigger} className="ribbon-hamburger" type="button" aria-label="Open navigation" aria-controls="workspace-navigation" aria-expanded={mobileNavOpen} onClick={()=>setMobileDrawerOpen(true)}><SidebarIcon name="nav"/></button>
       <a href={location.pathname} className="wordmark"><img src={logo} alt="Ayodhya Finance" /><span>Ayodhya Finance</span></a>
       <div className="ribbon-breadcrumb" aria-label="Page breadcrumb"><span>{globalTitle}</span>{(number&&detail||ribbonContext?.stageChip)&&<small>{ribbonContext?.stageChip||(stageLabels[effectiveCaseStage]||effectiveCaseStage)+' · '+(activeSubstage||detail.sub_stage||'Current step')}</small>}</div>
       <div className="top-tools">
-        <form className="ribbon-search" role="search" onSubmit={goGlobalSearch}><SidebarIcon name="search" size={16}/><input aria-label="Search workspace" placeholder="Search applications" value={globalSearch} onChange={event=>setGlobalSearch(event.target.value)}/></form>
+        <button ref={mobileToolsTrigger} className="ribbon-tools-trigger" type="button" aria-label="Open workspace tools" aria-haspopup="dialog" aria-expanded={mobileToolsVisible} onClick={()=>setMobileToolsOpen(true)}><SidebarIcon name="search" size={18}/></button>
+        <form className="ribbon-search" role="search" onSubmit={goGlobalSearch}><SidebarIcon name="search" size={16}/><input ref={desktopSearch} aria-label="Search workspace" placeholder="Search applications" value={globalSearch} onChange={event=>setGlobalSearch(event.target.value)}/></form>
         {(page==='dashboard'||page==='register')&&(session?.entry_branches?.includes(branch)??true)&&<button className="ribbon-create-button" type="button" onClick={openEntry}>+ New</button>}
-        {!number && branch && <label className="branch-switch">Branch<select aria-label="Branch" value={branch} onChange={event => {const next=Number(event.target.value);if(next===Number(branch)||!canLeaveDraft())return;replaceBranchRoute(next);setBranch(next);setRibbonContext(null);}}>{session?.branches.map(id => <option key={id} value={id}>{session?.branch_options?.find(item=>item.id===id)?.name||`Branch ${id}`}</option>)}</select></label>}
+        {!number && branch && <label className="branch-switch">Branch<select aria-label="Branch" value={branch} onChange={event=>switchWorkspaceBranch(event.target.value)}>{branchChoices()}</select></label>}
         <details className="ribbon-notifications"><summary aria-label="Notifications" title="Notifications"><SidebarIcon name="notifications" size={18}/>{notificationItems.length>0&&<small>{notificationItems.length}</small>}</summary><div className="ribbon-notification-list">{notificationItems.length?notificationItems.slice(0,5).map(item=><div key={item.key}><strong>{item.title}</strong><span>{item.detail}</span></div>):<span>No new notifications</span>}</div></details>
-        <details className="profile-menu"><summary><span className="avatar" aria-hidden="true">{session?.employee_code?.slice(0, 2)||'AF'}</span><span className="profile-label">{session?.full_name||'Profile'}</span></summary>
+        <details className="profile-menu"><summary aria-label={`Employee profile: ${session?.full_name||session?.employee_code||"Profile"}`}><span className="avatar" aria-hidden="true">{session?.employee_code?.slice(0, 2)||'AF'}</span><span className="profile-label">{session?.full_name||'Profile'}</span></summary>
           <div className="profile-popover"><strong>{session?.full_name||session?.employee_code}</strong><small>{(session?.role_codes||[]).join(', ')||'Employee'}</small><small>Branch · {branch||session?.branches?.[0]||'—'}</small><button onClick={signOut}>Sign out</button></div>
         </details>
       </div>
     </header>
+    {mobileToolsVisible&&<div className="mobile-tools-backdrop" onMouseDown={event=>{if(event.target===event.currentTarget)closeMobileTools();}}>
+      <section ref={mobileToolsRef} className="mobile-tools-dialog" role="dialog" aria-modal="true" aria-labelledby="mobile-tools-title" tabIndex={-1}>
+        <div className="mobile-tools-heading"><h2 id="mobile-tools-title">Workspace tools</h2><button type="button" className="secondary" onClick={closeMobileTools}>Close</button></div>
+        <form role="search" onSubmit={event=>{if(goGlobalSearch(event))closeMobileTools();}}>
+          <label>Search workspace<input data-modal-initial-focus aria-label="Search workspace" placeholder="Search applications" value={globalSearch} onChange={event=>setGlobalSearch(event.target.value)}/></label>
+          <button type="submit" className="accent" disabled={!globalSearch.trim()}>Search</button>
+        </form>
+        {!number&&branch&&<label>Branch<select aria-label="Branch" value={branch} onChange={event=>{if(switchWorkspaceBranch(event.target.value))closeMobileTools();}}>{branchChoices()}</select></label>}
+      </section>
+    </div>}
     <div className={`branch-layout app-shell${sidebarCollapsed&&!mobileViewport?' admin-sidebar-collapsed':''}`}>
     {mobileNavOpen&&<button type="button" className="drawer-backdrop" aria-hidden="true" tabIndex={-1} onClick={closeMobileNavigation}/>}
     <aside ref={mobileNavRef} id="workspace-navigation" tabIndex={mobileNavOpen?-1:undefined} role={mobileNavOpen?'dialog':undefined} aria-label={mobileNavOpen?'Navigation':undefined} aria-modal={mobileNavOpen||undefined} inert={mobileViewport&&!mobileNavOpen} aria-hidden={mobileViewport&&!mobileNavOpen||undefined} className={`branch-sidebar admin-sidebar app-sidebar${mobileNavOpen?' drawer-open':''}`}><AccordionSidebar items={visibleGlobalNavItems} collapsed={sidebarCollapsed&&!mobileViewport} activeId={activeGlobalNavId} permissions={session?.permissions||[]} ariaLabel="Main navigation" onToggleCollapsed={toggleSidebar} mobileOpen={mobileNavOpen} onCloseMobile={closeMobileNavigation}/></aside>
-    <main className="workspace" inert={mobileNavOpen}>
+    <main className="workspace" inert={mobileOverlayOpen}>
       {loadError?<LoadState error="Could not load the workspace." onRetry={load}/>:number&&!detail&&<LoadState pending/>}
       {number&&detail&&!session?.view_as&&(session?.role_codes||[]).includes('SUPER_ADMIN')&&<div className="view-as-banner" role="status">You can view this case. Decisions are made by the assigned authority role.</div>}
       {session?.view_as&&<div className="view-as-banner" role="status">Viewing as {session.full_name} · testing only <button className="secondary" disabled={busy} onClick={exitViewAs}>Exit</button></div>}
