@@ -1259,3 +1259,51 @@ Scope: shared global navigation only, not full mobile case-stage or login redesi
 - Final full Vitest 244 passed (46 files, 25.89s). Source integrity
   gate: 559 tracked text files before and after commit. Publication
   requires identical remote tree and a fast-forward development update.
+
+## Step 8 — responsive evidence review and stage-form audit (increment)
+
+- Previous development commit 11d861f64dc54d651194168f174d816ca3f6eb3d
+  verified; CI run 52702548101 completed successfully.
+- 390px baseline case Documents workspace measured 348px total, 180px
+  checklist and 160px preview. Case preview regression failed on the
+  side-by-side layout. After stacking, a 1920px resize reproduced the
+  collapsed outer rail overlap and image clipping, including a pointer-test
+  timeout. Fixed the rail width and preview track containment.
+- Pre-Ops baseline using a long synthetic filename reproduced 430px
+  document scroll width at a 390px viewport; filename/rejection/remarks
+  exceeded the case content. Fixed wrapping and min-width behavior.
+- Phone document checklist now has bounded scrolling, full-width preview,
+  wrapping names, larger review actions and selected-button pressed state;
+  fixed responsive split at 681–1024px (inapplicable splitter hidden),
+  existing saved desktop splitter above 1024px. Image, PDF iframe and
+  unsupported-file fallback use synthetic fixtures. Pre-Ops zoom/rotate and
+  existing acceptance/query workflow exercised; no new API, migration,
+  permission, business-rule or provider changes.
+- Shared fixture layout checks now cover representative Application,
+  Pre-Ops, Credit Allocation, Pre-Sanction Conditions, Sanction Decision/
+  Customer Acceptance, Post-Ops Agreement Generation/eNACH, QC and
+  Disbursal Bank Verification at 390x844, 680x900 and 1366x768,
+  1536x864, 1920x1080. Document preview also checked at 1024x768.
+  Focused final Playwright 4 passed (11.3s); inspected final 390px
+  case/Pre-Ops image screenshots and 1920px document screenshot.
+- Backend 494 passed, 20 warnings, 8 subtests (33.97s).
+  Ruff F821/F401 and compileall passed; full backend Ruff 600 existing
+  findings. Final build passed (2.45s, existing lucide/large-chunk warnings).
+- After publishing, Windows follow-up: clean existing development checkout,
+  git pull --ff-only origin development; npm --prefix frontend ci;
+  activate the existing virtual environment and run .\scripts\test.ps1.
+  Authorized SM/BM: synthetic Application Documents, select PNG and PDF,
+  check unsupported-file fallback at 390/680 and desktop. Authorized Pre-Ops:
+  long synthetic filename, rejection reason, zoom/rotate and review form.
+  Other assigned stage users: open existing synthetic Credit, Pre-Sanction,
+  Sanction, Post-Ops, QC and Disbursal workspaces, check responsive fields
+  and disabled reasons without mutating genuine records.
+- Remaining: full per-substep/role responsive and disabled-reason acceptance,
+  native PDF viewer/browser/device and Windows/MySQL, vendor integration.
+  No Step 9, UAT or production deployment.
+- Final full Vitest 244 passed (46 files, 27.90s). Final full Playwright
+  36 passed, 4 isolated MySQL skips, zero failures (38.4s).
+  Native PDF rendering is not asserted in the headless browser; PDF
+  selection/iframe and synthetic PNG rendering are verified.
+- Source integrity gate: 559 tracked text files in worktree, index and
+  HEAD before/after commit; publication requires identical remote tree.

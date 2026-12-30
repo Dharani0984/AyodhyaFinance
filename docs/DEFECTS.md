@@ -473,3 +473,13 @@ Full mobile case-stage layout and real device/Windows verification remain open.
 
 Individual mobile stage-form and document-preview audit, physical-device and
 Windows/MySQL verification remain open.
+
+### Step 8 — responsive document review and stage forms
+
+| ID | Severity | Reproduction | Status |
+| --- | --- | --- | --- |
+| UI8-36 | High | Open case documents at 390px: 348px workspace uses 180px checklist and only 160px preview; long names truncate and the visible resize control cannot resize at the narrow breakpoint. | Phone layout stacks the scrollable checklist and full-width preview, wraps names, exposes pressed selection, and hides the inapplicable splitter through 1024px. |
+| UI8-37 | High | Pre-Ops scrutiny with a long synthetic filename at 390px: page scroll width 430px, filename/rejection/remarks overflow. | Constrain verification grid and allow mobile filename, rejection controls and toolbar wrapping; checked zoom and rotation. |
+| UI8-38 | High | Resize a narrow case to 1920px while reviewing documents: collapsed outer case rail extends outside its grid column, overlapping the checklist; preview grid can also clip the image. | Constrain the outer rail to its existing 44px column and preview grid tracks to the pane. Repeated document selections after resizing pass. |
+
+Native PDF display and actual device/Windows/MySQL acceptance remain open.

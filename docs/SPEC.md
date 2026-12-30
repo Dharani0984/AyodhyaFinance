@@ -954,3 +954,26 @@ layout with readable values; no fields are hidden by their position in the
 summary. Stage/status and long values can wrap. The summary scrolls with the
 page while the ribbon remains sticky. Existing case data, stage authorization,
 return workflow and business rules are unchanged.
+
+### Step 8 — responsive evidence review and stage-form regression
+
+At up to 680px, the case Documents workspace stacks the bounded, scrollable
+checklist above a full-width preview. Filenames and metadata wrap, review
+actions remain reachable, and the selected preview button exposes its
+pressed state. On 681–1024px the panes use fixed responsive proportions;
+the desktop resize control is hidden through 1024px because its saved width
+does not apply there. Above 1024px the existing desktop splitter and saved
+width remain available. Preview is a labelled region: image and PDF elements
+fit its grid track; unsupported file types retain their open-file fallback.
+The collapsed desktop case rail stays inside its own column after resizing.
+
+Pre-Ops document scrutiny at up to 680px wraps long filenames, rejection
+controls, preview toolbar and remarks without horizontal page overflow.
+The existing zoom, rotate and review decisions, document access, upload
+rules and stage permissions remain unchanged. Wide tables and designated
+scroll containers can still scroll independently.
+
+Representative configured stage fixtures now check the case-position and
+viewport contract at 390x844 and 680x900 in addition to the three required
+desktop sizes. These fixture checks do not replace actual device, PDF
+viewer, live database or vendor acceptance.

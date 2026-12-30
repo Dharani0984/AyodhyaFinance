@@ -1,5 +1,5 @@
 import {test, expect} from '@playwright/test';
-import {checkCaseLayout} from './case-layout-checks.js';
+import {checkCaseLayout,syntheticDocumentPng} from './case-layout-checks.js';
 
 test('submitted Personal/Employee case completes Pre-Ops through real screens and clears a query', async ({page}) => {
   test.setTimeout(60000);
@@ -19,7 +19,7 @@ test('submitted Personal/Employee case completes Pre-Ops through real screens an
     product_code:'PERSONAL_EMPLOYEE',product_name:'Personal / Employee Loan',sub_product_code:'STANDARD',requested_amount:'300000',tenure_months:18,
     product_configuration:{required_documents:['pan'],cersai_enabled:false},configuration:{required_documents:['pan'],cersai_enabled:false},
     document_checklist:[{document_code:'pan',code:'pan',label:'PAN',mandatory:true}],stage:'Pre-Ops',sub_stage:preopsSteps[0],status:'Submitted',created_at:'2026-12-11T10:00:00Z'};
-  const doc={id:30,file_name:'pan.pdf',stage:'Application',sub_stage:'Documents Upload',category:'pan',size_bytes:1024,mime_type:'application/pdf',review_status:'PENDING'};
+  const doc={id:30,file_name:'Synthetic-long-KYC-document-file-name-for-verification.png',stage:'Application',sub_stage:'Documents Upload',category:'pan',size_bytes:1024,mime_type:'image/png',review_status:'PENDING'};
   const state={kyc_consent:{},kyc_results:{},screening:{},completed_steps:[]};
   let queryRows=[];let nextQuery=1;let pageErrors=[];page.on('pageerror',error=>pageErrors.push(error.message));
   await page.addInitScript(value=>localStorage.setItem('employee',JSON.stringify(value)),session);
@@ -34,6 +34,7 @@ test('submitted Personal/Employee case completes Pre-Ops through real screens an
       {section_code:'co_applicants_guarantors',payload:{parties:[{party_id:'P1',party_type:'CO_APPLICANT',full_name:'Test Co-borrower'}]}}
     ];
     else if(path.endsWith('/documents')&&method==='GET') body=[doc];
+    else if(path.endsWith('/documents/30/download'))return route.fulfill({contentType:'image/png',body:syntheticDocumentPng});
     else if(path.endsWith('/queries')&&method==='GET') body=queryRows;
     else if(path.endsWith('/preops/state')) body=state;
     else if(path.endsWith('/preops/readiness')) {
@@ -67,6 +68,33 @@ test('submitted Personal/Employee case completes Pre-Ops through real screens an
   await expect(page.getByRole('heading',{name:'Document Scrutiny'})).toBeVisible();
   await expect(page.getByRole('region',{name:'Document Scrutiny verification checklist'})).toHaveCSS('clip-path','none');
   await checkCaseLayout(page,'Pre-Ops','Document Scrutiny',width=>test.info().outputPath('preops-'+width+'.png'));
+  const originalViewport=page.viewportSize();
+  for(const [width,height] of [[390,844],[680,900]]){
+    await page.setViewportSize({width,height});
+    const preview=page.locator('.verification-document-preview');
+    await expect(preview).toBeVisible();
+    await expect.poll(()=>preview.locator('img').evaluate(img=>img.complete&&img.naturalWidth>0)).toBeTruthy();
+    await preview.scrollIntoViewIfNeeded();
+    const toolbar=preview.locator('div').first();
+    const controlsFit=()=>toolbar.evaluate(el=>{
+      const area=el.getBoundingClientRect();
+      return [...el.querySelectorAll('button,a,strong')].every(item=>{
+        const r=item.getBoundingClientRect();
+        return r.left>=area.left-1&&r.right<=area.right+1&&item.scrollWidth<=item.clientWidth+1;
+      });
+    });
+    await page.screenshot({path:test.info().outputPath('preops-preview-'+width+'.png')});
+    expect(await controlsFit()).toBe(true);
+    await preview.getByRole('button',{name:'Zoom in'}).click();
+    await expect(toolbar).toContainText('125%');
+    await preview.getByRole('button',{name:'Rotate'}).click();
+    await expect(preview.locator('img')).toHaveCSS('transform','matrix(0, 1.25, -1.25, 0, 0, 0)');
+    await preview.getByRole('button',{name:'Zoom out'}).click();
+    // Restore rotation to keep the original fixture workflow unchanged.
+    for(let index=0;index<3;index++)await preview.getByRole('button',{name:'Rotate'}).click();
+  }
+  await page.setViewportSize(originalViewport);
+
   await page.getByRole('button',{name:'Show application details'}).click();
   await page.getByRole('tab',{name:'Co-applicants & guarantors'}).click();
   await expect(page.getByText('Test Co-borrower',{exact:true})).toBeVisible();

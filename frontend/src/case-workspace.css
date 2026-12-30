@@ -163,3 +163,130 @@
 .app-shell .action-block-reason { font-size: 12px; flex-basis: 100%; max-width: 100%; }
 .app-shell .form-grid > .action-block-reason { grid-column: 1 / -1; }
 .app-shell .button-row { flex-wrap: wrap; }
+
+/* Document review remains readable on narrow case workspaces. Keep the
+   stored desktop splitter width unchanged when it is not applicable. */
+@media (max-width: 1024px) {
+  .app-shell .application-detail-content .document-workspace {
+    grid-template-columns: minmax(180px,32%) minmax(0,1fr);
+  }
+  .app-shell .application-detail-content .document-splitter { display: none; }
+}
+@media (max-width: 680px) {
+  .app-shell .application-detail-content .document-workspace {
+    grid-template-columns: minmax(0,1fr);
+    grid-template-rows: auto clamp(280px,60dvh,520px);
+    height: auto;
+    min-height: 0;
+  }
+  .app-shell .application-detail-content .document-checklist {
+    max-height: min(36dvh,320px);
+    border-bottom: 1px solid var(--case-border);
+  }
+  .app-shell .application-detail-content .document-checklist-name,
+  .app-shell .application-detail-content .document-checklist-name small {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    font-size: 12px;
+  }
+  .app-shell .application-detail-content .document-checklist-name small { font-size: 10px; }
+  .app-shell .application-detail-content .document-checklist-select {
+    min-height: 44px;
+    align-items: start;
+  }
+  .app-shell .application-detail-content .document-checklist-actions {
+    flex-wrap: wrap;
+    padding-left: 0;
+  }
+  .app-shell .application-detail-content .document-checklist-actions :is(a,button) {
+    display: inline-flex;
+    align-items: center;
+    min-height: 32px;
+    padding: 5px 9px;
+    box-sizing: border-box;
+    font-size: 11px;
+  }
+  .app-shell .application-detail-content .document-preview-empty {
+    min-width: 0;
+    max-width: 100%;
+    box-sizing: border-box;
+    overflow-wrap: anywhere;
+  }
+}
+/* Long evidence names and rejection controls must not force a Pre-Ops
+   verification grid wider than the containing case. */
+.app-shell .application-detail-content :is(.verification-checklist,.verification-check-panel,.verification-preview-content,.verification-domain-content,.verification-remarks) {
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+@media (max-width: 680px) {
+  .app-shell .application-detail-content .verification-document-row {
+    flex-wrap: wrap;
+    min-width: 0;
+    max-width: 100%;
+    box-sizing: border-box;
+  }
+  .app-shell .application-detail-content .verification-document-row button {
+    flex: 1 1 160px;
+    min-width: 0;
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    min-height: 40px;
+  }
+  .app-shell .application-detail-content .verification-document-row label {
+    flex: 1 1 100%;
+    margin-left: 0;
+    min-width: 0;
+    max-width: 100%;
+  }
+  .app-shell .application-detail-content .verification-document-preview > div:first-child {
+    flex-wrap: wrap;
+    align-items: flex-start;
+  }
+  .app-shell .application-detail-content .verification-document-preview > div:first-child > strong {
+    flex: 1 1 100%;
+    min-width: 0;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+  }
+  .app-shell .application-detail-content .verification-document-preview > div:first-child > div {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    min-width: 0;
+    max-width: 100%;
+  }
+  .app-shell .application-detail-content .verification-document-preview > div:first-child :is(button,a) {
+    min-height: 32px;
+    box-sizing: border-box;
+  }
+  .app-shell .application-detail-content .verification-remarks textarea {
+    width: 100%;
+    box-sizing: border-box;
+  }
+}
+
+/* A collapsed outer stage rail must not overlap the document workspace
+   after resizing from narrow mode to a wide desktop. */
+@media (min-width: 1025px) {
+  .app-shell .application-detail-layout:has(.case-stage-navigation.is-tracker) > .application-detail-menu {
+    width: 44px;
+    max-width: 44px;
+  }
+}
+/* Prevent a replaced image/PDF element from expanding the grid's implicit
+   track beyond the preview pane (particularly wide desktop images). */
+.app-shell .application-detail-content .document-preview {
+  grid-template-columns: minmax(0,1fr);
+  grid-template-rows: minmax(0,1fr);
+}
+.app-shell .application-detail-content .document-preview > :is(img,iframe) {
+  min-width: 0;
+  min-height: 0;
+  max-width: 100%;
+  max-height: 100%;
+  box-sizing: border-box;
+}

@@ -1,6 +1,7 @@
 import {test, expect} from '@playwright/test';
+import {syntheticDocumentPng,syntheticDocumentPdf} from './case-layout-checks.js';
 
-async function openCaseFixture(page){
+async function openCaseFixture(page,{extraDocuments=false}={}){
   const stages=[
     {code:'Application',label:'Application',sort_order:1,menus:[
       {code:'borrower',label:'Borrower details',screen_key:'Borrower',sort_order:1,active:true,submenus:[]},
@@ -31,7 +32,9 @@ async function openCaseFixture(page){
     else if(path==='/api/branches/1/cases/APP-DEMO-003')body=record;
     else if(path==='/api/branches/1/cases/APP-DEMO-003/history')body=[];
     else if(path==='/api/branches/1/cases/APP-DEMO-003/sections'||path==='/api/branches/1/cases/APP-DEMO-003/queries')body=[];
-    else if(path==='/api/branches/1/cases/APP-DEMO-003/documents')body=[{...document,review_status:documentReview}];
+    else if(path==='/api/branches/1/cases/APP-DEMO-003/documents')body=[{...document,review_status:documentReview},...(extraDocuments?[{...document,id:45,file_name:'Synthetic-long-document-name-for-mobile-preview.png',mime_type:'image/png',category:'photograph',review_status:'VERIFIED'},{...document,id:46,file_name:'Synthetic.txt',mime_type:'text/plain',review_status:'VERIFIED'}]:[])];
+    else if(path.endsWith('/documents/45/download'))return route.fulfill({contentType:'image/png',body:syntheticDocumentPng});
+    else if(path.endsWith('/documents/44/download'))return route.fulfill({contentType:'application/pdf',body:syntheticDocumentPdf()});
     else if(path==='/api/branches/1/cases/APP-DEMO-003/documents/44'&&route.request().method()==='PATCH'){
       documentReview=route.request().postDataJSON().review_status;body={review_status:documentReview};
     }
@@ -179,5 +182,56 @@ test('mobile case stage tracker and detail remain inside the viewport',async({pa
   await expect(page.getByRole('button',{name:'Expand stage panel'})).toBeVisible();
   await page.getByRole('button',{name:'Expand stage panel'}).click();
   await expect(page.locator('.case-stage-navigation.is-expanded')).toBeVisible();
+  expect(pageErrors).toEqual([]);
+});
+
+
+test('document checklist and preview remain usable at narrow and desktop widths',async({page})=>{
+  await page.setViewportSize({width:390,height:844});
+  const {pageErrors}=await openCaseFixture(page,{extraDocuments:true});
+  const tracker=page.getByRole('navigation',{name:'Case workflow stages'});
+  await tracker.getByRole('button',{name:/Application\. In progress/}).click();
+  await page.getByRole('group',{name:'Application steps'}).getByRole('button',{name:/Documents Upload/}).click();
+  const workspace=page.locator('.document-workspace');
+  await expect(workspace).toBeVisible();
+  const imageButton=workspace.getByRole('button',{name:'Preview Synthetic-long-document-name-for-mobile-preview.png'});
+  await imageButton.click();
+  await expect(imageButton).toHaveAttribute('aria-pressed','true');
+  const preview=workspace.getByRole('region',{name:'Document preview'});
+  await expect(preview.getByRole('img')).toBeVisible();
+  await expect.poll(()=>preview.getByRole('img').evaluate(img=>img.complete&&img.naturalWidth>0)).toBeTruthy();
+  for(const [width,height] of [[390,844],[680,900],[1024,768],[1366,768],[1536,864],[1920,1080]]){
+    await page.setViewportSize({width,height});
+    await workspace.scrollIntoViewIfNeeded();
+    const bounds=await workspace.evaluate(el=>{
+      const a=el.getBoundingClientRect(),l=el.querySelector('.document-checklist').getBoundingClientRect(),p=el.querySelector('.document-preview').getBoundingClientRect();
+      return {width:a.width,left:a.left,right:a.right,listWidth:l.width,listBottom:l.bottom,previewWidth:p.width,previewTop:p.top,previewHeight:p.height,viewport:document.documentElement.clientWidth};
+    });
+    await expect.poll(()=>preview.evaluate(el=>{
+      const p=el.getBoundingClientRect(),img=el.querySelector('img')?.getBoundingClientRect();
+      return !!img&&img.left>=p.left-1&&img.right<=p.right+1&&img.top>=p.top-1&&img.bottom<=p.bottom+1;
+    })).toBeTruthy();
+    if(width>=1366)await expect.poll(()=>page.locator('.application-detail-layout').evaluate(el=>{
+      const menu=el.querySelector(':scope > .application-detail-menu').getBoundingClientRect();
+      const content=el.querySelector('.application-detail-content').getBoundingClientRect();
+      return menu.right<=content.left+1;
+    })).toBeTruthy();
+    await preview.scrollIntoViewIfNeeded();
+    await page.screenshot({path:test.info().outputPath('documents-'+width+'.png')});
+    if(width<=680){
+      expect(bounds.previewTop).toBeGreaterThanOrEqual(bounds.listBottom-1);
+      expect(bounds.previewWidth).toBeGreaterThanOrEqual(bounds.width-4);
+    }
+    if(width<=1024)await expect(workspace.getByRole('button',{name:'Resize document checklist'})).toHaveCount(0);
+    else await expect(workspace.getByRole('button',{name:'Resize document checklist'})).toBeVisible();
+    expect(bounds.previewHeight).toBeGreaterThanOrEqual(240);
+    expect(bounds.right).toBeLessThanOrEqual(bounds.viewport+1);
+    await workspace.getByRole('button',{name:'Preview PAN.pdf'}).click({timeout:5000});
+    await expect(preview.locator('iframe[title="Preview PAN.pdf"]')).toBeVisible();
+    await workspace.getByRole('button',{name:'Preview Synthetic.txt'}).click({timeout:5000});
+    await expect(preview.getByText('Preview is unavailable for this file type.')).toBeVisible();
+    await expect(preview.getByRole('link',{name:'Open document'})).toBeVisible();
+    await imageButton.click({timeout:5000});
+  }
   expect(pageErrors).toEqual([]);
 });
