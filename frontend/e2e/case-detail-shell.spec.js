@@ -1,7 +1,6 @@
 import {test, expect} from '@playwright/test';
 
-test('application case opens with compact ribbon, summary and configured workflow accordion',async({page})=>{
-  await page.setViewportSize({width:1366,height:900});
+async function openCaseFixture(page){
   const stages=[
     {code:'Application',label:'Application',sort_order:1,menus:[
       {code:'borrower',label:'Borrower details',screen_key:'Borrower',sort_order:1,active:true,submenus:[]},
@@ -39,6 +38,12 @@ test('application case opens with compact ribbon, summary and configured workflo
     await route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(body)});
   });
   await page.goto('/?branch=1&case=APP-DEMO-003');
+  return {pageErrors};
+}
+
+test('application case opens with compact ribbon, summary and configured workflow accordion',async({page})=>{
+  await page.setViewportSize({width:1366,height:900});
+  const {pageErrors}=await openCaseFixture(page);
   await expect(page.getByLabel('Page breadcrumb')).toContainText('APP-DEMO-003');
   await expect(page.getByLabel('Application summary')).toContainText('Branch 1');
   await expect(page.getByLabel('Application summary')).toContainText('₹ 3,00,000');
@@ -118,4 +123,61 @@ test('application case opens with compact ribbon, summary and configured workflo
   await expect(page.getByRole('link',{name:'APP-DEMO-003',exact:true})).toBeVisible();
   expect(new URL(page.url()).searchParams.has('case')).toBeFalsy();
 
+});
+
+test('mobile case stage tracker and detail remain inside the viewport',async({page})=>{
+  await page.setViewportSize({width:390,height:844});
+  const {pageErrors}=await openCaseFixture(page);
+  const tracker=page.getByRole('navigation',{name:'Case workflow stages'});
+  const summary=page.getByRole('region',{name:'Application summary'});
+  await expect(tracker).toBeVisible();
+  for(const [width,height] of [[390,844],[680,900],[1024,768]]){
+    await page.setViewportSize({width,height});
+    await expect(tracker).toBeVisible();
+    const nodes=tracker.locator('.case-stage-node');
+    await expect(nodes).toHaveCount(8);
+    await expect.poll(()=>tracker.evaluate(el=>{
+      const area=el.getBoundingClientRect();
+      const nodes=[...el.querySelectorAll('.case-stage-node')];
+      return area.width>250&&nodes.every(node=>{
+        const r=node.getBoundingClientRect();
+        return r.x>=area.x-1&&r.right<=area.right+1&&r.right<=window.innerWidth&&r.bottom<=area.bottom+1;
+      });
+    })).toBeTruthy();
+    await expect(nodes.first()).toContainText('Application');
+    await expect(summary.getByText('Personal / Employee Loan',{exact:false})).toBeVisible();
+    await expect(summary.getByText('Sample BM · BM',{exact:true})).toBeVisible();
+    await nodes.first().click();
+    const flyout=page.getByRole('group',{name:'Application steps'});
+    await expect(flyout).toBeVisible();
+    const bounds=await flyout.boundingBox();
+    expect(bounds.x).toBeGreaterThanOrEqual(0);
+    expect(bounds.x+bounds.width).toBeLessThanOrEqual(width);
+    await expect(flyout.getByRole('button',{name:'Application Entry'})).toBeVisible();
+    await flyout.getByRole('button',{name:'Application Entry'}).focus();
+    await page.keyboard.press('Escape');
+    await expect(flyout).toHaveCount(0);
+    await expect(nodes.first()).toBeFocused();
+    await nodes.last().click();
+    const last=page.getByRole('group',{name:'Disbursal steps'});
+    await expect(last).toBeVisible();
+    await expect(last.getByRole('button',{name:/Disbursal review/})).toBeDisabled();
+    const lastBounds=await last.boundingBox();
+    expect(lastBounds.x).toBeGreaterThanOrEqual(0);
+    expect(lastBounds.x+lastBounds.width).toBeLessThanOrEqual(width);
+    if(width===390)await page.screenshot({path:test.info().outputPath('mobile-stage-390.png')});
+    await page.keyboard.press('Escape');
+    await nodes.first().click();
+    await flyout.getByRole('button',{name:'Application Entry'}).click();
+    await expect(page.getByRole('heading',{name:'Borrower',exact:true})).toBeVisible();
+    await expect(flyout).toHaveCount(0);
+    await page.getByRole('button',{name:'Application history',exact:true}).click();
+    await expect(page.getByRole('heading',{name:'Application history',exact:true})).toBeVisible();
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth+1)).toBeTruthy();
+  }
+  await page.setViewportSize({width:1920,height:1080});
+  await expect(page.getByRole('button',{name:'Expand stage panel'})).toBeVisible();
+  await page.getByRole('button',{name:'Expand stage panel'}).click();
+  await expect(page.locator('.case-stage-navigation.is-expanded')).toBeVisible();
+  expect(pageErrors).toEqual([]);
 });

@@ -1229,3 +1229,33 @@ Scope: shared global navigation only, not full mobile case-stage or login redesi
   in the mobile tools test. All three required desktop widths checked.
 - Pre/post-commit source integrity gate: 559 tracked text files in
   worktree, index and HEAD; publication requires identical remote tree.
+
+## Step 8 — responsive case-stage navigation (increment)
+
+- Previous development commit 1d4179f4646cfca7670358cf0d19bdb770761e88
+  verified; CI run 52698132861 completed successfully.
+- Baseline fixture at 390x844 reproduced an 8px usable tracker width and
+  timed out activating a stage. Screenshot also showed hidden sourcing and
+  product summary values. Corrected responsive CSS specificity: named stages
+  now use a full-width grid, step lists are in flow and bounded, and the
+  summary wraps without positional field removal.
+- Narrow tracker exposes existing Application history, retains locked step
+  explanations and restores focus on Escape/selection; viewport mode changes
+  clear stale flyouts while retaining desktop panel preference. No backend,
+  data, vendor, business rule or permission changes.
+- Focused Playwright 2 passed (6.2s); checked 390x844, 680x900, 1024x768
+  plus existing desktop 1366x768, 1536x864 and 1920x1080 coverage.
+  Inspected the final 390px screenshot. Test uses synthetic case data.
+- Full backend 494 passed, 20 warnings, 8 subtests (33.68s).
+  Ruff F821/F401 and compileall passed; full backend Ruff 600 existing
+  findings. Build passed (2.67s, existing large-chunk/lucide warnings).
+- Final full Playwright 35 passed, 4 real-MySQL skips, zero failures (35.1s).
+  Fixture run had a non-blocking proxy warning for a missing local API
+  endpoint; it did not run the real backend or MySQL. Focused component
+  regression 8 passed, including history, focus and resize.
+- Remaining: individual mobile stage-form/document-preview audit,
+  actual device/Windows/MySQL and vendor integration. No Step 9, UAT
+  or production deployment.
+- Final full Vitest 244 passed (46 files, 25.89s). Source integrity
+  gate: 559 tracked text files before and after commit. Publication
+  requires identical remote tree and a fast-forward development update.

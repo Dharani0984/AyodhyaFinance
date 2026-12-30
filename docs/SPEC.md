@@ -935,3 +935,22 @@ and displays matching records in the application register. Search remains
 limited to the existing branch and role-authorized records; there is no new
 API, permission, cross-branch lookup or persistent search history. The modal
 does not add a case-level branch-switch operation.
+
+### Step 8 — responsive case-stage navigation
+
+At viewport widths up to 1024px, the case workflow tracker is a full-width
+grid of named stages, with the current stage highlighted and existing
+completed/locked/query/rework indicators retained. A selected stage displays
+its steps within the grid's flow, with a bounded scroll area for long lists.
+Locked steps remain disabled with their existing reason. Escape closes the
+step list and restores stage focus when focus was inside the workflow;
+choosing an available step restores the originating stage button's focus.
+Application history is available in the narrow tracker as well as the
+expanded desktop panel. Moving between viewport modes dismisses stale step
+lists without changing the employee's saved desktop panel preference.
+
+At 680px and below, the shared application summary uses a wrapping two-column
+layout with readable values; no fields are hidden by their position in the
+summary. Stage/status and long values can wrap. The summary scrolls with the
+page while the ribbon remains sticky. Existing case data, stage authorization,
+return workflow and business rules are unchanged.

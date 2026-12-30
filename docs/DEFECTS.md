@@ -462,3 +462,14 @@ gate passed. Step 4 has not started.
 | UI8-32 | Medium | Mobile employee profile hides its visible name while avatar is aria-hidden. | Add accessible employee profile name to the summary control. |
 
 Full mobile case-stage layout and real device/Windows verification remain open.
+
+### Step 8 — responsive case workflow navigation
+
+| ID | Severity | Reproduction | Status |
+| --- | --- | --- | --- |
+| UI8-33 | High | Open a case at 390px; the desktop 44px tracker rule overrides the narrow layout. The tracker measured 8px usable width, clipping nodes and preventing pointer activation. | Full-width named stage grid at up to 1024px; contained in-flow step list, retained disabled reasons and keyboard focus. |
+| UI8-34 | Medium | At narrow widths the expanded panel is unavailable and the tracker omits Application history; Escape from a step can lose focus. | Provide existing history action in narrow tracker, restore focus on close/selection and dismiss stale step lists on viewport mode changes. |
+| UI8-35 | Medium | At 390px, positional summary hiding removes sourcing and product values, or different fields when customer number is present. | Responsive two-column summary with all existing fields and wrapping stage/status values. |
+
+Individual mobile stage-form and document-preview audit, physical-device and
+Windows/MySQL verification remain open.

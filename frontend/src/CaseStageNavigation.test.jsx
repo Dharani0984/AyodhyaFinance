@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from 'react';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {cleanup, fireEvent, render, screen, waitFor} from '@testing-library/react';
+import {cleanup, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
 import CaseStageNavigation, {activeLabelContrast, stageNavigationDefaultCollapsed} from './CaseStageNavigation.jsx';
 
 afterEach(()=>{cleanup();localStorage.clear();});
@@ -70,6 +70,28 @@ describe('CaseStageNavigation',()=>{
     fireEvent.click(screen.getByRole('button',{name:'Return case'}));
     await waitFor(()=>expect(onReturn).toHaveBeenCalledWith('Complete missing Pre-Ops KYC checks',{
       target_stage:'Application',target_sub_stage:'Application Entry'}));
+  });
+
+  it('keeps narrow stage history accessible and restores the saved desktop mode',()=>{
+    window.innerWidth=390;
+    localStorage.setItem('ayodhya-case-stage-panel:TEST','false');
+    const onSelect=vi.fn();
+    render(<CaseStageNavigation items={[...items,{id:'application-history',label:'Application history',onSelect}]} employeeKey="TEST"/>);
+    const current=screen.getByRole('button',{name:/Credit\. In progress/});
+    fireEvent.click(current);
+    const step=within(screen.getByRole('group',{name:'Credit steps'})).getByRole('button',{name:/Credit Appraisal/});
+    step.focus();
+    fireEvent.keyDown(step,{key:'Escape'});
+    expect(document.activeElement).toBe(current);
+    expect(screen.queryByRole('group',{name:'Credit steps'})).toBeNull();
+    fireEvent.click(screen.getByRole('button',{name:'Application history'}));
+    expect(onSelect).toHaveBeenCalledOnce();
+    fireEvent.click(current);
+    window.innerWidth=1920;
+    fireEvent(window,new Event('resize'));
+    expect(screen.queryByRole('group',{name:'Credit steps'})).toBeNull();
+    expect(screen.getByRole('button',{name:'Collapse stage panel'})).toBeTruthy();
+    expect(localStorage.getItem('ayodhya-case-stage-panel:TEST')).toBe('false');
   });
 
   it('defaults to tracker at 1440px and accordion above it; active blue text has 4.5:1 contrast',()=>{

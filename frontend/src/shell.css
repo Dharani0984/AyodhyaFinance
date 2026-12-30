@@ -264,3 +264,38 @@ body:has(.mobile-tools-backdrop) .feedback-stack:not(:has(.feedback-item.warning
 @media(prefers-color-scheme:dark){
   .mobile-tools-dialog,.ribbon-tools-trigger{background:#1c2635;color:#e3e9f3;border-color:#344154}
 }
+
+/* At narrow widths the case workflow is an in-flow, labelled stage grid.
+   Keep the higher-specificity desktop rail rules from constraining it. */
+.case-stage-narrow-label{display:none}
+@media(max-width:1024px){
+  .app-shell:has(.application-detail-layout) .application-detail-layout:has(.case-stage-navigation.is-tracker){grid-template-columns:minmax(0,1fr)!important}
+  .app-shell:has(.application-detail-layout) .application-detail-menu{position:relative;top:auto!important;width:100%;max-width:none;max-height:none;overflow:visible;box-sizing:border-box}
+  .app-shell:has(.application-detail-layout) .case-stage-navigation.is-tracker{width:100%;max-width:none;max-height:none;padding:8px;gap:6px}
+  .case-stage-navigation.is-tracker .case-stage-panel-head,.case-stage-tracker-line{display:none}
+  .case-stage-tracker{display:grid;grid-template-columns:repeat(auto-fit,minmax(72px,1fr));gap:6px;padding:0;align-items:stretch}
+  .case-stage-node-wrap{display:contents}
+  .case-stage-node{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;width:100%;min-height:44px;height:auto;padding:6px 3px;box-sizing:border-box;border-radius:7px;text-align:center}
+  .case-stage-node.is-current{background:#315fe8;border-color:#315fe8;color:#fff;box-shadow:none;animation:none}
+  .case-stage-narrow-label{display:block;font-size:10px;line-height:1.25;overflow-wrap:anywhere}
+  .case-stage-tooltip{top:auto;bottom:calc(100% + 5px);left:50%;right:auto;transform:translateX(-50%);min-width:0;width:max-content;max-width:100%;box-sizing:border-box;white-space:normal;overflow-wrap:anywhere}
+  .case-stage-node[aria-expanded=true]+.case-stage-tooltip{display:none}
+  .case-stage-flyout{position:relative;inset:auto;transform:none;order:2;grid-column:1/-1;width:100%;max-height:min(45vh,420px);box-sizing:border-box;box-shadow:none}
+  .case-stage-flyout-step{min-height:40px;grid-template-columns:18px minmax(0,1fr);font-size:12px;overflow-wrap:anywhere}
+  .case-stage-flyout-step small{grid-column:2;font-size:10px}
+  .case-stage-compact-summary{display:block;font-size:11px;font-weight:650;overflow-wrap:anywhere}
+  .case-stage-history{justify-self:start;min-height:32px}
+  .case-stage-history[aria-current=page]{font-weight:750;text-decoration:underline}
+  .case-return-action input,.case-return-action select,.case-return-action textarea{min-width:0;max-width:100%;box-sizing:border-box}
+}
+@media(max-width:680px){
+  .case-summary-strip{position:relative;top:auto;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;padding:8px;align-items:start}
+  .case-summary-strip .case-id-chip{grid-column:1/-1;min-width:0;max-width:none;margin:0}
+  .case-summary-strip .case-summary-item{display:grid;min-width:0;padding:0 3px}
+  .case-summary-strip .case-summary-item>span,.case-summary-strip .case-summary-item>strong{white-space:normal;overflow-wrap:anywhere}
+  .case-summary-strip .case-summary-item.case-stage-value{min-width:0;grid-column:1/-1}
+  .case-stage-value strong{flex-wrap:wrap}
+  .case-summary-strip .case-stage-value .case-stage-chip,.case-summary-strip .case-stage-value .case-status-chip{max-width:100%;white-space:normal;overflow-wrap:anywhere}
+  .case-summary-strip .case-more-details{grid-column:1/-1;justify-self:end}
+  .case-summary-strip .case-more-details>div{max-width:calc(100vw - 34px);box-sizing:border-box}
+}

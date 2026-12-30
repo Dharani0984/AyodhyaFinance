@@ -34,11 +34,16 @@ export default function CaseStageNavigation({items = [], activeId, permissions =
       value: JSON.stringify([stage.label, step.label])}));
   });
   const trackerMode = collapsed || narrowViewport;
-  const modeToggle = () => setCollapsed(current => { const next = !current; try { localStorage.setItem(storageKey, String(next)); } catch {} return next; });
+  const historyItem=items.find(item=>item.id==='application-history');
+  const modeToggle = () => {setFlyoutId(null);setCollapsed(current => { const next = !current; try { localStorage.setItem(storageKey, String(next)); } catch {} return next; });};
 
   useEffect(() => {
     const close = event => {
-      if (event.key === 'Escape') setFlyoutId(null);
+      if (event.key === 'Escape') {
+        const opener=rootRef.current?.querySelector('.case-stage-node[aria-expanded="true"]');
+        if(opener&&rootRef.current.contains(document.activeElement))opener.focus();
+        setFlyoutId(null);
+      }
       if (event.type === 'pointerdown' && !rootRef.current?.contains(event.target)) setFlyoutId(null);
     };
     document.addEventListener('keydown', close); document.addEventListener('pointerdown', close);
@@ -46,6 +51,8 @@ export default function CaseStageNavigation({items = [], activeId, permissions =
   }, []);
   useEffect(() => setCollapsed(safeRead(storageKey, stageNavigationDefaultCollapsed())), [storageKey]);
   useEffect(() => { const resize=()=>setNarrowViewport(window.innerWidth<=1024); window.addEventListener('resize',resize); return()=>window.removeEventListener('resize',resize); }, []);
+
+  useEffect(()=>{setFlyoutId(null);},[narrowViewport]);
 
   const moveFocus = (index, delta) => {
     const next = (index + delta + visible.length) % visible.length;
@@ -81,15 +88,17 @@ export default function CaseStageNavigation({items = [], activeId, permissions =
         return <div className={`case-stage-node-wrap stage-tone-${index % 8}`} key={item.id}>
           <button ref={node => { nodeRefs.current[index] = node; }} type="button" className={`case-stage-node ${current ? 'is-current' : ''} ${item.status === 'completed' ? 'is-complete' : ''} ${item.status === 'locked' ? 'is-locked' : ''}`} aria-label={`${item.label}. ${status}${current && activeName ? `. Step ${Math.max(1, stepIndex + 1)} of ${item.children.filter(step => !step.id.startsWith('query-')).length} (${activeName})` : ''}`} aria-describedby={tooltipId} aria-current={current ? 'step' : undefined} aria-expanded={flyoutId === item.id} onClick={() => openStage(item)} onKeyDown={event => { if (event.key === 'ArrowDown' || event.key === 'ArrowRight') { event.preventDefault(); moveFocus(index, 1); } else if (event.key === 'ArrowUp' || event.key === 'ArrowLeft') { event.preventDefault(); moveFocus(index, -1); } else if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); openStage(item); } }}>
             {queryRaised || item.status === 'query' ? <AlertCircle size={12}/> : rework || item.status === 'rework' ? <RotateCcw size={12}/> : <Icon size={12} fill={current ? 'currentColor' : 'none'}/>}
+            <span className="case-stage-narrow-label">{item.label}</span>
           </button>
           <span className="case-stage-tooltip" id={tooltipId} role="tooltip">{item.label} · {status}{current && activeName ? ` · Step ${stepIndex + 1} of ${item.children.filter(step => !step.id.startsWith('query-')).length} (${activeName})` : ''}</span>
           {flyoutId === item.id && <div className="case-stage-flyout" role="group" aria-label={`${item.label} steps`}>
             <strong>{item.label} <small>· {status}</small></strong>
-            {(item.children || []).map(step => <button type="button" key={step.id} className={`case-stage-flyout-step ${step.active ? 'active' : ''} ${step.locked ? 'locked' : ''}`} aria-current={step.active ? 'step' : undefined} aria-label={step.locked?`${step.label}. ${step.disabledReason||'Complete the required earlier steps before opening this step.'}`:undefined} title={step.locked?step.disabledReason||'Complete the required earlier steps before opening this step.':undefined} disabled={step.locked} onClick={() => { step.onSelect?.(); setFlyoutId(null); }}><span>{step.status === 'Completed' ? <Check size={13}/> : step.locked ? <LockKeyhole size={13}/> : step.status === 'Rework' ? <RotateCcw size={13}/> : step.status === 'Query Raised' ? <AlertCircle size={13}/> : <Circle size={13}/>}</span>{step.label}<small>{step.locked?step.disabledReason||'Complete the required earlier steps before opening this step.':step.status||''}</small></button>)}
+            {(item.children || []).map(step => <button type="button" key={step.id} className={`case-stage-flyout-step ${step.active ? 'active' : ''} ${step.locked ? 'locked' : ''}`} aria-current={step.active ? 'step' : undefined} aria-label={step.locked?`${step.label}. ${step.disabledReason||'Complete the required earlier steps before opening this step.'}`:undefined} title={step.locked?step.disabledReason||'Complete the required earlier steps before opening this step.':undefined} disabled={step.locked} onClick={() => { if(step.onSelect?.()===false)return; setFlyoutId(null);nodeRefs.current[index]?.focus(); }}><span>{step.status === 'Completed' ? <Check size={13}/> : step.locked ? <LockKeyhole size={13}/> : step.status === 'Rework' ? <RotateCcw size={13}/> : step.status === 'Query Raised' ? <AlertCircle size={13}/> : <Circle size={13}/>}</span>{step.label}<small>{step.locked?step.disabledReason||'Complete the required earlier steps before opening this step.':step.status||''}</small></button>)}
           </div>}
         </div>;
       })}
     </nav> : <AccordionSidebar items={items} ariaLabel="Case workflow stages" defaultOpenId={visible.find(item => item.status === 'current')?.id} activeId={activeId} permissions={permissions} className="case-workflow-accordion" onToggleCollapsed={modeToggle} collapsed={false}/>}
+    {narrowViewport&&historyItem&&<button type="button" className="case-stage-history text-button" aria-current={historyItem.active?'page':undefined} onClick={()=>{if(historyItem.onSelect?.()!==false)setFlyoutId(null);}}>{historyItem.label}</button>}
     {canReturn&&<div className="case-return-action">
       {!showReturnForm?<ExplainedAction type="button" className="text-button" reason={!returnTargets.length?'There is no earlier workflow step to return to.':undefined} aria-label="Return to an earlier step" title="Return to an earlier step" onClick={()=>{if(collapsed&&!narrowViewport)setCollapsed(false);setShowReturnForm(true);}}>{trackerMode?<RotateCcw size={16}/>:"Return to an earlier step"}</ExplainedAction>:
         <form onSubmit={submitReturn}>
