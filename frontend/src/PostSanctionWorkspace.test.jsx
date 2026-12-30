@@ -217,11 +217,13 @@ it('shows only approved manifest and requires manual upload verification for eac
   expect(screen.queryByLabelText('Verified document ID')).toBeNull();
   const button=screen.getByRole('button',{name:'Verify signed documents & move to Post-Ops'});
   expect(button.disabled).toBe(true);
+  expect(document.getElementById(button.getAttribute('aria-describedby')).textContent).toMatch(/Confirm each uploaded signed PDF/);
   const checks=screen.getAllByLabelText(/I compared the original/);
   fireEvent.click(checks[0]);
   expect(button.disabled).toBe(true);
   fireEvent.click(checks[1]);
   expect(button.disabled).toBe(false);
+  expect(button.hasAttribute('aria-describedby')).toBe(false);
   fireEvent.click(button);
   await waitFor(()=>expect(request).toHaveBeenCalledWith('/los/post-sanction/cases/13/acceptance',
     expect.objectContaining({mode:'SIGNED_COPY',confirm_manual:true,document_language:'English',verified_signed_documents:{81:'signed1',82:'signed2'}}),'POST'));
@@ -454,8 +456,15 @@ it('requires hash-bound uploader attestation before enabling manual Sanction upl
   fireEvent.change(select,{target:{value:'SIGNED_COPY'}});
   const uploads=screen.getAllByLabelText('Upload signed PDF');
   expect(uploads[0].disabled).toBe(true);
+  expect(document.getElementById(uploads[0].getAttribute('aria-describedby')).textContent).toMatch(/Confirm the signed copy/);
+  expect(uploads[0].getAttribute('aria-describedby')).not.toBe(uploads[1].getAttribute('aria-describedby'));
+  const verify=screen.getByRole('button',{name:'Verify signed documents & move to Post-Ops'});
+  expect(verify.disabled).toBe(true);
+  expect(document.getElementById(verify.getAttribute('aria-describedby')).textContent).toMatch(/Upload every required signed PDF/);
   fireEvent.click(screen.getAllByLabelText(/I have compared the signed PDF/)[0]);
   expect(uploads[0].disabled).toBe(false);
+  expect(uploads[0].hasAttribute('aria-describedby')).toBe(false);
+  expect(uploads[1].disabled).toBe(true);
   fireEvent.change(uploads[0],{target:{files:[new File(['pdf'],'signed.pdf',{type:'application/pdf'})]}});
   await waitFor(()=>expect(request).toHaveBeenCalledWith(expect.stringContaining('/51/signed-copy'),expect.any(FormData),'POST'));
   const form=request.mock.calls.find(([path])=>path.includes('/51/signed-copy'))[1];
@@ -542,4 +551,51 @@ it('does not let another Post-Ops officer initiate a pinned mandate',async()=>{
   expect(action.disabled).toBe(true);
   expect(document.getElementById(action.getAttribute('aria-describedby')).textContent).toContain('Only the assigned workflow owner');
   expect(screen.getByText(/An independent authorized officer can decide fallback/)).toBeTruthy();
+});
+
+it.each([
+  ['expired',{valid_until:'2000-01-01'},true,/Sanction has expired/],
+  ['unreviewed',{valid_until:'2099-01-01'},false,/Review the issued documents/],
+])('explains %s manual acceptance without making a write',async(_name,extra,reviewed,reason)=>{
+  const documents=[{id:51,category:'SANCTION_ORDER',sha256:'order-hash',language:'English'},
+    {id:52,category:'KFS',sha256:'kfs-hash',language:'English'}];
+  const request=workspace({...base,sub_stage:'Customer Acceptance',issued_sanction_documents:documents,
+    sanction_documents_reviewed:reviewed,state:{sanction:{...terms,document_mode:'APPROVED_TEMPLATES',document_language:'English',...extra}}},'Customer Acceptance');
+  await screen.findByText('Record customer acceptance');
+  fireEvent.change(screen.getByLabelText('Acceptance mode'),{target:{value:'SIGNED_COPY'}});
+  const upload=screen.getAllByLabelText('Upload signed PDF')[0];
+  const verify=screen.getByRole('button',{name:'Verify signed documents & move to Post-Ops'});
+  for(const control of [upload,verify]){
+    expect(control.disabled).toBe(true);
+    expect(document.getElementById(control.getAttribute('aria-describedby')).textContent).toMatch(reason);
+  }
+  expect(request.mock.calls.some(([,payload])=>payload)).toBe(false);
+});
+
+it.each([
+  ['without acceptance permission',{sanction_access:{'los.sanction.acceptance':false}},/does not have permission/],
+  ['different assigned employee',{actor_id:12,assignee_user_id:11},/assigned workflow owner/],
+])('keeps acceptance read-only %s',async(_name,extra,reason)=>{
+  const request=workspace({...base,sub_stage:'Customer Acceptance',assignee_user_id:11,state:{sanction:{...terms,workflow_owner_id:11}},...extra},'Customer Acceptance');
+  await screen.findByText('Read-only view');
+  expect(screen.getByText(reason)).toBeTruthy();
+  expect(screen.queryByText('Record customer acceptance')).toBeNull();
+  expect(screen.queryByLabelText('Upload signed PDF')).toBeNull();
+  expect(request.mock.calls.some(([,payload])=>payload)).toBe(false);
+});
+
+it('explains missing physical stamp reference after attestation on consolidated manual uploads',async()=>{
+  const original={id:51,title:'Agreement',category:'AGREEMENT',language:'English',sha256:'original-hash',
+    signing_method:'MANUAL',signer_roles:['BORROWER'],estamp:true,stamp_rule:{amount:'50'}};
+  const request=workspace({...base,sub_stage:'Customer Acceptance',issued_sanction_documents:[original],
+    sanction_documents_reviewed:true,state:{sanction:{...terms,valid_until:'2099-01-01',document_mode:'CONSOLIDATED_PACK',document_language:'English'}}},'Customer Acceptance');
+  await screen.findByText('Record customer acceptance');
+  fireEvent.click(screen.getByLabelText(/I have compared the signed PDF/));
+  const upload=screen.getByLabelText('Upload signed PDF');
+  expect(upload.disabled).toBe(true);
+  expect(document.getElementById(upload.getAttribute('aria-describedby')).textContent).toMatch(/verified physical stamp reference/);
+  fireEvent.change(screen.getByLabelText(/Verified physical stamp reference/),{target:{value:'TEST-STAMP'}});
+  expect(upload.disabled).toBe(false);
+  expect(upload.hasAttribute('aria-describedby')).toBe(false);
+  expect(request.mock.calls.some(([,payload])=>payload)).toBe(false);
 });

@@ -1307,3 +1307,44 @@ Scope: shared global navigation only, not full mobile case-stage or login redesi
   selection/iframe and synthetic PNG rendering are verified.
 - Source integrity gate: 559 tracked text files in worktree, index and
   HEAD before/after commit; publication requires identical remote tree.
+
+### Step 8 increment — accessible Sanction customer acceptance (2026-12-30)
+
+- Continued from the previously verified development tree
+  `41b5c482eb209b86cf7b5b8b17e8e9dfcf8179d0` (remote `8d31178`);
+  prior GitHub Actions run 52705506917 succeeded.
+- Focused on Customer Acceptance rather than changing existing maker-checker
+  decision controls (already guarded). Baseline three regression assertions
+  failed because upload/final acceptance lacked linked accessible descriptions.
+  Added per-document reasons for upload/attestation and shared guarded final
+  acceptance, including missing physical stamp evidence and verification.
+  Existing role/owner checks, hash binding, signing policy and all request
+  predicates remain unchanged; explicit acceptance denial has a specific
+  read-only message. No backend, schema, provider or release changes.
+- Focused final Sanction tests: 41 passed. Backend full pytest: 494 passed,
+  20 warnings, 8 subtests (35.73s). Ruff F821/F401 and compileall passed;
+  full backend Ruff remains non-green (600 existing findings).
+- Windows manual follow-up: with a clean development checkout,
+  `git pull --ff-only origin development`, `npm --prefix frontend ci`,
+  activate the existing virtual environment and run `.\scripts\test.ps1`.
+  Use test cases only. Assigned Sanction user: choose manual Customer
+  Acceptance on reviewed originals, check per-document attestation, missing
+  stamp reference where required, missing signed PDFs and per-copy verification;
+  ensure each reason clears only with its existing prerequisite. Repeat with
+  an expired/unreviewed case and then as a non-owner and a role without
+  acceptance permission: read-only controls and accurate explanations.
+  Check at 390/680 and all three desktop sizes. Do not upload real signed
+  documents or call a real signing provider. Maker and independent checker
+  behavior remains as previously tested.
+- Remaining: other issuance/digital start controls and remaining individual
+  substep/role acceptance; real Windows/MySQL, devices, vendor sign-off and
+  integration. No Step 9, UAT or production.
+- Full Vitest: 249 passed in 46 files (33.45s), started before the final
+  explicit permission-message adjustment; final affected component rerun
+  41 passed. Full Playwright: 36 passed, 4 isolated MySQL skips (44.5s),
+  including scoped descriptions and independent upload attestation at
+  390x844, 680x900, 1366x768, 1536x864 and 1920x1080.
+  Final build passed (2.56s), existing lucide/large-chunk warnings.
+  Fixture-only browser run; no real PDF evidence, provider or live MySQL.
+- Source integrity verification: 559 tracked text files; publication
+  requires clean local commit and matching remote tree (no force push).

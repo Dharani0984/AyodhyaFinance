@@ -138,14 +138,18 @@ for (const scenario of ['decision','postops','acceptance','mandate','qc','disbur
 
     await page.getByRole('button',{name:'Customer Acceptance',exact:true}).click();
     await page.getByLabel('Acceptance mode').selectOption('SIGNED_COPY');
-    for(const width of [1366,1536,1920]){
-      await page.setViewportSize({width,height:900});
+    for(const [width,height] of [[390,844],[680,900],[1366,768],[1536,864],[1920,1080]]){
+      await page.setViewportSize({width,height});
       await expect(page.getByRole('heading',{name:'Manual signing'})).toBeVisible();
       expect(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth)).toBe(true);
       await expect(page.getByLabel('Upload signed PDF').first()).toBeDisabled();
+      await expect(page.getByLabel('Upload signed PDF').first()).toHaveAccessibleDescription(/Confirm the signed copy/);
+      await expect(page.getByRole('button',{name:'Verify signed documents & move to Post-Ops'})).toHaveAccessibleDescription(/Upload every required signed PDF/);
     }
     await page.getByLabel(/I have compared the signed PDF/).first().check();
     await expect(page.getByLabel('Upload signed PDF').first()).toBeEnabled();
+    await expect(page.getByLabel('Upload signed PDF').first()).not.toHaveAttribute('aria-describedby');
+    await expect(page.getByLabel('Upload signed PDF').nth(1)).toBeDisabled();
     return;
   }
   await page.getByRole('button',{name:'Sanction Decision',exact:true}).click();

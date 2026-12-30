@@ -977,3 +977,19 @@ Representative configured stage fixtures now check the case-position and
 viewport contract at 390x844 and 680x900 in addition to the three required
 desktop sizes. These fixture checks do not replace actual device, PDF
 viewer, live database or vendor acceptance.
+
+### Step 8 — Sanction customer acceptance action accessibility
+
+For the current assigned Sanction acceptance user, each manual signed-PDF
+input and disabled uploader attestation exposes its applicable visible
+blocking reason through a unique accessible description. Reasons follow the
+existing expiry, reviewed-original, document completeness, manual policy,
+hash-bound attestation and physical stamp-reference predicates. Final
+acceptance uses the shared guarded action with the current reason, including
+missing copies, per-signer confirmation or signed-PDF verification, and the
+existing test-signing gates. Once a gate clears, its description is removed
+or replaced by the next applicable blocker. Explicitly denied Sanction
+permissions and different assigned owners are distinguished in read-only
+views; neither exposes acceptance write controls. No role grants,
+authorization changes, provider calls, or changes to evidence/approval
+predicates, request payloads or database schema are made.

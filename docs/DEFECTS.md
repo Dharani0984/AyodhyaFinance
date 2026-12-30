@@ -483,3 +483,14 @@ Windows/MySQL verification remain open.
 | UI8-38 | High | Resize a narrow case to 1920px while reviewing documents: collapsed outer case rail extends outside its grid column, overlapping the checklist; preview grid can also clip the image. | Constrain the outer rail to its existing 44px column and preview grid tracks to the pane. Repeated document selections after resizing pass. |
 
 Native PDF display and actual device/Windows/MySQL acceptance remain open.
+
+### Step 8 — Sanction acceptance disabled controls and role explanations
+
+| ID | Severity | Reproduction | Status |
+| --- | --- | --- | --- |
+| UI8-39 | Medium | As an authorized Sanction user, open manual Customer Acceptance before attesting each original, or after expiry/before review. Disabled upload lacks a linked accessible explanation; prior generic text cannot identify stamp-reference or expiry blockers. | Fixed with per-document accessible visible reason, removed when enabled; original hash, attestation, expiry, review, policy and stamp gates unchanged. |
+| UI8-40 | Medium | Open acceptance without signed copies or without verifying uploaded copies; the final disabled action does not specify the next required evidence. | Shared guarded action reports applicable prerequisite; positive hash-bound submission remains covered. |
+| UI8-41 | Medium | Assigned Sanction employee without acceptance permission sees a generic branch-role reason. | Explicit permission denial distinguished from owner mismatch; acceptance controls remain absent in both. |
+
+Other Sanction issuance/digital start actions and remaining substep/role
+combinations, real device and Windows/MySQL checks remain open.
