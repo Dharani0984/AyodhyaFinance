@@ -864,3 +864,24 @@ Workflow Master retains edited configuration across its own stage/product
 tabs, tracks the acknowledged submitted configuration and unadded custom
 menu/submenu text, and protects pending review actions from silently
 overwriting edits. Existing approval predicates and payloads are unchanged.
+
+### Step 8 — access and screening inline drafts
+
+Branch Staff & Access registers unfinished grant selections and transfer
+destination/manager/reason in the existing workspace guard. Cancel or replace
+a transfer confirms only changes to that transfer; the independent grant
+selection remains. Staff branch selection checks both forms once; cancelling
+preserves branch and values, confirming clears both without an access write.
+A successfully acknowledged grant clears its selection, while a failed
+request retains the values. Revoke, grant and transfer retain existing
+maker-checker requests and role predicates; pending requests disable competing
+inputs/actions and prevent supported workspace departure.
+
+Negative List registers only the authorized manual-entry draft, including
+match type, value and reason, in local React state (not browser storage).
+Discard clears these values without posting, while failed add retains them.
+Acknowledged add clears the draft; independent bulk upload/removal preserves
+any unfinished manual entry. Pending add/upload/removal disables inputs and
+competing actions and blocks supported departure. Existing match validation,
+CSV upload and masked-list API contracts are unchanged; no actual screening
+identifiers are used as test data.

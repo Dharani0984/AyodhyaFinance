@@ -1021,3 +1021,66 @@ clean departure. Extended focused test passed (13.4s); inspected 1366x768
 Workflow Master screenshot. Both inline masters checked at all three desktop
 sizes. NUL/BOM scan: 557 tracked text files in HEAD/index/worktree; repeat
 before/after commit.
+
+## Step 8 — access and screening inline drafts
+
+Base development commit 49dc2962fdd0bea7ab82c71e0fe2abdb2ce123f1;
+local clean tree matched remote 0ee1b4a47233dce3c9755c344959b85cbb649c7a.
+Previous GitHub CI 52520676102 completed successfully.
+
+- Employee Access registers transfer destination/manager/reason and independent
+  role grant selections with the shared navigation guard. Cancel/replace
+  confirms only the transfer draft; Staff branch changes protect both forms.
+  Acknowledged grant clears its selection; failed writes retain input.
+  Busy grant/revoke/transfer prevents competing actions and changes; existing
+  role restrictions, separate checker, route and payload are unchanged.
+- Negative List registers authorized manual-entry match type/value/reason
+  locally; confirmed discard clears it without mutation, failed add retains
+  it, acknowledged add clears it. Independent CSV upload/remove retains a
+  manual draft. Pending actions disable competing inputs and navigation.
+  No persistent raw identifier storage or backend/vendor changes.
+- Tests exercise cancellation/confirmation, independent form retention,
+  failed submit, acknowledged save, unchanged request shape and pending
+  workspace departure; synthetic fixture values only.
+
+Verification (isolated Linux development environment):
+- Full backend pytest: 494 passed, 20 warnings, 8 subtests, 118.95s.
+  Ruff F821/F401 and compileall passed; full Ruff remains non-green with
+  600 baseline findings. No backend source, migration or vendor change.
+- Focused frontend: 6 passed (5.39s); full Vitest 240 passed in 46 files
+  (97.09s).
+- Focused Chromium regression: 1 passed (17.7s overall). Employee Access
+  and Negative List at 1366x768, 1536x864 and 1920x1080; Negative List
+  also checked at 390x844. Inspected two 1366x768 screenshots.
+  Initial test locator for Employee was corrected to an accessible combobox.
+  An earlier pointer activation of the low sidebar item did not navigate;
+  keyboard Enter rerun passed. Pointer recheck remains UI8-22.
+- No real identifiers, provider requests or actual MySQL used.
+
+Windows acceptance (test database and existing authorized credentials only):
+- From the existing repo root, on development, run:
+  `git pull --ff-only origin development`, `npm --prefix frontend ci`,
+  `.\.venv\Scripts\Activate.ps1`, `.\scripts\test.ps1`.
+  Pull only after this increment is published.
+- SUPER01 or authorized Admin: Employee Access, choose a disposable staff
+  branch and fixture employee; enter transfer destination/reason, select
+  employee/role for grant, cancel navigation and branch/transfer changes.
+  Verify input stays and accepted discard sends no write. Check grant
+  acknowledgement, failure and busy protections in the isolated test setup.
+  Existing separate checker must still approve any actual access change.
+- SUPER01 or authorized Admin: Negative List, use only synthetic identifiers
+  in isolated test data. Cancel shell departure, confirm discard, exercise
+  fixture add failure/success and pending departure protection. Verify
+  read-only roles cannot add/upload/remove; verify pointer and keyboard access
+  to the sidebar item. Do not add real customer identifiers or use live data.
+- Still pending: actual Windows/MySQL, full mobile, remaining unaudited
+  controls, live Easebuzz contract, existing lint findings. No UAT/production.
+- Final frontend build passed (10.06s); existing lucide module-directive
+  and bundle-size warnings. Full isolated Chromium fixture run:
+  31 passed, 4 real-MySQL skips (1.7m); new combined regression passed
+  (10.2s). Fixture proxy logged refused requests to absent local API,
+  but suite exited zero; no live API/provider verification inferred.
+- Text integrity: 559 tracked source files, index and worktree checked.
+  Remote publication paused by connector safety review of SPEC.md;
+  explicit authorization requested for internal documentation publication.
+  No development ref update, UAT or production deployment.

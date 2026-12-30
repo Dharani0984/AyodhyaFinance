@@ -333,3 +333,76 @@ test('loan format and workflow drafts are protected during shell navigation',asy
   await page.getByRole('button',{name:'Dashboard',exact:true}).click();
   await expect(enabled).toHaveCount(0);
 });
+
+test('employee access and negative list retain drafts on cancelled navigation',async({page})=>{
+  await openAdmin(page);
+  const branchOptions=[{id:1,name:'Fixture source',branch_code:'F1'},{id:2,name:'Fixture destination',branch_code:'F2'}];
+  const session={employee_id:1,employee_code:'ADMIN01',full_name:'Admin User',role_codes:['SUPER_ADMIN'],permissions:['*'],branches:[1,2],branch_options:branchOptions,access_admin:true,policy_admin:true,can_check_approvals:true,can_edit_policy:true,can_approve_policy:true};
+  await page.route('**/api/session',route=>route.fulfill({json:session}));
+  const staff={employees:[{id:10,full_name:'Fixture BM',employee_code:'BM-FIX',status:'active'}],roles:[{id:1,code:'BM'}],assignments:[{user_id:10,role_id:1}],audit:[]};
+  const mutations=[];
+  await page.route(/\/api\/branches\/\d+\/employee-(access|transfer)$/,route=>{
+    if(route.request().method()!=='GET')mutations.push(route.request().method());
+    return route.fulfill({json:staff});
+  });
+  let releaseWrite,writeStarted=false;
+  const writeGate=new Promise(resolve=>{releaseWrite=resolve;});
+  await page.route('**/api/integration/negative-list',async route=>{
+    if(route.request().method()==='POST'){
+      mutations.push('POST');writeStarted=true;await writeGate;
+      return route.fulfill({json:{id:1}});
+    }
+    return route.fulfill({json:{items:[]}});
+  });
+  await page.reload();
+  await page.getByRole('button',{name:'Settings',exact:true}).first().click();
+  await page.getByRole('button',{name:'Employee access',exact:true}).click();
+  await expect(page.getByRole('heading',{name:'Branch staff & access'})).toBeVisible();
+  await page.getByRole('button',{name:'Transfer',exact:true}).click();
+  await page.getByLabel('Destination branch').selectOption('2');
+  await page.getByLabel('Transfer reason').fill('Fixture transfer draft');
+  await page.getByRole('combobox',{name:'Employee',exact:true}).selectOption('10');
+  await page.getByRole('combobox',{name:'Role',exact:true}).selectOption('1');
+  for(const [width,height] of [[1366,768],[1536,864],[1920,1080]]){
+    await page.setViewportSize({width,height});
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth+1)).toBeTruthy();
+    if(width===1366)await page.screenshot({path:test.info().outputPath('employee-access-1366.png')});
+  }
+  page.once('dialog',dialog=>dialog.dismiss());
+  await page.getByLabel('Staff branch').selectOption('2');
+  await expect(page.getByLabel('Staff branch')).toHaveValue('1');
+  page.once('dialog',dialog=>dialog.dismiss());
+  await page.getByRole('button',{name:'Dashboard',exact:true}).click();
+  await expect(page.getByLabel('Transfer reason')).toHaveValue('Fixture transfer draft');
+  await expect(page.getByRole('combobox',{name:'Employee',exact:true})).toHaveValue('10');
+  page.once('dialog',dialog=>dialog.accept());
+  await page.getByRole('button',{name:'Dashboard',exact:true}).click();
+  await expect(page.getByLabel('Transfer reason')).toHaveCount(0);
+  expect(mutations).toEqual([]);
+  await page.getByRole('button',{name:'Masters',exact:true}).click();
+  await page.getByRole('button',{name:'Negative list',exact:true}).press('Enter');
+  await expect(page.getByRole('heading',{name:'Negative list',exact:true})).toBeVisible();
+  for(const [width,height] of [[1366,768],[1536,864],[1920,1080],[390,844]]){
+    await page.setViewportSize({width,height});
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth+1)).toBeTruthy();
+    if(width===1366)await page.screenshot({path:test.info().outputPath('screening-master-1366.png')});
+  }
+  await page.setViewportSize({width:1366,height:768});
+  await page.getByLabel('Value',{exact:true}).fill('FIXTURE0000');
+  await page.getByLabel('Reason',{exact:true}).fill('Fixture screening draft');
+  page.once('dialog',dialog=>dialog.dismiss());
+  await page.getByRole('button',{name:'Dashboard',exact:true}).click();
+  await expect(page.getByLabel('Value',{exact:true})).toHaveValue('FIXTURE0000');
+  await page.getByRole('button',{name:'Add entry'}).click();
+  await expect.poll(()=>writeStarted).toBe(true);
+  try{
+    await page.getByRole('button',{name:'Dashboard',exact:true}).click();
+    await expect(page.getByText('Wait for the current save or review action to finish before leaving.')).toBeVisible();
+    await expect(page.getByLabel('Value',{exact:true})).toBeDisabled();
+  }finally{releaseWrite();}
+  await expect(page.getByLabel('Value',{exact:true})).toHaveValue('');
+  await expect(page.getByRole('button',{name:'Add entry'})).toBeEnabled();
+  await page.getByRole('button',{name:'Dashboard',exact:true}).click();
+  await expect(page.getByRole('heading',{name:'Negative list',exact:true})).toHaveCount(0);
+  expect(mutations).toEqual(['POST']);
+});
