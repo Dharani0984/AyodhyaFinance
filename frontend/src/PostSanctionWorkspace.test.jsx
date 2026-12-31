@@ -514,10 +514,8 @@ it('issues the approved consolidated originals, not the review PDF',async()=>{
   const request=vi.fn(async(path,payload)=>payload?{status:'PENDING_REVIEW'}:path.endsWith('/options')?{}:
     path.includes('consolidated-readiness')?{ready:true,execution_enabled:true,message:'Ready to issue',slots:[]}:record);
   render(<PostSanctionWorkspace request={request} applicationId={13} stage="Sanction" step="Sanction Order + KFS" session={{role_codes:['SANCTION']}}/>);
-  fireEvent.click(await screen.findByRole('button',{name:'Document readiness details'}));
-  fireEvent.click(await screen.findByRole('button',{name:'Check consolidated pack'}));
   expect(screen.queryByRole('button',{name:'Generate Sanction Order'})).toBeNull();
-  fireEvent.click(await screen.findByRole('button',{name:'Generate final documents'}));
+  fireEvent.click(await screen.findByRole('button',{name:'Generate documents'}));
   await waitFor(()=>expect(request).toHaveBeenCalledWith('/los/post-sanction/cases/13/sanction/documents/consolidated-issue',
     {document_language:'English',separate_kfs:false},'POST'));
 });
@@ -696,4 +694,44 @@ it('permits a different employee in local role-only mode without dropping sancti
   expect(await screen.findByText('Record customer acceptance')).toBeTruthy();
   expect(screen.queryByText('Read-only view')).toBeNull();
   expect(request.mock.calls.some(([,payload])=>payload)).toBe(false);
+});
+
+it('uses the same simple signing screen in the actual Customer Acceptance step',async()=>{
+  const record={...base,product_code:'PERSONAL_EMPLOYEE',sub_stage:'Customer Acceptance',status:'In Progress',
+    state:{sanction:{document_language:'English',valid_until:'2099-01-01'}},sanction_access:{'los.sanction.acceptance':true}};
+  const request=workspace(record,'Customer Acceptance');
+  expect(await screen.findByText('Loan documents & signing')).toBeTruthy();
+  expect(screen.getByText('Loan Agreement')).toBeTruthy();
+  expect(screen.getByText('Insurance')).toBeTruthy();
+  expect(screen.getByLabelText('Signing method').value).toBe('SIGNED_COPY');
+  expect(screen.queryByText('Document verification pending')).toBeNull();
+  expect(screen.queryByText('Record customer acceptance')).toBeNull();
+  fireEvent.click(screen.getByRole('button',{name:'Generate documents'}));
+  await waitFor(()=>expect(request).toHaveBeenCalledWith('/los/post-sanction/cases/13/sanction/documents/consolidated-issue',
+    {document_language:'English',separate_kfs:false},'POST'));
+});
+
+it('reviews and uploads the consolidated original on the active step without legacy panels',async()=>{
+  const doc={id:71,slot:'agreement',title:'Loan Agreement',category:'SANCTION_TEMPLATE',sha256:'original',language:'English',signing_method:'MANUAL',signer_roles:['borrower'],estamp:false};
+  const record={...base,product_code:'PERSONAL_EMPLOYEE',sub_stage:'Customer Acceptance',status:'In Progress',
+    state:{sanction:{document_mode:'CONSOLIDATED_PACK',document_language:'English',valid_until:'2099-01-01'}},
+    sanction_access:{'los.sanction.acceptance':true},issued_sanction_documents:[doc]};
+  const request=vi.fn(async(path,payload,method)=>{
+    if(method==='POST'&&path.endsWith('/review')){record.sanction_documents_reviewed=true;return {status:'VERIFIED'};}
+    if(method==='POST'&&path.includes('/signed-copy')){record.state.sanction.manual_signed_documents={'71':{id:72,sha256:'signed'}};return {status:'ACCEPTED',next_stage:'Post-Ops'};}
+    return path.endsWith('/options')?{}:{...record};
+  });
+  render(<PostSanctionWorkspace request={request} applicationId={13} stage="Sanction" step="Customer Acceptance" session={{role_codes:['SANCTION']}}/>);
+  fireEvent.click(await screen.findByLabelText('Reviewed PDF and terms'));
+  fireEvent.change(screen.getByLabelText('Review remarks'),{target:{value:'Reviewed approved terms'}});
+  fireEvent.click(screen.getByRole('button',{name:'Confirm originals'}));
+  await waitFor(()=>expect(request).toHaveBeenCalledWith('/los/post-sanction/cases/13/sanction/documents/review',{documents:{'71':'original'},remarks:'Reviewed approved terms'},'POST'));
+  const file=await screen.findByLabelText('Upload signed PDF');
+  expect(file.disabled).toBe(true);
+  fireEvent.click(screen.getByLabelText(/I have compared the signed PDF/));
+  expect(file.disabled).toBe(false);
+  fireEvent.change(file,{target:{files:[new File(['signed'],'signed.pdf',{type:'application/pdf'})]}});
+  await waitFor(()=>expect(request.mock.calls.some(([path,body])=>path.includes('/71/signed-copy')&&body.get('original_sha256')==='original'&&body.get('confirm_upload')==='true')).toBe(true));
+  expect(await screen.findByText('Signed documents verified. Application moved to Post-Ops.')).toBeTruthy();
+  expect(screen.queryByText(/UAT configuration checks/)).toBeNull();
 });

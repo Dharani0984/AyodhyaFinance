@@ -1065,3 +1065,33 @@ Role scope editor displays the selected role code/name, current approved scope, 
   gate. Advanced review is optional. Approved content, data, stamp, schedule and
   integrity validation are unchanged. The fixed legal source and consolidated
   digital execution are not complete; no unauthorised form is issued.
+
+### Single Sanction signing screen (Personal/Employee Loan)
+Both the document step and the active Customer Acceptance step use the same
+compact generation/review/upload screen. No product document mapping is
+required. Agreement includes KFS by default; optionally issue separate KFS.
+Insurance is issued only when applicable. The actual Customer Acceptance
+authorization, expiry, query, locked fees, schedule, original PDF digest,
+signer and stamp validation remain authoritative. Physical signing uses the
+existing attested upload endpoint and automatic acceptance; a blocked
+transition can be retried with the current saved evidence. Accepted or
+in-progress legacy signed/vendor cases retain their existing workflow.
+Consolidated eSign stays disabled with a reason until provider support is
+verified; no simulated signatures are represented as real.
+
+For code-owned approved sources, release engineering may package
+`backend/app/modules/documents/fixed_formats/EN/manifest.json` and the Telugu
+equivalent with reviewed blank legal files alongside each manifest. Release
+manifest fields: positive integer `version`, company `approval_reference`,
+and a `sections` array with `code`, `title`, `file`, `sha256`, and
+`required_fields`. Required agreement codes are LD-01, LD-02, LD-03, LD-04,
+LD-05, LD-14 (prefix ABFPL/PL/); include LD-06 for guarantee and KOTAK/MEMBERSHIP
+for insurance when applicable. Insurance PDF entries also require the complete
+`pdf_field_map`; HTML insurance requires explicit insurer replica approval.
+Only company-approved release assets may be installed; no sample customer
+data, unreviewed legal text or secrets. Source bytes and mapping metadata
+are bound to the issued section identity. Invalid or partial installed
+releases fail closed; when no release is installed, previously approved
+reusable content is supported for compatibility. Existing saved case values
+and all validation still apply. No legal format approval is implied by this
+code change. No actual approved release payload is included in this commit.

@@ -1452,3 +1452,21 @@ final new-test import ordering cleanup). Targeted Playwright 7 tests failed at
 browser launch because Chromium is not installed; no visual viewport pass
 claimed. Windows/MySQL, real vendor calls and completed fixed legal formats
 remain unverified. Text scan includes staged/committed blobs; no migration.
+
+### Active Customer Acceptance correction (31 Dec 2026)
+- Audit: fixed-pack generation was exposed only on the document review tab;
+  Customer Acceptance still had the old layout. The renderer still read
+  approved section content from the template master.
+- Both views now show compact generation, review and manual signing in one
+  screen; the existing upload/acceptance API is reused. Existing legacy
+  signing in progress is preserved. A release-owned, digest-checked format
+  loader is available without template-master lookup when the approved
+  sources are installed. No source legal text was invented or shipped.
+- Tests: full pytest 583 passed, 8 subtests passed, 136 warnings (117.73s);
+  subsequent focused consolidated tests 22 passed (including the additional
+  release-only lookup regression). Final Vitest 271 passed in 48 files;
+  build passed with existing chunk warning. Ruff F401/F821 passed; full
+  Ruff still reports existing broad findings (627). Seven targeted
+  Playwright cases failed at Chromium launch, not at assertions. Actual
+  viewport checks, Windows/MySQL, final legal format generation and vendor
+  signing remain unverified. No migration or UAT/production deployment.

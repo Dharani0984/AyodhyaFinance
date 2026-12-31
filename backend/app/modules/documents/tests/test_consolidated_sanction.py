@@ -244,3 +244,66 @@ def test_issue_renderer_returns_unmarked_originals_and_exact_signer_plan(monkeyp
     context["signers"] = []
     with pytest.raises(ValueError, match="Company"):
         public.render_consolidated_sanction_for_issue(context, "EN")
+
+
+def test_release_owned_formats_use_fixed_slots_and_reject_tampered_content(tmp_path):
+    import json
+    from hashlib import sha256
+
+    from app.modules.documents.services.fixed_sanction_formats import (
+        load_release_formats,
+    )
+
+    root = tmp_path / "formats"
+    assert load_release_formats("EN", root) is None
+    directory = root / "EN"
+    directory.mkdir(parents=True)
+    entries = []
+    for index, code in enumerate(AGREEMENT_CODES):
+        name = f"section-{index}.html"
+        payload = b"<p>{{borrower.full_name}}</p>"
+        (directory / name).write_bytes(payload)
+        entries.append({"code": code, "file": name, "sha256": sha256(payload).hexdigest(),
+                        "title": code, "required_fields": ["borrower.full_name"]})
+    (directory / "manifest.json").write_text(json.dumps({"version": 1,
+        "approval_reference": "SYNTHETIC TEST ONLY", "sections": entries}), encoding="utf-8")
+    context, _ = fixture()
+    rows = load_release_formats("EN", root)
+    assert len(rows) == len(AGREEMENT_CODES)
+    assert all(row["id"].startswith("fixed:") for row in rows)
+    assert list(fixed_pack_sections(context, rows, "EN")) == ["agreement"]
+    with pytest.raises(ValueError, match="format release"):
+        load_release_formats("TE", root)
+    (directory / entries[0]["file"]).write_text("changed", encoding="utf-8")
+    with pytest.raises(ValueError, match="format release"):
+        load_release_formats("EN", root)
+
+
+def test_prepare_consolidated_release_does_not_read_template_master(monkeypatch):
+    from unittest.mock import MagicMock
+
+    from sqlalchemy import column, table
+
+    from app.modules.documents import public
+    from app.modules.documents.services import fixed_sanction_formats
+    from app.shared import db
+
+    context, rows = fixture()
+    context["application"]["id"] = 13
+    monkeypatch.setattr(fixed_sanction_formats, "load_release_formats", lambda language: rows)
+    connection = MagicMock()
+    connection.execute.return_value.all.return_value = []
+    engine = MagicMock()
+    engine.connect.return_value.__enter__.return_value = connection
+    monkeypatch.setattr(db, "database", lambda module: engine)
+    reads = []
+
+    def get_table(module, name):
+        reads.append(name)
+        assert name == "application_template_values"
+        return table(name, column("application_id"), column("source"), column("values_json"))
+
+    monkeypatch.setattr(db, "table", get_table)
+    _, slots = public.prepare_consolidated_sanction(context, "EN")
+    assert list(slots) == ["agreement"]
+    assert reads == ["application_template_values"]

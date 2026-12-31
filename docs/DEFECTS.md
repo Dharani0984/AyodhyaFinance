@@ -544,3 +544,18 @@ MySQL and remaining stage/role/substep acceptance remain open.
   existing approved-content gate and does not remove the underlying template
   repository dependency yet. Do not represent this as complete Step 6.
 - Open: live SignDesk status/signed PDF retrieval and actual payout integration.
+
+### Active Sanction screen correction
+- Fixed: the prior simplified generation controls were only shown in the
+  document-review tab, while the active Customer Acceptance tab displayed
+  legacy signing controls. Both views now use one compact fixed-pack screen
+  for eligible Personal/Employee cases. Current signatures, vendor requests
+  and accepted historical files are preserved.
+- Open: reviewed blank LD-14 agreement content, final approved mappings and
+  insurer form; without them or existing approved content, generation must
+  remain blocked. Release-owned format loading now bypasses template master
+  lookup when the reviewed release is installed. This does not establish
+  legal approval or verify live SignDesk signing/ retrieval.
+- Open: Chromium executable missing; desktop and browser workflow checks
+  must be rerun on an equipped machine. Windows/MySQL and actual vendor
+  signing/payout remain unverified.
