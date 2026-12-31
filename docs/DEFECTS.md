@@ -591,3 +591,20 @@ of all screen accessibility or production readiness.
 Live Windows/MySQL login across configured roles and physical devices,
 actual assistive-technology testing, full workflow acceptance, prior
 provider/legal issues and 600 existing Ruff findings remain open.
+
+### Step 10 — E2E isolation and payout regression increment
+
+| ID | Severity | Reproduction | Status |
+| --- | --- | --- | --- |
+| E2E10-01 | High | Local E2E inherits provider mode/credentials, remote storage configuration and legacy document root from the existing environment; subprocess dotenv imports can restore stripped keys. | Isolated child environment, explicit MOCK, fresh secrets, temporary document roots and disabled child dotenv/AWS metadata; automated configuration and child propagation tests passed. Actual MySQL execution pending. |
+| E2E10-02 | Medium | Live Playwright tests share mutable seeded master data with parallel workers. | Serial live suite; fixture-only parallelism retained. MySQL execution pending. |
+| E2E10-03 | High | Existing API workflow regression did not demonstrate uncertain payout replay (PENDING/TIMEOUT). | Added actual-route SQLite/MOCK regression: no second adapter call, no replacement request, no outputs/UTR, no success event, original key and reconciliation status retained. No payout behavior change. |
+| E2E10-04 | Medium | Duplicate identical legacy case-list route/helper definitions register the same endpoint twice. | Removed redundant definitions; test asserts exactly one route registration. |
+| E2E10-05 | Low | Duplicate PAN-number registry key silently overwrites the earlier mapping. | Removed shadowed key; tested unchanged effective metadata for both PAN field names. |
+
+Open: actual MySQL migration/seed and browser workflow from lead through
+payout, full insurance/guarantor and document/signing variant matrix,
+Windows/manual role and device accessibility checks, approved LD-14 and
+Kotak forms/mappings, actual SignDesk/Easebuzz provider documentation and
+authorized test verification. Full backend Ruff has 597 findings
+(previously 600); no broad automatic lint rewrite.

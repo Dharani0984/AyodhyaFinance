@@ -1184,3 +1184,33 @@ persistent toasts and blocking dialogs/references, with safe inline error
 copy also visible on the login form. Session expiry and redirect/authorized
 branch behavior are unchanged. No password reset, MFA, new authentication
 route, token/cookie change, backend policy or deployment is introduced.
+
+## Confirmed ten-step delivery — Step 10: E2E testing and defect resolution (2026-12-31)
+
+For the local isolated MySQL E2E runner, obtain the loopback MySQL
+connection settings from the local environment, then create a child-only
+test configuration. Allocate disposable schemas and temporary legacy/private
+document roots; disable dotenv loading in child processes and remote S3
+storage, remove inherited provider credentials/URLs, explicitly select
+MOCK for all supported adapters and LOCAL/MOCK SignDesk, disable UAT and
+production SignDesk environments, and generate fresh session, employee
+and encryption secrets. Do not change the existing development setup
+or its document storage. Migrations, repeated seed, synthetic application
+fixture and Playwright share this isolated environment. The live browser
+suite uses one worker because its cases share mutable seeded master
+data; fixture-only tests retain two workers.
+
+At payout, a definitive failure may follow the existing independently
+approved retry path. PENDING and TIMEOUT must retain the original
+idempotency key and reconciliation state, must not resubmit a transfer
+on replay, and must block replacement requests and completion outputs.
+The actual HTTP routes are exercised against SQLite with synthetic
+fixtures and mock integrations; no change to payout policy or transport.
+The legacy case-list GET route has a single registration with unchanged
+branch authorization and response, and PAN metadata retains the previously
+effective field mappings.
+
+These checks are incremental acceptance evidence, not completion of
+Step 10. Genuine lead-to-payout MySQL execution and the full scenario
+matrix, manual role/device acceptance and approved provider/legal evidence
+remain separate gates. No UAT or production deployment.

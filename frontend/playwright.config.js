@@ -5,7 +5,8 @@ const backendServerCommand='python -m uvicorn ayodhya.api:app --host 127.0.0.1 -
 export default defineConfig({
   testDir:'./e2e',
   fullyParallel:false,
-  workers:2,
+  // The real cases share one isolated seeded database and mutate master rows.
+  workers:live?1:2,
   testIgnore:live ? [] : ['**/seed-login.spec.js'],
   reporter:'list',
   use:{baseURL:'http://127.0.0.1:5173',...devices['Desktop Chrome'],launchOptions:{...(process.env.PLAYWRIGHT_CHROMIUM_PATH?{executablePath:process.env.PLAYWRIGHT_CHROMIUM_PATH}:{}),args:['--no-sandbox','--disable-gpu']}},

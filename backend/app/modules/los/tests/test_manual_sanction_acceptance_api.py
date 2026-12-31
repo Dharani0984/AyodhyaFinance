@@ -22,8 +22,16 @@ def pdf(label):
     return buffer.getvalue()
 
 
-@pytest.mark.parametrize("agreement_mode,scenario", [("MANUAL","CONSOLIDATED"), ("MANUAL","CONSOLIDATED_NO_INSURANCE"), ("MANUAL","CONSOLIDATED_SEPARATE"), ("MANUAL","AUTO_UPLOAD"), ("MANUAL","AUTO_UPLOAD_BLOCKED"), ("MANUAL","RESTORE"), ("MOCK","REISSUE"), ("MANUAL","REISSUE"), ("MANUAL","EXTERNAL"), ("MOCK","DIGITAL"), ("MOCK","CONFIGURED_MOCK"), ("MOCK","CONFIGURED_UAT")])
-def test_manual_signed_copies_and_stage_transition(monkeypatch, tmp_path, agreement_mode, scenario):
+@pytest.mark.parametrize("agreement_mode,scenario,payout_outcome", [
+    ("MANUAL","CONSOLIDATED",None), ("MANUAL","CONSOLIDATED_NO_INSURANCE",None),
+    ("MANUAL","CONSOLIDATED_SEPARATE",None), ("MANUAL","AUTO_UPLOAD",None),
+    ("MANUAL","AUTO_UPLOAD_BLOCKED",None), ("MANUAL","RESTORE",None),
+    ("MOCK","REISSUE",None), ("MANUAL","REISSUE",None),
+    ("MANUAL","EXTERNAL","failure"), ("MANUAL","EXTERNAL","pending"),
+    ("MANUAL","EXTERNAL","timeout"), ("MOCK","DIGITAL",None),
+    ("MOCK","CONFIGURED_MOCK",None), ("MOCK","CONFIGURED_UAT",None),
+])
+def test_manual_signed_copies_and_stage_transition(monkeypatch, tmp_path, agreement_mode, scenario, payout_outcome):
     engine = create_engine(f"sqlite:///{tmp_path / 'los.sqlite'}")
     meta = MetaData()
     def define(name, **columns):
@@ -805,7 +813,7 @@ def test_manual_signed_copies_and_stage_transition(monkeypatch, tmp_path, agreem
     event_calls=[]
     monkeypatch.setattr(api.event_bus,"publish",lambda name,version,payload:event_calls.append((name,payload.model_dump())))
     with engine.begin() as c:
-        c.execute(products.update().values(configuration={"integration_mock":{"payout":"failure"}}))
+        c.execute(products.update().values(configuration={"integration_mock":{"payout":payout_outcome}}))
     first_key=request_and_approve()
     with engine.begin() as c:
         c.execute(queries.update().values(status="RESPONDED"))
@@ -818,8 +826,40 @@ def test_manual_signed_copies_and_stage_transition(monkeypatch, tmp_path, agreem
         assert c.execute(select(summary.c.sub_stage)).scalar_one()=="Payout (UTR)"
         c.execute(queries.update().values(status="CLEARED"))
 
-    failure=client.post(base+"/payout",headers=headers,json={"remarks":"Test failure"})
+    failure=client.post(base+"/payout",headers=headers,json={"remarks":"Test outcome"})
     assert failure.status_code==200,failure.text
+    if payout_outcome in ("pending", "timeout"):
+        original = failure.json()
+        assert original["status"] == payout_outcome.upper()
+        assert original["idempotency_key"] == first_key
+        assert original["utr"] is None
+        assert original["reconciliation_status"] == "PENDING_RECONCILIATION"
+        assert event_calls == []
+        # A later mock success must not trigger a second transfer or let a
+        # new maker/checker request replace the uncertain transaction.
+        with engine.begin() as c:
+            c.execute(products.update().values(configuration={"integration_mock":{"payout":"success"}}))
+        with monkeypatch.context() as patch:
+            patch.setattr(api, "submit_payout", lambda *a, **kw: pytest.fail("Uncertain payout was submitted again"))
+            replay = client.post(base+"/payout",headers=headers,json={"remarks":"Repeat uncertain result"})
+            assert replay.status_code == 200, replay.text
+            assert replay.json()["replayed"] is True
+            assert replay.json()["status"] == original["status"]
+            assert replay.json()["idempotency_key"] == first_key
+            assert replay.json()["utr"] is None
+            assert client.post(base+"/disbursement-request",headers=headers,json=proposal).status_code == 409
+            assert client.post(base+"/payout/outputs",headers=headers,json={}).status_code == 409
+        assert event_calls == []
+        with engine.connect() as c:
+            saved = c.execute(select(state.c.payout,state.c.payout_attempts,
+                state.c.payout_idempotency_key,state.c.reconciliation_status)).mappings().one()
+            assert saved["payout_attempts"] == 1
+            assert saved["payout_idempotency_key"] == first_key
+            assert saved["payout"]["status"] == original["status"]
+            assert saved["reconciliation_status"] == "PENDING_RECONCILIATION"
+            assert c.execute(select(summary.c.sub_stage)).scalar_one() == "Payout (UTR)"
+            assert c.execute(select(summary.c.status)).scalar_one() != "Completed"
+        return
     assert failure.json()["status"]=="FAILURE"
     with engine.begin() as c:
         c.execute(products.update().values(configuration={"integration_mock":{"payout":"success"}}))

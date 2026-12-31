@@ -1653,3 +1653,47 @@ Scope: shared global navigation only, not full mobile case-stage or login redesi
   responsive browser screenshots were reviewed again at mobile and desktop
   widths. Text integrity gate covers 563 tracked text files after staging;
   publication must match the verified local tree.
+
+## Step 10 — End-to-End Testing & Defect Resolution (2026-12-31)
+
+- Authorized continuation; verified development base
+  `4165f2b5fc1a4ac301ce7571aa2d8c68559c57c1`.
+- Audited existing real MySQL runner, live browser coverage, document
+  evidence and synthetic actual API workflow tests. The isolated live
+  seed/login coverage is not a complete lead-to-payout workflow; the
+  existing actual API sanction-to-payout tests start with seeded Sanction
+  records and use SQLite and synthetic/mocked dependencies.
+- Isolated E2E child environment, forced MOCK integrations, disabled
+  child dotenv reloading and external document storage, disposable document
+  paths and fresh secrets; live Playwright workers limited to one.
+  Tests assert temporary schema URLs and isolated configuration for
+  migrations, repeated seeds, fixture and browser processes without altering
+  the parent process configuration.
+- Expanded actual API regression scenarios from 12 to 14, with pending
+  and timeout payout replay; no repeat transfer, no replacement request,
+  no output/UTR or success events, reconciliation required. Existing
+  failure/reapproval/success, QC rework and failed eNACH/retry retained.
+  No new provider call or business decision logic.
+- Removed two identical duplicate legacy functions (including duplicate
+  case-list route), and one shadowed PAN metadata key; preserved existing
+  branch access, data and effective field mappings; added regressions.
+- Focused Python: 61 passed, 9 warnings (7.38s). Full backend Ruff reduced
+  from 600 to 597 findings; no unrelated bulk formatting.
+- This environment has no MySQL server/client or Docker; no real MySQL,
+  Windows or actual provider passes claimed. Step 10 remains in progress.
+  Obtain sanitized Windows local E2E results using the dedicated local test
+  DB only, with ports 8000/5173 free, via `.\\scripts\\e2e.ps1` after
+  fast-forward pull and `.\\scripts\\test.ps1`. Do not share passwords,
+  customer data, private storage or raw secrets. Use the existing handoff
+  login-wise test script for manual acceptance. Actual approved blank
+  LD-14/Kotak forms and mappings, SignDesk/Easebuzz approved integration
+  docs and authorized test environment remain prerequisites for respective
+  real document/provider gates. No UAT/production deployment.
+- Final verification (Linux, synthetic data): full pytest 500 passed,
+  24 warnings, 8 subtests passed (54.07s); Vitest 304 passed in 47 files
+  (33.10s); production Vite build passed (3.63s, existing bundle warning);
+  Playwright Chromium fixture suite 47 passed, 4 real-MySQL skips,
+  0 failed (1.1m). Live configuration lists 69 tests, not executed.
+  Ruff F821/F401 and compileall passed. Previous Step 9 GitHub CI
+  run 52925848699 succeeded. Text integrity scan before and after
+  committing is required; publish only to development using matching tree.

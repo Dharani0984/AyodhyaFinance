@@ -203,3 +203,8 @@ def test_kyc_check_registry_rules_require_each_saved_result():
         key = {"PREOPS_KYC_PAN":"pan", "PREOPS_KYC_AADHAAR":"aadhaar", "PREOPS_KYC_ADDRESS":"address", "PREOPS_KYC_BANK_ACCOUNT":"bank_account"}[code]
         changed = {**results, key: {"status": "MISMATCH"}}
         assert not check_registered_rule(code, None, kyc_results=changed)
+
+
+def test_pan_and_pan_number_metadata_preserves_existing_field_targets():
+    assert FIELD_METADATA["pan"] == ("Borrower", "field-pan")
+    assert FIELD_METADATA["pan_number"] == ("Borrower", "field-pan_number")

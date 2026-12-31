@@ -911,40 +911,6 @@ def case_eligibility(branch: int, number: str, user: Actor):
     return snapshot, result
 
 
-def include_customer_names(rows):
-    if not rows:
-        return rows
-    customers = table("customer", "customers")
-    customer_ids = {row["customer_id"] for row in rows}
-    with database("customer").connect() as connection:
-        customer_rows = connection.execute(select(
-            customers.c.id, customers.c.full_name, customers.c.mobile, customers.c.email, customers.c.customer_type, customers.c.customer_code
-        ).where(customers.c.id.in_(customer_ids))).mappings().all()
-    profiles = {row["id"]: row for row in customer_rows}
-    return [dict(row) | {
-        "customer_name": profiles.get(row["customer_id"], {}).get("full_name", "—"),
-        "customer_code": profiles.get(row["customer_id"], {}).get("customer_code"),
-        "customer_mobile": profiles.get(row["customer_id"], {}).get("mobile"),
-        "customer_email": profiles.get(row["customer_id"], {}).get("email"),
-        "customer_type": profiles.get(row["customer_id"], {}).get("customer_type", "INDIVIDUAL"),
-    } for row in rows]
-
-
-@app.get("/api/branches/{branch}/cases")
-def list_cases(branch: int, user: Actor):
-    branch_access(user, branch)
-    query, cases = case_query()
-    loan_numbers = table("los", "loan_numbers")
-    with database("los").connect() as connection:
-        rows = connection.execute(query.where(cases.c.branch_id == branch).order_by(cases.c.id.desc())).mappings().all()
-        numbers = connection.execute(select(loan_numbers.c.application_id, loan_numbers.c.loan_number,
-            loan_numbers.c.status).where(loan_numbers.c.branch_id == branch)).mappings().all()
-    by_application = {row["application_id"]: row for row in numbers}
-    return [dict(row) | {"loan_number": by_application.get(row["id"], {}).get("loan_number"),
-        "loan_number_status": by_application.get(row["id"], {}).get("status")}
-        for row in include_customer_names(rows)]
-
-
 def product_configuration_message(record):
     return (f"Product {record['product_code']}/{record.get('sub_product_code') or 'STANDARD'} "
             "has no active, effective, approved configuration. Ask the product administrator "

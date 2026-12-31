@@ -102,3 +102,12 @@ def test_legacy_case_read_only_when_product_unavailable(monkeypatch):
     monkeypatch.setattr(api, "calculate_fee_breakup", lambda *args: None)
     assert not api.read_case_detail(2, "APP-DEMO-005", 7).get("product_configuration_unavailable")
     engine.dispose()
+
+
+def test_case_register_route_is_registered_once(monkeypatch):
+    api = isolated_case_api(monkeypatch)
+    routes = [route for route in api.app.routes
+              if getattr(route, "path", None) == "/api/branches/{branch}/cases"
+              and "GET" in getattr(route, "methods", set())]
+    assert len(routes) == 1
+    assert routes[0].endpoint is api.list_cases

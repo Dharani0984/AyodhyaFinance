@@ -34,7 +34,7 @@ def normalize_document_code(value):
 FIELD_METADATA = {
     "full_name": ("Borrower", "field-full_name"), "mobile": ("Borrower", "field-mobile"),
     "email": ("Borrower", "field-email"), "date_of_birth": ("Borrower", "field-date_of_birth"),
-    "pan": ("Borrower", "field-pan"), "pan_number": ("Borrower", "field-pan"),
+    "pan": ("Borrower", "field-pan"),
     "pan_number": ("Borrower", "field-pan_number"), "aadhaar_last_four": ("Borrower", "field-aadhaar_last_four"),
     "occupation": ("Borrower", "field-occupation"), "current_address": ("Borrower", "field-current_address"),
     "current_pincode": ("Borrower", "field-current_pincode"), "permanent_address": ("Borrower", "field-permanent_address"),

@@ -75,6 +75,41 @@ def databases(env, temporary):
                 raise RuntimeError("Check temporary schemas: " + ", ".join(failed))
 
 
+# Isolated E2E must never inherit a real provider or remote document store.
+# Child modules load backend/.env during import; disable that second load
+# after the parent has obtained the local database connection settings.
+def isolated_e2e_environment(source, temp):
+    env = {key: value for key, value in source.items()
+           if not key.upper().startswith(("SIGNDESK_", "EASEBUZZ_", "INTEGRATION_", "LOS_S3_", "AWS_"))
+           and not key.upper().endswith("_DATABASE_URL")}
+    env.update(
+        ENVIRONMENT="test",
+        PYTHON_DOTENV_DISABLED="1",
+        SESSION_SECRET=secrets.token_urlsafe(40),
+        SESSION_COOKIE_SECURE="0",
+        DEMO_EMPLOYEE_PASSWORD=secrets.token_urlsafe(20),
+        MASTER_ENCRYPTION_KEY=Fernet.generate_key().decode(),
+        INTEGRATION_ADAPTER_ENCRYPTION_KEY=Fernet.generate_key().decode(),
+        DOCUMENT_STORAGE_PATH=str(Path(temp) / "legacy"),
+        LOS_PRIVATE_DOCUMENT_ROOT=str(Path(temp) / "private"),
+        LOS_S3_BUCKET="",
+        AWS_EC2_METADATA_DISABLED="true",
+        SIGNDESK_ENVIRONMENT="LOCAL",
+        SIGNDESK_LOCAL_MODE="MOCK",
+        SIGNDESK_UAT_MODE="DISABLED",
+        SIGNDESK_PRODUCTION_MODE="DISABLED",
+        EASEBUZZ_MODE="MOCK",
+        PLAYWRIGHT_SKIP_BACKEND="0",
+        LOS_E2E="1",
+        PATH=str(Path(sys.executable).parent) + os.pathsep + env.get("PATH", ""),
+    )
+    for provider in ("AADHAAR", "PAN", "BANK_ACCOUNT", "CREDIT_BUREAU",
+                     "BANK_STATEMENT", "CERSAI", "PAYOUT"):
+        env[f"INTEGRATION_{provider}_MODE"] = "MOCK"
+    env.pop("RESET_DEMO_PASSWORDS", None)
+    return env
+
+
 def main(action):
     load_dotenv(ROOT / "backend/.env")
     env = os.environ.copy()
@@ -91,11 +126,7 @@ def main(action):
     test = action == "e2e"
     with tempfile.TemporaryDirectory() as temp:
         if test:
-            env.update(ENVIRONMENT="test", SESSION_SECRET=secrets.token_urlsafe(40),
-                       SESSION_COOKIE_SECURE="0", DEMO_EMPLOYEE_PASSWORD=secrets.token_urlsafe(20),
-                       INTEGRATION_ADAPTER_ENCRYPTION_KEY=Fernet.generate_key().decode(),
-                       LOS_PRIVATE_DOCUMENT_ROOT=temp, PLAYWRIGHT_SKIP_BACKEND="0", LOS_E2E="1",
-                       PATH=str(Path(sys.executable).parent) + os.pathsep + env["PATH"])
+            env = isolated_e2e_environment(env, temp)
         with databases(env, test):
             migrate(env)
             if test:
