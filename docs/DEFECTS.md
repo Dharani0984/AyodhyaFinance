@@ -640,3 +640,16 @@ Existing customer screenshots showed earlier split-flow Sanction evidence,
 not a completed consolidated signed pack. New UI restores configuration
 access but does not transform an earlier case or replace approved legal
 source material. Windows/manual checks and full lead-to-payout remain pending.
+
+### Step 10 — hosted acceptance evidence follow-up
+
+| ID | Severity | Verification | Status |
+| --- | --- | --- | --- |
+| E2E10-06 | High | CI run 52943578722 isolated MySQL 8.4.13 migration, duplicate-safe seed, Chromium lifecycle. | Verified: 70 passed, 0 failed, 0 skipped, 2.0m. |
+| E2E10-07 | Medium | Same hosted run includes three-width document selector and keyboard focus regression. | Verified in hosted browser. |
+| E2E10-08 | High | Same hosted run includes real Documents catalogue and reachable PDF rules/template library navigation. | Reachability verified; approved legal content and real mapping/issuance acceptance remain open. |
+| E2E10-09 | Medium | Same hosted run includes borrower audit reason, autosave readback and Application submission. | Verified in hosted browser. |
+| E2E10-10 | High | Existing live synthetic lead test stops at Pre-Ops entry/partial document review; later stage browser fixtures mock API and post-sanction API regression uses SQLite. | Open: continuous real-MySQL lead-to-payout and scenario matrix, without real customer data or provider calls in CI. |
+
+Windows local MySQL, actual legal documents, provider contracts and full
+business acceptance remain open; no production-readiness claim.

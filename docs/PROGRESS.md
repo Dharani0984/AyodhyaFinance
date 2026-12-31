@@ -1807,3 +1807,42 @@ Scope: shared global navigation only, not full mobile case-stage or login redesi
   new hosted CI needed. Ruff F821/F401 and compileall pass; full Ruff
   remains 597. Text integrity scan before/after commit. No actual
   approved source, provider acceptance or full workflow sign-off.
+
+### Step 10 — hosted MySQL rerun and acceptance evidence audit (2026-12-31)
+
+- Verified development `c04e582226a7e3c7edfe4c8bea2b0ac623c92535`
+  tree `3ba09c6bb9d38718451f6256f16f19386ec36a7d`, matching
+  the previously locally verified source. GitHub Actions run 52943578722,
+  isolated-mysql-e2e job 163915531893 completed successfully on MySQL
+  8.4.13. All ten module migration configurations ran; first synthetic
+  seed created 221 records, second created 0 and updated 0. Browser
+  suite: 70 passed in 2.0m, no failures/skips, one worker; service
+  cleanup successful. Regressions E2E10-07 and E2E10-09 passed and the
+  actual Documents master navigation test passed. Windows CI test job
+  163915531433 also completed successfully: pytest 500 passed, 24
+  warnings, 8 subtests passed (284.63s); Vitest 305 passed across 47
+  files; build passed (3.83s); Ruff F821/F401 and pre/post 564-file
+  text integrity checks passed. Windows CI does not connect to MySQL.
+- Coverage audit: seed-login.spec.js uses the actual server/DB for a
+  synthetic lead conversion, registered-customer persistence, application
+  documents/mapping, audit reason autosave, query clearance, PSR,
+  sales submission to Pre-Ops and a canonical document review.
+  preops-workflow.spec.js and credit/post-sanction workspace scenarios
+  use mocked HTTP responses; the parameterized
+  test_manual_sanction_acceptance_api.py exercises actual API routes
+  with SQLite, substituted dependencies and mock adapters. Do not
+  represent 70 browser passes as all-real lead-to-payout.
+- Remaining technical coverage: extend real-DB synthetic cases through
+  Pre-Ops, Credit, Pre-Sanction, Sanction, Post-Ops, QC and Disbursal;
+  include failure/retry and role separation, never real provider calls
+  in automated CI. For actual legal/business acceptance, request the
+  approved blank/editable LD-14 and field/conditional clause mappings,
+  approved corrected Kotak form plus plan/consent mapping, current
+  SignDesk and Easebuzz sandbox contracts (no credentials in repository).
+  Existing signed historic cases are not converted; no fabricated
+  approvals or legal documents. Windows local MySQL remains separate.
+  No UAT/production deployment. Step 10 remains in progress.
+- Documentation-only evidence update; application code, schema, test
+  scripts and provider settings unchanged. The preceding local test
+  evidence and hosted MySQL run apply to the unchanged executable tree;
+  no new application test pass is claimed for this documentation edit.

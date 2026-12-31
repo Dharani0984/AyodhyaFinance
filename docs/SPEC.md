@@ -1280,3 +1280,20 @@ The actual MySQL application acceptance fixture must enter an audit change
 reason when modifying the prefilled registered borrower section; verify
 persisted data after autosave, retaining existing authorization and
 change-audit requirements.
+
+### Step 10 — acceptance evidence boundaries and outstanding inputs
+
+CI may report the isolated MySQL migration/seed/browser inventory green
+without certifying a continuous real-DB lead-to-payout workflow. Distinguish
+actual server/database browser execution, fixture-response UI tests,
+SQLite API regressions, and authorized vendor sandbox acceptance in
+release evidence. Demonstrate real-DB synthetic stage transitions and
+maker/checker/failure paths without bypassing authorizations or making
+external provider calls. Do not reuse historic signed copies as approved
+blank templates or convert existing cases automatically. Actual legal
+acceptance requires the approved blank LD-14 and declared field/conditional
+mappings, corrected approved Kotak form and option mapping, and the
+current approved SignDesk/Easebuzz sandbox interface contracts before
+their corresponding integrations can be certified. Store no credentials
+or actual customer documents in source or CI. Step 10 does not authorize
+UAT or production deployment.
