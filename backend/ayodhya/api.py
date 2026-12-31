@@ -54,7 +54,7 @@ from app.modules.product_policy.public import (
     ProductUnavailable, reconcile_policy_snapshots, subscribe_snapshot_consumer,
 )
 from app.shared.maker_checker import register_approval_handler, request_change
-from app.modules.lms.public import create_router as create_lms_router
+from app.modules.lms.public import create_router as create_lms_router, subscribe_boarding_consumer, reconcile_boarding_batch
 
 app = FastAPI(title="Ayodhya Finance LOS")
 logger = logging.getLogger("ayodhya.api")
@@ -71,6 +71,12 @@ async def _allocation_maintenance_loop():
             raise
         except Exception:
             logger.exception("Allocation maintenance cycle failed")
+        try:
+            await asyncio.to_thread(reconcile_boarding_batch)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.warning("LMS reconciliation unavailable: %s", type(exc).__name__)
 
 
 @app.on_event("startup")
@@ -90,6 +96,10 @@ async def start_allocation_maintenance():
         logger.info("Reconciled missing Credit workspace owners: %s", repaired)
     except Exception:
         logger.exception("Could not reconcile missing Credit workspace owners at startup")
+    try:
+        await asyncio.to_thread(reconcile_boarding_batch)
+    except Exception as exc:
+        logger.warning("LMS reconciliation unavailable at startup: %s", type(exc).__name__)
     if _allocation_maintenance_task is None or _allocation_maintenance_task.done():
         _allocation_maintenance_task = asyncio.create_task(_allocation_maintenance_loop())
 
@@ -123,6 +133,7 @@ event_bus.subscribe(NOTIFICATION_REQUESTED, NOTIFICATION_REQUESTED_VERSION, cons
 subscribe_audit_consumer()
 subscribe_snapshot_consumer()
 subscribe_loan_number_consumer()
+subscribe_boarding_consumer()
 register_approval_handlers()
 
 

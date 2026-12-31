@@ -61,7 +61,7 @@ def identity_db(tmp_path, monkeypatch):
     return engine
 
 
-def test_lms_api_distinguishes_los_only_and_mixed_branch(identity_db):
+def test_lms_api_distinguishes_los_only_and_mixed_branch(identity_db, lms_db):
     who = [1]
     app = FastAPI()
     app.include_router(router.create_router(lambda: who[0]))
@@ -69,7 +69,8 @@ def test_lms_api_distinguishes_los_only_and_mixed_branch(identity_db):
     result = client.get("/api/lms/workspace")
     assert result.status_code == 200
     assert [row["id"] for row in result.json()["branches"]] == [1]
-    assert result.json()["loan_boarding_available"] is False
+    assert result.json()["loan_boarding_available"] is True
+    assert result.json()["summary"] == {"live_accounts": 0, "test_accounts": 0, "boarding_issues": 0}
     assert client.get("/api/lms/workspace?branch_id=3").status_code == 403
     who[0] = 2
     assert client.get("/api/lms/workspace").status_code == 403
@@ -93,7 +94,7 @@ def test_existing_los_branch_helper_filters_lms_roles(identity_db):
     assert identity_service.role_codes(3) == {"BM", "LMS_COLLECTION_EXECUTIVE"}
 
 
-def test_real_cookie_guard_blocks_lms_session_from_los_routes(identity_db, monkeypatch):
+def test_real_cookie_guard_blocks_lms_session_from_los_routes(identity_db, lms_db, monkeypatch):
     monkeypatch.setenv("SESSION_SECRET", "synthetic-test-session-secret-only-12345678")
     app = FastAPI()
     app.middleware("http")(module_access.guard_los_request)

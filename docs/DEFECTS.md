@@ -513,3 +513,9 @@ MySQL and remaining stage/role/substep acceptance remain open.
 - Windows/MySQL migration, demo seed and integrated real-database browser login remain unverified in the Linux test environment; run the local setup/migration and isolated E2E scripts before promoting the branch.
 - Region/cluster/head office LMS roles are explicit branch grants, not hierarchy-wide automatic scope; region/cluster filters and automatic expansion are a later business decision. No financial workflows or bureau submission are enabled yet.
 - Future phases must implement transaction-specific authorization, loan boarding, ledger, receipt/reversal, allocation, bank reconciliation and provider/bureau contracts. No live credentials, provider calls or deployments in Phase 1.
+
+## LMS Phase 2 — limitations / verification
+
+- LOS payout provider is MOCK-only by existing design; no real bank payout confirmation API/transport or production LMS boarding is enabled. A live provider and its reconciliation contract require separate approval and tests.
+- Existing legacy disbursements without the committed versioned payout events are not migrated automatically. Old events missing customer identity, final schedule, or other mandatory evidence remain blocked. Do not invent missing evidence or regenerate approved documents solely to force boarding. Historical party snapshots may predate full multi-party event projection; corrections require reviewed source evidence.
+- Windows/MySQL migration, actual connected LOS full workflow to LMS, and live data are unverified here. The automated backend tests use SQLite with actual migration, stored source read, production consumer and actual LOS event producer; browser tests use HTTP fixtures unless otherwise indicated. Ledger balances, dates, payments and compliance reports remain later phases.

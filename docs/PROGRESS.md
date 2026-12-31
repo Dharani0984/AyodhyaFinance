@@ -1403,3 +1403,11 @@ Implemented the independent LMS workspace, scoped server-side access and role ca
 Verification: focused LMS/architecture tests, full backend/frontend, build, Ruff (F821/F401), migration and browser results are recorded below. Browser tests use mocked HTTP responses unless explicitly noted; no production or UAT changes.
 
 Results (local Linux, Phase 1): 509 backend tests passed (8 subtests; 20 warnings); 259 frontend tests passed (47 files); production build passed (chunk-size warning); Ruff F821/F401 and Python compile passed; Playwright 37 passed, 4 skipped (real MySQL), including LMS-only navigation and 1366/1536/1920/390 px no-horizontal-overflow checks. SQLite identity upgrade reached `0007_lms_roles` (11 roles, no assignments) and independent LMS upgrade reached `lms_0001_baseline`. Windows/MySQL/real end-to-end and hosted CI remain unverified. No UAT/production deployment.
+
+## LMS Phase 2 — committed payout boarding
+
+Audit: the modern LOS payout stores durable event intents, with a stable key and post-disbursement document gate. The older compatibility payout emits only a minimal event lacking LAN/terms and verified payout evidence. Reused the modern contract, existing workflow/approval and identity boundaries, no duplicate payment path.
+
+Added the LMS migration, snapshot validation and immutable account repository, exact event replay/concurrent collision protection, bounded recovery sweep and diagnostic issues, branch-scoped API/list/details, all-party projection for newly generated events, and test/live separation. No legacy data rewritten; no production transport or deploy. Loan ledger and collections remain future work.
+
+Final local Linux results: backend 537 passed (105 warnings; 8 subtests passed), including 45 focused LMS/architecture tests. Frontend 260 passed across 47 files; build passed (existing chunk-size warning). Playwright initial full run: 32 passed, 5 failed on LOS timeouts, 4 skipped (real MySQL); all 5 failed tests passed on isolated single-worker retry. LMS list/detail/issue navigation passed at 1366/1536/1920/390 px with mocked HTTP. Windows/MySQL, actual provider payout, production boarding and hosted CI are unverified. Phase 3 not started.

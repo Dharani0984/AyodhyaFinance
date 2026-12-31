@@ -35,9 +35,9 @@ from app.modules.product_policy.public import (
 from app.shared.db import database, table
 from app.shared.events.bus import event_bus
 from app.shared.events.contracts import (
-    ACCOUNTS_DISBURSEMENT_POSTED, ACCOUNTS_DISBURSEMENT_POSTED_VERSION,
-    DISBURSEMENT_COMPLETED, DISBURSEMENT_COMPLETED_VERSION,
-    LOAN_READY_FOR_BOARDING, LOAN_READY_FOR_BOARDING_VERSION,
+    ACCOUNTS_DISBURSEMENT_POSTED,
+    DISBURSEMENT_COMPLETED,
+    LOAN_READY_FOR_BOARDING,
     AccountsDisbursementPostedV1, DisbursementCompletedV1,
     LoanReadyForBoardingV1, NOTIFICATION_REQUESTED,
     NOTIFICATION_REQUESTED_VERSION, NotificationRequestedV1,
@@ -2701,49 +2701,14 @@ def create_post_sanction_router(actor_dependency):
         require_pinned_owner(record, user)
 
     def build_payout_events(record, user, state, proposal, result, schedule, context):
-        fee = proposal["fee_breakup"]
-        stamp = now().isoformat()
-        base = {"application_id": record["id"], "application_number": record["application_number"],
-                "branch_id": record["branch_id"], "occurred_at": stamp, "simulated": True}
-        gross = str(fee["gross_sanctioned_amount"])
-        net = str(fee["net_disbursal"])
-        gst = str(sum((Decimal(str(line.get("gst",0))) for line in fee.get("charges",[])),Decimal("0.00")))
-        product = {"product_code": record["product_code"], "sub_product_code": record["sub_product_code"] or "STANDARD"}
-        parties = [{"role": item["role"], "name": item["name"]} for item in context.get("signers", [])
-                   if item.get("role") in {"borrower","co_borrower","guarantor"} and item.get("name")]
-        mandate = state.get("enach") or {}
-        fallback = state.get("fallback_payment") or {}
-        mandate_summary = {"status": mandate.get("status"), "mode": mandate.get("mode"),
-            "reference": mandate.get("mandate_reference"), "umrn": mandate.get("umrn"),
-            "fallback": fallback.get("mode") if fallback.get("status") == "APPROVED" else None}
-        # Do not invent UMRN for a test mandate.
-        if mandate.get("mode") == "MOCK":
-            mandate_summary["umrn"] = None
+        from app.modules.los.services.lms_boarding_source import build_payout_event_intent
         source_id = record.get("sourcing_employee_id") or record.get("sourced_by_user_id")
-        source = employee_snapshot(user,record["branch_id"],source_id) if source_id else None
-        branch = branch_snapshot(user,record["branch_id"])
-        suffix = result["idempotency_key"]
-        accounts = AccountsDisbursementPostedV1(**base,event_id=f"{suffix}:accounts",
-            gross_sanctioned_amount=gross, fee_lines=fee.get("charges",[]),
-            total_fees=str(fee.get("total_fees",fee.get("total_charges"))),total_gst=gst,
-            net_disbursal=net,utr=result["utr"])
-        completed=DisbursementCompletedV1(**base,**product,event_id=f"{suffix}:disbursement",
-            branch_name=(branch or {}).get("name"), sourcing_employee_id=source_id,
-            sourcing_employee_name=(source or {}).get("full_name"),
-            sourcing_employee_role=",".join(sorted(role_codes(source_id,record["branch_id"]))) if source_id else None,
-            product_name=record["product"].get("product_name"), tenure_months=int(state["sanction"]["tenure_months"]),
-            annual_interest_rate=str(state["sanction"]["annual_interest_rate"]), repayment_schedule=schedule.get("schedule",[]),
-            gross_sanctioned_amount=gross,fee_lines=fee.get("charges",[]),total_gst=gst,net_disbursal=net,
-            utr=result["utr"],bank_details_reference=hashlib.sha256(proposal["account_reference"].encode()).hexdigest(),
-            beneficiary_name=proposal["beneficiary_name"],disbursement_date=proposal["disbursement_date"],
-            parties=parties,mandate=mandate_summary)
-        customer_number = (context.get("template_values", {}).get("application") or {}).get("customer_number")
-        boarding=LoanReadyForBoardingV1(**base,**product,event_id=f"{suffix}:boarding",parties=parties,mandate=mandate_summary,
-            loan_number=context.get("loan_number"), customer_id=record.get("customer_id"), customer_number=customer_number)
-        return [{"name":name,"version":version,"payload":payload.model_dump(mode="json"),"status":"PENDING"}
-                for name,version,payload in ((ACCOUNTS_DISBURSEMENT_POSTED,ACCOUNTS_DISBURSEMENT_POSTED_VERSION,accounts),
-                    (DISBURSEMENT_COMPLETED,DISBURSEMENT_COMPLETED_VERSION,completed),
-                    (LOAN_READY_FOR_BOARDING,LOAN_READY_FOR_BOARDING_VERSION,boarding))]
+        source = employee_snapshot(user, record["branch_id"], source_id) if source_id else None
+        branch = branch_snapshot(user, record["branch_id"])
+        source_role = ",".join(sorted(role_codes(source_id, record["branch_id"]))) if source_id else None
+        return build_payout_event_intent(record, state, proposal, result, schedule, context,
+                                         stamp=now().isoformat(), source_id=source_id,
+                                         source=source, branch=branch, source_role=source_role)
 
     def generate_payout_documents(record, user):
         application_id = record["id"]

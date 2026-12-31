@@ -1,4 +1,5 @@
 """Stable LOS interface for event consumers and other modules."""
+from app.modules.los.services.lms_boarding_source import boarding_candidates
 from app.modules.los.services.branch_reference_service import handle_branch_changed_v1
 
 from app.modules.los.services.nominee import downstream_nominee
@@ -252,7 +253,7 @@ def load_document_context(application_id, user_id):
 
 __all__ = ["current_revision_time", "current_revision", "downstream_nominee", "create_application_stage_router", "create_credit_workflow_router", "create_allocation_router",
            "create_post_sanction_router", "handle_branch_changed_v1", "load_document_context",
-           "get_loan_number", "subscribe_loan_number_consumer", "open_branch_employee_cases"]
+           "get_loan_number", "subscribe_loan_number_consumer", "open_branch_employee_cases", "boarding_candidates"]
 
 
 def open_branch_employee_cases(employee_id: int, branch_id: int):
