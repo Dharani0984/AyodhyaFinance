@@ -1102,3 +1102,30 @@ Pending/timeout/success cannot create another payment; successful payment
 output generation/event publication retry remains a separate action.
 Read-only account reference display is masked. No actual bank/provider
 transport, business policy, authority or schema changes.
+
+### Step 8 — Credit and Pre-Sanction final screening increment
+
+Credit case state is scoped to the application identifier: switching cases
+unmounts the previous drafts and prevents a late response from displaying
+the previous case's evidence in the new one. Recommendation and deviation
+decision controls explain the applicable prerequisite through a linked
+accessible description. Recommendations require explicit 2–1000 character
+remarks and an active configured rejection reason for rejection, selected
+from the server-provided options rather than a browser prompt. Current
+non-approved deviations are not considered complete. Existing assigned
+analyst, routing, checker and server policy gates are retained.
+
+Pre-Sanction Conditions Review requires at least one complete valid
+condition and explicit 2–1000 character remarks, consistent with the
+existing endpoint. Masters template values are read-only and resolved from
+the active configured template; additional conditions can be removed from
+the unsaved draft. Super Admin visibility alone does not confer the
+Pre-Sanction write role; read-only views explain why submission is absent
+and display recorded conditions. No new business policy, database schema,
+authority or external service integration is introduced.
+
+Step 8 verification is incremental: automated screen fixtures establish
+coverage across the principal stage workspaces, not every possible product,
+role, data combination, disabled control or physical device. Windows/MySQL,
+actual provider and legal evidence, exhaustive accessibility and end-to-end
+acceptance remain separate work.

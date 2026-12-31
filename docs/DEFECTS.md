@@ -548,3 +548,17 @@ full end-to-end acceptance remain open.
 Actual repayment calendar, amount authority, server hash matching, provider/
 bank outcome, Windows/MySQL and genuine end-to-end payout remain server/live
 acceptance work; no policy changes.
+
+### Step 8 — Credit and Pre-Sanction screen audit
+
+| ID | Severity | Reproduction | Status |
+| --- | --- | --- | --- |
+| UI8-61 | High | Rerender Credit workspace for another application while the second case is loading. The old case's details and editable remarks can remain visible. | Case-keyed workspace; old draft/evidence is not rendered into the replacement application. Regression verifies loading and fresh remarks. |
+| UI8-62 | Medium | Credit Recommendation allows one-character or whitespace remarks and rejection uses an unvalidated native prompt. | Linked reasons, trimmed valid remarks, configured active rejection reason selector; existing server routing and authority unchanged. |
+| UI8-63 | Medium | A Credit deviation decision/reopen is disabled without a linked reason; a non-approved status outside the enumerated statuses could appear complete. | Linked reasons, comment length/active reason checks, non-approved current deviation status remains a blocker. |
+| UI8-64 | High | In Pre-Sanction, add a blank condition and enter review remarks; submission is enabled despite missing description/owner/due stage. Template inputs appear editable even though the server uses Masters values. | Validate condition fields and remarks before submission; fixed template fields read-only, remove unsaved condition, linked blocker. |
+| UI8-65 | Medium | Super Admin without matching Pre-Sanction role sees write controls or a non-current Conditions Review has no informative read-only body. | Use server-reported case roles; matching role gate and read-only recorded conditions. |
+
+Remaining acceptance: every disabled control and role/product permutation,
+real devices, Windows/MySQL, genuine provider evidence and actual lead-to-
+payout chain. Current full Ruff baseline is not clean.

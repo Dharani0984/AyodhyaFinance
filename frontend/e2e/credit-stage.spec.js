@@ -37,7 +37,17 @@ for(const scenario of ['credit','presanction'])test(scenario==='credit'?'Credit 
     await expect(page.getByRole('button',{name:'Add condition'})).toBeVisible();
     await expect(page.getByRole('button',{name:'Complete conditions review'})).toBeDisabled();
     await expect(page.getByText('Add at least one condition before completing review.')).toBeVisible();
+    await page.getByRole('button',{name:'Add condition'}).click();
+    await page.getByLabel('Review remarks').fill('Reviewed synthetic condition');
+    await expect(page.getByRole('button',{name:'Complete conditions review'})).toHaveAccessibleDescription(/Condition 1 requires/);
+    await page.getByLabel('Description').fill('Synthetic evidence');
+    await page.getByLabel('Owner role').fill('POSTOPS');
+    await page.getByLabel('Due stage').fill('Post-Ops');
+    await expect(page.getByRole('button',{name:'Complete conditions review'})).toBeEnabled();
     await checkCaseLayout(page,'Pre-Sanction','Conditions Review',width=>test.info().outputPath('presanction-'+width+'.png'));
+    await page.getByRole('button',{name:'Remove condition 1'}).click();
+    await expect(page.getByRole('button',{name:'Complete conditions review'})).toBeDisabled();
+
     return;
   }
 

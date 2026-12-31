@@ -178,3 +178,79 @@ it('offers a safe completion action for a current deviation stage with no pendin
   await waitFor(()=>expect(request).toHaveBeenCalledWith('/los/credit/cases/1/deviations/complete',{},'POST'));
   await waitFor(()=>expect(navigate).toHaveBeenCalledWith('Recommendation'));
 });
+
+it('explains missing recommendation remarks and requires an active rejection reason',async()=>{
+  const data={...caseDetails,step:'Recommendation',assigned_analyst_id:7,appraisals:[{id:1,version:1}]};
+  const request=vi.fn(async(path,payload,method)=>method==='POST'?{status:'PENDING_CHECKER'}:path.endsWith('/cases/1')?data:{rejection_reasons:[{code:'POLICY',label:'Policy mismatch'}]});
+  render(<CreditWorkspace request={request} applicationId={1} stage="Credit" step="Recommendation" session={{employee_id:7,role_codes:['CREDIT_ANALYST']}}/>);
+  const approve=await screen.findByRole('button',{name:'Send to Credit Approval'});
+  const reject=screen.getByRole('button',{name:'Reject'});
+  expect(approve.disabled).toBe(true);
+  expect(document.getElementById(approve.getAttribute('aria-describedby')).textContent).toMatch(/two characters/);
+  fireEvent.change(screen.getByLabelText('Remarks'),{target:{value:' x '}});
+  expect(approve.disabled).toBe(true);
+  fireEvent.change(screen.getByLabelText('Remarks'),{target:{value:' Evidence reviewed '}});
+  expect(approve.disabled).toBe(false);
+  expect(reject.disabled).toBe(true);
+  expect(document.getElementById(reject.getAttribute('aria-describedby')).textContent).toMatch(/active Credit rejection reason/);
+  await screen.findByRole('option',{name:'Policy mismatch'});
+  fireEvent.change(screen.getByLabelText('Credit rejection reason'),{target:{value:'POLICY'}});
+  fireEvent.click(reject);
+  await waitFor(()=>expect(request).toHaveBeenCalledWith('/los/credit/cases/1/recommendation',{decision:'REJECT',remarks:'Evidence reviewed',reason_code:'POLICY'},'POST'));
+});
+
+it('requires complete manual conditions and valid remarks before submission',async()=>{
+  const data={...caseDetails,stage:'Pre-Sanction',step:'Conditions Review',roles:['PRESANCTION']};
+  const request=vi.fn(async()=>data);
+  render(<CreditWorkspace request={request} applicationId={1} stage="Pre-Sanction" step="Conditions Review" session={{role_codes:['PRESANCTION']}}/>);
+  const submit=await screen.findByRole('button',{name:'Complete conditions review'});
+  const reason=()=>document.getElementById(submit.getAttribute('aria-describedby'))?.textContent;
+  expect(reason()).toMatch(/Add at least one/);
+  fireEvent.click(screen.getByRole('button',{name:'Add condition'}));
+  fireEvent.change(screen.getByLabelText('Review remarks'),{target:{value:'Reviewed'}});
+  expect(submit.disabled).toBe(true);
+  expect(reason()).toMatch(/Condition 1 requires/);
+  fireEvent.change(screen.getByLabelText('Description'),{target:{value:'Synthetic evidence'}});
+  fireEvent.change(screen.getByLabelText('Owner role'),{target:{value:'POSTOPS'}});
+  fireEvent.change(screen.getByLabelText('Due stage'),{target:{value:'Post-Ops'}});
+  expect(submit.disabled).toBe(false);
+  fireEvent.click(submit);
+  await waitFor(()=>expect(request).toHaveBeenCalledWith('/los/credit/cases/1/conditions',{items:[{description:'Synthetic evidence',condition_type:'SANCTION',owner_role:'POSTOPS',due_stage:'Post-Ops'}],remarks:'Reviewed'},'POST'));
+});
+
+it('uses fixed template values and permits removing an accidental condition',async()=>{
+  const template={code:'T1',title:'Test template',description:'Configured evidence',condition_type:'SANCTION',owner_role:'POSTOPS',due_stage:'Post-Ops'};
+  const data={...caseDetails,stage:'Pre-Sanction',step:'Conditions Review',roles:['PRESANCTION'],condition_templates:[template]};
+  render(<CreditWorkspace request={vi.fn(async()=>data)} applicationId={1} stage="Pre-Sanction" step="Conditions Review" session={{role_codes:['PRESANCTION']}}/>);
+  fireEvent.click(await screen.findByRole('checkbox',{name:/Test template/}));
+  expect(screen.getByLabelText('Description').readOnly).toBe(true);
+  expect(screen.getByLabelText('Description').value).toBe('Configured evidence');
+  expect(screen.getByLabelText('Condition type').disabled).toBe(true);
+  fireEvent.click(screen.getByRole('button',{name:'Remove condition 1'}));
+  expect(screen.getByRole('checkbox',{name:/Test template/}).checked).toBe(false);
+});
+
+it('keeps Super Admin without Pre-Sanction authority read-only',async()=>{
+  const data={...caseDetails,stage:'Pre-Sanction',step:'Conditions Review',roles:['SUPER_ADMIN']};
+  render(<CreditWorkspace request={vi.fn(async()=>data)} applicationId={1} stage="Pre-Sanction" step="Conditions Review" session={{role_codes:['SUPER_ADMIN']}}/>);
+  expect(await screen.findByRole('heading',{name:'Conditions review · Read-only'})).toBeTruthy();
+  expect(screen.queryByRole('button',{name:'Complete conditions review'})).toBeNull();
+});
+
+it('does not display or submit a previous case draft when switching applications',async()=>{
+  let resolveNext;
+  const next=new Promise(resolve=>{resolveNext=resolve;});
+  const first={...caseDetails,step:'Recommendation',assigned_analyst_id:7,appraisals:[{version:1}]};
+  const second={...first,application_id:2,application_number:'APP-CREDIT-002'};
+  const request=vi.fn(async path=>path.endsWith('/cases/1')?first:path.endsWith('/cases/2')?next:{});
+  const props={request,stage:'Credit',step:'Recommendation',session:{employee_id:7,role_codes:['CREDIT_ANALYST']}};
+  const {rerender}=render(<CreditWorkspace {...props} applicationId={1}/>);
+  fireEvent.change(await screen.findByLabelText('Remarks'),{target:{value:'First case only'}});
+  rerender(<CreditWorkspace {...props} applicationId={2}/>);
+  expect(screen.queryByText(/APP-CREDIT-001/)).toBeNull();
+  expect(screen.queryByRole('button',{name:'Send to Credit Approval'})).toBeNull();
+  resolveNext(second);
+  await screen.findByText(/APP-CREDIT-002/);
+  expect(screen.getByLabelText('Remarks').value).toBe('');
+  expect(screen.getByRole('button',{name:'Send to Credit Approval'}).disabled).toBe(true);
+});

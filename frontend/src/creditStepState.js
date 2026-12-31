@@ -13,7 +13,7 @@ export function creditStepState(step,data={}) {
   const persisted=names.map(name=>data.step_state?.[name]).find(Boolean);
   const current=names.includes(data.step);
   const hasCam=Boolean(data.appraisals?.length);
-  const pending=(data.deviations||[]).some(item=>['PENDING','REJECTED','SENT_BACK'].includes(item.status))||Boolean(data.unrecorded_deviation_rules?.length);
+  const pending=(data.deviations||[]).some(item=>item.status!=='APPROVED')||Boolean(data.unrecorded_deviation_rules?.length);
   const recommendation=data.recommendation?.decision==='APPROVE';
   if(DONE.has(persisted)&&!(step==='Deviations'&&current))return {state:'Done',message:'This step is complete and read-only.',target:null};
   if(persisted==='Skipped'&&!(step==='Deviations'&&current))return {state:'Skipped',message:'This step was skipped by the approved workflow.',target:null};

@@ -1523,3 +1523,48 @@ Scope: shared global navigation only, not full mobile case-stage or login redesi
   backend Ruff remains 600 existing findings. Prior CI run still in
   progress at final check. Source integrity gate: 559 tracked text files
   in worktree/index/HEAD; publication requires matching remote tree.
+
+### Step 8 increment — Credit and Pre-Sanction screening (2026-12-31)
+
+- Verified development base `b1e65f6d6cffa1f79325c5065d75888a241a1c90`
+  and matching local base tree. Reviewed existing UI and Credit API contracts.
+- Scope: case-specific draft isolation, Credit recommendation/rejection and
+  deviation feedback, Pre-Sanction condition readiness and read-only review.
+  No backend, schema, business policy, provider or deployment change.
+- Principal screen coverage inventory (fixture browser and component tests,
+  not live UAT):
+
+  | Area | Existing automated evidence |
+  | --- | --- |
+  | Shared workspace, navigation, alerts and master drawers | case-detail-shell, action-alerts, admin-menu-groups and master component suites |
+  | Lead / Application | application-stage, case-detail-shell, onboarding and application components |
+  | Pre-Ops | preops-workflow and scrutiny/checklist components |
+  | Credit / Pre-Sanction | credit-stage, credit-analyst-cases, CAM, CreditApprovalWorkspace and CreditWorkspace suites |
+  | Sanction / Post-Ops / QC / Disbursal | post-sanction-workflow, PostSanctionWorkspace and VerificationChecklist suites |
+
+  The shared viewport contract checks 390, 680, 1366, 1536 and 1920 widths
+  for selected case screens; not every role, product, drawer or control.
+- New focused CreditWorkspace run: 19 passed, including a case switch,
+  active rejection reason, complete condition gate, template removal and
+  read-only authority. Backend full pytest: 494 passed, 20 warnings,
+  8 subtests in 36.18s. Full final verification below.
+- Manual Windows follow-up: from the existing clean checkout use
+  `git pull --ff-only origin development`, `npm --prefix frontend ci`,
+  activate existing virtual environment and run `.\scripts\test.ps1`.
+  Assigned Credit Analyst: inspect two synthetic cases, confirm remarks
+  do not carry over; valid recommendation, selected reason for rejection.
+  Routed checker: review deviation with comments and rejection reason.
+  Assigned Pre-Sanction operator: add incomplete condition, verify linked
+  blocker, complete and remove it; check fixed template and review remarks.
+  Super Admin without assigned role: read-only. Check five viewport widths.
+- Step 8 remains partial acceptance: exhaustive disabled-action and
+  accessibility audit, all product and role permutations, Windows/MySQL,
+  provider/legal and complete end-to-end scenarios are not established.
+  No Step 9, UAT or production deployment.
+- Final full Vitest: 293 passed in 46 files (29.50s). Full Playwright:
+  43 passed, 4 live MySQL skips, 0 failures (56.9s), including the updated
+  Pre-Sanction condition form at all five viewport widths in Chromium.
+  Production frontend build passed (3.46s; existing warnings). Ruff
+  F821/F401 and Python compileall passed; full backend Ruff remains 600
+  findings, unchanged. Source integrity scan: 559 tracked text files,
+  worktree/index/HEAD; publication requires matching remote tree.
