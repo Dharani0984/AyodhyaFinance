@@ -7,7 +7,7 @@ for(const scenario of ['credit','presanction'])test(scenario==='credit'?'Credit 
   const stages=[{code:'Application',label:'Application',sort_order:1,steps:[{code:'sales_submission',label:'Sales Submission',sort_order:1}]},{code:'Pre-Ops',label:'Pre-Ops',sort_order:2,steps:[{code:'document_scrutiny',label:'Document Scrutiny',sort_order:1}]},{code:'Credit',label:'Credit',sort_order:3,steps:creditSteps},{code:'Pre-Sanction',label:'Pre-Sanction',sort_order:4,steps:preSteps},...['Sanction','Post-Ops','QC','Disbursal'].map((label,index)=>({code:label,label,sort_order:index+5,steps:[{code:label.toLowerCase(),label:`${label} step`,sort_order:1}]}))];
   const session={employee_id:9,employee_code:'CREDIT09',full_name:'Credit Analyst',role_codes:['CREDIT','CREDIT_MANAGER'],permissions:[],branches:[1],review_roles:[[1,'CREDIT']]};
   const record={id:3,application_number:'APP-DEMO-003',customer_code:'CUS-ABCDEF123456',branch_id:1,branch_name:'Branch 1',product_code:'PERSONAL_EMPLOYEE',product_name:'Personal / Employee Loan',sub_product_code:'STANDARD',requested_amount:'300000',tenure_months:17,stage:'Credit',sub_stage:'Credit Allocation',status:'Pending Review',created_at:'2026-12-11T10:00:00Z',step_state:{}};
-  const credit={application_id:3,application_number:record.application_number,branch_id:1,stage:'Credit',step:'Credit Allocation',status:'Pending Review',requested_amount:'300000',tenure_months:17,product_code:'PERSONAL_EMPLOYEE',product_name:'Personal / Employee Loan',product_configuration:{credit_workspace:{enabled:true}},roles:['CREDIT'],analyst_candidates:[{id:9,employee_code:'CREDIT09',full_name:'Credit Analyst',role_code:'CREDIT',role_name:'Credit'}],bureau_summary:{score:710,active_loans:[],dpd:[],enquiries:[],written_off:false,settled:false},appraisals:[],deviations:[],conditions:[],assignments:[],condition_templates:[],step_state:{}};
+  const credit={application_id:3,application_number:record.application_number,branch_id:1,stage:'Credit',step:'Credit Allocation',status:'Pending Review',requested_amount:'300000',tenure_months:17,product_code:'PERSONAL_EMPLOYEE',product_name:'Personal / Employee Loan',product_configuration:{credit_workspace:{enabled:true}},roles:['CREDIT','CREDIT_MANAGER'],analyst_candidates:[{id:9,employee_code:'CREDIT09',full_name:'Credit Analyst',role_code:'CREDIT',role_name:'Credit'}],bureau_summary:{score:710,active_loans:[],dpd:[],enquiries:[],written_off:false,settled:false},appraisals:[],deviations:[],conditions:[],assignments:[],condition_templates:[],step_state:{}};
   if(scenario==='presanction'){
     Object.assign(session,{role_codes:['PRESANCTION'],review_roles:[[1,'PRESANCTION']]});
     Object.assign(record,{stage:'Pre-Sanction',sub_stage:'Conditions Review'});
@@ -92,7 +92,17 @@ for(const scenario of ['credit','presanction'])test(scenario==='credit'?'Credit 
     await expect(page.getByRole('heading',{name:heading,exact:true,...(['Recommendation','Deviations'].includes(step)?{level:2}:{})})).toBeVisible();
     if(step!=='Credit Allocation'){
       await expect(page.getByLabel('CIBIL score')).toHaveCount(0);
-      if(step==='Credit Approval') await expect(page.getByRole('heading',{name:'Required approval levels'})).toBeVisible();
+      if(step==='Credit Approval'){
+        await expect(page.getByRole('heading',{name:'Required approval levels'})).toBeVisible();
+        const approve=page.getByRole('button',{name:'Approve',exact:true});
+        await expect(approve).toHaveAccessibleDescription(/two characters/);
+        await page.getByLabel('Approval remarks').fill('Synthetic approval review');
+        await page.getByLabel('Sanction validity (days)').fill('0');
+        await expect(approve).toHaveAccessibleDescription(/1 to 3650 days/);
+        await page.getByLabel('Sanction validity (days)').fill('30');
+        await expect(approve).toBeEnabled();
+        await checkCaseLayout(page,'Credit',undefined,width=>test.info().outputPath('credit-approval-'+width+'.png'));
+      }
       else if(step==='Deviations') await expect(page.getByText('No pending deviations. Review the results before continuing.')).toBeVisible();
       else if(step==='Recommendation') await expect(page.getByRole('heading',{name:'Recommendation',exact:true,level:3})).toBeVisible();
     }

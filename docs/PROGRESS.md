@@ -1568,3 +1568,41 @@ Scope: shared global navigation only, not full mobile case-stage or login redesi
   F821/F401 and Python compileall passed; full backend Ruff remains 600
   findings, unchanged. Source integrity scan: 559 tracked text files,
   worktree/index/HEAD; publication requires matching remote tree.
+
+### Step 8 increment — Credit Approval decision recovery (2026-12-31)
+
+- Base remote `a4b66b43f861d1ebc2dac0aaa44a384a48d1792b` verified with
+  matching local tree; base GitHub CI run 52912166514 succeeded.
+- Audited Credit Approval and case-shell Sales Submission against the
+  existing FastAPI actions and server readiness rules. Resolved UI8-66
+  through UI8-70: removed generic mutation retry, separated delegation
+  errors, refreshed case before another decision after failure, guarded
+  successful submitted level, bounded decision/validation fields,
+  effective role/current state, and accessible Sales Submission blocker.
+- New focused CreditApprovalWorkspace tests include failed delegation,
+  failed response refresh (no duplicate mutation), input bounds and
+  active rejection reason, read-only role/terminal states and successful
+  level submission. No business policy, provider, backend or schema change.
+- Backend full pytest: 494 passed, 20 warnings, 8 subtests, 34.94s.
+  First full frontend and browser tests: 298 and 43 passed respectively,
+  four live MySQL skips. Final rerun below includes additional terminal
+  statuses and Application case-shell Sales Submission browser fixture.
+- Manual Windows follow-up: after `git pull --ff-only origin development`
+  and `npm --prefix frontend ci`, run `.\scripts\test.ps1` from the
+  existing configured checkout. Credit checker on synthetic case:
+  review valid CAM, invalid remarks/validity/rejection reason, delegation
+  failure, failed decision refresh, role denied, successful level movement,
+  no duplicate decision. Assigned Sales role: verify missing readiness
+  and complete requirements. Test 390, 680, 1366, 1536 and 1920.
+- Principal all-stage screen implementation has automated fixture
+  coverage; Step 8 acceptance is conditional, not exhaustive. User's
+  Windows/MySQL and actual role/device testing are still required; defer
+  vendor/legal and actual lead-to-payout acceptance to the authorized
+  integration/end-to-end work. No Step 9, UAT or production deployment.
+- Final full Vitest: 298 passed (46 files, 28.62s); final build passed
+  (3.14s, existing build warnings). The new Sales Submission browser
+  test initially targeted the default Borrower tab; corrected fixture
+  navigation, focused test passed, then repeated the complete suite.
+  Ruff F821/F401 and compileall passed; full Ruff baseline remains 600.
+  Final complete Playwright: 44 passed (57.5s); 4 skipped. No failed tests.
+  Text integrity: 559 tracked text files; scan worktree/index/HEAD.

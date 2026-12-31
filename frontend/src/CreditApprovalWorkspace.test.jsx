@@ -64,3 +64,76 @@ describe('CreditApprovalWorkspace',()=>{
     expect(screen.getByText('30 days')).toBeTruthy();
   });
 });
+
+it('never turns a failed delegation options request into an approval retry',async()=>{
+  const request=vi.fn(async path=>{
+    if(path.includes('/approval-delegates'))throw Error('Options unavailable');
+    return {items:[]};
+  });
+  render(<CreditApprovalWorkspace request={request} applicationId={1} data={data} session={{role_codes:['CREDIT_MANAGER'],employee_id:7}}/>);
+  fireEvent.change(await screen.findByLabelText('Approval remarks'),{target:{value:'Reviewed terms'}});
+  fireEvent.click(screen.getByRole('button',{name:'Set a dated delegation'}));
+  expect(await screen.findByText(/Delegate options could not be loaded/)).toBeTruthy();
+  expect(screen.queryByRole('button',{name:'Retry',exact:true})).toBeNull();
+  fireEvent.click(screen.getByRole('button',{name:'Close delegation'}));
+  fireEvent.click(screen.getByRole('button',{name:'Set a dated delegation'}));
+  await waitFor(()=>expect(request.mock.calls.filter(([path])=>path.includes('/approval-delegates'))).toHaveLength(2));
+  expect(request.mock.calls.some(([path])=>path.endsWith('/final-approval'))).toBe(false);
+});
+
+it('requires a fresh case check after an uncertain decision rather than retrying a write',async()=>{
+  const onUpdated=vi.fn().mockResolvedValue(undefined);
+  const request=vi.fn(async path=>{if(path.endsWith('/final-approval'))throw Error('Response unavailable');return {items:[]};});
+  render(<CreditApprovalWorkspace request={request} applicationId={1} data={data} session={{role_codes:['CREDIT_MANAGER'],employee_id:7}} onUpdated={onUpdated}/>);
+  fireEvent.change(await screen.findByLabelText('Approval remarks'),{target:{value:'Reviewed terms'}});
+  fireEvent.click(screen.getByRole('button',{name:'Approve'}));
+  const refresh=await screen.findByRole('button',{name:'Refresh case'});
+  const approve=screen.getByRole('button',{name:'Approve'});
+  expect(approve.disabled).toBe(true);
+  expect(document.getElementById(approve.getAttribute('aria-describedby')).textContent).toMatch(/Refresh the case/);
+  fireEvent.click(refresh);
+  await waitFor(()=>expect(approve.disabled).toBe(false));
+  expect(onUpdated).toHaveBeenCalledTimes(1);
+  expect(request.mock.calls.filter(([path])=>path.endsWith('/final-approval'))).toHaveLength(1);
+});
+
+it('blocks invalid decision remarks, days, and absent active rejection reason',async()=>{
+  const request=vi.fn().mockResolvedValue({items:[]});
+  render(<CreditApprovalWorkspace request={request} applicationId={1} data={data} session={{role_codes:['CREDIT_MANAGER'],employee_id:7}} rejectionOptions={[{code:'P',label:'Policy reason'}]}/>);
+  const approve=await screen.findByRole('button',{name:'Approve'});
+  const reject=screen.getByRole('button',{name:'Reject'});
+  const explain=button=>document.getElementById(button.getAttribute('aria-describedby')).textContent;
+  fireEvent.change(screen.getByLabelText('Approval remarks'),{target:{value:' x '}});
+  expect(explain(approve)).toMatch(/two characters/);
+  fireEvent.change(screen.getByLabelText('Approval remarks'),{target:{value:'Reviewed terms'}});
+  fireEvent.change(screen.getByLabelText('Sanction validity (days)'),{target:{value:'1.5'}});
+  expect(explain(approve)).toMatch(/whole-number/);
+  fireEvent.change(screen.getByLabelText('Sanction validity (days)'),{target:{value:'30'}});
+  expect(approve.disabled).toBe(false);
+  expect(explain(reject)).toMatch(/active rejection reason/);
+  fireEvent.change(screen.getByLabelText('Rejection reason'),{target:{value:'P'}});
+  expect(reject.disabled).toBe(false);
+});
+
+it('keeps the branch-specific role and terminal state read-only',async()=>{
+  const request=vi.fn().mockResolvedValue({items:[]});
+  const props={request,applicationId:1,session:{role_codes:['CREDIT_MANAGER'],employee_id:7}};
+  const {rerender}=render(<CreditApprovalWorkspace {...props} data={{...data,roles:['CREDIT']}}/>);
+  expect(await screen.findByText(/read-only for your role/)).toBeTruthy();
+  expect(screen.queryByLabelText('Approval remarks')).toBeNull();
+  for(const status of ['Lapsed','Completed','Declined']){
+    rerender(<CreditApprovalWorkspace {...props} data={{...data,status}}/>);
+    expect(screen.getByText(/not the active approval step/)).toBeTruthy();
+    expect(screen.queryByRole('button',{name:'Approve'})).toBeNull();
+  }
+});
+
+it('blocks repeat approval for the submitted level while waiting for new server state',async()=>{
+  const request=vi.fn(async path=>path.endsWith('/final-approval')?{status:'FORWARDED',next_role:'REGIONAL_CREDIT'}:{items:[]});
+  render(<CreditApprovalWorkspace request={request} applicationId={1} data={data} session={{role_codes:['CREDIT_MANAGER'],employee_id:7}}/>);
+  fireEvent.change(await screen.findByLabelText('Approval remarks'),{target:{value:'Reviewed terms'}});
+  fireEvent.click(screen.getByRole('button',{name:'Approve'}));
+  await screen.findByText(/Sent to Regional Credit Head/);
+  expect(screen.getByRole('button',{name:'Approve'}).disabled).toBe(true);
+  expect(request.mock.calls.filter(([path])=>path.endsWith('/final-approval'))).toHaveLength(1);
+});

@@ -1129,3 +1129,27 @@ coverage across the principal stage workspaces, not every possible product,
 role, data combination, disabled control or physical device. Windows/MySQL,
 actual provider and legal evidence, exhaustive accessibility and end-to-end
 acceptance remain separate work.
+
+### Step 8 — Credit Approval decision recovery and Application readiness
+
+The Credit Approval screen separates delegation errors from decision
+errors. A failed delegation lookup/save cannot retry a final approval.
+A failed approval response requires a fresh case check before a new
+explicit decision; refresh is a read operation, not a duplicate approval.
+After a successful decision, the submitted approval level remains blocked
+while refreshed state is outstanding. Decision drafts are reset when
+the pending approval level changes.
+
+Actions use the pending Credit Approval step, effective case role, existing
+maker/checker independence and known CAM/recommendation/deviation
+prerequisites. Decision remarks and sanction validity must satisfy the
+existing endpoint bounds; active rejection reason selection and send-back
+target are validated. Delegation requires an eligible listed employee,
+valid date range and reason. Terminal/current-stage and role-denied views
+are read-only. The server remains authoritative for delegation, approval
+chain, amount routing, current policy, locks and idempotent LAN issuance.
+
+The Application case-shell Sales Submission action links its disabled
+state to the server readiness registry result or readiness availability
+error. No new readiness rules, role/approval policy, backend, migration
+or provider behavior is introduced.

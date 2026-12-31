@@ -1,7 +1,7 @@
 import {test, expect} from '@playwright/test';
-import {syntheticDocumentPng,syntheticDocumentPdf} from './case-layout-checks.js';
+import {checkCaseLayout,syntheticDocumentPng,syntheticDocumentPdf} from './case-layout-checks.js';
 
-async function openCaseFixture(page,{extraDocuments=false}={}){
+async function openCaseFixture(page,{extraDocuments=false,salesSubmission=false}={}){
   const stages=[
     {code:'Application',label:'Application',sort_order:1,menus:[
       {code:'borrower',label:'Borrower details',screen_key:'Borrower',sort_order:1,active:true,submenus:[]},
@@ -22,6 +22,10 @@ async function openCaseFixture(page,{extraDocuments=false}={}){
     product_configuration:{required_documents:['aadhaar','pan','address_proof','photograph','salary_slips','employment_id']},
     document_checklist:[],
     stage:'Application',sub_stage:'Application Entry',status:'Draft',created_at:'2026-12-11T10:00:00Z',step_state:{'Lead Registration':'Completed','Application Entry':'In Progress'}};
+  if(salesSubmission){
+    stages[0].steps.push({code:'sales_submission',label:'Sales Submission',sort_order:4});
+    record.sub_stage='Sales Submission';
+  }
   await page.addInitScript(value=>localStorage.setItem('employee',JSON.stringify(value)),session);
   await page.route('**/api/**',async route=>{
     const path=new URL(route.request().url()).pathname;
@@ -30,6 +34,7 @@ async function openCaseFixture(page,{extraDocuments=false}={}){
     else if(path==='/api/workflow-master')body={configuration:{stages,products:{PERSONAL_LOAN:{stages,tabs:['Summary','Borrower','Documents','Timeline']}}},revision:1};
     else if(path==='/api/branches/1/cases')body=[record];
     else if(path==='/api/branches/1/cases/APP-DEMO-003')body=record;
+    else if(path==='/api/branches/1/cases/APP-DEMO-003/readiness'&&salesSubmission)body={ready:false,items:[{rule_code:'TEST',tab:'Documents',label:'Synthetic required document',done:false}]};
     else if(path==='/api/branches/1/cases/APP-DEMO-003/history')body=[];
     else if(path==='/api/branches/1/cases/APP-DEMO-003/sections'||path==='/api/branches/1/cases/APP-DEMO-003/queries')body=[];
     else if(path==='/api/branches/1/cases/APP-DEMO-003/documents')body=[{...document,review_status:documentReview},...(extraDocuments?[{...document,id:45,file_name:'Synthetic-long-document-name-for-mobile-preview.png',mime_type:'image/png',category:'photograph',review_status:'VERIFIED'},{...document,id:46,file_name:'Synthetic.txt',mime_type:'text/plain',review_status:'VERIFIED'}]:[])];
@@ -234,4 +239,15 @@ test('document checklist and preview remain usable at narrow and desktop widths'
     await imageButton.click({timeout:5000});
   }
   expect(pageErrors).toEqual([]);
+});
+
+
+test('Application case-shell submission explains incomplete readiness at five widths',async({page})=>{
+  await openCaseFixture(page,{salesSubmission:true});
+  await page.getByRole('button',{name:'Expand stage panel'}).click();
+  await page.getByRole('navigation',{name:'Case workflow stages'}).getByRole('button',{name:'Sales Submission',exact:true}).click();
+  const submit=page.getByRole('button',{name:'Submit to Pre-Ops'});
+  await expect(submit).toBeDisabled();
+  await expect(submit).toHaveAccessibleDescription('Complete the listed readiness requirements before submitting.');
+  await checkCaseLayout(page,'Application','Sales Submission',width=>test.info().outputPath('sales-readiness-'+width+'.png'));
 });

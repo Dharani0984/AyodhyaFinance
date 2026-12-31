@@ -1493,7 +1493,7 @@ function App() {
                 <span>{item.done?'Done':'Missing'} · {item.tab} · {item.label}</span>{!item.done&&<button type="button" className="text-button" onClick={()=>goToReadinessItem(item)}>Go to</button>}
               </li>)}</ul>
             </section>
-            <button className="accent" onClick={submitCase} disabled={busy||!canSubmitFromReadiness}>Submit to Pre-Ops <span aria-hidden="true">→</span></button>
+            <GuardedAction className="accent" onClick={submitCase} disabled={busy||!canSubmitFromReadiness} reason={busy?'Submission is in progress.':readinessState.error?'Application readiness is unavailable. Resolve the readiness error before submitting.':'Complete the listed readiness requirements before submitting.'}>Submit to Pre-Ops <span aria-hidden="true">→</span></GuardedAction>
           </>}
         </section>
         {isCurrentSubstage && detail.stage === 'Sanction' && detail.status === 'Awaiting Decision' && session?.review_roles?.some(([id,role]) => id === branch && role === 'SANCTION') &&

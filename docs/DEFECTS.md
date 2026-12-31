@@ -562,3 +562,18 @@ acceptance work; no policy changes.
 Remaining acceptance: every disabled control and role/product permutation,
 real devices, Windows/MySQL, genuine provider evidence and actual lead-to-
 payout chain. Current full Ruff baseline is not clean.
+
+### Step 8 — Credit Approval error recovery and Sales Submission
+
+| ID | Severity | Reproduction | Status |
+| --- | --- | --- | --- |
+| UI8-66 | High | Approval remarks entered; delegate options or delegation save fails. Generic Retry invokes the last final-approval decision even though the failure concerned delegation. | Distinguish error types; no write retry from delegation; a failed decision can only refresh case state before a deliberate new action. |
+| UI8-67 | High | After a successful approval response, delayed refreshed case data still exposes the same pending-level decision. | Mark the submitted level blocked until the active level changes; reset drafts on level change. Server transaction and LAN idempotency unchanged. |
+| UI8-68 | Medium | One-character remarks, fractional/zero validity or missing active rejection reason can reach approval endpoint; invalid delegation dates/options can reach delegation endpoint. | Existing input bounds and active-option checks with linked reasons; original policy and server authorization retained. |
+| UI8-69 | Medium | Global Credit role is present but effective case role is absent, or a stale current approval exists on a terminal/non-current step. | Use case role when provided, require active pending step and read-only state; do not show editable decision fields to denied roles. |
+| UI8-70 | Medium | Legacy Application case-shell Sales Submission disabled by incomplete/unavailable readiness without a linked reason. | Shared accessible guard describes server readiness blocker; no change to submission rules. |
+
+Remaining: exhaustive controls and role/product combinations (including
+configured live delegated authority), Windows/MySQL and real devices,
+vendor/legal evidence, and actual end-to-end acceptance. No blanket claim
+of all screen accessibility or production readiness.
