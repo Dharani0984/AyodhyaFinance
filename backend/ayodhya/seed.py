@@ -304,6 +304,8 @@ def _seed_all():
             ("SUPER01", "SUPER_ADMIN", (1, 2)),
             ("POLICYMAKER01", "POLICY_MAKER", (1,)),
             ("POLICYAPPROVER01", "POLICY_APPROVER", (1,)),
+            ("LMSDEMO001", "LMS_COLLECTION_EXECUTIVE", (1,)),
+            ("LMSDEMO002", "LMS_ACCOUNTS_CHECKER", (1,)),
         ):
             role_row = find_or_add(db, roles, ("code",), code=role)
             employee = find_or_add_employee(db, users, code,

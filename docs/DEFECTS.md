@@ -507,3 +507,9 @@ combinations, real device and Windows/MySQL checks remain open.
 
 Real vendor authentication, legal content, provider reconciliation, Windows/
 MySQL and remaining stage/role/substep acceptance remain open.
+
+## LMS Phase 1 — remaining verification and scope
+
+- Windows/MySQL migration, demo seed and integrated real-database browser login remain unverified in the Linux test environment; run the local setup/migration and isolated E2E scripts before promoting the branch.
+- Region/cluster/head office LMS roles are explicit branch grants, not hierarchy-wide automatic scope; region/cluster filters and automatic expansion are a later business decision. No financial workflows or bureau submission are enabled yet.
+- Future phases must implement transaction-specific authorization, loan boarding, ledger, receipt/reversal, allocation, bank reconciliation and provider/bureau contracts. No live credentials, provider calls or deployments in Phase 1.

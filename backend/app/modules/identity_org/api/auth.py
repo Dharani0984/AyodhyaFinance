@@ -16,6 +16,15 @@ router = APIRouter(tags=["Identity"])
 
 
 def session_payload(user_id):
+    from app.modules.identity_org.services.module_access import request_module
+    token = request_module.set(None)
+    try:
+        return _session_payload(user_id)
+    finally:
+        request_module.reset(token)
+
+
+def _session_payload(user_id):
     users = table("identity", "users")
     with database("identity").connect() as connection:
         user = connection.execute(select(users.c.id, users.c.employee_code, users.c.full_name).where(users.c.id == user_id)).mappings().one()
@@ -32,7 +41,10 @@ def session_payload(user_id):
             (teams.c.effective_to.is_(None)|(teams.c.effective_to>=today))).limit(1)) or connection.scalar(select(members.c.id).where(
                 members.c.user_id == user_id, members.c.level.in_(("MANAGER", "TEAM_MANAGER")), members.c.status == "ACTIVE",
                 members.c.effective_from<=today,(members.c.effective_to.is_(None)|(members.c.effective_to>=today))).limit(1)))
+    from app.modules.identity_org.services.module_access import resolve_module_access
+    modules = resolve_module_access(access, branch_options)
     return {
+        "modules": list(modules), "module_access": modules,
         "employee_id": user["id"], "employee_code": user["employee_code"],
         "full_name": user.get("full_name") or user.get("employee_code") or f"Employee {user['id']}",
         "role_codes": sorted({row["code"] for row in access}), "permissions": permission_codes(user_id),

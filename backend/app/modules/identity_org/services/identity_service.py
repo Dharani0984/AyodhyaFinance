@@ -24,7 +24,10 @@ def identify(user_id: int, branch_id: int | None = None):
     if branch_id is not None:
         query = query.where(assignments.c.branch_id == branch_id)
     with database("identity").connect() as connection:
-        return connection.execute(query).mappings().all()
+        rows = connection.execute(query).mappings().all()
+    from app.modules.identity_org.services.module_access import request_module, role_in_module
+    module = request_module.get()
+    return [row for row in rows if role_in_module(row["code"], module)] if module else rows
 
 
 def role_codes(user_id: int, branch_id: int | None = None) -> set[str]:

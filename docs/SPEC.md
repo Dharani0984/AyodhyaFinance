@@ -1015,3 +1015,11 @@ review-only readiness check returns ready. This mirrors the existing
 server rejection and does not prevent viewing review copies. No provider
 contract, authority grant, API payload, server-side policy, or schema
 changes are introduced.
+
+## LMS Phase 1 — module foundation (lms branch)
+
+- One existing employee login; active approved employee branch-role assignments determine LOS and LMS membership. LMS-only users open LMS and never need the LOS business menus; dual users can switch workspaces. Legacy `ACCOUNTS` remains a LOS payout role. Super admin retains the existing global administrative access.
+- LMS roles: Operations, Collection Executive/Manager, Branch/Cluster/Region/Head Office Manager, Accounts Maker/Checker, Compliance and Auditor. The catalogue migration grants nothing to employees. Existing identity access approval remains the source of authority. A manager title alone never grants other branches; assign each approved branch using existing access management.
+- API: `GET /api/lms/workspace` optionally accepts `branch_id`; unauthenticated, unassigned module and unassigned branch requests are rejected. The legacy LOS boundary filters module roles and prohibits LMS-only access. Both workspaces use the existing session and the same UI brand.
+- Separate `LMS_DATABASE_URL`, independent Alembic revision `lms_0001_baseline`. No loan ledger, boarding, payment or bureau tables are created in Phase 1. Subsequent phases will consume approved LOS disbursement/boarding events through the existing contract without overwriting LOS records.
+- No new financial approval/collection/payout capabilities in this phase; future transaction permissions and maker-checker require explicit implementation and testing. The dashboard and account list show honest empty states, not estimated numbers.

@@ -4,7 +4,7 @@ from pathlib import Path
 
 
 MODULE_ROOT = Path(__file__).resolve().parents[1] / "backend" / "app" / "modules"
-MODULES = {"identity_org", "product_policy", "los", "audit", "notification", "masters", "integration_adapter", "documents", "insurance"}
+MODULES = {"identity_org", "product_policy", "los", "audit", "notification", "masters", "integration_adapter", "documents", "insurance", "lms"}
 REQUIRED_DIRECTORIES = {
     "api", "services", "repositories", "models", "schemas", "events", "tests", "migrations",
 }

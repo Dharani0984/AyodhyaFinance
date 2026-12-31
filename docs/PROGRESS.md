@@ -1393,3 +1393,13 @@ Scope: shared global navigation only, not full mobile case-stage or login redesi
   MySQL skips (42.7s). Final build: passed (3.42s, existing lucide
   and large-chunk warnings). Source integrity scan: 559 tracked text files
   in worktree/index/HEAD; require matching remote Git tree at publication.
+
+## LMS Phase 1 — foundation
+
+Audit: existing shared identity/branch roles, approved access administration, LOS boarding event, API error boundary, responsive React shell and Alembic tooling were reused. No existing LMS workspace or independent LMS migration was present.
+
+Implemented the independent LMS workspace, scoped server-side access and role catalogue, safe migration/bootstrap, module-aware session, responsive dashboard/account list, demo roles on the isolated development seed, and branch CI. Existing LOS and maker-checker workflows are retained. Phase 2 (loan boarding/ledger) is not started.
+
+Verification: focused LMS/architecture tests, full backend/frontend, build, Ruff (F821/F401), migration and browser results are recorded below. Browser tests use mocked HTTP responses unless explicitly noted; no production or UAT changes.
+
+Results (local Linux, Phase 1): 509 backend tests passed (8 subtests; 20 warnings); 259 frontend tests passed (47 files); production build passed (chunk-size warning); Ruff F821/F401 and Python compile passed; Playwright 37 passed, 4 skipped (real MySQL), including LMS-only navigation and 1366/1536/1920/390 px no-horizontal-overflow checks. SQLite identity upgrade reached `0007_lms_roles` (11 roles, no assignments) and independent LMS upgrade reached `lms_0001_baseline`. Windows/MySQL/real end-to-end and hosted CI remain unverified. No UAT/production deployment.

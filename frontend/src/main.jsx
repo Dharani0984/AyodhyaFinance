@@ -39,6 +39,8 @@ import {DocumentPartyFilter,DocumentPartySelect,documentPartyOptions,evidenceFor
 import './style.css';
 import './shell.css';
 import './case-workspace.css';
+import LmsWorkspace from './LmsWorkspace';
+import {workspaceModule, scopedSession} from './moduleWorkspace';
 
 function PackStatus({packId}) {
   const [status,setStatus]=useState(null);
@@ -469,6 +471,7 @@ function workspaceBranch(session, preferred) {
 
 function replaceBranchRoute(branch, preserveCase=false) {
   const params=preserveCase?new URLSearchParams(location.search):new URLSearchParams();
+  if(new URLSearchParams(location.search).get('module')==='lms')params.set('module','lms');
   if(branch)params.set('branch',String(branch));else params.delete('branch');
   window.history.replaceState({},'',location.pathname+(params.size?'?'+params.toString():''));
 }
@@ -476,7 +479,10 @@ function replaceBranchRoute(branch, preserveCase=false) {
 function App() {
   // Cached profile is only a hint to restore a server-authenticated session.
   // Do not mount protected workspaces using stale roles or branch IDs.
-  const [session, setSession] = useState(null);
+  const [rawSession, setSession] = useState(null);
+  const activeModule = workspaceModule(rawSession, new URLSearchParams(location.search).get('module'));
+  const session = React.useMemo(()=>scopedSession(rawSession, activeModule),[rawSession,activeModule]);
+  const losActive = activeModule === 'LOS';
   const [restoringSession,setRestoringSession]=useState(()=>Boolean(readEmployeeSession()));
   const [authNotice,setAuthNotice]=useState('');
   const [sidebarCollapsed,setSidebarCollapsed]=useState(()=>{
@@ -589,7 +595,7 @@ function App() {
   const creditAnalystOnly=isCreditAnalystOnly(session);
   async function load() {
     setLoadError(false);
-    if (!session || !branch) return;
+    if (!session || !losActive || !branch) return;
     try {
       if (number) {
         const path = base + '/cases/' + encodeURIComponent(number);
@@ -676,8 +682,10 @@ function App() {
       if(failure.status===403 && (!number||failure.message==='Branch is inactive or outside its effective dates')){
         try {
           const fresh=await request('/session');
-          if(Array.isArray(fresh.branches)&&!fresh.branches.includes(branch)){
-            const next=workspaceBranch(fresh,branch);
+          const selectedModule=workspaceModule(fresh,new URLSearchParams(location.search).get('module'));
+          const scoped=scopedSession(fresh,selectedModule);
+          if(Array.isArray(scoped.branches)&&(!scoped.branches.includes(branch)||selectedModule!=='LOS')){
+            const next=workspaceBranch(scoped,branch);
             localStorage.setItem('employee',JSON.stringify(fresh));
             replaceBranchRoute(next);setBranch(next);setSession(fresh);setPage('dashboard');setRibbonContext(null);
             notify('error',next?'The previous branch is no longer available. Switched to your active branch.':'No active branch is assigned. Contact your administrator.');
@@ -689,7 +697,7 @@ function App() {
     }
   }
   useEffect(() => {
-    if(!session)return;
+    if(!session||!losActive)return;
     if(requestedBranch&&Number(requestedBranch)!==Number(branch)){
       replaceBranchRoute(branch);
       setPage('dashboard');
@@ -716,8 +724,9 @@ function App() {
       if(!active)return;
       if(!Array.isArray(fresh.branches)||!fresh.employee_id)throw new Error('Invalid session response.');
       const params=new URLSearchParams(location.search);
-      const next=workspaceBranch(fresh,params.get('branch'));
-      const validLink=Boolean(next&&Number(params.get('branch'))===Number(next));
+      const selectedModule=workspaceModule(fresh,params.get('module'));
+      const next=workspaceBranch(scopedSession(fresh,selectedModule),params.get('branch'));
+      const validLink=Boolean(selectedModule==='LOS'&&next&&Number(params.get('branch'))===Number(next));
       localStorage.setItem('employee',JSON.stringify(fresh));
       replaceBranchRoute(next,validLink);
       setBranch(next);
@@ -731,7 +740,7 @@ function App() {
     return()=>{active=false;};
   },[restoringSession]);
   useEffect(()=>{
-    if(!session||!detail?.id||detail.product_configuration_unavailable)return;
+    if(!losActive||!session||!detail?.id||detail.product_configuration_unavailable)return;
     let active=true;
     Promise.all([
       request('/documents/applications/'+detail.id+'/packs').catch(()=>({items:[]})),
@@ -740,7 +749,7 @@ function App() {
     return()=>{active=false;};
   },[session,detail?.id,detail?.stage,detail?.sub_stage,detail?.product_configuration_unavailable]);
   useEffect(()=>{
-    if(!session||!detail?.id||detail.product_configuration_unavailable)return;
+    if(!losActive||!session||!detail?.id||detail.product_configuration_unavailable)return;
     const allowed=(session.role_codes||[]).some(role=>['SANCTION','OPS','POSTOPS','POST_OPS','ADMIN','SUPER_ADMIN'].includes(role));
     if(!allowed){setPackReadiness(null);return;}
     let active=true;
@@ -780,20 +789,20 @@ function App() {
     setDocumentStage(item.owner_stage);setDocumentSubstage(item.owner_step||'');
   }
   useEffect(() => {
-    if(!session)return;
+    if(!session||!losActive)return;
     let active=true;
     request('/workflow-master').then(data=>{if(active)setWorkflowData(data);}).catch(failure=>{if(active)setError(failure.message);});
     return()=>{active=false;};
   },[session]);
   useEffect(()=>{
-    if(!(session?.role_codes||[]).includes('SUPER_ADMIN')){setTestingToolsAvailable(false);return;}
+    if(!losActive||!(session?.role_codes||[]).includes('SUPER_ADMIN')){setTestingToolsAvailable(false);return;}
     let active=true;
     request('/integration/mock-control').then(value=>{if(active)setTestingToolsAvailable(value?.available===true);})
       .catch(()=>{if(active)setTestingToolsAvailable(false);});
     return()=>{active=false;};
   },[session]);
   useEffect(() => {
-    if (page !== 'checklist' || !session) return;
+    if (page !== 'checklist' || !session || !losActive) return;
     setChecklistLoading(true);
     request('/project-checklist').then(data=>{
       setChecklistItems(data.items || []);
@@ -815,8 +824,9 @@ function App() {
       const data = await request('/login', Object.fromEntries(new FormData(event.currentTarget)));
       localStorage.setItem('employee', JSON.stringify(data));
       const params=new URLSearchParams(location.search);
-      const next=workspaceBranch(data,params.get('branch')||branch);
-      const validLink=Boolean(next&&Number(params.get('branch'))===Number(next));
+      const selectedModule=workspaceModule(data,params.get('module'));
+      const next=workspaceBranch(scopedSession(data,selectedModule),params.get('branch')||branch);
+      const validLink=Boolean(selectedModule==='LOS'&&next&&Number(params.get('branch'))===Number(next));
       replaceBranchRoute(next,validLink);
       setPage(validLink&&params.has('application_lead')?'application_stage':'dashboard');
       setBranch(next); setSession(data);
@@ -1382,6 +1392,9 @@ function App() {
     </section>
   </main>;
 
+  if(activeModule==='LMS')return <LmsWorkspace session={session} request={request} onSignOut={signOut} onExitViewAs={exitViewAs} onSwitchLos={()=>{window.location.assign(location.pathname);}}/>;
+  if(!activeModule)return <main className="login-layout"><section className="login-form"><h2>No workspace assigned</h2><p>Ask your administrator for an approved module role.</p><button onClick={signOut}>Sign out</button></section></main>;
+
   return <>
     <header className="topbar app-ribbon" inert={mobileOverlayOpen}>
       <button ref={mobileNavTrigger} className="ribbon-hamburger" type="button" aria-label="Open navigation" aria-controls="workspace-navigation" aria-expanded={mobileNavOpen} onClick={()=>setMobileDrawerOpen(true)}><SidebarIcon name="nav"/></button>
@@ -1394,7 +1407,7 @@ function App() {
         {!number && branch && <label className="branch-switch">Branch<select aria-label="Branch" value={branch} onChange={event=>switchWorkspaceBranch(event.target.value)}>{branchChoices()}</select></label>}
         <details className="ribbon-notifications"><summary aria-label="Notifications" title="Notifications"><SidebarIcon name="notifications" size={18}/>{notificationItems.length>0&&<small>{notificationItems.length}</small>}</summary><div className="ribbon-notification-list">{notificationItems.length?notificationItems.slice(0,5).map(item=><div key={item.key}><strong>{item.title}</strong><span>{item.detail}</span></div>):<span>No new notifications</span>}</div></details>
         <details className="profile-menu"><summary aria-label={`Employee profile: ${session?.full_name||session?.employee_code||"Profile"}`}><span className="avatar" aria-hidden="true">{session?.employee_code?.slice(0, 2)||'AF'}</span><span className="profile-label">{session?.full_name||'Profile'}</span></summary>
-          <div className="profile-popover"><strong>{session?.full_name||session?.employee_code}</strong><small>{(session?.role_codes||[]).join(', ')||'Employee'}</small><small>Branch · {branch||session?.branches?.[0]||'—'}</small><button onClick={signOut}>Sign out</button></div>
+          <div className="profile-popover"><strong>{session?.full_name||session?.employee_code}</strong><small>{(session?.role_codes||[]).join(', ')||'Employee'}</small><small>Branch · {branch||session?.branches?.[0]||'—'}</small>{session.modules?.includes('LMS')&&<button onClick={()=>{if(canLeaveDraft())window.location.assign(location.pathname+'?module=lms');}}>Switch to LMS</button>}<button onClick={signOut}>Sign out</button></div>
         </details>
       </div>
     </header>

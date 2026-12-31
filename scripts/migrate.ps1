@@ -24,7 +24,7 @@ try {
     & $pythonPath -m scripts.local_los migrate
     if ($LASTEXITCODE -ne 0) { throw "migrate failed ($LASTEXITCODE)" }
 } finally { Pop-Location }
-foreach ($module in @("identity","customer","los","audit","product_policy","documents","insurance","integration_adapter")) {
+foreach ($module in @("identity","customer","los","audit","product_policy","documents","insurance","integration_adapter","lms")) {
     [Environment]::SetEnvironmentVariable("$($module.ToUpperInvariant())_DATABASE_URL", "mysql+pymysql://$authority/${DatabasePrefix}_$module", "Process")
 }
 $env:MASTERS_DATABASE_URL = $env:LOS_DATABASE_URL

@@ -17,7 +17,7 @@ import pymysql
 
 ROOT = Path(__file__).resolve().parents[1]
 SERVICES = ("identity", "customer", "los")
-MODULES = ("audit", "masters", "notification", "product_policy", "documents", "insurance", "integration_adapter")
+MODULES = ("audit", "masters", "notification", "product_policy", "documents", "insurance", "integration_adapter", "lms")
 SCHEMAS = SERVICES + tuple(m for m in MODULES if m not in ("masters", "notification"))
 CONFIGS = [f"backend/services/{s}/alembic.ini" for s in SERVICES] + [
     f"backend/app/modules/{m}/alembic.ini" for m in MODULES]
@@ -84,7 +84,11 @@ def main(action):
     env["PYTHONUTF8"] = "1"
     env.pop("RESET_DEMO_PASSWORDS", None)
     if action == "migrate":
-        settings(env, env.get("MYSQL_PREFIX", "ayodhya"))
+        prefix = env.get("MYSQL_PREFIX", "ayodhya")
+        params = settings(env, prefix)
+        # Add only the new LMS schema for existing local installations.
+        with pymysql.connect(**params, autocommit=True) as db, db.cursor() as cursor:
+            cursor.execute(f"CREATE DATABASE IF NOT EXISTS `{prefix}_lms` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci")
         return migrate(env)
     if action not in ("setup", "e2e"):
         raise ValueError("Choose setup, migrate or e2e.")

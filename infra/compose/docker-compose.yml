@@ -25,6 +25,7 @@ services:
     environment:
       IDENTITY_DATABASE_URL: mysql+pymysql://root:${MYSQL_ROOT_PASSWORD:-local_dev_root_change_me}@mysql:3306/ayodhya_identity
       CUSTOMER_DATABASE_URL: mysql+pymysql://root:${MYSQL_ROOT_PASSWORD:-local_dev_root_change_me}@mysql:3306/ayodhya_customer
+      LMS_DATABASE_URL: mysql+pymysql://root:${MYSQL_ROOT_PASSWORD:-local_dev_root_change_me}@mysql:3306/ayodhya_lms
       LOS_DATABASE_URL: mysql+pymysql://root:${MYSQL_ROOT_PASSWORD:-local_dev_root_change_me}@mysql:3306/ayodhya_los
       AUDIT_DATABASE_URL: mysql+pymysql://root:${MYSQL_ROOT_PASSWORD:-local_dev_root_change_me}@mysql:3306/ayodhya_audit
       PRODUCT_POLICY_DATABASE_URL: mysql+pymysql://root:${MYSQL_ROOT_PASSWORD:-local_dev_root_change_me}@mysql:3306/ayodhya_product_policy

@@ -34,7 +34,7 @@ from app.shared.events.contracts import (
     ACCOUNTS_DISBURSEMENT_POSTED, ACCOUNTS_DISBURSEMENT_POSTED_VERSION, AccountsDisbursementPostedV1,
 )
 from app.modules.identity_org.public import (
-    Actor, branch_access, branch_snapshot, branch_employees_by_roles, create_router as create_identity_router, current_actor as actor, identify,
+    Actor, guard_los_request, branch_access, branch_snapshot, branch_employees_by_roles, create_router as create_identity_router, current_actor as actor, identify,
     employee_brief, register_approval_handlers, require_master_role, require_super_admin, role_codes,
 )
 from app.shared.rule_registry import evaluate_preops_readiness, preops_step_completion_state
@@ -54,6 +54,7 @@ from app.modules.product_policy.public import (
     ProductUnavailable, reconcile_policy_snapshots, subscribe_snapshot_consumer,
 )
 from app.shared.maker_checker import register_approval_handler, request_change
+from app.modules.lms.public import create_router as create_lms_router
 
 app = FastAPI(title="Ayodhya Finance LOS")
 logger = logging.getLogger("ayodhya.api")
@@ -111,7 +112,10 @@ async def log_unhandled_request_errors(request, call_next):
         from app.modules.los.services.allocation_service import process_pending_stage_events
         await asyncio.to_thread(process_pending_stage_events)
 
-    return await api_error_boundary(request, call_next, process_events)
+    async def guarded_call(incoming):
+        return await guard_los_request(incoming, call_next)
+
+    return await api_error_boundary(request, guarded_call, process_events)
 
 
 event_bus.subscribe(BRANCH_CHANGED, BRANCH_CHANGED_VERSION, handle_branch_changed_v1)
@@ -2403,6 +2407,7 @@ from ayodhya.policy_master import create_policy_router
 from ayodhya.product_masters import create_product_master_router
 
 app.include_router(create_identity_router(database, table, password_hash))
+app.include_router(create_lms_router(actor))
 app.include_router(create_policy_router(database, table, actor, identify))
 app.include_router(create_product_master_router(database, table, actor, identify))
 app.include_router(create_masters_router(actor))
