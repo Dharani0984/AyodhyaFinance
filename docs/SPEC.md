@@ -1039,3 +1039,31 @@ owner or Admin may complete it, subject to the existing stage/owner
 access. Signatures, mandate/fallback and remaining condition blockers have
 specific visible accessible reasons. The server still verifies all documents,
 evidence, signing policy and clearance prerequisites before advancing.
+
+### Step 8 — QC checklist, rework and independent approval screens
+
+The QC checklist shows the server-provided required checks, confirmed count,
+and current blocker. Pass requires all checks confirmed and explicit remarks;
+unchecked items are a rework decision, not an incomplete pass. The officer
+must select a configured supported Post-Ops target and active reason, with
+remarks. The request records a Boolean for every configured check and passes
+null target/reason for an all-confirmed checklist. Block submission until the
+existing Post-Ops clearance and case-query gates are met and the checklist
+officer differs from the pinned workflow owner.
+
+Rework options are limited to the existing server-supported sequence.
+Agreement generation/verification/eSign targets are disabled for a
+consolidated Sanction-signed pack; rework at or before eNACH is disabled
+when a successful non-MOCK mandate requires reconciliation. Display
+these restrictions rather than creating an alternate signing path.
+The Rework view is a read-only record of the saved QC outcome, checks,
+reason, remarks and returned step. Actual correction occurs in Post-Ops.
+
+QC Approval displays the recorded checklist evidence and requires PASSED
+status, a recorded evidence hash, cleared queries, explicit remarks and
+a checker different from the workflow owner, Post-Ops maker and checklist
+maker; Super Admin cannot approve. Server-side evidence hash equality,
+authorization, configuration, transitions and rework invalidation remain
+authoritative. This UI increment does not implement or alter an eventual
+same-owner QC policy; the current backend rejects same-owner checklist
+submission and independent approval remains mandatory.

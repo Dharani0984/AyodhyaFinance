@@ -1,8 +1,9 @@
 import {test,expect} from '@playwright/test';
 import {checkCaseLayout} from './case-layout-checks.js';
 
-for (const scenario of ['decision','postops','acceptance','mandate','clearance','qc','disbursal']) test(scenario==='clearance'?'Post-Ops clearance excludes superseded conditions and respects condition owner at five widths':scenario==='qc'?'QC checklist fits all desktop widths':scenario==='disbursal'?'Disbursal bank verification fits all desktop widths':scenario==='mandate'?'Post-Ops eNACH pending status and retry controls fit three widths':scenario==='postops'?'Post-Ops readiness, verification and signing evidence fit five widths':scenario==='acceptance'?'Sanction issuance, digital start and manual evidence fit five widths':'Sanction case opens its configured maker-checker workspace',async({page})=>{
+for (const scenario of ['decision','postops','acceptance','mandate','clearance','qc','qc-active','qc-approval','qc-rework','disbursal']) test(scenario==='qc-active'?'QC checklist pass and rework controls fit five widths':scenario==='qc-approval'?'Independent QC approval and recorded evidence fit five widths':scenario==='qc-rework'?'QC recorded rework view fits five widths':scenario==='clearance'?'Post-Ops clearance excludes superseded conditions and respects condition owner at five widths':scenario==='qc'?'QC checklist fits all desktop widths':scenario==='disbursal'?'Disbursal bank verification fits all desktop widths':scenario==='mandate'?'Post-Ops eNACH pending status and retry controls fit three widths':scenario==='postops'?'Post-Ops readiness, verification and signing evidence fit five widths':scenario==='acceptance'?'Sanction issuance, digital start and manual evidence fit five widths':'Sanction case opens its configured maker-checker workspace',async({page})=>{
   const mandateScenario=scenario==='mandate', clearanceScenario=scenario==='clearance', postOps=scenario==='postops'||mandateScenario||clearanceScenario, manual=scenario==='acceptance';
+  const qcScenario=scenario.startsWith('qc');
   let mandateState={};
   let ready=false, packReady=false, openQueries=scenario==='postops'?1:0;
   const labels=['Application','Pre-Ops','Credit','Pre-Sanction','Sanction','Post-Ops','QC','Disbursal'];
@@ -23,13 +24,15 @@ for (const scenario of ['decision','postops','acceptance','mandate','clearance',
     Object.assign(session,{role_codes:['POSTOPS'],full_name:'Post-Ops Owner',review_roles:[[1,'POSTOPS']]});
     Object.assign(record,{stage:'Post-Ops',sub_stage:mandateScenario?'eNACH Mandate':clearanceScenario?'Pre-disbursement Clearance':'Agreement Generation',status:'In Progress'});
   }
-  if(scenario==='qc'||scenario==='disbursal'){
-    const role=scenario==='qc'?'QC':'DISBURSEMENT';
+  if(qcScenario||scenario==='disbursal'){
+    const role=qcScenario?'QC':'DISBURSEMENT';
     Object.assign(session,{role_codes:[role],review_roles:[[1,role]]});
-    Object.assign(record,{stage:scenario==='qc'?'QC':'Disbursal',sub_stage:scenario==='qc'?'QC Checklist':'Bank Verification',status:'In Progress'});
+    Object.assign(record,{stage:qcScenario?'QC':'Disbursal',sub_stage:scenario==='qc-approval'?'QC Approval':scenario==='qc-rework'?'Rework':qcScenario?'QC Checklist':'Bank Verification',status:'In Progress'});
   }
   if(manual)Object.assign(record,{sub_stage:'Customer Acceptance',status:'In Progress'});
   const clearanceConditions=[{id:1,description:'Old synthetic condition',condition_type:'PRE_DISBURSAL',status:'SUPERSEDED',owner_role:'CREDIT'},{id:2,description:'Independent Credit evidence',condition_type:'PRE_DISBURSAL',status:'OPEN',owner_role:'CREDIT'}];
+  const qcChecks=[{code:'IDENTITY',title:'Identity verified'},{code:'SIGNATURE',title:'Signatures verified'}];
+  const qcState={sanction:{workflow_owner_id:39},postops_maker_id:39,qc_maker_id:40,step_state:{'Pre-disbursement Clearance':'Completed'},...(scenario==='qc-approval'?{qc:{status:'PASSED',evidence_hash:'synthetic',maker_id:40,checks:{IDENTITY:true,SIGNATURE:true},remarks:'Reviewed synthetic evidence'}}:scenario==='qc-rework'?{qc:{status:'REWORK',maker_id:40,checks:{IDENTITY:true,SIGNATURE:false},failed_step:'Agreement Verification',reason_code:'MISSING',remarks:'Missing synthetic evidence'}}:{})};
   const issued=[{id:21, category:'SANCTION_ORDER',language:'English',file_name:'order.pdf',sha256:'order-hash'},
     {id:22,category:'KFS',language:'English',file_name:'kfs.pdf',sha256:'kfs-hash'}];
   const flow={stages,post_sanction_workflow:{enabled:true}};
@@ -48,14 +51,56 @@ for (const scenario of ['decision','postops','acceptance','mandate','clearance',
     else if(path.endsWith('/agreement/verify')){record.sub_stage='eSign';body={next_step:'eSign'};}
     else if(path.endsWith('/enach/refresh')){mandateState={status:'FAILED',mandate_reference:'NACH-TEST',attempts:[{attempt:1,status:'FAILED',mandate_reference:'NACH-TEST',timeline:[{status:'PENDING'},{status:'FAILED'}]}]};body=mandateState;}
     else if(path.endsWith('/enach')){mandateState={status:'PENDING',mandate_reference:'NACH-TEST',attempts:[{attempt:1,status:'PENDING',mandate_reference:'NACH-TEST'}]};body=mandateState;}
-    else if(path==='/api/los/post-sanction/cases/3')body={application_id:3,open_query_count:openQueries,application_number:record.application_number,stage:record.stage,sub_stage:record.sub_stage,status:record.status,flow,settings:flow.post_sanction_workflow,roles:session.role_codes,actor_id:41,branch_id:1,assignee_user_id:41,approved_credit_terms:{amount:'300000',tenure_months:17,annual_interest_rate:'24'},...(manual?{issued_sanction_documents:issued,sanction_documents_reviewed:true,sanction_execution_configuration:{environment:'UAT',mode:'SIGNDESK',ready:false,start_ready:true,configured_execution_states:['TS'],message:'Synthetic configuration only'}}:{}),...(mandateScenario?{enach_configuration:{mock_ready:true,bank:{name:'Test Bank',last_four:'1234'}}}:{}),...(postOps?{sanction_execution_configuration:{ready:true,mode:'MOCK',environment:'LOCAL'}}:{}),state:{step_state:{'Sanction Decision':'Pending'},documents:[],conditions:[],approvals:[],...(postOps?{sanction:{workflow_owner_id:41,customer_acceptance:{document_language:'English'}},enach:clearanceScenario?{status:'SUCCESS'}:mandateState,esign:mandateScenario||clearanceScenario?{status:'SUCCESS'}:{},agreement:mandateScenario?{schedule:{emi:'879.16'}}:['Agreement Verification','eSign'].includes(record.sub_stage)?{configured_documents:[{id:18,title:'Consolidated loan document',sha256:'test-hash',signers:['borrower','company'],estamp:true,signing_method:'BOTH'}]}:{}}:manual?{sanction:{amount:'300000',tenure_months:17,annual_interest_rate:'24',valid_until:'2099-01-01',document_mode:'APPROVED_TEMPLATES',document_language:'English'},documents:issued}:{})},conditions:clearanceScenario?clearanceConditions:[],documents:[],templates:{}};
-    else if(path==='/api/los/post-sanction/cases/3/options')body={qc_reasons:[],sanction_validity_days:null,payment_mode_rules:[]};
+    else if(path==='/api/los/post-sanction/cases/3')body={application_id:3,open_query_count:openQueries,application_number:record.application_number,stage:record.stage,sub_stage:record.sub_stage,status:record.status,flow,settings:flow.post_sanction_workflow,roles:session.role_codes,actor_id:41,branch_id:1,assignee_user_id:41,approved_credit_terms:{amount:'300000',tenure_months:17,annual_interest_rate:'24'},...(qcScenario?{qc_checks:scenario==='qc'?[]:qcChecks}:{}),...(manual?{issued_sanction_documents:issued,sanction_documents_reviewed:true,sanction_execution_configuration:{environment:'UAT',mode:'SIGNDESK',ready:false,start_ready:true,configured_execution_states:['TS'],message:'Synthetic configuration only'}}:{}),...(mandateScenario?{enach_configuration:{mock_ready:true,bank:{name:'Test Bank',last_four:'1234'}}}:{}),...(postOps?{sanction_execution_configuration:{ready:true,mode:'MOCK',environment:'LOCAL'}}:{}),state:{step_state:{'Sanction Decision':'Pending'},documents:[],conditions:[],approvals:[],...(qcScenario?qcState:{}),...(postOps?{sanction:{workflow_owner_id:41,customer_acceptance:{document_language:'English'}},enach:clearanceScenario?{status:'SUCCESS'}:mandateState,esign:mandateScenario||clearanceScenario?{status:'SUCCESS'}:{},agreement:mandateScenario?{schedule:{emi:'879.16'}}:['Agreement Verification','eSign'].includes(record.sub_stage)?{configured_documents:[{id:18,title:'Consolidated loan document',sha256:'test-hash',signers:['borrower','company'],estamp:true,signing_method:'BOTH'}]}:{}}:manual?{sanction:{amount:'300000',tenure_months:17,annual_interest_rate:'24',valid_until:'2099-01-01',document_mode:'APPROVED_TEMPLATES',document_language:'English'},documents:issued}:{})},conditions:clearanceScenario?clearanceConditions:[],documents:[],templates:{}};
+    else if(path==='/api/los/post-sanction/cases/3/options')body={qc_reasons:qcScenario?[{code:'MISSING',label:'Missing evidence'}]:[],sanction_validity_days:null,payment_mode_rules:[]};
     await route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(body)});
   });
   await page.goto('/?branch=1&case=APP-DEMO-003');
   await expect(page.getByLabel('Page breadcrumb')).toContainText('APP-DEMO-003');
   await page.getByRole('button',{name:'Expand stage panel'}).click();
   await checkCaseLayout(page,record.stage,record.sub_stage,width=>test.info().outputPath(scenario+'-'+width+'.png'));
+  if(qcScenario&&scenario!=='qc'){
+    if(scenario==='qc-active'){
+      const submit=page.getByRole('button',{name:'Submit QC checklist'});
+      for(const [width,height] of [[390,844],[680,900],[1366,768],[1536,864],[1920,1080]]){
+        await page.setViewportSize({width,height});
+        await expect(submit).toBeDisabled();
+        await expect(submit).toHaveAccessibleDescription(/Select a Post-Ops rework step/);
+        expect(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth)).toBe(true);
+      }
+      await page.getByLabel('Failed Post-Ops step').selectOption('Agreement Verification');
+      await expect(submit).toHaveAccessibleDescription(/Select an active QC rework reason/);
+      await page.getByLabel('Rework reason code').selectOption('MISSING');
+      await expect(submit).toHaveAccessibleDescription(/Enter QC remarks/);
+      await page.getByLabel('QC remarks').fill('Synthetic missing signature');
+      await expect(submit).toBeEnabled();
+      await page.getByLabel('Identity verified').check();
+      await page.getByLabel('Signatures verified').check();
+      await expect(page.getByLabel('Failed Post-Ops step')).toHaveCount(0);
+      await expect(submit).toBeEnabled();
+    }else if(scenario==='qc-approval'){
+      const approve=page.getByRole('button',{name:'Approve QC and release to Disbursal'});
+      for(const [width,height] of [[390,844],[680,900],[1366,768],[1536,864],[1920,1080]]){
+        await page.setViewportSize({width,height});
+        await expect(page.getByText('Identity verified: Confirmed')).toBeVisible();
+        await expect(approve).toBeDisabled();
+        await expect(approve).toHaveAccessibleDescription(/Enter approval remarks/);
+        expect(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth)).toBe(true);
+      }
+      await page.getByLabel('Approval remarks').fill('Synthetic independent review');
+      await expect(approve).toBeEnabled();
+    }else{
+      for(const [width,height] of [[390,844],[680,900],[1366,768],[1536,864],[1920,1080]]){
+        await page.setViewportSize({width,height});
+        await expect(page.getByRole('heading',{name:'QC rework record'})).toBeVisible();
+        await expect(page.getByText('Returned to: Agreement Verification')).toBeVisible();
+        await expect(page.getByText('Signatures verified: Not confirmed')).toBeVisible();
+        await expect(page.getByRole('button',{name:'Submit QC checklist'})).toHaveCount(0);
+        expect(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth)).toBe(true);
+      }
+    }
+    return;
+  }
   if(scenario==='qc'||scenario==='disbursal'){
     await expect(page.getByRole('heading',{name:record.sub_stage,exact:true}).first()).toBeVisible();
     await expect(page.locator('.post-sanction-workspace')).toBeVisible();

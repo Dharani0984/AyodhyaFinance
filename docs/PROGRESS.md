@@ -1436,3 +1436,46 @@ Scope: shared global navigation only, not full mobile case-stage or login redesi
   zero failures, including the new signing and clearance five-width
   fixtures. Source integrity gate: 559 tracked text files; worktree,
   index and HEAD checks required along with matching remote Git tree.
+
+### Step 8 increment — QC checklist/rework/approval (2026-12-31)
+
+- Verified development base `a0e02ae959772efde881df1361d607fea57f33a3`,
+  matching local tree `4135fa42c95868259b9200fe2fa1a13c7d123a02`;
+  previous CI run 52904292809 succeeded.
+- Compared QC checklist/approval UI against existing server guard,
+  qc_requirements, qc_checklist, approve_qc and transition. Initial
+  focused regression 11 failed, 56 passed; final focused 67 passed.
+  Checklist gates for owner, completed clearance, queries, rework choices,
+  active reason and remarks; confirmation count and Boolean for every
+  configured check. Pass clears rework metadata. Filter supported rework
+  steps, prevent consolidated signed-agreement rework and successful live
+  mandate rework per existing backend. Show saved QC evidence/rework
+  outcome in read-only views and apply approval prerequisites; backend
+  checks hash equality and actual role/transition. No server/schema,
+  policy/authority grant, vendor or release changes.
+- Current server does not permit pinned owner to perform QC checklist.
+  Retained this rule. Same-owner checklist policy remains a separate
+  pending business/policy requirement, not silently implemented.
+- Backend full pytest: 494 passed, 20 warnings, 8 subtests (34.59s).
+  Ruff F821/F401 and compileall passed; full backend Ruff remains 600
+  existing findings. Build passed (4.40s, existing lucide/large-chunk warnings).
+- Manual Windows follow-up: clean development checkout, run
+  `git pull --ff-only origin development`, `npm --prefix frontend ci`,
+  activate existing virtual environment and run `.\scripts\test.ps1`.
+  On synthetic cases, assigned QC officer different from workflow owner:
+  completed clearance, checkbox pass with remarks or unchecked items with
+  permitted target/reason/remarks. Inspect stored rework outcome and use
+  returned Post-Ops step. Verify consolidated/live mandate restrictions
+  without real provider calls. Separate authorized checker: review saved
+  passed checklist, enter remarks, check maker/owner cannot approve.
+  No writes to genuine applications. Check 390x844, 680x900, 1366x768,
+  1536x864 and 1920x1080.
+- Remaining: disbursement request/approval/payout screen audit, other
+  role/substep and actual Windows/MySQL, devices, provider and legal
+  acceptance. No Step 9, UAT or production deployment.
+- Final full Vitest: 275 passed in 46 files (34.38s), including 67
+  Post-Sanction component tests. Final Playwright: 40 passed, 4 isolated
+  MySQL skips (53.9s), zero failures; added checklist, independent approval
+  and recorded rework fixture checks at all five widths. No actual provider
+  or genuine customer data. Source integrity gate: 559 tracked text files,
+  worktree/index/HEAD and matching remote tree required.

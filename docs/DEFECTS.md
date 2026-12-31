@@ -520,3 +520,17 @@ MySQL and remaining stage/role/substep acceptance remain open.
 
 Actual provider integration, real Windows/MySQL and full end-to-end acceptance
 remain open.
+
+### Step 8 — QC checklist and approval
+
+| ID | Severity | Reproduction | Status |
+| --- | --- | --- | --- |
+| UI8-52 | High | In QC Checklist, leave required checks unchecked and submit without an explicit rework target/reason, or submit as the pinned workflow owner, before clearance or with blocking queries. Control is enabled although the backend rejects the request. | Clear prerequisites and accessible reasons; explicit selection and remarks; all-confirmed pass omits rework target/reason. Existing server policy unchanged. |
+| UI8-53 | High | Select agreement rework for a consolidated Sanction-signed pack, or pre-mandate/eNACH rework after a successful live mandate. UI offers a target the backend rejects. | Disabled unsupported targets, visible existing restrictions; permitted clearance target remains selectable. No integration calls or evidence deletion. |
+| UI8-54 | Medium | Inspect QC Rework or a completed/read-only checklist. Screen has no recorded outcome/checklist/return reason. | Read-only saved QC result panel; correction remains in returned workflow step. |
+| UI8-55 | High | QC Approval control can be offered on non-passed or legacy missing-hash checklist, or with open queries; remarks gate previously accepted one character. | Show saved evidence and applicable prerequisite; require passed/hash, query clearance, independent checker and two-character remarks. Backend still validates hash equality and access. |
+
+Current same-owner checklist prohibition is retained; any future audited
+same-owner configuration change requires a separately authorized policy
+decision. Real Windows/MySQL, genuine QC rework with provider evidence and
+full end-to-end acceptance remain open.

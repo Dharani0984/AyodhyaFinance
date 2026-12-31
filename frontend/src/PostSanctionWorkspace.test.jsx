@@ -773,3 +773,99 @@ it('clears the legacy signed agreement file and confirmations when switching sig
   expect(screen.getByLabelText(/I understand MOCK is test-only/).checked).toBe(false);
   expect(request.mock.calls.every(call=>call.length===1)).toBe(true);
 });
+
+const qcSteps=['Agreement Generation','Agreement Verification','eSign','eNACH Mandate','Pre-disbursement Clearance','Unsupported'];
+const qcRecord={...base,stage:'QC',sub_stage:'QC Checklist',roles:['QC'],actor_id:12,
+  flow:{stages:[{label:'Post-Ops',steps:qcSteps.map(label=>({label,code:label,owner_role:'POSTOPS'}))},
+    {label:'QC',steps:['QC Checklist','Rework','QC Approval'].map(label=>({label,owner_role:'QC'}))}]},
+  qc_checks:[{code:'IDENTITY',title:'Identity verified'},{code:'SIGNATURE',title:'Signatures verified'}],
+  state:{sanction:{workflow_owner_id:11},step_state:{'Pre-disbursement Clearance':'Completed'}}};
+function qcWorkspace(record=qcRecord,step=record.sub_stage){
+  const request=vi.fn(async(path,payload)=>payload?{status:'PASSED'}:path.endsWith('/options')?
+    {qc_reasons:[{code:'MISSING',label:'Missing evidence'}]}:record);
+  render(<PostSanctionWorkspace request={request} applicationId={13} stage="QC" step={step} session={{role_codes:record.roles}}/>);
+  return request;
+}
+it('requires explicit QC remarks and a configured rework target/reason for unchecked items',async()=>{
+  const request=qcWorkspace();
+  const submit=await screen.findByRole('button',{name:'Submit QC checklist'});
+  expect(submit.disabled).toBe(true);
+  expect(description(submit)).toMatch(/Select a Post-Ops rework step/);
+  fireEvent.change(screen.getByLabelText('Failed Post-Ops step'),{target:{value:'Agreement Verification'}});
+  expect(description(submit)).toMatch(/Select an active QC rework reason/);
+  fireEvent.change(screen.getByLabelText('Rework reason code'),{target:{value:'MISSING'}});
+  expect(description(submit)).toMatch(/Enter QC remarks/);
+  fireEvent.change(screen.getByLabelText('QC remarks'),{target:{value:'Missing signed evidence'}});
+  expect(submit.disabled).toBe(false);
+  fireEvent.click(submit);
+  await waitFor(()=>expect(request).toHaveBeenCalledWith('/los/post-sanction/cases/13/qc/checklist',
+    {checks:{IDENTITY:false,SIGNATURE:false},failed_step:'Agreement Verification',reason_code:'MISSING',remarks:'Missing signed evidence'},'POST'));
+});
+it('submits a fully confirmed QC checklist without a rework target or reason',async()=>{
+  const request=qcWorkspace();
+  const submit=await screen.findByRole('button',{name:'Submit QC checklist'});
+  fireEvent.click(screen.getByLabelText('Identity verified'));
+  fireEvent.click(screen.getByLabelText('Signatures verified'));
+  expect(screen.queryByLabelText('Failed Post-Ops step')).toBeNull();
+  expect(submit.disabled).toBe(true);
+  fireEvent.change(screen.getByLabelText('QC remarks'),{target:{value:'All reviewed'}});
+  expect(submit.disabled).toBe(false);
+  fireEvent.click(submit);
+  await waitFor(()=>expect(request).toHaveBeenCalledWith('/los/post-sanction/cases/13/qc/checklist',
+    {checks:{IDENTITY:true,SIGNATURE:true},failed_step:null,reason_code:null,remarks:'All reviewed'},'POST'));
+});
+it.each([
+  ['same workflow owner',{actor_id:11},/different employee from the workflow owner/],
+  ['clearance incomplete',{state:{...qcRecord.state,step_state:{}}},/Post-Ops clearance must be completed/],
+  ['open queries',{open_query_count:1},/Clear the outstanding case queries/]
+])('blocks QC checklist for %s',async(_name,extra,reason)=>{
+  const request=qcWorkspace({...qcRecord,...extra});
+  const submit=await screen.findByRole('button',{name:'Submit QC checklist'});
+  expect(submit.disabled).toBe(true);
+  expect(description(submit)).toMatch(reason);
+  expect(request.mock.calls.some(call=>call[2]==='POST')).toBe(false);
+});
+it('blocks consolidated agreement and live mandate rework targets but allows clearance rework',async()=>{
+  qcWorkspace({...qcRecord,state:{...qcRecord.state,sanction:{...qcRecord.state.sanction,document_mode:'CONSOLIDATED_PACK'},
+    enach:{status:'SUCCESS',mode:'LIVE'}}});
+  const target=await screen.findByLabelText('Failed Post-Ops step');
+  expect([...target.options].map(option=>option.value)).not.toContain('Unsupported');
+  expect(screen.getByRole('option',{name:'Agreement Verification'}).disabled).toBe(true);
+  expect(screen.getByRole('option',{name:'eNACH Mandate'}).disabled).toBe(true);
+  expect(screen.getByRole('option',{name:'Pre-disbursement Clearance'}).disabled).toBe(false);
+  expect(screen.getByText(/live mandate must be reconciled/i)).toBeTruthy();
+});
+const passedQC={...qcRecord,sub_stage:'QC Approval',actor_id:13,state:{...qcRecord.state,qc_maker_id:12,postops_maker_id:11,
+  qc:{status:'PASSED',evidence_hash:'synthetic-hash',checks:{IDENTITY:true,SIGNATURE:true},maker_id:12,remarks:'Reviewed'}}};
+it.each([
+  ['checklist maker',{actor_id:12},/different authorized checker/],
+  ['workflow owner',{actor_id:11},/different authorized checker/],
+  ['no passed checklist',{state:{...passedQC.state,qc:{status:'REWORK'}}},/QC checklist must pass first/],
+  ['no evidence hash',{state:{...passedQC.state,qc:{status:'PASSED'}}},/Repeat QC review/],
+  ['open queries',{open_query_count:1},/Clear the outstanding case queries/]
+])('blocks QC approval for %s',async(_name,extra,reason)=>{
+  const request=qcWorkspace({...passedQC,...extra});
+  const button=await screen.findByRole('button',{name:'Approve QC and release to Disbursal'});
+  expect(button.disabled).toBe(true);
+  expect(description(button)).toMatch(reason);
+  expect(request.mock.calls.some(call=>call[2]==='POST')).toBe(false);
+});
+it('shows passed QC evidence and lets the independent checker submit remarks',async()=>{
+  const request=qcWorkspace(passedQC);
+  const button=await screen.findByRole('button',{name:'Approve QC and release to Disbursal'});
+  expect(screen.getByText('Identity verified: Confirmed')).toBeTruthy();
+  expect(button.disabled).toBe(true);
+  fireEvent.change(screen.getByLabelText('Approval remarks'),{target:{value:'Approved evidence'}});
+  expect(button.disabled).toBe(false);
+  fireEvent.click(button);
+  await waitFor(()=>expect(request).toHaveBeenCalledWith('/los/post-sanction/cases/13/qc/approval',{remarks:'Approved evidence'},'POST'));
+});
+it('shows the stored QC rework outcome without exposing write actions',async()=>{
+  const request=qcWorkspace({...qcRecord,stage:'Post-Ops',sub_stage:'Agreement Verification',state:{...qcRecord.state,
+    qc:{status:'REWORK',checks:{IDENTITY:true,SIGNATURE:false},failed_step:'Agreement Verification',reason_code:'MISSING',remarks:'Missing evidence'}}},'Rework');
+  expect(await screen.findByText('QC rework record')).toBeTruthy();
+  expect(screen.getByText('Signatures verified: Not confirmed')).toBeTruthy();
+  expect(screen.getByText('Missing evidence')).toBeTruthy();
+  expect(screen.queryByRole('button',{name:'Submit QC checklist'})).toBeNull();
+  expect(request.mock.calls.some(call=>call[2]==='POST')).toBe(false);
+});
