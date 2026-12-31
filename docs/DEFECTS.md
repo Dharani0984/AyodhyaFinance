@@ -617,3 +617,14 @@ authorized test verification. Full backend Ruff has 597 findings
 
 Full lead-to-payout coverage, Windows/MySQL, legal/provider approval and
 actual provider sandbox evidence remain open independently of CI.
+
+### Step 10 — first hosted MySQL run and document control visibility
+
+| ID | Severity | Reproduction | Status |
+| --- | --- | --- | --- |
+| E2E10-06 | High | Hosted CI did not previously execute real MySQL migrations, seed and browser tests. | First hosted run 52929794367 used MySQL 8.4 successfully for all ten migration configurations; first seed created 221 records, second created 0. Browser suite 68 passed / 1 failed, no skipped tests. Windows checks passed. Full hosted job not green. |
+| E2E10-07 | Medium | Hyderabad BM live case after catalogue refresh and resizing with expanded navigation: document selector viewport ratio 0; test assumed a fixed scroll position. In addition, the checklist selection handler writes an empty field-error entry that the general error-focus effect treats as an error, taking focus away from the file input. | Scoped upload form ref, centered explicit checklist-action scroll, file focus without additional scroll, and focus only on nonempty validation errors. Both fixture and live tests exercise the real checklist action and assert viewport visibility, keyboard focus and actionability at three desktop widths. Hosted rerun pending at commit time. |
+
+The actual MySQL schema/seed evidence is genuine; remaining live
+lead-to-payout workflow, legal/provider and Windows/MySQL acceptance
+remain open. No actual customer document or external provider call.

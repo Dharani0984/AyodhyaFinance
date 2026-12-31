@@ -83,6 +83,7 @@ export default function ApplicationStage({request, branch, session, onBranchChan
   const [preview,setPreview]=useState(null);
   const [documentChoice,setDocumentChoice]=useState('');
   const [documentFile,setDocumentFile]=useState(null);
+  const documentUploadForm=React.useRef(null);
   const [partyDraft,setPartyDraft]=useState([]);
   const [nomineeForm,setNomineeForm]=useState(()=>nomineeFromParty(null));
   const currentProduct=useMemo(()=>options.products.find(x=>x.product_code===lead.product_code&&x.sub_product_code===lead.sub_product_code),[options.products,lead.product_code,lead.sub_product_code]);
@@ -96,7 +97,7 @@ export default function ApplicationStage({request, branch, session, onBranchChan
   const [changeReason,setChangeReason]=useState("");
   const drafts=useEntryDraft(detail,request,setDetail,reportFields,changeReason);
   useEffect(()=>{
-    const first=Object.keys(fieldErrors)[0];
+    const first=Object.keys(fieldErrors).find(field=>Boolean(fieldErrors[field]));
     if(first) document.querySelector('.application-stage-page [name="'+CSS.escape(first)+'"]')?.focus();
   },[fieldErrors]);
   async function loadOptions(branchId) {
@@ -333,9 +334,12 @@ export default function ApplicationStage({request, branch, session, onBranchChan
   const documentLocked=Boolean(detail?.sales_locked||busy);
   function chooseDocument(code){
     setDocumentChoice(code);setFieldErrors(current=>({...current,document_code:''}));
-    const form=document.querySelector('.application-document-upload');
-    form?.scrollIntoView({block:'nearest'});
-    form?.querySelector('[name="file"]')?.focus();
+    const form=documentUploadForm.current;
+    // Center the requested upload controls away from the sticky case headers.
+    // Focus the file input without undoing that scroll; cleared errors must not
+    // move keyboard focus back to the document selector.
+    form?.scrollIntoView({block:'center',inline:'nearest'});
+    form?.querySelector('[name="file"]')?.focus({preventScroll:true});
   }
 
   const [documentFilter,setDocumentFilter]=useState('ALL');
@@ -478,7 +482,7 @@ export default function ApplicationStage({request, branch, session, onBranchChan
         {tab==='Documents'&&<section className="panel entry application-stage-form application-documents-panel">
           <div className="document-panel-header"><div><h2>Documents Upload</h2><p>Upload required evidence. Pre-Ops verifies it after Sales Submission.</p></div><button type="button" className="secondary" disabled={busy} onClick={()=>loadCase(activeCase,true)}>Refresh checklist</button></div>
           {unavailableCount>0&&<div className="document-config-notice" role="status"><strong>{unavailableCount} mandatory document {unavailableCount===1?'type needs':'types need'} configuration review.</strong> Greyed-out options cannot be uploaded yet. Ask the checker to review Masters → Products → Documents. If not mapped, the product maker must map the approved version and obtain approval. Then refresh this checklist.</div>}
-          <form className="application-document-upload" onSubmit={uploadDocument}>
+          <form ref={documentUploadForm} className="application-document-upload" onSubmit={uploadDocument}>
             <label>Document<select name="document_code" required value={documentChoice} disabled={documentLocked} onChange={e=>setDocumentChoice(e.target.value)} aria-invalid={Boolean(fieldErrors.document_code)}><option value="">Choose checklist document</option>{documentOptions.map(item=><option key={item.code} value={item.upload_code||'unavailable:'+item.code} disabled={!item.upload_code}>{item.label}{item.mandatory?' · Mandatory':''}{!item.upload_code?' · '+(item.configuration_reason||'Not configured'):''}</option>)}</select>{fieldErrors.document_code&&<small className="application-field-error">{fieldErrors.document_code}</small>}</label>
             <DocumentPartySelect key={documentChoice} options={evidenceParties.filter(p=>!selectedDocument?.applies_to?.filter(Boolean).length||selectedDocument.applies_to.includes(p.value==="BORROWER"?"BORROWER":p.label.startsWith("Guarantor")?"GUARANTOR":"CO_BORROWER"))} disabled={documentLocked} defaultValue="BORROWER"/>
             <label>File<input type="file" name="file" required disabled={documentLocked} accept={selectedDocument?.allowed_formats?.map(format=>'.'+String(format).replace(/^\./,'')).join(',')||undefined} aria-invalid={Boolean(fieldErrors.file)} onChange={e=>{const file=e.target.files?.[0];setDocumentFile(file||null);setPreview(file?URL.createObjectURL(file):null);}}/>{fieldErrors.file&&<small className="application-field-error">{fieldErrors.file}</small>}{selectedDocument&&<small>{selectedDocument.allowed_formats?.join(', ')} · up to {selectedDocument.max_size_mb} MB</small>}</label>

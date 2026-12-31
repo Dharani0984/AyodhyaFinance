@@ -130,7 +130,20 @@ test('SM completes Personal Loan Application stage from lead to Sales Submission
   await applicationsNav.getByRole('button',{name:/Documents/}).click();
   const checklist=page.getByRole('region',{name:'Document checklist'});
   await expect(checklist.getByText('Missing: KYC ID')).toBeVisible();
-  await page.locator('[name="document_code"]').selectOption('KYC_ID');
+  // Check the real checklist-to-upload interaction after scrolling and
+  // resizing, rather than assuming the document form starts above the fold.
+  for(const [width,height] of [[1366,768],[1536,864],[1920,1080]]){
+    await page.setViewportSize({width,height});
+    const expand=page.getByRole('button',{name:'Expand navigation',exact:true});
+    if(await expand.isVisible())await expand.click();
+    await checklist.getByRole('row').filter({hasText:'KYC ID'}).getByRole('button',{name:'Select document'}).click();
+    const documentSelect=page.locator('select[name="document_code"]');
+    await expect(documentSelect).toHaveValue('KYC_ID');
+    await expect(documentSelect).toBeInViewport({ratio:0.95});
+    await expect(page.locator('input[name="file"]')).toBeFocused();
+    await expect(page.locator('input[name="file"]')).toBeInViewport({ratio:0.95});
+    await documentSelect.click({trial:true});
+  }
   await page.locator('[name="file"]').setInputFiles({name:'kyc.pdf',mimeType:'application/pdf',buffer:Buffer.from('%PDF-1.4 sample')});
   await page.getByRole('button',{name:'Upload',exact:true}).click();
   await expect(checklist.getByText('1 of 1 mandatory documents uploaded')).toBeVisible();

@@ -1726,3 +1726,39 @@ Scope: shared global navigation only, not full mobile case-stage or login redesi
   0 failed (58.3s). Text source integrity gate run against HEAD/index/
   worktree before and after committing; remote publication must match
   verified local tree.
+
+### Step 10 — first hosted MySQL regression and document-focus fix (2026-12-31)
+
+- Verified development base `22cc6879c7be476ee011b6a8dbefdecda1848837`
+  with matching local tree. CI run 52929794367: Windows checks succeeded;
+  hosted Ubuntu/MySQL 8.4 job initialized its disposable service, upgraded
+  all ten Alembic configurations, seeded twice (created 221 initially,
+  created 0 on second run) and executed all 69 browser tests. Result:
+  68 passed, 1 failed, no skips (2.4m); service stopped successfully.
+- The failure is the live Hyderabad BM lead-to-Pre-Ops test at its
+  document-selector viewport assertion after catalogue refresh/resize
+  with expanded navigation. The remaining steps in that one case did
+  not execute, so do not report full lead-to-Pre-Ops acceptance.
+- Review found the selector may lie outside a previously scrolled
+  viewport, and selecting a document writes an empty field-error entry;
+  generic first-key focus restores the selector rather than preserving
+  file focus. Scoped the upload form ref, center the form when the
+  employee explicitly uses Select document, focus file input without
+  further scrolling, and ignore empty field errors in generic focus.
+  No document policy, storage, backend, migration or provider change.
+- Tests now exercise the real checklist action at three desktop sizes:
+  selected document type, at least 95% viewport visibility for selector
+  and file input, file focus and trial selector click; existing live
+  upload/mapping/submission/review assertions retained. The fixture
+  Application test passed (7.6s). No test skip added. This tests genuine
+  actionability rather than assuming fixed scroll position on resize.
+- No real MySQL server in the agent environment. Hosted rerun is required
+  to verify the existing full real-MySQL inventory after the fix.
+  Step 10 remains in progress; full lead-to-payout and provider/legal
+  acceptance remain pending. No UAT or production deployment.
+- Full local regression: pytest 500 passed, 24 warnings, 8 subtests passed
+  (45.48s); Vitest 304 passed in 47 files (28.78s); Vite build passed
+  (3.29s, existing chunk warning); Chromium fixture Playwright 47 passed,
+  4 real-MySQL skips, 0 failed (57.2s). Ruff F821/F401 and compileall pass,
+  full Ruff remains 597. Verify 563 tracked text sources before and after
+  commit (HEAD/index/worktree) and publish matching tree, development only.

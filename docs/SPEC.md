@@ -1233,3 +1233,22 @@ real mandates, sign actual documents or make payments.
 
 The job verifies the existing executable test inventory, not a blanket
 complete lead-to-payout acceptance or Windows MySQL verification.
+
+### Step 10 — Application document upload accessibility regression
+
+The Application Documents checklist action selects its approved document
+type and brings the associated upload form into the scrollable workspace
+away from sticky case headers. Keyboard focus moves to the file input;
+a cleared/empty field-error entry must not restore focus to the selector
+or override that scroll. Actual nonempty field validation errors retain
+the existing error-focus behavior. Read-only and in-progress upload
+controls retain their existing guards, and document types, party scope,
+upload validation and review authorization are unchanged.
+
+The desktop acceptance checks exercise the visible checklist action at
+1366x768, 1536x864 and 1920x1080 with expanded navigation, expecting
+the selected type, viewport-visible document/file inputs, file input
+focus and an actionable selector (not obscured by sticky UI). The
+workspace may scroll; resizing alone does not imply a fixed page scroll
+position. The actual MySQL browser workflow retains its document mapping,
+upload, submission and evidence review assertions.

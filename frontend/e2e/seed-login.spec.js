@@ -170,7 +170,18 @@ test('isolated MySQL seed permits Hyderabad BM login and shows the assigned lead
     }
     const checkbox=await page.locator('[name="password_protected"]').boundingBox();
     expect(checkbox.width).toBeLessThanOrEqual(20);
-    await expect(page.locator('select[name="document_code"]')).toBeInViewport();
+    // A resized/previously scrolled case is not guaranteed to start at the
+    // upload form. Use the real checklist action and verify it brings the
+    // controls into view and keeps keyboard focus on the file input.
+    const choose=checklist.getByRole('row').filter({hasText:/Aadhaar/i}).getByRole('button',{name:'Select document'});
+    await choose.click();
+    const documentSelect=page.locator('select[name="document_code"]');
+    await expect(documentSelect).toHaveValue('AADHAAR');
+    await expect(documentSelect).toBeInViewport({ratio:0.95});
+    await expect(page.locator('input[name="file"]')).toBeFocused();
+    await expect(page.locator('input[name="file"]')).toBeInViewport({ratio:0.95});
+    // Trial action additionally rejects controls hidden behind sticky UI.
+    await documentSelect.click({trial:true});
     await page.screenshot({path:test.info().outputPath('document-checklist-'+width+'.png')});
   }
   await expect(page.getByRole('navigation',{name:'Application sections'})).toHaveCount(1);
