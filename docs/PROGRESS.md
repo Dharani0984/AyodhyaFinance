@@ -1479,3 +1479,47 @@ Scope: shared global navigation only, not full mobile case-stage or login redesi
   and recorded rework fixture checks at all five widths. No actual provider
   or genuine customer data. Source integrity gate: 559 tracked text files,
   worktree/index/HEAD and matching remote tree required.
+
+### Step 8 increment — Disbursal bank/request/checker/payout (2026-12-31)
+
+- Verified base `ed391000f7db7023c70dacadd6866e28139ac6c1`,
+  matching local tree `edb556588df74a439c610b28086650703b8450ff`;
+  previous CI run 52906293941 initially in progress.
+- Audited existing bank_verification, disbursement_request,
+  disbursement_approval, check_payout_terms, payout and payout/outputs.
+  Baseline focused 11 failed, 67 passed. Fixed bank prefill/payload mismatch
+  by locking verified fields and using them directly; amount-specific first
+  policy band with exact plain-decimal comparison, bank checklist domain
+  validation, request/approval/payout guard reasons and explicit comments.
+  Known configuration/query/QC/approved request/evidence prerequisites
+  mirror server; server retains effective authority, bank mode/threshold,
+  branch calendar, accepted fee/hash equality, schedule and idempotency.
+  No backend, schema, provider calls or financial/policy changes.
+- Focused first final: 85 passed across Post-Sanction and VerificationChecklist
+  component files. Added exact large-decimal policy boundary and successful
+  output-only retry regression. Read-only bank account reference masked.
+- Backend full pytest: 494 passed, 20 warnings, 8 subtests (36.38s).
+  Run full frontend/Playwright/build and Ruff, integrity checks.
+- Windows manual follow-up: from clean development checkout, run
+  `git pull --ff-only origin development`, `npm --prefix frontend ci`,
+  activate existing virtual environment and run `.\scripts\test.ps1`.
+  Assigned Disbursal officer with independent QC approval: synthetic verified
+  bank fields, choose amount-appropriate mode/date/remarks; correction
+  only through authorized workflow. Separate active authorized checker:
+  review maker/request/net evidence, comments and active rejection reason;
+  maker cannot decide. In a controlled MOCK test case verify approved key
+  binding and pending/timeout/success blocks without genuine payment.
+  Success output retry never requests payment. Check 390x844, 680x900,
+  1366x768, 1536x864 and 1920x1080.
+- Remaining: exhaustive individual step/role audit and physical-device,
+  real Windows/MySQL, vendor/legal and full end-to-end acceptance. No
+  Step 9, UAT or production deployment.
+- Final full Vitest: 288 passed (46 files, 29.49s), including 80
+  Post-Sanction and 7 shared VerificationChecklist tests. Final full
+  Playwright: 43 passed, 4 isolated MySQL skips (53.7s), zero failures;
+  five-width bank/request/approval/payout fixtures. No actual execution of
+  bank or payout transport. Final build passed (3.26s, existing lucide/
+  large-chunk warnings). Ruff F821/F401 and compileall passed, full
+  backend Ruff remains 600 existing findings. Prior CI run still in
+  progress at final check. Source integrity gate: 559 tracked text files
+  in worktree/index/HEAD; publication requires matching remote tree.

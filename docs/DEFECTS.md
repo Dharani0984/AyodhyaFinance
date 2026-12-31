@@ -534,3 +534,17 @@ Current same-owner checklist prohibition is retained; any future audited
 same-owner configuration change requires a separately authorized policy
 decision. Real Windows/MySQL, genuine QC rework with provider evidence and
 full end-to-end acceptance remain open.
+
+### Step 8 — Disbursal screen validation
+
+| ID | Severity | Reproduction | Status |
+| --- | --- | --- | --- |
+| UI8-56 | High | Verified beneficiary/account/IFSC appear prefilled at request, but button and payload depend only on empty form values; changing values would be rejected by server. | Locked verified values used consistently for UI and payload, read-only account references masked outside actionable views. |
+| UI8-57 | High | Payment mode list flattens all policy bands, including modes not allowed for net amount; missing matching band, independent QC, blocked queries or uncertain payout lack request-specific gate. | Exact first-band comparison and appropriate accessible prerequisite, backend authority and calendar unchanged. |
+| UI8-58 | Medium | Bank Verification Save enabled with Verified choice but incomplete fields, or invalid override selection. | Optional domain validation in shared checklist, known configuration/QC/query and input/override gates; real bank result and bank mode still checked server-side. |
+| UI8-59 | High | Disbursement approval allows empty comment/default text or mismatched verified evidence; rejection reason not checked against active list. | Explicit comment and active reason, existing independent authority and net/bank/QC/query gates. |
+| UI8-60 | High | Payout action can be offered without approved request/binding or with missing remarks. | Mirror visible approval, request key, QC, net/bank and query prerequisites; no additional payout on successful/uncertain state, separate output retry retained. |
+
+Actual repayment calendar, amount authority, server hash matching, provider/
+bank outcome, Windows/MySQL and genuine end-to-end payout remain server/live
+acceptance work; no policy changes.

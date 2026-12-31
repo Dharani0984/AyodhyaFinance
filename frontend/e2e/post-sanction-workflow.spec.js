@@ -1,9 +1,9 @@
 import {test,expect} from '@playwright/test';
 import {checkCaseLayout} from './case-layout-checks.js';
 
-for (const scenario of ['decision','postops','acceptance','mandate','clearance','qc','qc-active','qc-approval','qc-rework','disbursal']) test(scenario==='qc-active'?'QC checklist pass and rework controls fit five widths':scenario==='qc-approval'?'Independent QC approval and recorded evidence fit five widths':scenario==='qc-rework'?'QC recorded rework view fits five widths':scenario==='clearance'?'Post-Ops clearance excludes superseded conditions and respects condition owner at five widths':scenario==='qc'?'QC checklist fits all desktop widths':scenario==='disbursal'?'Disbursal bank verification fits all desktop widths':scenario==='mandate'?'Post-Ops eNACH pending status and retry controls fit three widths':scenario==='postops'?'Post-Ops readiness, verification and signing evidence fit five widths':scenario==='acceptance'?'Sanction issuance, digital start and manual evidence fit five widths':'Sanction case opens its configured maker-checker workspace',async({page})=>{
+for (const scenario of ['decision','postops','acceptance','mandate','clearance','qc','qc-active','qc-approval','qc-rework','disbursal','disbursal-request','disbursal-approval','disbursal-payout']) test(scenario==='disbursal-request'?'Disbursement request locked bank evidence and amount-matched modes fit five widths':scenario==='disbursal-approval'?'Disbursement independent approval controls fit five widths':scenario==='disbursal-payout'?'Approved payout execution guards fit five widths':scenario==='qc-active'?'QC checklist pass and rework controls fit five widths':scenario==='qc-approval'?'Independent QC approval and recorded evidence fit five widths':scenario==='qc-rework'?'QC recorded rework view fits five widths':scenario==='clearance'?'Post-Ops clearance excludes superseded conditions and respects condition owner at five widths':scenario==='qc'?'QC checklist fits all desktop widths':scenario==='disbursal'?'Disbursal bank verification fits all desktop widths':scenario==='mandate'?'Post-Ops eNACH pending status and retry controls fit three widths':scenario==='postops'?'Post-Ops readiness, verification and signing evidence fit five widths':scenario==='acceptance'?'Sanction issuance, digital start and manual evidence fit five widths':'Sanction case opens its configured maker-checker workspace',async({page})=>{
   const mandateScenario=scenario==='mandate', clearanceScenario=scenario==='clearance', postOps=scenario==='postops'||mandateScenario||clearanceScenario, manual=scenario==='acceptance';
-  const qcScenario=scenario.startsWith('qc');
+  const qcScenario=scenario.startsWith('qc'), disbursalScenario=scenario.startsWith('disbursal');
   let mandateState={};
   let ready=false, packReady=false, openQueries=scenario==='postops'?1:0;
   const labels=['Application','Pre-Ops','Credit','Pre-Sanction','Sanction','Post-Ops','QC','Disbursal'];
@@ -24,15 +24,20 @@ for (const scenario of ['decision','postops','acceptance','mandate','clearance',
     Object.assign(session,{role_codes:['POSTOPS'],full_name:'Post-Ops Owner',review_roles:[[1,'POSTOPS']]});
     Object.assign(record,{stage:'Post-Ops',sub_stage:mandateScenario?'eNACH Mandate':clearanceScenario?'Pre-disbursement Clearance':'Agreement Generation',status:'In Progress'});
   }
-  if(qcScenario||scenario==='disbursal'){
+  if(qcScenario||disbursalScenario){
     const role=qcScenario?'QC':'DISBURSEMENT';
     Object.assign(session,{role_codes:[role],review_roles:[[1,role]]});
-    Object.assign(record,{stage:qcScenario?'QC':'Disbursal',sub_stage:scenario==='qc-approval'?'QC Approval':scenario==='qc-rework'?'Rework':qcScenario?'QC Checklist':'Bank Verification',status:'In Progress'});
+    Object.assign(record,{stage:qcScenario?'QC':'Disbursal',sub_stage:scenario==='qc-approval'?'QC Approval':scenario==='qc-rework'?'Rework':qcScenario?'QC Checklist':scenario==='disbursal-request'?'Disbursement Request':scenario==='disbursal-approval'?'Disbursement Approval':scenario==='disbursal-payout'?'Payout (UTR)':'Bank Verification',status:'In Progress'});
   }
   if(manual)Object.assign(record,{sub_stage:'Customer Acceptance',status:'In Progress'});
   const clearanceConditions=[{id:1,description:'Old synthetic condition',condition_type:'PRE_DISBURSAL',status:'SUPERSEDED',owner_role:'CREDIT'},{id:2,description:'Independent Credit evidence',condition_type:'PRE_DISBURSAL',status:'OPEN',owner_role:'CREDIT'}];
   const qcChecks=[{code:'IDENTITY',title:'Identity verified'},{code:'SIGNATURE',title:'Signatures verified'}];
   const qcState={sanction:{workflow_owner_id:39},postops_maker_id:39,qc_maker_id:40,step_state:{'Pre-disbursement Clearance':'Completed'},...(scenario==='qc-approval'?{qc:{status:'PASSED',evidence_hash:'synthetic',maker_id:40,checks:{IDENTITY:true,SIGNATURE:true},remarks:'Reviewed synthetic evidence'}}:scenario==='qc-rework'?{qc:{status:'REWORK',maker_id:40,checks:{IDENTITY:true,SIGNATURE:false},failed_step:'Agreement Verification',reason_code:'MISSING',remarks:'Missing synthetic evidence'}}:{})};
+  const payoutProposal={amount:'9900.00',beneficiary_name:'Synthetic Applicant',account_reference:'TEST-1234',ifsc:'TEST0001',payment_mode:'NEFT',authority_role:'DISBURSEMENT',idempotency_key:'test-key'};
+  const disbursalState={sanction:{workflow_owner_id:41},qc:{status:'PASSED',approved_by:39,evidence_hash:'synthetic'},
+    fee_breakup:{net_disbursal:'9900.00'},bank_verification:scenario==='disbursal'?{}:{verified_by:41,beneficiary_name:'Synthetic Applicant',account_reference:'TEST-1234',ifsc:'TEST0001'},
+    ...(scenario==='disbursal-approval'||scenario==='disbursal-payout'?{disbursement_request:payoutProposal}:{}),
+    ...(scenario==='disbursal-payout'?{disbursement_approval:{status:'APPROVED',proposal_hash:'synthetic'},payout_idempotency_key:'test-key'}:{})};
   const issued=[{id:21, category:'SANCTION_ORDER',language:'English',file_name:'order.pdf',sha256:'order-hash'},
     {id:22,category:'KFS',language:'English',file_name:'kfs.pdf',sha256:'kfs-hash'}];
   const flow={stages,post_sanction_workflow:{enabled:true}};
@@ -51,8 +56,8 @@ for (const scenario of ['decision','postops','acceptance','mandate','clearance',
     else if(path.endsWith('/agreement/verify')){record.sub_stage='eSign';body={next_step:'eSign'};}
     else if(path.endsWith('/enach/refresh')){mandateState={status:'FAILED',mandate_reference:'NACH-TEST',attempts:[{attempt:1,status:'FAILED',mandate_reference:'NACH-TEST',timeline:[{status:'PENDING'},{status:'FAILED'}]}]};body=mandateState;}
     else if(path.endsWith('/enach')){mandateState={status:'PENDING',mandate_reference:'NACH-TEST',attempts:[{attempt:1,status:'PENDING',mandate_reference:'NACH-TEST'}]};body=mandateState;}
-    else if(path==='/api/los/post-sanction/cases/3')body={application_id:3,open_query_count:openQueries,application_number:record.application_number,stage:record.stage,sub_stage:record.sub_stage,status:record.status,flow,settings:flow.post_sanction_workflow,roles:session.role_codes,actor_id:41,branch_id:1,assignee_user_id:41,approved_credit_terms:{amount:'300000',tenure_months:17,annual_interest_rate:'24'},...(qcScenario?{qc_checks:scenario==='qc'?[]:qcChecks}:{}),...(manual?{issued_sanction_documents:issued,sanction_documents_reviewed:true,sanction_execution_configuration:{environment:'UAT',mode:'SIGNDESK',ready:false,start_ready:true,configured_execution_states:['TS'],message:'Synthetic configuration only'}}:{}),...(mandateScenario?{enach_configuration:{mock_ready:true,bank:{name:'Test Bank',last_four:'1234'}}}:{}),...(postOps?{sanction_execution_configuration:{ready:true,mode:'MOCK',environment:'LOCAL'}}:{}),state:{step_state:{'Sanction Decision':'Pending'},documents:[],conditions:[],approvals:[],...(qcScenario?qcState:{}),...(postOps?{sanction:{workflow_owner_id:41,customer_acceptance:{document_language:'English'}},enach:clearanceScenario?{status:'SUCCESS'}:mandateState,esign:mandateScenario||clearanceScenario?{status:'SUCCESS'}:{},agreement:mandateScenario?{schedule:{emi:'879.16'}}:['Agreement Verification','eSign'].includes(record.sub_stage)?{configured_documents:[{id:18,title:'Consolidated loan document',sha256:'test-hash',signers:['borrower','company'],estamp:true,signing_method:'BOTH'}]}:{}}:manual?{sanction:{amount:'300000',tenure_months:17,annual_interest_rate:'24',valid_until:'2099-01-01',document_mode:'APPROVED_TEMPLATES',document_language:'English'},documents:issued}:{})},conditions:clearanceScenario?clearanceConditions:[],documents:[],templates:{}};
-    else if(path==='/api/los/post-sanction/cases/3/options')body={qc_reasons:qcScenario?[{code:'MISSING',label:'Missing evidence'}]:[],sanction_validity_days:null,payment_mode_rules:[]};
+    else if(path==='/api/los/post-sanction/cases/3')body={application_id:3,open_query_count:openQueries,application_number:record.application_number,stage:record.stage,sub_stage:record.sub_stage,status:record.status,flow,settings:flow.post_sanction_workflow,roles:session.role_codes,actor_id:scenario==='disbursal-approval'?42:41,branch_id:1,assignee_user_id:41,approved_credit_terms:{amount:'300000',tenure_months:17,annual_interest_rate:'24'},...(qcScenario?{qc_checks:scenario==='qc'?[]:qcChecks}:{}),...(disbursalScenario?{payout_configuration:{mock_ready:true},approvals:scenario==='disbursal-approval'?[{id:12,approval_type:'DISBURSEMENT',status:'PENDING',maker_id:41,proposed:payoutProposal}]:[]}:{}),...(manual?{issued_sanction_documents:issued,sanction_documents_reviewed:true,sanction_execution_configuration:{environment:'UAT',mode:'SIGNDESK',ready:false,start_ready:true,configured_execution_states:['TS'],message:'Synthetic configuration only'}}:{}),...(mandateScenario?{enach_configuration:{mock_ready:true,bank:{name:'Test Bank',last_four:'1234'}}}:{}),...(postOps?{sanction_execution_configuration:{ready:true,mode:'MOCK',environment:'LOCAL'}}:{}),state:{step_state:{'Sanction Decision':'Pending'},documents:[],conditions:[],approvals:[],...(qcScenario?qcState:{}),...(disbursalScenario?disbursalState:{}),...(postOps?{sanction:{workflow_owner_id:41,customer_acceptance:{document_language:'English'}},enach:clearanceScenario?{status:'SUCCESS'}:mandateState,esign:mandateScenario||clearanceScenario?{status:'SUCCESS'}:{},agreement:mandateScenario?{schedule:{emi:'879.16'}}:['Agreement Verification','eSign'].includes(record.sub_stage)?{configured_documents:[{id:18,title:'Consolidated loan document',sha256:'test-hash',signers:['borrower','company'],estamp:true,signing_method:'BOTH'}]}:{}}:manual?{sanction:{amount:'300000',tenure_months:17,annual_interest_rate:'24',valid_until:'2099-01-01',document_mode:'APPROVED_TEMPLATES',document_language:'English'},documents:issued}:{})},conditions:clearanceScenario?clearanceConditions:[],documents:[],templates:{}};
+    else if(path==='/api/los/post-sanction/cases/3/options')body={qc_reasons:qcScenario?[{code:'MISSING',label:'Missing evidence'}]:[],sanction_validity_days:null,payment_mode_rules:disbursalScenario?{bands:[{max_amount:'10000',modes:['NEFT']},{min_amount:'10000.01',modes:['RTGS']}]}:[],disbursement_reasons:[{code:'REVIEW',label:'Review again'}],bank_verification_reasons:[{code:'MISMATCH',label:'Mismatch'}]};
     await route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(body)});
   });
   await page.goto('/?branch=1&case=APP-DEMO-003');
@@ -101,6 +106,48 @@ for (const scenario of ['decision','postops','acceptance','mandate','clearance',
     }
     return;
   }
+  if(disbursalScenario&&scenario!=='disbursal'){
+    if(scenario==='disbursal-request'){
+      const submit=page.getByRole('button',{name:'Submit for approval'});
+      for(const [width,height] of [[390,844],[680,900],[1366,768],[1536,864],[1920,1080]]){
+        await page.setViewportSize({width,height});
+        await expect(page.getByLabel('Beneficiary name')).toHaveValue('Synthetic Applicant');
+        await expect(page.getByLabel('Beneficiary name')).not.toBeEditable();
+        await expect(page.getByRole('option',{name:'RTGS'})).toHaveCount(0);
+        await expect(submit).toHaveAccessibleDescription(/Choose an approved payment mode/);
+        expect(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth)).toBe(true);
+      }
+      await page.getByLabel('Payment mode').selectOption('NEFT');
+      await page.getByLabel('Disbursement date').fill('2099-01-02');
+      await expect(submit).toHaveAccessibleDescription(/Enter disbursement remarks/);
+      await page.getByLabel('Remarks').fill('Synthetic request only');
+      await expect(submit).toBeEnabled();
+    }else if(scenario==='disbursal-approval'){
+      const approve=page.getByRole('button',{name:'Approve request'});
+      const reject=page.getByRole('button',{name:'Reject and return to request'});
+      for(const [width,height] of [[390,844],[680,900],[1366,768],[1536,864],[1920,1080]]){
+        await page.setViewportSize({width,height});
+        await expect(approve).toHaveAccessibleDescription(/Enter approval comment/);
+        expect(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth)).toBe(true);
+      }
+      await page.getByLabel('Approval comment').fill('Synthetic checker review');
+      await expect(approve).toBeEnabled();
+      await expect(reject).toHaveAccessibleDescription(/Choose a rejection reason/);
+      await page.getByLabel('Rejection reason').selectOption('REVIEW');
+      await expect(reject).toBeEnabled();
+    }else{
+      const execute=page.getByRole('button',{name:'Execute test payout'});
+      for(const [width,height] of [[390,844],[680,900],[1366,768],[1536,864],[1920,1080]]){
+        await page.setViewportSize({width,height});
+        await expect(execute).toBeDisabled();
+        await expect(execute).toHaveAccessibleDescription(/Enter payout remarks/);
+        expect(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth)).toBe(true);
+      }
+      await page.getByLabel('Remarks').fill('Synthetic test only');
+      await expect(execute).toBeEnabled();
+    }
+    return;
+  }
   if(scenario==='qc'||scenario==='disbursal'){
     await expect(page.getByRole('heading',{name:record.sub_stage,exact:true}).first()).toBeVisible();
     await expect(page.locator('.post-sanction-workspace')).toBeVisible();
@@ -113,6 +160,8 @@ for (const scenario of ['decision','postops','acceptance','mandate','clearance',
       const checklist=page.getByRole('region',{name:'Bank Verification verification checklist'});
       await expect(checklist).toHaveCSS('display','grid');
       await expect(checklist).toHaveCSS('clip-path','none');
+      await page.getByRole('button',{name:'Verified',exact:true}).click();
+      await expect(page.getByRole('button',{name:'Save and go to next check'})).toHaveAccessibleDescription(/Enter the account holder name/);
       await checkCaseLayout(page,record.stage,record.sub_stage,width=>test.info().outputPath(scenario+'-'+width+'.png'));
     }
     return;

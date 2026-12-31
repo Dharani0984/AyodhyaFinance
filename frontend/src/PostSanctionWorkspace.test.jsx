@@ -869,3 +869,121 @@ it('shows the stored QC rework outcome without exposing write actions',async()=>
   expect(screen.queryByRole('button',{name:'Submit QC checklist'})).toBeNull();
   expect(request.mock.calls.some(call=>call[2]==='POST')).toBe(false);
 });
+
+const disbursalRecord={...base,stage:'Disbursal',sub_stage:'Disbursement Request',actor_id:11,assignee_user_id:11,roles:['DISBURSEMENT'],
+  flow:{stages:[{label:'Disbursal',steps:['Bank Verification','Disbursement Request','Disbursement Approval','Payout (UTR)'].map(label=>({label,owner_role:'DISBURSEMENT'}))}]},
+  payout_configuration:{mock_ready:true},state:{sanction:{workflow_owner_id:11},qc:{status:'PASSED',approved_by:15,evidence_hash:'qc-hash'},
+    fee_breakup:{net_disbursal:'9900.00'},bank_verification:{verified_by:11,beneficiary_name:'Synthetic Applicant',account_reference:'TEST-1234',ifsc:'TEST0001'}}};
+const paymentRules={bands:[{min_amount:'0',max_amount:'10000',modes:['NEFT']},{min_amount:'10000.01',modes:['RTGS']}]};
+function disbursalWorkspace(record=disbursalRecord,options={payment_mode_rules:paymentRules,disbursement_reasons:[{code:'REVIEW',label:'Review again'}],bank_verification_reasons:[{code:'MISMATCH',label:'Mismatch'}]},step=record.sub_stage){
+  const request=vi.fn(async(path,payload)=>payload?{status:'SUCCESS'}:path.endsWith('/options')?options:record);
+  render(<PostSanctionWorkspace request={request} applicationId={13} stage="Disbursal" step={step} session={{role_codes:record.roles}}/>);
+  return request;
+}
+it('uses immutable verified bank fields and only the amount-matched payment mode',async()=>{
+  const request=disbursalWorkspace();
+  const beneficiary=await screen.findByLabelText('Beneficiary name');
+  expect(beneficiary.value).toBe('Synthetic Applicant');
+  expect(beneficiary.readOnly).toBe(true);
+  expect(screen.getByLabelText('Account reference').readOnly).toBe(true);
+  expect(screen.queryByRole('option',{name:'RTGS'})).toBeNull();
+  const submit=screen.getByRole('button',{name:'Submit for approval'});
+  expect(description(submit)).toMatch(/Choose an approved payment mode/);
+  fireEvent.change(screen.getByLabelText('Payment mode'),{target:{value:'NEFT'}});
+  fireEvent.change(screen.getByLabelText('Disbursement date'),{target:{value:'2099-01-02'}});
+  expect(description(submit)).toMatch(/Enter disbursement remarks/);
+  fireEvent.change(screen.getByLabelText('Remarks'),{target:{value:'Synthetic payout request'}});
+  expect(submit.disabled).toBe(false);
+  fireEvent.click(submit);
+  await waitFor(()=>expect(request).toHaveBeenCalledWith('/los/post-sanction/cases/13/disbursement-request',
+    {amount:'9900.00',beneficiary_name:'Synthetic Applicant',account_reference:'TEST-1234',ifsc:'TEST0001',payment_mode:'NEFT',disbursement_date:'2099-01-02',remarks:'Synthetic payout request'},'POST'));
+});
+it.each([
+  ['uncertain payout',{state:{...disbursalRecord.state,payout:{status:'TIMEOUT'}}},/Reconcile the existing payout/],
+  ['missing bank verification',{state:{...disbursalRecord.state,bank_verification:{}}},/Verified bank details are required/],
+  ['open queries',{open_query_count:1},/Clear the outstanding case queries/],
+  ['missing independent QC',{state:{...disbursalRecord.state,qc:{status:'PASSED'}}},/Independent QC approval/]
+])('blocks disbursement request for %s',async(_name,extra,reason)=>{
+  const request=disbursalWorkspace({...disbursalRecord,...extra});
+  const submit=await screen.findByRole('button',{name:'Submit for approval'});
+  expect(submit.disabled).toBe(true);
+  expect(description(submit)).toMatch(reason);
+  expect(request.mock.calls.some(call=>call[2]==='POST')).toBe(false);
+});
+it('does not offer a payment mode outside the approved net amount band',async()=>{
+  disbursalWorkspace(disbursalRecord,{payment_mode_rules:{bands:[{min_amount:'10000.01',modes:['RTGS']}]}});
+  const submit=await screen.findByRole('button',{name:'Submit for approval'});
+  expect(description(submit)).toMatch(/No approved payment mode covers/);
+  expect(screen.queryByRole('option',{name:'RTGS'})).toBeNull();
+});
+const proposal={amount:'9900.00',beneficiary_name:'Synthetic Applicant',account_reference:'TEST-1234',ifsc:'TEST0001',payment_mode:'NEFT',authority_role:'DISBURSEMENT',idempotency_key:'synthetic-key'};
+const approvalRecord={...disbursalRecord,sub_stage:'Disbursement Approval',actor_id:12,
+  approvals:[{id:19,approval_type:'DISBURSEMENT',status:'PENDING',maker_id:11,proposed:proposal}],
+  state:{...disbursalRecord.state,disbursement_request:proposal}};
+it('requires independent checker remarks and a valid rejection reason',async()=>{
+  const request=disbursalWorkspace(approvalRecord);
+  const approve=await screen.findByRole('button',{name:'Approve request'});
+  const reject=screen.getByRole('button',{name:'Reject and return to request'});
+  expect(description(approve)).toMatch(/Enter approval comment/);
+  fireEvent.change(screen.getByLabelText('Approval comment'),{target:{value:'Review completed'}});
+  expect(approve.disabled).toBe(false);
+  expect(description(reject)).toMatch(/Choose a rejection reason/);
+  fireEvent.change(screen.getByLabelText('Rejection reason'),{target:{value:'REVIEW'}});
+  expect(reject.disabled).toBe(false);
+  fireEvent.click(reject);
+  await waitFor(()=>expect(request).toHaveBeenCalledWith('/los/post-sanction/cases/13/disbursement-approval/19',
+    {decision:'REJECT',comment:'Review completed',reason_code:'REVIEW'},'POST'));
+});
+it('blocks approval when requested beneficiary differs from verified bank evidence',async()=>{
+  disbursalWorkspace({...approvalRecord,state:{...approvalRecord.state,bank_verification:{...disbursalRecord.state.bank_verification,ifsc:'OTHER'}}});
+  const approve=await screen.findByRole('button',{name:'Approve request'});
+  expect(approve.disabled).toBe(true);
+  expect(description(approve)).toMatch(/match verified bank details/);
+});
+const payoutRecord={...disbursalRecord,sub_stage:'Payout (UTR)',state:{...disbursalRecord.state,
+  disbursement_request:proposal,disbursement_approval:{status:'APPROVED',proposal_hash:'synthetic-hash'},
+  payout_idempotency_key:'synthetic-key'}};
+it('blocks payout without independent approval and key binding',async()=>{
+  disbursalWorkspace({...payoutRecord,state:{...payoutRecord.state,payout_idempotency_key:'different'}});
+  const payout=await screen.findByRole('button',{name:'Execute test payout'});
+  expect(payout.disabled).toBe(true);
+  expect(description(payout)).toMatch(/Request independent re-approval/);
+});
+it('submits only the existing test payout with explicit remarks',async()=>{
+  const request=disbursalWorkspace(payoutRecord);
+  const payout=await screen.findByRole('button',{name:'Execute test payout'});
+  expect(payout.disabled).toBe(true);
+  expect(description(payout)).toMatch(/Enter payout remarks/);
+  fireEvent.change(screen.getByLabelText('Remarks'),{target:{value:'Synthetic payout test'}});
+  expect(payout.disabled).toBe(false);
+  fireEvent.click(payout);
+  await waitFor(()=>expect(request).toHaveBeenCalledWith('/los/post-sanction/cases/13/payout',{remarks:'Synthetic payout test'},'POST'));
+});
+it('blocks invalid bank verification inputs before the POST',async()=>{
+  const request=disbursalWorkspace({...disbursalRecord,sub_stage:'Bank Verification',state:{...disbursalRecord.state,bank_verification:{}}});
+  const button=await screen.findByRole('button',{name:'Save and go to next check'});
+  fireEvent.click(screen.getByRole('button',{name:'Verified'}));
+  expect(description(button)).toMatch(/Enter the account holder name/);
+  fireEvent.change(screen.getByLabelText('Account holder name'),{target:{value:'Synthetic Applicant'}});
+  fireEvent.change(screen.getByLabelText('Account reference'),{target:{value:'TEST-1234'}});
+  fireEvent.change(screen.getByLabelText('IFSC'),{target:{value:'TEST0001'}});
+  expect(button.disabled).toBe(false);
+  fireEvent.click(button);
+  await waitFor(()=>expect(request).toHaveBeenCalledWith('/los/post-sanction/cases/13/bank-verification',expect.objectContaining({officer_decision:'VERIFIED',account_reference:'TEST-1234'}),'POST'));
+});
+
+it('matches exact decimal policy boundaries without rounding into another band',async()=>{
+  const record={...disbursalRecord,state:{...disbursalRecord.state,fee_breakup:{net_disbursal:'9999999999999999.01'}}};
+  disbursalWorkspace(record,{payment_mode_rules:{bands:[
+    {max_amount:'9999999999999999.00',modes:['NEFT']},{min_amount:'9999999999999999.01',modes:['RTGS']}]}});
+  await screen.findByRole('option',{name:'RTGS'});
+  expect(screen.queryByRole('option',{name:'NEFT'})).toBeNull();
+});
+it('retries outputs after successful payout without initiating another payment',async()=>{
+  const request=disbursalWorkspace({...payoutRecord,status:'Completed',state:{...payoutRecord.state,payout:{status:'SUCCESS',utr:'TEST-UTR',document_status:'PENDING'}}});
+  const retry=await screen.findByRole('button',{name:'Retry output generation and event publication'});
+  expect(screen.queryByRole('button',{name:'Execute test payout'})).toBeNull();
+  fireEvent.click(retry);
+  await waitFor(()=>expect(request).toHaveBeenCalledWith('/los/post-sanction/cases/13/payout/outputs',{},'POST'));
+  expect(request.mock.calls.some(([path])=>path.endsWith('/payout'))).toBe(false);
+});

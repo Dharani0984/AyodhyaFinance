@@ -7,7 +7,7 @@ const DONE = new Set(['VERIFIED', 'OVERRIDDEN', 'ACCEPTED', 'CLEARED', 'PASS']);
 export function TabChecklist({title, checks, renderContent, onSave, onComplete, anchorId,
   consent, readOnly = false, readOnlyReason = '', completionLabel = 'Complete step', completionReady = true,
   completionReason = '', onGoToPending, choices = ['Verified', 'Mismatch', 'Cannot verify'],
-  summaryLabel, readiness}) {
+  summaryLabel, readiness, getSaveDisabledReason}) {
   const [activeId, setActiveId] = useState('');
   const [choice, setChoice] = useState('');
   const [remarks, setRemarks] = useState('');
@@ -24,7 +24,7 @@ export function TabChecklist({title, checks, renderContent, onSave, onComplete, 
       : saving ? 'Saving this verification…'
         : !choice ? 'Choose a result before saving.'
           : ['Mismatch', 'Cannot verify', 'Reject'].includes(choice) && remarks.trim().length < 5
-            ? 'Enter at least 5 characters of remarks for this result.' : '';
+            ? 'Enter at least 5 characters of remarks for this result.' : getSaveDisabledReason?.(current, {choice,remarks}) || '';
 
   useEffect(() => {
     if (!current) return;
@@ -47,7 +47,7 @@ export function TabChecklist({title, checks, renderContent, onSave, onComplete, 
     onGoToPending?.(item);
   };
   const save = async () => {
-    if (!current || readOnly || (consent?.required && !consent?.recorded)) return;
+    if (!current || saveDisabledReason) return;
     if (['Mismatch', 'Cannot verify', 'Reject'].includes(choice) && !remarks.trim()) return;
     setSaving(true);
     try {

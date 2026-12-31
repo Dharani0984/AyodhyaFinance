@@ -1067,3 +1067,38 @@ authorization, configuration, transitions and rework invalidation remain
 authoritative. This UI increment does not implement or alter an eventual
 same-owner QC policy; the current backend rejects same-owner checklist
 submission and independent approval remains mandatory.
+
+### Step 8 — Disbursal bank verification, request, approval and payout
+
+The bank verification checklist uses domain-specific accessible validation
+before Save: the known non-production MOCK payout configuration, recorded
+independent QC approval, cleared queries, valid account field lengths and
+active override reason for a non-verified decision. The existing backend
+still checks the separate bank MOCK configuration, actual result/threshold,
+override authority and evidence. The shared checklist's optional domain
+blocker leaves other verification domains unchanged.
+
+The Disbursement Request displays the approved NET amount and verified bank
+details as read-only and uses these same values in its request. No edited
+beneficiary can be submitted without authorized correction. Payment modes
+come from the first approved inclusive amount band, using exact comparison
+of ordinary decimal monetary values rather than binary floating point. If
+the policy or matching band is absent, the action explains the blocker.
+Date, remarks, independent QC, MOCK configuration, query clearance and
+prior successful/uncertain payout barriers mirror existing server gates.
+The server retains final authority for branch calendar, fee acceptance,
+amount routing, and current evidence.
+
+Disbursement Approval shows the pending maker/proposal and requires an
+independent authorized checker, recorded QC and matching net/bank evidence,
+cleared queries, explicit comment, and active rejection reason if rejecting.
+The server continues to confirm effective authority, approved team and
+proposal equality. The payout screen permits only the existing authorized
+MOCK execution with recorded approval, matching request/idempotency key,
+proposal hash present, recorded QC, verified matching net/bank evidence,
+cleared queries and remarks. The server remains responsible for hash
+equality, final schedule, reconciliation and idempotent submission.
+Pending/timeout/success cannot create another payment; successful payment
+output generation/event publication retry remains a separate action.
+Read-only account reference display is masked. No actual bank/provider
+transport, business policy, authority or schema changes.
