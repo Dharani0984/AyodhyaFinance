@@ -531,3 +531,16 @@ MySQL and remaining stage/role/substep acceptance remain open.
 - Live Windows/MySQL migration and user-case approval remain unverified. Browser automation requires an installed Chromium binary. No changes to UAT or production; no changes to the pending Phase 4 receipt work.
 
 - Role scope editor previously showed just the editable selection and could show a blank name for legacy roles; the current approved value was ambiguous, and prior pending requests were not visible. Editor now distinguishes approved and proposed/pending scope, shows recorded request reason and role code, and offers status refresh without changing authorization or maker-checker logic.
+
+### Local role-only access and simplified Sanction (31 Dec 2026)
+- Fixed local allocation-only action and queue blockers in the Credit and downstream
+  workflow and application-data correction paths; strict allocation remains
+  the default unless explicitly disabled in local/test. Branch-scope grants
+  and maker-checker checks remain independent. Actual Windows/MySQL role matrix
+  and concurrent multi-officer workflow remain unverified.
+- Open: complete, business-confirmed reusable Agreement content (including missing
+  LD-14 source and confirmed dynamic mappings), final insurer-form mapping and
+  digital execution for the consolidated pack. Direct issuance UI reuses the
+  existing approved-content gate and does not remove the underlying template
+  repository dependency yet. Do not represent this as complete Step 6.
+- Open: live SignDesk status/signed PDF retrieval and actual payout integration.

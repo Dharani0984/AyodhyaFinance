@@ -25,7 +25,7 @@ export function applicationSectionEditAccess(sectionCode, caseData, roleCodes = 
     if (sectionCode==='loan_details' && caseData?.credit_terms_locked) return {editable:false,reason:'Loan terms are locked after Credit approval. Request a Credit reappraisal.'};
     if (!roles || !configured.includes(stage)) return {editable:false,reason:'Application data is read-only at this stage. Request a change.'};
     if (!roles.some(role=>roleCodes.includes(role))) return {editable:false,reason:'Only '+roles.join(' or ')+' users can edit application data here.'};
-    if (employeeId && caseData.assignee_user_id && Number(employeeId)!==Number(caseData.assignee_user_id) && !(stage==='Application' && roleCodes.includes('BM'))) return {editable:false,reason:'Only the assigned officer may edit this case.'};
+    if (caseData.allocation_required!==false && employeeId && caseData.assignee_user_id && Number(employeeId)!==Number(caseData.assignee_user_id) && !(stage==='Application' && roleCodes.includes('BM'))) return {editable:false,reason:'Only the assigned officer may edit this case.'};
     return {editable:true,reason:''};
   }
   const rule = SECTION_EDIT_RULES[sectionCode];

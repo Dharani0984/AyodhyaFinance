@@ -28,3 +28,10 @@ describe('application section edit access', () => {
     expect(access.reason).toContain('Only SM or BM users');
   });
 });
+
+it('lets an authorized officer edit an unallocated or differently allocated case only in role-based mode',()=>{
+  const row={stage:'Pre-Ops',status:'In Progress',assignee_user_id:99,allocation_required:false};
+  expect(applicationSectionEditAccess('borrower',row,['PREOPS'],5).editable).toBe(true);
+  expect(applicationSectionEditAccess('borrower',row,['POSTOPS'],5).editable).toBe(false);
+  expect(applicationSectionEditAccess('borrower',{...row,allocation_required:true},['PREOPS'],5).editable).toBe(false);
+});

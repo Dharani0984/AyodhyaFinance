@@ -1024,7 +1024,8 @@ def case_detail(branch: int, number: str, user: Actor, *, allow_unavailable=Fals
         if source in borrower:
             record[destination] = borrower[source]
     record["credit_terms_locked"] = bool(loan_number_row)
-    record["can_request_data_change"] = bool(record.get("assignee_user_id") == user and record["status"] not in rework.CLOSED)
+    record["allocation_required"] = rework.case_allocation_required()
+    record["can_request_data_change"] = rework.can_request_change(record, set() if record["allocation_required"] else role_codes(user, branch), user)
 
     try:
         record["assignee_name"] = (employee_brief(user, branch, int(record["assignee_user_id"])) or {}).get("full_name") if record.get("assignee_user_id") else None
@@ -1629,8 +1630,8 @@ def request_case_data_change(branch: int, number: str, data: DataChangeRequest, 
         raise HTTPException(422, "Choose an application data section.")
     with database("los").begin() as connection:
         current = rework.lock_case(connection, record["id"], record["stage"])
-        if current.get("assignee_user_id") != user:
-            raise HTTPException(403, "Only the current assigned officer can request a correction.")
+        if not rework.can_request_change(current, set() if rework.case_allocation_required() else role_codes(user, branch), user):
+            raise HTTPException(403, "Only an authorized officer for the current stage can request a correction.")
         if current["stage"] == "Application":
             raise HTTPException(409, "Edit the application directly in this stage.")
         if current["stage"] not in rework.ORDER:

@@ -6,6 +6,7 @@ from fastapi import HTTPException
 from sqlalchemy import inspect, select
 
 from app.shared.db import database, table
+from app.modules.los.services.case_allocation_policy import case_allocation_required
 
 DATA_SECTIONS = {
     "borrower": "Borrower", "co_applicants_guarantors": "Co-applicants and guarantors",
@@ -54,13 +55,28 @@ def edit_access(code, record, roles, actor):
         return False, "Application data is read-only at this stage. Request a change."
     if not set(roles).intersection(STAGE_ROLES[stage]):
         return False, "Only the authorized officer for the current stage may edit application data."
-    if record.get("assignee_user_id") and int(record["assignee_user_id"]) != int(actor):
+    if case_allocation_required() and record.get("assignee_user_id") and int(record["assignee_user_id"]) != int(actor):
         # Branch Managers may edit their sourcing officer's Application draft, as before.
         if stage != "Application" or "BM" not in roles:
             return False, "The current assigned officer must edit this case."
     if code == "loan_details" and record.get("credit_terms_locked"):
         return False, "Loan terms are locked after Credit approval. Request a Credit reappraisal."
     return True, ""
+
+
+def can_request_change(record, roles, actor):
+    if record.get("status") in CLOSED or record.get("stage") == "Application":
+        return False
+    if case_allocation_required():
+        return record.get("assignee_user_id") == actor
+    stage_roles = STAGE_ROLES | {
+        "Credit": {"CREDIT", "CREDIT_ANALYST", "CREDIT_MANAGER"},
+        "Pre-Sanction": {"PRESANCTION"},
+        "Sanction": {"SANCTION", "POSTOPS"},
+        "QC": {"QC"},
+        "Disbursal": {"DISBURSEMENT", "POSTOPS"},
+    }
+    return bool(set(roles).intersection(stage_roles.get(record.get("stage"), set())))
 
 
 def changed_fields(before, after):

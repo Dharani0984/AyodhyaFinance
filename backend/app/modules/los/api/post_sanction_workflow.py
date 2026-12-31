@@ -22,6 +22,7 @@ from app.modules.integration_adapter.public import (
 from app.modules.documents.public import approved_kfs_stamp_amount, render_approved_sanction_documents, render_configured_sanction_documents, prepare_configured_postops, render_configured_postops, has_approved_postops_policy, render_post_disbursal, PDFRendererUnavailable
 from app.modules.los.services.document_storage import put_private_object, get_private_object, get_application_document
 from app.modules.los.services.sanction_execution import execution_pair, verify_source, verify_pdf_integrity, mock_stamp_pdf, mock_sign_pdf, mock_payout_pdf, validate_manual_copies, verify_signed_page_count
+from app.modules.los.services.case_allocation_policy import case_allocation_required
 from app.modules.los.services.credit_rules import super_admin_decision_denied
 from app.modules.los.services.application_queries import (
     count_blocking_queries, lock_query_case, require_no_blocking_queries, query_tat_rows, query_adjusted_tat,
@@ -151,7 +152,7 @@ def create_post_sanction_router(actor_dependency):
         return datetime.now(timezone.utc).replace(tzinfo=None)
 
     def role_set(user_id, branch_id):
-        return role_codes(user_id, branch_id) | role_codes(user_id)
+        return role_codes(user_id, branch_id) | (role_codes(user_id) & {"ADMIN", "SUPER_ADMIN"})
 
     def case_record(application_id, user_id):
         applications, requirements, summary, products = (table("los", name) for name in
@@ -234,7 +235,7 @@ def create_post_sanction_router(actor_dependency):
             raise HTTPException(403, f"Only {', '.join(sorted(owners))} or Admin may act on {step_label}")
         if writable and not roles.intersection({"ADMIN", "SUPER_ADMIN"}):
             branch_access(user_id, record["branch_id"], owners)
-        if writable and step_label not in {"Sanction Decision", "Disbursement Approval", "QC Approval", "QC Checklist", "eNACH Mandate"} and record["stage"] in {"Sanction", "Post-Ops", "Disbursal"}:
+        if case_allocation_required() and writable and step_label not in {"Sanction Decision", "Disbursement Approval", "QC Approval", "QC Checklist", "eNACH Mandate"} and record["stage"] in {"Sanction", "Post-Ops", "Disbursal"}:
             workflow_owner = ((read_state(record["id"]) or {}).get("sanction") or {}).get("workflow_owner_id")
             if not workflow_owner and record["stage"] == "Sanction":
                 workflow_owner = record.get("assignee_user_id")
@@ -243,6 +244,8 @@ def create_post_sanction_router(actor_dependency):
         return stage, step
 
     def require_pinned_owner(record, user):
+        if not case_allocation_required():
+            return
         pinned = ((read_state(record["id"]) or {}).get("sanction") or {}).get("workflow_owner_id")
         if pinned and (record.get("assignee_user_id") != pinned or int(user) != int(pinned)):
             raise HTTPException(403, "Only the assigned workflow owner may act.")
@@ -294,7 +297,7 @@ def create_post_sanction_router(actor_dependency):
                                             record["product_code"])
         pinned = ((read_state(record["id"]) or {}).get("sanction") or {}).get("workflow_owner_id")
         for employee in branch_employees_by_roles(user_id, record["branch_id"], owners):
-            if pinned and step_label not in {"Sanction Decision","Disbursement Approval","QC Checklist","QC Approval"} and int(employee["id"]) != int(pinned):
+            if case_allocation_required() and pinned and step_label not in {"Sanction Decision","Disbursement Approval","QC Checklist","QC Approval"} and int(employee["id"]) != int(pinned):
                 continue
             for code, language in (("EN_STEP_ASSIGNED", "English"), ("TE_STEP_ASSIGNED", "Telugu")):
                 template = next((item for item in templates if item.get("code") == code), None)
@@ -473,6 +476,7 @@ def create_post_sanction_router(actor_dependency):
         requires_stamp = not issued_sanction_documents(state) or any(doc.get("estamp", doc["category"] == "KFS") for doc in issued_sanction_documents(state))
         return {"application_id": application_id, "application_number": record["application_number"],
             "branch_id": record["branch_id"], "actor_id": user,
+            "allocation_required": case_allocation_required(),
             "product_code": record["product_code"], "product_name": record["product_name"],
             "approved_credit_terms": credit_terms, "approved_credit_error": credit_terms_error,
             "sanction_access": sanction_access(record, user, "Customer Acceptance" if record["sub_stage"] == "Customer Acceptance" else "Sanction Decision"),
@@ -521,7 +525,7 @@ def create_post_sanction_router(actor_dependency):
             owner = step.get("owner_role") if step else None
             owners = {str(owner).upper()} if isinstance(owner, str) else {str(item).upper() for item in (owner or [])}
             pinned = (row.get("sanction") or {}).get("workflow_owner_id")
-            if pinned and row["stage"] in {"Sanction","Post-Ops","Disbursal"} and row["sub_stage"] not in {"Sanction Decision","Disbursement Approval","eNACH Mandate"} and int(user) != int(pinned) and not roles.intersection({"ADMIN","SUPER_ADMIN"}):
+            if case_allocation_required() and pinned and row["stage"] in {"Sanction","Post-Ops","Disbursal"} and row["sub_stage"] not in {"Sanction Decision","Disbursement Approval","eNACH Mandate"} and int(user) != int(pinned) and not roles.intersection({"ADMIN","SUPER_ADMIN"}):
                 continue
             if roles.intersection(owners | {"ADMIN", "SUPER_ADMIN"}):
                 item = dict(row)
@@ -545,7 +549,7 @@ def create_post_sanction_router(actor_dependency):
                         user: int = Depends(actor_dependency)):
         record = case_record(application_id, user)
         guard(record, user, "Sanction Decision")
-        if record.get("assignee_user_id") and int(record["assignee_user_id"]) != int(user):
+        if case_allocation_required() and record.get("assignee_user_id") and int(record["assignee_user_id"]) != int(user):
             raise HTTPException(403, "Only the assigned sanction owner may submit.")
         access = require_sanction_permission(record, user, "submit")
         if data.single_approval and not access.get("los.sanction.single_approval"):
@@ -2661,9 +2665,9 @@ def create_post_sanction_router(actor_dependency):
                 assignment.c.application_id == application_id, assignment.c.stage_code == "Disbursal",
                 assignment.c.status == "OPEN", assignment.c.assigned_user_id == record.get("assignee_user_id"),
             ).order_by(assignment.c.id.desc()).limit(1))
-            if assigned_team != checker_team["team_id"]:
+            if case_allocation_required() and assigned_team != checker_team["team_id"]:
                 raise HTTPException(409, "Restore the case owner's assignment to the approved Disbursal team before checker review.")
-            if not allocation_member_available(assigned_team, user, branch_id=record["branch_id"]):
+            if not allocation_member_available(checker_team["team_id"], user, branch_id=record["branch_id"]):
                 raise HTTPException(403, "Disbursement checker must be an active member of the approved Disbursal team.")
             if proposal != current.get("disbursement_request"):
                 raise HTTPException(409, "The requested disbursement has changed; refresh.")

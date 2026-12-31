@@ -1047,3 +1047,21 @@ For a small organisation, operational roles may be authorized across branches wi
 Recommended one-time configuration for centralized Pre-Ops, Credit Analyst, Credit Manager, Regional Credit, CCO, Sanction, Post-Ops, QC, Disbursement, LMS Operations and Accounts roles is All Branches, subject to independent approval. Assign collection staff according to their actual authorized territory. Keep at least one active home-branch role grant per employee. No maker can approve their own deviation or disbursement; approval matrix, stage ownership, product controls and module separation are unchanged. Scope is not team membership: use existing Global allocation teams, Global member scopes and Global stage mappings for central queues, retaining independently approved levels/capacity and existing cases. No team records are silently changed.
 
 Role scope editor displays the selected role code/name, current approved scope, and the proposed scope separately. For existing pending scope changes it reads the narrowly filtered existing approvals inbox, displays the previous and requested scope and recorded reason, and prevents a second request in the editor until status is refreshed after checker action. A refresh fetches both role and request status. Dashboard and application branch filters remain independent of authorization scope.
+
+### Local LOS role-based processing (31 Dec 2026)
+- Optional local/test mode: `LOS_REQUIRE_CASE_ALLOCATION=false` with an explicit
+  local/development/test environment. Default and hosted environments retain strict
+  allocation. This switch is separate from approved role access scope.
+- Existing allocation assignments, workloads, history and auto-assignment remain.
+  For an active role with approved branch scope, case allocation is not a
+  prerequisite for CAM, applicable Credit actions, Sanction, Post-Ops or payout
+  processing. Credit read queues include eligible unassigned and differently
+  assigned cases; active approval authority and independent-checker rules remain.
+  Disbursal checker must still be an approved team member with amount authority.
+- All-branches access uses the existing approved ALL_BRANCHES role policy, not a
+  global permission override or physical assignment to every branch.
+- Personal/Employee Loan Sanction presents Agreement and conditional Insurance
+  and a direct Generate documents action using the existing consolidated issuance
+  gate. Advanced review is optional. Approved content, data, stamp, schedule and
+  integrity validation are unchanged. The fixed legal source and consolidated
+  digital execution are not complete; no unauthorised form is issued.

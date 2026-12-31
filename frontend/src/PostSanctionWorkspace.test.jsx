@@ -514,6 +514,7 @@ it('issues the approved consolidated originals, not the review PDF',async()=>{
   const request=vi.fn(async(path,payload)=>payload?{status:'PENDING_REVIEW'}:path.endsWith('/options')?{}:
     path.includes('consolidated-readiness')?{ready:true,execution_enabled:true,message:'Ready to issue',slots:[]}:record);
   render(<PostSanctionWorkspace request={request} applicationId={13} stage="Sanction" step="Sanction Order + KFS" session={{role_codes:['SANCTION']}}/>);
+  fireEvent.click(await screen.findByRole('button',{name:'Document readiness details'}));
   fireEvent.click(await screen.findByRole('button',{name:'Check consolidated pack'}));
   expect(screen.queryByRole('button',{name:'Generate Sanction Order'})).toBeNull();
   fireEvent.click(await screen.findByRole('button',{name:'Generate final documents'}));
@@ -669,4 +670,30 @@ it.each(['Lapsed','Expired'])('keeps %s Sanction documents read-only like the ba
   expect(screen.queryByRole('button',{name:'Check consolidated pack'})).toBeNull();
   expect(screen.getByRole('button',{name:'Preview PDF'})).toBeTruthy();
   expect(request.mock.calls.some(call=>call[2]==='POST')).toBe(false);
+});
+
+it('shows the two intended loan document slots and calls the final issuance gate directly',async()=>{
+  const record={...base,product_code:'PERSONAL_EMPLOYEE',sub_stage:'Customer Acceptance',status:'In Progress',
+    state:{sanction:{document_language:'English',valid_until:'2099-01-01'}},sanction_access:{'los.sanction.acceptance':true}};
+  const request=vi.fn(async(path,payload)=>{
+    if(payload)throw Object.assign(new Error('The final legal source is unavailable.'),{status:422});
+    return path.endsWith('/options')?{}:record;
+  });
+  render(<PostSanctionWorkspace request={request} applicationId={13} stage="Sanction" step="Sanction Order + KFS" session={{role_codes:['SANCTION']}}/>);
+  expect(await screen.findByText('Loan Agreement')).toBeTruthy();
+  expect(screen.getByText('Only when the customer opted for insurance')).toBeTruthy();
+  expect(screen.queryByRole('button',{name:'Check consolidated pack'})).toBeNull();
+  fireEvent.click(screen.getByRole('button',{name:'Generate documents'}));
+  await waitFor(()=>expect(request).toHaveBeenCalledWith('/los/post-sanction/cases/13/sanction/documents/consolidated-issue',
+    {document_language:'English',separate_kfs:false},'POST'));
+  expect(await screen.findByText('The final legal source is unavailable.')).toBeTruthy();
+  expect(request.mock.calls.some(([path])=>path.includes('signdesk/start'))).toBe(false);
+});
+
+it('permits a different employee in local role-only mode without dropping sanction permission',async()=>{
+  const request=workspace({...base,allocation_required:false,sub_stage:'Customer Acceptance',actor_id:12,assignee_user_id:11,
+    state:{sanction:{...terms,workflow_owner_id:11}},sanction_access:{'los.sanction.acceptance':true}},'Customer Acceptance');
+  expect(await screen.findByText('Record customer acceptance')).toBeTruthy();
+  expect(screen.queryByText('Read-only view')).toBeNull();
+  expect(request.mock.calls.some(([,payload])=>payload)).toBe(false);
 });

@@ -1427,3 +1427,28 @@ Final local Linux verification: 555 backend tests passed (137 warnings; 8 subtes
 ## Role scope editor clarity
 - Reused approval inbox with optional entity, entity ID and action URL filters. Added role-name fallback, current approved scope, saved pending request values and reason, and refresh; no migration or automatic access changes. Branch-specific dashboard filters are unchanged.
 - Verification: 570 backend tests passed (8 subtests), 266 frontend tests passed, frontend build passed, targeted Ruff F401/F821 passed; repository-wide Ruff still reports 670 findings. NUL/BOM source scan passed. Chromium remains unavailable in this environment, so the modified browser test, visual widths and live MySQL are unverified.
+
+### Local optional allocation and compact Sanction increment (31 Dec 2026)
+Audit: assignment restrictions were present in Credit read/actions, Post-Sanction
+owner enforcement, mandate/payout paths, correction requests, and browser controls.
+Existing role scopes and stage checks reused. Local role-only switch leaves
+assignment rows unchanged; strict hosted behavior remains. Separate checker/role,
+amount limits, document locks, readiness and payout idempotency continue to apply.
+Personal/Employee Loan has two intended document slots and direct generation;
+advanced review remains available behind a toggle. This is only a screen
+simplification, not completion of fixed legal sources or consolidated eSign.
+The source DOCX set lacks confirmed main agreement LD-14 and final reviewed
+mappings; no fake legal templates, customer files or secrets have been committed.
+Windows local launch: set `$env:ENVIRONMENT = "development"`, then
+`$env:LOS_REQUIRE_CASE_ALLOCATION = "false"` before running the existing backend
+script. Use the approved ALL_BRANCHES role scope and actual role login.
+No new migration, no UAT/production deployment.
+
+Verification: final full pytest 582 passed, 8 subtests passed, 136 warnings
+(131.24s); focused route/policy/correction regression 39 passed. Final Vitest
+269 passed in 48 files; build passed with existing bundle warning. Ruff F401/F821
+passed; full Ruff still has existing broad findings (628 reported before the
+final new-test import ordering cleanup). Targeted Playwright 7 tests failed at
+browser launch because Chromium is not installed; no visual viewport pass
+claimed. Windows/MySQL, real vendor calls and completed fixed legal formats
+remain unverified. Text scan includes staged/committed blobs; no migration.

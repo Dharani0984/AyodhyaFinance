@@ -34,6 +34,7 @@ from app.shared.events.contracts import (
     CREDIT_APPROVED, CREDIT_APPROVED_VERSION, CreditApprovedV1,
     NOTIFICATION_REQUESTED, NOTIFICATION_REQUESTED_VERSION, NotificationRequestedV1,
 )
+from app.modules.los.services.case_allocation_policy import case_allocation_required
 from app.modules.los.services.credit_rules import (
     authority_for_amount, calculate_foir, can_access_assigned_credit_case, can_access_credit_queue, choose_analyst,
     approval_action_result, credit_approval_chain, credit_approver_is_independent,
@@ -130,6 +131,8 @@ def create_credit_workflow_router(actor_dependency):
         if roles.intersection({"ADMIN", "SUPER_ADMIN", "CREDIT", "CREDIT_MANAGER", "PRESANCTION"}):
             return
         if "CREDIT_ANALYST" in roles:
+            if not case_allocation_required():
+                return
             with database("los").connect() as connection:
                 assigned_analyst_id = connection.scalar(select(state.c.assigned_analyst_id).where(
                     state.c.application_id == record["id"]))
@@ -141,6 +144,10 @@ def create_credit_workflow_router(actor_dependency):
         routed_roles = roles.intersection({"REGIONAL_CREDIT", "CHIEF_CREDIT_OFFICER"})
         if not routed_roles:
             raise HTTPException(403, "Credit case access denied")
+        if not case_allocation_required():
+            # Read access for scoped Credit officers; approve endpoints still
+            # enforce current routing, limits and maker-checker independently.
+            return
         with database("los").connect() as connection:
             if record["stage"] == "Credit" and record["sub_stage"] == "Credit Approval":
                 chain_row = connection.execute(select(approval_chain).where(
@@ -207,8 +214,8 @@ def create_credit_workflow_router(actor_dependency):
         with database("los").connect() as connection:
             state_info = connection.execute(select(state).where(
                 state.c.application_id == record["id"])).mappings().one_or_none()
-        if not state_info or (state_info["assigned_analyst_id"] != user_id and
-                              "CREDIT_MANAGER" not in record["roles"]):
+        if case_allocation_required() and (not state_info or (state_info["assigned_analyst_id"] != user_id and
+                              "CREDIT_MANAGER" not in record["roles"])):
             raise HTTPException(403, "Only the assigned Credit Analyst or Credit Manager can edit this appraisal")
         return state_info
 
@@ -637,7 +644,7 @@ def create_credit_workflow_router(actor_dependency):
                         raise
         # Analysts see only their assigned cases; managers and approvers see
         # the branch queue. The API remains the source of access control.
-        if roles.intersection(analyst_roles) and not roles.intersection(manager_roles):
+        if case_allocation_required() and roles.intersection(analyst_roles) and not roles.intersection(manager_roles):
             result = [row for row in result if row["assigned_to_me"]]
             person = employee_brief(user, branch_id, user)
             for row in result:
@@ -652,7 +659,7 @@ def create_credit_workflow_router(actor_dependency):
                     if exc.status_code not in {403, 404, 409}:
                         raise
             result = scoped
-        return {"items": result}
+        return {"items": result, "allocation_required": case_allocation_required()}
 
     @router.get("/cases/{application_id}")
     def credit_case(application_id: int, user: int = Depends(actor_dependency)):
@@ -786,6 +793,7 @@ def create_credit_workflow_router(actor_dependency):
             "product_limits": {key: product.get(key) for key in ("amount_min", "amount_max", "tenure_min", "tenure_max", "rate_min_pa", "rate_max_pa")},
             "product_name": product.get("product_name"), "product_configuration": product.get("configuration"),
             "policy_versions": product.get("policy_versions"), "roles": sorted(record["roles"]),
+            "allocation_required": case_allocation_required(),
             "assigned_analyst_id": state_info["assigned_analyst_id"] if state_info else None,
             "assigned_analyst_name": (assigned_analyst or {}).get("full_name"),
             "priority": state_info["priority"] if state_info else "NORMAL",
@@ -1623,7 +1631,7 @@ def create_credit_workflow_router(actor_dependency):
             stage_guard(locked, "Credit", "Deviations")
             appraisal = latest_appraisal(connection, application_id)
             current = state_row(connection, application_id)
-            if current.get("assigned_analyst_id") != user:
+            if case_allocation_required() and current.get("assigned_analyst_id") != user:
                 raise HTTPException(403, "Only the assigned Credit Analyst can complete deviation review")
             if not appraisal or appraisal.get("status") != "SUBMITTED":
                 raise HTTPException(409, "Complete CAM first")
@@ -1641,7 +1649,9 @@ def create_credit_workflow_router(actor_dependency):
             appraisal = latest_appraisal(connection, application_id)
             state_info = connection.execute(select(state).where(state.c.application_id == application_id)).mappings().one_or_none()
             blockers = deviation_review_blockers(connection, application_id, appraisal)
-        if not appraisal or not state_info or state_info["assigned_analyst_id"] != user:
+        if not appraisal or not state_info:
+            raise HTTPException(409, "Complete the Credit appraisal first")
+        if case_allocation_required() and state_info["assigned_analyst_id"] != user:
             raise HTTPException(409, "An appraisal by the allocated analyst is required")
         if blockers:
             raise HTTPException(409, "All deviations must be approved before recommendation: " + ", ".join(blockers))

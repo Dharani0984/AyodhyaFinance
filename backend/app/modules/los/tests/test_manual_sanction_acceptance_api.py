@@ -585,7 +585,21 @@ def test_manual_signed_copies_and_stage_transition(monkeypatch, tmp_path, agreem
         with engine.begin() as c:
             assert c.execute(select(state.c.agreement)).scalar_one() is None
             c.execute(queries.update().values(status="CLEARED"))
-    generated=client.post(base+"/agreement/generate",headers=headers)
+    if scenario == "REISSUE":
+        # Role-only mode permits a different active Post-Ops user even when
+        # another employee owns the case; wrong-role requests still fail.
+        with monkeypatch.context() as patch:
+            patch.setenv("ENVIRONMENT", "development")
+            patch.setenv("LOS_REQUIRE_CASE_ALLOCATION", "false")
+            assert client.post(base+"/agreement/generate", headers={"X-User":"10"}).status_code == 403
+            with engine.begin() as c:
+                c.execute(summary.update().values(assignee_user_id=None))
+            generated=client.post(base+"/agreement/generate",headers={"X-User":"8"})
+            assert generated.status_code==200, generated.text
+            with engine.begin() as c:
+                c.execute(summary.update().values(assignee_user_id=5))
+    else:
+        generated=client.post(base+"/agreement/generate",headers=headers)
     assert generated.status_code==200, generated.text
     agreement=generated.json()["documents"][0]
     if configured_postops:
