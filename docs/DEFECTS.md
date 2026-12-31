@@ -507,3 +507,16 @@ combinations, real device and Windows/MySQL checks remain open.
 
 Real vendor authentication, legal content, provider reconciliation, Windows/
 MySQL and remaining stage/role/substep acceptance remain open.
+
+### Step 8 — Post-Ops signing and clearance
+
+| ID | Severity | Reproduction | Status |
+| --- | --- | --- | --- |
+| UI8-47 | Medium | Refresh agreement document readiness repeatedly while the check is pending or open the generation step read-only. Generation reason does not reference the server's specific readiness blocker. | Refresh blocked while pending, stale results ignored by effect cleanup, non-actionable/consolidated views do not request readiness; server blocker linked to generate control. |
+| UI8-48 | High | Select a file and confirm signers/stamp in manual configured agreement signing; switch to MOCK and return to manual. Old confirmations/file remain in UI state. | Clear current document's file and signer/stamp/MOCK confirmations on signing-method change; legacy signing also clears file and confirmations. Saved signed evidence remains unchanged. |
+| UI8-49 | Medium | Before selecting a legacy signed PDF, or before confirming configured signers/stamp/MOCK evidence, control is disabled without a linked specific reason. | Accessible per-control prerequisite messages, retaining signing-method and evidence predicates. |
+| UI8-50 | High | A superseded pre-disbursal condition is listed as pending and prevents clearance despite the server excluding it. | Active clearance count/list and readiness exclude superseded as well as satisfied, matching server. History retained. |
+| UI8-51 | Medium | Assigned Post-Ops user sees completion action for a condition owned by another role, which the server would reject. | Non-owner or non-open condition completion disabled with explicit reason; server authority unchanged. |
+
+Actual provider integration, real Windows/MySQL and full end-to-end acceptance
+remain open.

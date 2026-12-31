@@ -1015,3 +1015,27 @@ review-only readiness check returns ready. This mirrors the existing
 server rejection and does not prevent viewing review copies. No provider
 contract, authority grant, API payload, server-side policy, or schema
 changes are introduced.
+
+### Step 8 — Post-Ops agreement signing and clearance accessibility
+
+Agreement generation readiness is requested only for the actionable,
+non-consolidated Post-Ops Agreement Generation step. While a readiness
+check is pending the refresh and generate controls explain the blocker;
+refresh does not overlap a current check, and the server-provided readiness
+message is linked to the disabled generation action. The existing document
+generation endpoint remains authoritative.
+
+For legacy and individually configured agreement signing, switching between
+manual and MOCK invalidates the selected file and the current document's
+signer, stamp and test confirmations. It does not affect already saved
+signed evidence or other documents. Manual attestation and configured
+signing actions expose the actual missing prerequisite. MOCK remains
+test-only, with the existing server signing, integrity and policy checks.
+
+Post-Ops clearance counts only non-satisfied, non-superseded pre-disbursal
+conditions, matching the server. Superseded evidence stays in history;
+it is not offered for completion. Only an open condition's authorized
+owner or Admin may complete it, subject to the existing stage/owner
+access. Signatures, mandate/fallback and remaining condition blockers have
+specific visible accessible reasons. The server still verifies all documents,
+evidence, signing policy and clearance prerequisites before advancing.

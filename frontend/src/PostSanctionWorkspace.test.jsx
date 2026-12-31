@@ -5,7 +5,7 @@ import {cleanup, fireEvent, render, screen, waitFor} from '@testing-library/reac
 import PostSanctionWorkspace from './PostSanctionWorkspace';
 
 afterEach(cleanup);
-const description=control=>document.getElementById(control.getAttribute('aria-describedby'))?.textContent;
+const description=control=>control.getAttribute('aria-describedby')?.split(/\s+/).map(id=>document.getElementById(id)?.textContent).join(' ');
 const terms={amount:'450000',tenure_months:24,annual_interest_rate:'24'};
 const decision={id:19,approval_type:'SANCTION',status:'PENDING',maker_id:11,proposed:terms};
 const base={application_id:13,application_number:'HYDERABAD-PL-1',branch_id:5,actor_id:11,roles:['SANCTION'],
@@ -262,6 +262,7 @@ it('allows a Post-Ops officer to continue with a manually signed agreement witho
   const request=vi.fn(async(path,payload)=>payload?{status:'SUCCESS'}:path.endsWith('/options')?{}:record);
   render(<PostSanctionWorkspace request={request} applicationId={13} stage="Post-Ops" step="eSign" session={{role_codes:['POSTOPS']}}/>);
   const upload=await screen.findByLabelText('Signed agreement PDF');
+  expect(description(screen.getByLabelText(/I reviewed the signed agreement/))).toMatch(/Select the signed agreement PDF/);
   const button=screen.getByRole('button',{name:'Verify signed agreement & continue to eNACH'});
   expect(button.disabled).toBe(true);
   const file=new File(['test'],'signed.pdf',{type:'application/pdf'});
@@ -368,6 +369,7 @@ it('blocks agreement generation before readiness and enables it only after refre
   await screen.findByText('No applicable approved PDF mapping');
   const button=screen.getByRole('button',{name:'Generate agreement PDF'});
   expect(button.disabled).toBe(true);
+  expect(description(button)).toMatch(/No applicable approved PDF mapping/);
   ready=true;
   fireEvent.click(screen.getByRole('button',{name:'Refresh readiness'}));
   await screen.findByText('Loan Agreement · v1');
@@ -404,10 +406,12 @@ it('requires each configured signer and physical stamp before uploading a signed
   render(<PostSanctionWorkspace request={request} applicationId={13} stage="Post-Ops" step="eSign" session={{role_codes:['POSTOPS']}}/>);
   const upload=await screen.findByLabelText('Signed PDF');
   const button=screen.getByRole('button',{name:'Verify signed PDF'});
+  expect(description(button)).toMatch(/Select the signed PDF/);
   fireEvent.change(upload,{target:{files:[new File(['test'],'signed.pdf',{type:'application/pdf'})]}});
   fireEvent.click(screen.getByLabelText('Verified signature: borrower'));
   fireEvent.click(screen.getByLabelText('Verified physical stamp evidence'));
   expect(button.disabled).toBe(true);
+  expect(description(button)).toMatch(/Confirm every required signer/);
   fireEvent.click(screen.getByLabelText('Verified signature: company'));
   expect(button.disabled).toBe(false);
   fireEvent.click(button);
@@ -669,4 +673,103 @@ it.each(['Lapsed','Expired'])('keeps %s Sanction documents read-only like the ba
   expect(screen.queryByRole('button',{name:'Check consolidated pack'})).toBeNull();
   expect(screen.getByRole('button',{name:'Preview PDF'})).toBeTruthy();
   expect(request.mock.calls.some(call=>call[2]==='POST')).toBe(false);
+});
+
+it('does not carry manual signer or file evidence into MOCK or back to manual',async()=>{
+  const doc={id:80,sha256:'original',title:'Agreement',signers:['borrower'],estamp:true,signing_method:'BOTH'};
+  const record={...base,stage:'Post-Ops',sub_stage:'eSign',roles:['POSTOPS'],flow:{stages:[{label:'Post-Ops',steps:[{label:'eSign',owner_role:'POSTOPS'}]}]},
+    state:{agreement:{document:doc,configured_documents:[doc]}},sanction_execution_configuration:{ready:true}};
+  const request=vi.fn(async path=>path.endsWith('/options')?{}:record);
+  render(<PostSanctionWorkspace request={request} applicationId={13} stage="Post-Ops" step="eSign" session={{role_codes:['POSTOPS']}}/>);
+  fireEvent.change(await screen.findByLabelText('Signed PDF'),{target:{files:[new File(['test'],'signed.pdf',{type:'application/pdf'})]}});
+  fireEvent.click(screen.getByLabelText('Verified signature: borrower'));
+  fireEvent.click(screen.getByLabelText('Verified physical stamp evidence'));
+  expect(screen.getByRole('button',{name:'Verify signed PDF'}).disabled).toBe(false);
+  fireEvent.change(screen.getByLabelText('Signing method'),{target:{value:'MOCK'}});
+  expect(screen.getByLabelText('Confirm test signer: borrower').checked).toBe(false);
+  fireEvent.click(screen.getByLabelText('Confirm test signer: borrower'));
+  fireEvent.click(screen.getByLabelText(/I understand this is not a legally signed/));
+  expect(screen.getByRole('button',{name:'Simulate stamp and sign'}).disabled).toBe(false);
+  fireEvent.change(screen.getByLabelText('Signing method'),{target:{value:'MANUAL'}});
+  expect(screen.getByLabelText('Verified signature: borrower').checked).toBe(false);
+  expect(screen.getByLabelText('Verified physical stamp evidence').checked).toBe(false);
+  expect(screen.getByRole('button',{name:'Verify signed PDF'}).disabled).toBe(true);
+  expect(request.mock.calls.every(call=>call.length===1)).toBe(true);
+});
+
+it('ignores superseded Credit conditions and restricts active condition completion to its owner',async()=>{
+  const record={...base,stage:'Post-Ops',sub_stage:'Pre-disbursement Clearance',roles:['POSTOPS'],
+    flow:{stages:[{label:'Post-Ops',steps:[{label:'Pre-disbursement Clearance',owner_role:'POSTOPS'}]}]},
+    conditions:[{id:1,description:'Old condition',condition_type:'PRE_DISBURSAL',status:'SUPERSEDED',owner_role:'CREDIT'},
+      {id:2,description:'Credit evidence',condition_type:'PRE_DISBURSAL',status:'OPEN',owner_role:'CREDIT'}],
+    state:{esign:{status:'SUCCESS'},enach:{status:'SUCCESS'}}};
+  const request=vi.fn(async path=>path.endsWith('/options')?{}:record);
+  render(<PostSanctionWorkspace request={request} applicationId={13} stage="Post-Ops" step="Pre-disbursement Clearance" session={{role_codes:['POSTOPS']}}/>);
+  expect(await screen.findByText('Open pre-disbursal conditions: 1')).toBeTruthy();
+  expect(screen.getAllByRole('button',{name:'Mark condition complete'})).toHaveLength(1);
+  const complete=screen.getByRole('button',{name:'Mark condition complete'});
+  expect(description(complete)).toMatch(/Only the condition owner or Admin/);
+  expect(screen.getByRole('button',{name:'Complete clearance and send to QC'}).disabled).toBe(true);
+  expect(request.mock.calls.every(call=>call.length===1)).toBe(true);
+});
+
+it('allows clearance to be requested when only superseded conditions remain',async()=>{
+  const record={...base,stage:'Post-Ops',sub_stage:'Pre-disbursement Clearance',roles:['POSTOPS'],
+    flow:{stages:[{label:'Post-Ops',steps:[{label:'Pre-disbursement Clearance',owner_role:'POSTOPS'}]}]},
+    conditions:[{id:1,description:'Old condition',condition_type:'PRE_DISBURSAL',status:'SUPERSEDED',owner_role:'CREDIT'}],
+    state:{esign:{status:'SUCCESS'},enach:{status:'SUCCESS'}}};
+  const request=vi.fn(async(path,payload)=>payload?{status:'SUCCESS'}:path.endsWith('/options')?{}:record);
+  render(<PostSanctionWorkspace request={request} applicationId={13} stage="Post-Ops" step="Pre-disbursement Clearance" session={{role_codes:['POSTOPS']}}/>);
+  expect(await screen.findByText('Open pre-disbursal conditions: 0')).toBeTruthy();
+  expect(screen.queryByRole('button',{name:'Mark condition complete'})).toBeNull();
+  const complete=screen.getByRole('button',{name:'Complete clearance and send to QC'});
+  expect(complete.disabled).toBe(false);
+  fireEvent.click(complete);
+  await waitFor(()=>expect(request).toHaveBeenCalledWith('/los/post-sanction/cases/13/pre-disbursement-clearance',expect.any(Object),'POST'));
+});
+
+it('prevents overlapping agreement readiness refresh requests',async()=>{
+  const record={...base,roles:['POSTOPS'],stage:'Post-Ops',sub_stage:'Agreement Generation',
+    flow:{stages:[{label:'Post-Ops',steps:[{label:'Agreement Generation',owner_role:'POSTOPS'}]}]},
+    state:{sanction:{customer_acceptance:{document_language:'English'}}}};
+  let resolveReadiness;
+  const request=vi.fn(async path=>path.endsWith('/options')?{}:path.endsWith('/agreement/readiness')?
+    new Promise(resolve=>{resolveReadiness=resolve;}):record);
+  render(<PostSanctionWorkspace request={request} applicationId={13} stage="Post-Ops" step="Agreement Generation" session={{role_codes:['POSTOPS']}}/>);
+  const refresh=await screen.findByRole('button',{name:'Refresh readiness'});
+  expect(refresh.disabled).toBe(true);
+  expect(description(refresh)).toMatch(/Wait for the current readiness check/);
+  fireEvent.click(refresh);
+  await waitFor(()=>expect(request.mock.calls.filter(([path])=>path.endsWith('/agreement/readiness'))).toHaveLength(1));
+  resolveReadiness({ready:false,message:'Synthetic blocker'});
+  await waitFor(()=>expect(refresh.disabled).toBe(false));
+});
+
+it('does not request agreement readiness for a different assigned Post-Ops owner',async()=>{
+  const record={...base,roles:['POSTOPS'],stage:'Post-Ops',sub_stage:'Agreement Generation',assignee_user_id:12,
+    flow:{stages:[{label:'Post-Ops',steps:[{label:'Agreement Generation',owner_role:'POSTOPS'}]}]},
+    state:{sanction:{workflow_owner_id:12,customer_acceptance:{document_language:'English'}}}};
+  const request=vi.fn(async path=>path.endsWith('/options')?{}:record);
+  render(<PostSanctionWorkspace request={request} applicationId={13} stage="Post-Ops" step="Agreement Generation" session={{role_codes:['POSTOPS']}}/>);
+  expect(await screen.findByText('Read-only view')).toBeTruthy();
+  expect(screen.queryByRole('button',{name:'Refresh readiness'})).toBeNull();
+  expect(request.mock.calls.some(([path])=>path.endsWith('/agreement/readiness'))).toBe(false);
+});
+
+it('clears the legacy signed agreement file and confirmations when switching signing method',async()=>{
+  const record={...base,stage:'Post-Ops',sub_stage:'eSign',roles:['POSTOPS'],flow:{stages:[{label:'Post-Ops',steps:[{label:'eSign',owner_role:'POSTOPS'}]}]},
+    state:{agreement:{document:{id:80,sha256:'original'}}},sanction_execution_configuration:{ready:true}};
+  const request=vi.fn(async path=>path.endsWith('/options')?{}:record);
+  render(<PostSanctionWorkspace request={request} applicationId={13} stage="Post-Ops" step="eSign" session={{role_codes:['POSTOPS']}}/>);
+  fireEvent.change(await screen.findByLabelText('Signed agreement PDF'),{target:{files:[new File(['test'],'signed.pdf',{type:'application/pdf'})]}});
+  fireEvent.click(screen.getByLabelText(/I reviewed the signed agreement/));
+  expect(screen.getByRole('button',{name:'Verify signed agreement & continue to eNACH'}).disabled).toBe(false);
+  fireEvent.change(screen.getByLabelText('Signing mode'),{target:{value:'MOCK'}});
+  fireEvent.click(screen.getByLabelText(/I understand MOCK is test-only/));
+  fireEvent.change(screen.getByLabelText('Signing mode'),{target:{value:'MANUAL'}});
+  expect(screen.getByLabelText(/I reviewed the signed agreement/).checked).toBe(false);
+  expect(screen.getByRole('button',{name:'Verify signed agreement & continue to eNACH'}).disabled).toBe(true);
+  fireEvent.change(screen.getByLabelText('Signing mode'),{target:{value:'MOCK'}});
+  expect(screen.getByLabelText(/I understand MOCK is test-only/).checked).toBe(false);
+  expect(request.mock.calls.every(call=>call.length===1)).toBe(true);
 });

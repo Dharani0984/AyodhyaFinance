@@ -1393,3 +1393,46 @@ Scope: shared global navigation only, not full mobile case-stage or login redesi
   MySQL skips (42.7s). Final build: passed (3.42s, existing lucide
   and large-chunk warnings). Source integrity scan: 559 tracked text files
   in worktree/index/HEAD; require matching remote Git tree at publication.
+
+### Step 8 increment — Post-Ops agreement and clearance (2026-12-31)
+
+- Verified remote base `f6b123cb86119b52ff0ecd2f25c4ab804600e254`,
+  matching tree `e47aa930e6e2acdb5c7697ae18a0046ea8fdee77`;
+  prior CI run 52727501361 completed successfully.
+- Audited Agreement Generation, Agreement Verification, legacy/configured
+  eSign, eNACH status refresh and Pre-disbursement Clearance. Initial
+  focused regression: 6 failed, 45 passed (missing descriptions, retained
+  manual/MOCK evidence, superseded-condition count and owner UI).
+  Fixed scoped explanations, readiness refresh serialization and role gate,
+  current document signing-method evidence reset, and condition clearance
+  count/owner rules to match the existing server. Added tests for explicit
+  readiness pending/non-owner and legacy method switching; existing
+  agreement, hash, signers, mandate and fallback payloads are preserved.
+  No backend, schema, vendor calls, authority grants or policy edits.
+- Full backend pytest: 494 passed, 20 warnings, 8 subtests (35.11s).
+  Ruff F821/F401 and compileall passed; full backend Ruff 600 existing
+  findings. Full Vitest 262 passed (46 files, 28.41s); 54 Post-Sanction
+  component tests. Build passed (3.24s, existing lucide/chunk warnings).
+- Browser initial run 35 passed, 4 skips, 1 failed (new mobile test incorrectly
+  expected desktop aria-current=page; mobile tracker uses step).
+  Focused rerun 6 passed, 1 failed because the new file locator also matched
+  signing-method option text; corrected the locator to exact label. New
+  clearance fixture passed at all five widths. Final full rerun required.
+- Manual Windows: clean development checkout, run
+  `git pull --ff-only origin development`, `npm --prefix frontend ci`,
+  activate existing virtual environment and run `.\scripts\test.ps1`.
+  Assigned Post-Ops officer: synthetic legacy/configured agreement
+  readiness; verify blocked reason, refresh and review checklist. On
+  unsigned test documents, switch manual/MOCK/manual; reselect file,
+  verify signers/stamp and confirm test signing afresh. Do not send real
+  vendor requests. Non-owner: read-only, no readiness request. Clearance:
+  superseded condition is historical, open condition owned by another role
+  remains blocked, assigned authorized condition owner records evidence.
+  Check 390x844, 680x900, 1366x768, 1536x864, 1920x1080.
+- Remaining: QC and disbursement screen/role audit, remaining individual
+  workflow substep and physical-device Windows/MySQL verification,
+  vendor/legal and genuine end-to-end acceptance. No Step 9, UAT or prod.
+- Final full Playwright: 37 passed, 4 isolated MySQL skips (39.8s),
+  zero failures, including the new signing and clearance five-width
+  fixtures. Source integrity gate: 559 tracked text files; worktree,
+  index and HEAD checks required along with matching remote Git tree.
