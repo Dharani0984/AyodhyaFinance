@@ -65,11 +65,7 @@ def create_org_router(database, table, actor_dependency, identify, password_hash
     def branch_assignment(user_id, branch_id):
         if "SUPER_ADMIN" in role_codes(user_id):
             return
-        assignments = table("identity", "user_branch_roles")
-        with database("identity").connect() as connection:
-            exists = connection.scalar(select(assignments.c.user_id).where(
-                assignments.c.user_id == user_id, assignments.c.branch_id == branch_id))
-        if not exists:
+        if not identify(user_id, branch_id):
             raise HTTPException(403, "Branch access denied")
 
     def synchronize_branch(branch_id, branch_code, name, status):
@@ -102,10 +98,10 @@ def create_org_router(database, table, actor_dependency, identify, password_hash
     @router.get("/branches")
     def list_branches(user: int = Depends(actor_dependency), include_inactive: bool = False):
         require_permission(user, "org.branch.read")
-        branches, assignments = table("identity", "branches"), table("identity", "user_branch_roles")
+        branches = table("identity", "branches")
         query = select(branches).where(branches.c.deleted_at.is_(None)).order_by(branches.c.name)
         if "SUPER_ADMIN" not in role_codes(user) and not has_permission(user, "org.branch.manage"):
-            query = query.join(assignments, assignments.c.branch_id == branches.c.id).where(assignments.c.user_id == user).distinct()
+            query = query.where(branches.c.id.in_({row["branch_id"] for row in identify(user)}))
         with database("identity").connect() as connection:
             rows = connection.execute(query).mappings().all()
         today_value = today()
@@ -211,6 +207,7 @@ def create_org_router(database, table, actor_dependency, identify, password_hash
             by_role.setdefault(row["role_id"], []).append({"permission_code": row["permission_code"], "is_allowed": row["is_allowed"]})
         return {"items": [{**dict(row), "permissions": by_role.get(row["id"], []),
             "sanction_permissions": effective_sanction_permissions(row["code"], {p["permission_code"]: p["is_allowed"] for p in by_role.get(row["id"], [])})} for row in role_rows],
+                "scope_change_allowed": "SUPER_ADMIN" in role_codes(user),
                 "permission_codes": ["org.branch.read", "org.branch.manage", "org.employee.read", "org.employee.manage", "org.role.read", "org.role.manage", "org.bulk.manage", *SANCTION_PERMISSIONS]}
 
     @router.post("/roles", status_code=201)
@@ -239,6 +236,40 @@ def create_org_router(database, table, actor_dependency, identify, password_hash
             maker_name=name, maker_role=role, entity_id=role_id,
             request_data={"id": role_id, "values": proposed}, old_value=dict(current), new_value=proposed,
             approval_url=f"/api/org/roles/{role_id}", reason="Role master change")
+
+    class RoleScopeInput(BaseModel):
+        access_scope: str = Field(pattern="^(BRANCH|CLUSTER|REGION|ALL_BRANCHES)$")
+        reason: str = Field(min_length=3, max_length=500)
+
+    @router.put("/roles/{role_id}/access-scope")
+    def update_role_scope(role_id: int, data: RoleScopeInput, user: int = Depends(actor_dependency)):
+        require_permission(user, "org.role.manage")
+        if len(data.reason.strip()) < 3:
+            raise HTTPException(422, "Enter a reason for changing role access scope")
+        if "SUPER_ADMIN" not in role_codes(user):
+            raise HTTPException(403, "Only Super Admin can request a role access scope change")
+        from app.modules.identity_org.services.role_scope import validate_scope
+        roles = table("identity", "roles")
+        with database("identity").connect() as connection:
+            current = connection.execute(select(roles).where(roles.c.id == role_id)).mappings().one_or_none()
+        if not current:
+            raise HTTPException(404, "Role not found")
+        if "access_scope" not in current:
+            raise HTTPException(409, "Apply the identity database migrations before configuring access scope")
+        try:
+            validate_scope(current["code"], data.access_scope)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        if current["status"] != "active" or current["access_scope"] == data.access_scope:
+            raise HTTPException(409, "Select an active role and a different access scope")
+        name, role = maker_context(user)
+        return request_change(module="identity_org", entity="role", operation="UPDATE", maker_id=user,
+            maker_name=name, maker_role=role, entity_id=role_id,
+            request_data={"id": role_id, "values": {"access_scope": data.access_scope},
+                          "previous_scope": current["access_scope"]},
+            old_value={"code": current["code"], "access_scope": current["access_scope"]},
+            new_value={"code": current["code"], "access_scope": data.access_scope},
+            approval_url=f"/api/org/roles/{role_id}/access-scope", reason=data.reason.strip())
 
     @router.delete("/roles/{role_id}")
     def deactivate_role(role_id: int, user: int = Depends(actor_dependency)):
@@ -345,7 +376,7 @@ def create_org_router(database, table, actor_dependency, identify, password_hash
             branch_assignment(user, branch_id)
             query = query.where(assignments.c.branch_id == branch_id)
         elif "SUPER_ADMIN" not in role_codes(user) and not has_permission(user, "org.employee.manage"):
-            query = query.where(assignments.c.branch_id.in_(select(assignments.c.branch_id).where(assignments.c.user_id == user)))
+            query = query.where(assignments.c.branch_id.in_({row["branch_id"] for row in identify(user)}))
         with database("identity").connect() as connection:
             rows = connection.execute(query).mappings().all()
             members, teams = table("identity", "team_members"), table("identity", "allocation_teams")

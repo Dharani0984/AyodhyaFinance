@@ -42,14 +42,13 @@ def branch_employees_by_roles(user_id: int, branch_id: int, role_codes):
     from app.modules.identity_org.services.identity_service import branch_access
     branch_access(user_id, branch_id)
     users, roles, assignments = (table("identity", name) for name in ("users", "roles", "user_branch_roles"))
-    query = select(users.c.id, users.c.employee_code, users.c.full_name,
-                   roles.c.code.label("role_code"), roles.c.display_name.label("role_name"),
-                   assignments.c.branch_id).select_from(
-        assignments.join(users, users.c.id == assignments.c.user_id)
-        .join(roles, roles.c.id == assignments.c.role_id)
-    ).where(assignments.c.branch_id == branch_id, users.c.status == "active",
-            roles.c.status == "active", roles.c.code.in_({str(item).upper() for item in role_codes}),
-            (users.c.exit_date.is_(None) | (users.c.exit_date >= date.today())))
+    from app.modules.identity_org.services.role_scope import effective_assignments_query
+    branches = table("identity", "branches") if roles.c.get("access_scope") is not None else None
+    grants = effective_assignments_query(users, roles, assignments, branches, branch_id=branch_id)
+    query = grants.add_columns(users.c.id, users.c.employee_code, users.c.full_name,
+                              roles.c.code.label("role_code"), roles.c.display_name.label("role_name")).where(
+        roles.c.code.in_({str(item).upper() for item in role_codes}),
+        (users.c.exit_date.is_(None) | (users.c.exit_date >= date.today()))).distinct()
     with database("identity").connect() as connection:
         rows = connection.execute(query.order_by(roles.c.code, users.c.full_name)).mappings().all()
     return [dict(row) for row in rows]
@@ -57,28 +56,9 @@ def branch_employees_by_roles(user_id: int, branch_id: int, role_codes):
 
 def credit_allocation_candidates(user_id: int, branch_id: int, role_codes, scope="BRANCH"):
     """Find active credit staff in branch or same-region assignments when available."""
-    from app.modules.identity_org.services.identity_service import branch_access
-    branch_access(user_id, branch_id)
-    users, roles, assignments = (table("identity", name) for name in ("users", "roles", "user_branch_roles"))
-    branches = table("identity", "branches")
-    scope_column = branches.c.get("region")
-    selected_scope = str(scope).upper()
-    with database("identity").connect() as connection:
-        region_name = connection.scalar(select(scope_column).where(branches.c.id == branch_id)) if selected_scope == "REGION" and scope_column is not None else None
-        query = select(users.c.id, users.c.employee_code, users.c.full_name,
-                       roles.c.code.label("role_code"), roles.c.display_name.label("role_name"),
-                       assignments.c.branch_id).select_from(
-            assignments.join(users, users.c.id == assignments.c.user_id)
-            .join(roles, roles.c.id == assignments.c.role_id)
-        ).where(users.c.status == "active", roles.c.status == "active",
-                roles.c.code.in_({str(item).upper() for item in role_codes}),
-                (users.c.exit_date.is_(None) | (users.c.exit_date >= date.today())))
-        if selected_scope == "REGION" and region_name and scope_column is not None:
-            query = query.join(branches, branches.c.id == assignments.c.branch_id).where(scope_column == region_name)
-        else:
-            query = query.where(assignments.c.branch_id == branch_id)
-        rows = connection.execute(query.distinct().order_by(roles.c.code, users.c.full_name)).mappings().all()
-    return [dict(row) for row in rows]
+    # Team/region routing is not an authorization grant. A candidate must have
+    # actual effective access to this case's branch.
+    return branch_employees_by_roles(user_id, branch_id, role_codes)
 
 
 def branch_snapshot(user_id: int, branch_id: int):

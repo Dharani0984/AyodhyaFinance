@@ -15,14 +15,10 @@ from app.modules.identity_org.services.allocation_rules import candidate_is_avai
 
 def identify(user_id: int, branch_id: int | None = None):
     users, roles, assignments = (table("identity", name) for name in ("users", "roles", "user_branch_roles"))
-    source = assignments.join(roles, assignments.c.role_id == roles.c.id).join(
-        users, assignments.c.user_id == users.c.id
-    )
-    query = select(assignments, roles.c.code).select_from(source).where(
-        users.c.id == user_id, users.c.status == "active", roles.c.status == "active"
-    )
-    if branch_id is not None:
-        query = query.where(assignments.c.branch_id == branch_id)
+    from app.modules.identity_org.services.role_scope import effective_assignments_query
+    branches = table("identity", "branches") if roles.c.get("access_scope") is not None else None
+    query = effective_assignments_query(users, roles, assignments, branches, branch_id=branch_id).where(
+        users.c.id == user_id).distinct()
     with database("identity").connect() as connection:
         rows = connection.execute(query).mappings().all()
     from app.modules.identity_org.services.module_access import request_module, role_in_module
@@ -231,9 +227,10 @@ def reserve_allocation_member(team_map, branch_id: int, excluded_user_ids, workl
             return {"selected": None, "candidates": []}
         rows = connection.execute(query.order_by(members.c.id).with_for_update()).mappings().all()
         access, roles = table("identity", "user_branch_roles"), table("identity", "roles")
-        branch_users = {user_id for user_id, role in connection.execute(select(access.c.user_id, roles.c.code).select_from(
-            access.join(roles, roles.c.id == access.c.role_id)).where(
-                access.c.branch_id == branch_id, roles.c.status == "active")) if stage_role_matches(team_map["stage_code"], [role])}
+        from app.modules.identity_org.services.role_scope import effective_assignments_query
+        grants = effective_assignments_query(users, roles, access, branches, branch_id=branch_id)
+        branch_users = {row["user_id"] for row in connection.execute(grants).mappings()
+                        if stage_role_matches(team_map["stage_code"], [row["code"]])}
         eligible = []
         allowed_levels = set((team_map.get("conflict_rules") or {}).get("eligible_levels") or [])
         for row in rows:
@@ -294,3 +291,16 @@ def allocation_member_available(team_id: int, user_id: int, on_date=None, *, bra
         and (row["team_to"] is None or row["team_to"] >= on_date)
         and (branch_id is None or scope_matches(row["team_scope_type"], row["team_scope_id"], branch_id, region))
         and candidate_is_available(row, on_date, branch_id=branch_id, region=region) for row in rows)
+
+
+def effective_staff_access():
+    """Index effective branch roles for allocation display, as used by the allocator."""
+    from app.modules.identity_org.services.role_scope import effective_assignments_query
+    users, roles, assignments, branches = (table("identity", name) for name in
+        ("users", "roles", "user_branch_roles", "branches"))
+    query = effective_assignments_query(users, roles, assignments, branches)
+    result = {}
+    with database("identity").connect() as connection:
+        for row in connection.execute(query).mappings():
+            result.setdefault((row["user_id"], row["branch_id"]), set()).add(row["code"])
+    return result

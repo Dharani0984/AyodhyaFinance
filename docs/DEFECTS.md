@@ -523,3 +523,9 @@ MySQL and remaining stage/role/substep acceptance remain open.
 ## LMS Phase 3 — ledger and calendar
 - Fixed missing principal opening and missing calendar display using the approved monthly anniversary rule. No assumptions about receipt allocation, overdue charges or current outstanding. Explicit inconsistent due dates are flagged, not overwritten.
 - Verify MySQL migration/backfill in Windows local development, provider-backed boarding, real collections, allocation/reversals and monthly bureau reporting in later phases. No UAT or production changes.
+
+## Centralized role access
+
+- Branch-local deviation routing could exclude a separately appointed Credit Manager at another branch. Effective role scope now resolves eligible staff without copying branch grants. Configure All Branches once on the Credit Manager role via independently approved Role Master change. A maker remains ineligible to decide the same deviation.
+- Legacy branch-only roles are not silently widened. Existing effective branch grants and team stage maps remain authoritative; administrators must approve the intended centralized scopes and global team mapping/member changes where necessary.
+- Live Windows/MySQL migration and user-case approval remain unverified. Browser automation requires an installed Chromium binary. No changes to UAT or production; no changes to the pending Phase 4 receipt work.

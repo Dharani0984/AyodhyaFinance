@@ -592,3 +592,32 @@ test('mobile workspace tools preserve drafts and support scoped search and branc
   }
   expect(writes).toEqual([]);
 });
+
+test('role scope request is available from Settings and fits three desktop widths',async({page})=>{
+  await openAdmin(page);
+  await page.route('**/api/org/roles',route=>route.fulfill({json:{scope_change_allowed:true,items:[
+    {id:1,code:'CREDIT_MANAGER',display_name:'Credit Manager',access_scope:'BRANCH',status:'active',permissions:[]},
+    {id:2,code:'SM',display_name:'Sales Manager',access_scope:'BRANCH',status:'active',permissions:[]},
+  ]}}));
+  let payload;
+  await page.route('**/api/org/roles/1/access-scope',route=>{
+    payload=route.request().postDataJSON();return route.fulfill({json:{status:'PENDING'}});
+  });
+  await page.getByRole('button',{name:'Masters',exact:true}).click();
+  await page.getByRole('button',{name:'Roles & Permissions',exact:true}).click();
+  await page.getByRole('button',{name:'Change scope',exact:true}).click();
+  const submit=page.getByRole('button',{name:'Request scope change'});
+  for(const width of [1366,1536,1920]){
+    await page.setViewportSize({width,height:900});
+    const rect=await submit.boundingBox();
+    expect(rect.x).toBeGreaterThanOrEqual(0);
+    expect(rect.x+rect.width).toBeLessThanOrEqual(width);
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+  }
+  await expect(submit).toBeDisabled();
+  await page.getByLabel('Access scope',{exact:true}).selectOption('ALL_BRANCHES');
+  await page.getByLabel('Reason',{exact:true}).fill('Central credit desk');
+  await submit.click();
+  await expect(page.getByText(/Existing access is unchanged until approval/)).toBeVisible();
+  expect(payload).toEqual({access_scope:'ALL_BRANCHES',reason:'Central credit desk'});
+});

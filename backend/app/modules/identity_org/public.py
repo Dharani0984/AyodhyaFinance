@@ -23,6 +23,7 @@ from app.modules.identity_org.services.identity_service import (
     reserve_allocation_member,
     allocation_stage_weights,
     allocation_member_available,
+    effective_staff_access,
 )
 
 from app.modules.identity_org.services.module_access import module_access, require_module, guard_los_request
@@ -56,5 +57,5 @@ def register_approval_handlers():
 __all__ = [
     "module_access", "require_module", "guard_los_request", "accessible_branches", "branch_snapshot", "branch_sourcing_employees", "branch_employees_by_roles", "credit_allocation_candidates", "employee_snapshot", "employee_brief", "Actor", "branch_access", "create_router", "current_actor", "has_role", "identify",
     "permission_codes", "sanction_permissions", "register_approval_handlers", "require_access_admin", "require_master_role", "require_super_admin", "role_codes",
-    "scope_matches", "stage_role_matches", "allocation_stage_team", "reserve_allocation_member", "allocation_stage_weights", "allocation_member_available",
+    "scope_matches", "stage_role_matches", "allocation_stage_team", "reserve_allocation_member", "allocation_stage_weights", "allocation_member_available", "effective_staff_access",
 ]

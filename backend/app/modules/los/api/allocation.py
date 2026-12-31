@@ -204,13 +204,9 @@ def create_allocation_router(actor_dependency):
             branch_rows = connection.execute(select(branches.c.id, branches.c.region, branches.c.name, branches.c.branch_code, branches.c.status, branches.c.deleted_at, branches.c.effective_from, branches.c.effective_to)).mappings().all()
             branch_index = {int(row["id"]): dict(row) for row in branch_rows}
             branch_region = {key: row["region"] for key, row in branch_index.items()}
-            access, roles = table("identity","user_branch_roles"), table("identity","roles")
             active_branch_ids = {b["id"] for b in branch_rows if b["status"]=="active" and not b["deleted_at"] and (not b["effective_from"] or b["effective_from"]<=today) and (not b["effective_to"] or b["effective_to"]>=today)}
-            staff_access = {}
-            for employee_id, assigned_branch, role in connection.execute(select(access.c.user_id, access.c.branch_id, roles.c.code)
-                .select_from(access.join(roles, roles.c.id==access.c.role_id))
-                .where(roles.c.status=="active", access.c.branch_id.in_(active_branch_ids))):
-                staff_access.setdefault((employee_id, assigned_branch), set()).add(role)
+            from app.modules.identity_org.public import effective_staff_access
+            staff_access = effective_staff_access()
 
         customer_ids = {row["customer_id"] for row in rows if row["customer_id"] is not None}
         customer_names = {}

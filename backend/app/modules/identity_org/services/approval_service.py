@@ -104,6 +104,17 @@ def apply_identity_change(change, checker_id, reason):
             if operation == "CREATE":
                 connection.execute(roles.insert().values(**data))
             elif operation == "UPDATE":
+                if "access_scope" in data["values"]:
+                    from app.modules.identity_org.services.identity_service import has_role
+                    from app.modules.identity_org.services.role_scope import validate_scope
+                    if checker_id == change["maker_id"] or not has_role(checker_id, {"SUPER_ADMIN", "ADMIN"}):
+                        raise PermissionError("Role scope changes require a different administrator")
+                    current = connection.execute(select(roles).where(
+                        roles.c.id == data["id"]).with_for_update()).mappings().one_or_none()
+                    if (not current or current["status"] != "active" or
+                            current["access_scope"] != data.get("previous_scope")):
+                        raise ValueError("Role or access scope changed; submit a new request")
+                    validate_scope(current["code"], data["values"]["access_scope"])
                 result = connection.execute(roles.update().where(roles.c.id == data["id"]).values(**data["values"]))
                 if not result.rowcount:
                     raise ValueError("Role no longer exists")
