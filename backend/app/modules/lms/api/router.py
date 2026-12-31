@@ -6,6 +6,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.modules.identity_org.public import accessible_branches, require_module
 from app.modules.lms.repositories import boarding
+from app.modules.lms.services.boarding import BoardingBlocked
 
 
 def create_router(actor_dependency):
@@ -41,6 +42,17 @@ def create_router(actor_dependency):
     def account(application_id: int, user: int = Depends(actor_dependency)):
         _, scope = branch_scope(user)
         result = read(boarding.get_account, scope, application_id)
+        if result is None:
+            raise HTTPException(404, "Loan account is not available in your assigned branches.")
+        return result
+
+    @router.get("/accounts/{application_id}/ledger")
+    def ledger(application_id: int, user: int = Depends(actor_dependency)):
+        _, scope = branch_scope(user)
+        try:
+            result = read(boarding.get_ledger, scope, application_id)
+        except BoardingBlocked as exc:
+            raise HTTPException(409, str(exc)) from None
         if result is None:
             raise HTTPException(404, "Loan account is not available in your assigned branches.")
         return result

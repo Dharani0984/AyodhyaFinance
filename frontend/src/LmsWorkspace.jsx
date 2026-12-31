@@ -7,10 +7,57 @@ const money = value => value==null?'—':new Intl.NumberFormat('en-IN',{style:'c
 const labelRole = role => ({borrower:'Applicant',co_borrower:'Co-applicant',guarantor:'Guarantor'})[role]||role;
 const dateLabel = value => value ? String(value).slice(0,10).split('-').reverse().join('-') : '—';
 
-function LoanDetail({detail,onClose}) {
+function LoanLedger({detail,request}) {
+  const [data,setData]=useState(null);
+  const [error,setError]=useState('');
+  const [attempt,setAttempt]=useState(0);
+  useEffect(()=>{
+    let active=true;setData(null);setError('');
+    request('/lms/accounts/'+encodeURIComponent(detail.application_id)+'/ledger')
+      .then(result=>{if(active)setData(result);})
+      .catch(failure=>{if(active)setError(failure.message||'Unable to load the loan ledger.');});
+    return ()=>{active=false;};
+  },[detail.application_id,request,attempt]);
+  if(error)return <div role="alert"><p>{error}</p><button className="secondary" onClick={()=>setAttempt(n=>n+1)}>Retry ledger</button></div>;
+  if(!data)return <p role="status">Loading opening ledger…</p>;
+  return <div className="lms-ledger">
+    <h3>Principal ledger</h3>
+    <p>{data.simulated?'TEST · No live funds. ':''}Opening principal only. Collections and live outstanding balances are not enabled.</p>
+    <div className="lms-field-grid">
+      {[['Opening principal',money(data.opening_principal)],['Net disbursal',money(data.net_disbursal)],
+        ['Deducted fees',money(data.deducted_fees)],['Current outstanding','Not available'],['Days past due','Not available']].map(([label,value])=>
+        <div key={label}><small>{label}</small><strong>{value}</strong></div>)}
+    </div>
+    <div className="lms-table-wrap" tabIndex={0} aria-label="Principal ledger entries">
+      <table><thead><tr><th>Date</th><th>Entry</th><th>Reference</th><th>Principal debit</th><th>Principal credit</th><th>Balance after entry</th></tr></thead>
+      <tbody>{data.entries.map(row=><tr key={row.type}><td>{dateLabel(row.effective_date)}</td><td>Loan opening</td><td>{row.reference}</td>
+        <td>{money(row.principal_debit)}</td><td>{money(row.principal_credit)}</td><td>{money(row.balance_after_entry)}</td></tr>)}</tbody></table>
+    </div>
+    <h3>Contractual repayment schedule</h3>
+    {data.calendar_message&&<p className={data.calendar_status==='DATES_REQUIRED'?'lms-calendar-warning':''} role="status">{data.calendar_message}</p>}
+    <div className="lms-field-grid">
+      {[['Total scheduled principal',money(data.scheduled_principal)],['Total scheduled interest',money(data.scheduled_interest)],
+        ['Total scheduled payments',money(data.scheduled_payment)],['Principal rounding difference',money(data.principal_rounding_difference)]].map(([label,value])=>
+        <div key={label}><small>{label}</small><strong>{value}</strong></div>)}
+    </div>
+    <div className="lms-table-wrap" tabIndex={0} aria-label="Contractual instalments">
+      <table><thead><tr><th>Period</th><th>Due date</th><th>Payment</th><th>Principal</th><th>Interest</th><th>Scheduled balance</th></tr></thead>
+      <tbody>{data.instalments.map(row=><tr key={row.period}><td>{row.period}</td><td>{row.due_date?dateLabel(row.due_date):'Not confirmed'}</td>
+        <td>{money(row.payment)}</td><td>{money(row.principal)}</td><td>{money(row.interest)}</td><td>{money(row.balance)}</td></tr>)}</tbody></table>
+    </div>
+  </div>;
+}
+
+function LoanDetail({detail,onClose,request}) {
+  const [tab,setTab]=useState('overview');
   return <section className="panel lms-detail">
     <div className="lms-section-header"><h2>{detail.loan_number}</h2><button className="secondary" onClick={onClose}>Back to list</button></div>
     <p>{detail.simulated?'TEST · Simulated payout, not a live loan':'Boarded loan'} · {detail.application_number}</p>
+    <div className="lms-detail-tabs" aria-label="Loan detail sections">
+      <button className="secondary" aria-pressed={tab==='overview'} onClick={()=>setTab('overview')}>Overview</button>
+      <button className="secondary" aria-pressed={tab==='ledger'} onClick={()=>setTab('ledger')}>Loan ledger</button>
+    </div>
+    {tab==='ledger'?<LoanLedger detail={detail} request={request}/>:<>
     <div className="lms-field-grid">
       {[['Customer',detail.borrower_name],['Customer number',detail.customer_number],['Product',detail.product_code],
         ['Sanctioned principal',money(detail.gross_principal)],['Net disbursal',money(detail.net_disbursal)],['Disbursement date',dateLabel(detail.disbursement_date)],
@@ -20,12 +67,13 @@ function LoanDetail({detail,onClose}) {
     </div>
     <h3>Parties</h3><ul className="lms-party-list">{(detail.parties||[]).map((party,i)=><li key={party.party_id||i}>{labelRole(party.role)} · {party.name}</li>)}</ul>
     <h3>Issued repayment schedule</h3>
-    <p>Read-only snapshot from LOS. Due dates, outstanding balance and collection posting will be implemented in the ledger phase.</p>
+    <p>Read-only snapshot from LOS. Open Loan ledger for principal evidence and contractual calendar readiness.</p>
     <div className="lms-table-wrap" tabIndex={0} aria-label="Issued repayment schedule">
       <table><thead><tr><th>Period</th><th>Payment</th><th>Principal</th><th>Interest</th><th>Scheduled balance</th></tr></thead>
         <tbody>{(detail.repayment_schedule||[]).map(row=><tr key={row.period}><td>{row.period}</td><td>{money(row.payment)}</td><td>{money(row.principal)}</td><td>{money(row.interest)}</td><td>{money(row.balance)}</td></tr>)}</tbody>
       </table>
     </div>
+    </>}
   </section>;
 }
 
@@ -124,9 +172,9 @@ export default function LmsWorkspace({session, request, onSignOut, onExitViewAs,
                   <button className="secondary" onClick={()=>go('accounts','TEST')}><small>Test accounts</small><strong>{summary.test_accounts??'—'}</strong></button>
                   <button className="secondary" onClick={()=>go('issues')}><small>Needs attention</small><strong>{summary.boarding_issues??'—'}</strong></button>
                 </div>
-                <p>Only verified LOS test payouts can board in this release. Test accounts are separate from live funds. No payments or balance calculations are enabled.</p>
+                <p>Only verified LOS test payouts can board in this release. Test accounts are separate from live funds. Opening principal evidence is available in each loan ledger. Collection posting and current outstanding are not enabled.</p>
               </section></>:detailId!=null?
-              detail?<LoanDetail detail={detail} onClose={()=>setDetailId(null)}/>:<section className="panel" role={detailError?'alert':'status'}>
+              detail?<LoanDetail detail={detail} request={request} onClose={()=>setDetailId(null)}/>:<section className="panel" role={detailError?'alert':'status'}>
                 <p>{detailError||'Loading loan details…'}</p><button className="secondary" onClick={()=>setDetailId(null)}>Back to list</button>
                 {detailError&&<button className="secondary" onClick={retry}>Retry</button>}</section>:
               <section className="panel">

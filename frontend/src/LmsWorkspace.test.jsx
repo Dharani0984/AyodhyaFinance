@@ -15,8 +15,15 @@ const detail={...account,annual_interest_rate:'30',tenure_months:12,utr:'MOCK-21
   parties:[{role:'borrower',name:'Synthetic borrower'},{role:'guarantor',name:'Synthetic guarantor'}],
   repayment_schedule:[{period:1,payment:'1000',principal:'800',interest:'200',balance:'9200'}]};
 
+const ledger={simulated:true,opening_principal:'10000.00',net_disbursal:'9500.00',deducted_fees:'500.00',
+ calendar_status:'CALCULATED',calendar_message:'Due dates use the approved disbursement-anniversary rule; short months use their final day.',
+ entries:[{type:'PRINCIPAL_OPENING',effective_date:'2026-12-31',reference:'MOCK-21',principal_debit:'10000.00',principal_credit:'0.00',balance_after_entry:'10000.00'}],
+ scheduled_principal:'10000',scheduled_interest:'1200',scheduled_payment:'11200',principal_rounding_difference:'0.00',
+ instalments:[{period:1,due_date:'2027-01-31',payment:'1000',principal:'800',interest:'200',balance:'9200'}]};
+
 function api(path){
   if(path.startsWith('/lms/workspace'))return Promise.resolve(workspace);
+  if(path==='/lms/accounts/21/ledger')return Promise.resolve(ledger);
   if(path==='/lms/accounts/21')return Promise.resolve(detail);
   if(path.startsWith('/lms/accounts?'))return Promise.resolve({items:[account],total:1,page_size:25});
   if(path.startsWith('/lms/boarding-issues'))return Promise.resolve({items:[{application_id:22,application_number:'APP-22',branch_id:2,reason:'Complete the post-disbursement documents in LOS.'}],total:1,page_size:25});
@@ -54,6 +61,32 @@ describe('LMS module workspace',()=>{
     expect(screen.queryByRole('button',{name:'Collect payment'})).toBeNull();
     fireEvent.click(screen.getByRole('button',{name:'Back to list'}));
     expect(await screen.findByRole('heading',{name:'Loan account list'})).toBeTruthy();
+  });
+  it('opens the principal ledger and shows the approved calendar without claiming current outstanding',async()=>{
+    const request=vi.fn(api);
+    render(<LmsWorkspace session={session} request={request}/>);
+    fireEvent.click(await screen.findByRole('button',{name:/Test accounts/}));
+    fireEvent.click(await screen.findByRole('button',{name:'View AF2600021'}));
+    fireEvent.click(await screen.findByRole('button',{name:'Loan ledger'}));
+    expect(await screen.findByRole('heading',{name:'Principal ledger'})).toBeTruthy();
+    expect(screen.getByText('31-01-2027')).toBeTruthy();
+    expect(screen.getByText('Current outstanding')).toBeTruthy();
+    expect(screen.getAllByText('Not available')).toHaveLength(2);
+    expect(screen.getByText(/approved disbursement-anniversary rule/)).toBeTruthy();
+    expect(request).toHaveBeenCalledWith('/lms/accounts/21/ledger');
+    fireEvent.click(screen.getByRole('button',{name:'Overview'}));
+    expect(screen.getByRole('heading',{name:'Issued repayment schedule'})).toBeTruthy();
+  });
+  it('shows a safe error and retries the ledger without losing the loan selection',async()=>{
+    let fail=true;
+    const request=vi.fn(path=>path.endsWith('/ledger')&&fail?Promise.reject(new Error('Opening principal evidence is missing.')):api(path));
+    render(<LmsWorkspace session={session} request={request}/>);
+    fireEvent.click(await screen.findByRole('button',{name:/Test accounts/}));
+    fireEvent.click(await screen.findByRole('button',{name:'View AF2600021'}));
+    fireEvent.click(await screen.findByRole('button',{name:'Loan ledger'}));
+    expect((await screen.findByRole('alert')).textContent).toContain('Opening principal evidence is missing.');
+    fail=false;fireEvent.click(screen.getByRole('button',{name:'Retry ledger'}));
+    expect(await screen.findByRole('heading',{name:'Principal ledger'})).toBeTruthy();
   });
   it('shows retry on access failure and authorized module switching',async()=>{
     const request=vi.fn().mockRejectedValueOnce(new Error('LMS module access is not assigned.')).mockImplementation(api);

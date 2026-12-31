@@ -52,3 +52,7 @@
  .lms-search {width:100%;}
  .lms-search input {flex:1;}
 }
+.lms-detail-tabs{display:flex;flex-wrap:wrap;gap:6px;margin:12px 0}
+.lms-detail-tabs button[aria-pressed="true"]{background:#2854d7;color:white;border-color:#2854d7}
+.lms-calendar-warning{border-left:3px solid #ad7613;background:#fffbeb;padding:8px 12px;color:#805510}
+.lms-ledger .lms-field-grid{margin:12px 0}

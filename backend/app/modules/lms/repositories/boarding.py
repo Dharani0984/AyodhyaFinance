@@ -1,5 +1,5 @@
 """LMS-owned persistence; database uniqueness is the final concurrent guard."""
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 
 from sqlalchemy import func, or_, select
@@ -7,10 +7,15 @@ from sqlalchemy.exc import IntegrityError
 
 from app.shared.db import database, table
 from app.modules.lms.services.boarding import BoardingBlocked, test_data_allowed
+from app.modules.lms.services.ledger import opening_values, verify_opening, schedule_view
 
 
 def accounts():
     return table("lms", "lms_loan_accounts")
+
+
+def openings():
+    return table("lms", "lms_principal_openings")
 
 
 def issues():
@@ -26,7 +31,9 @@ def insert_snapshot(snapshot):
     target = accounts()
     try:
         with database("lms").begin() as conn:
-            conn.execute(target.insert().values(**snapshot, boarded_at=now()))
+            stamp = now()
+            conn.execute(target.insert().values(**snapshot, boarded_at=stamp))
+            conn.execute(openings().insert().values(**opening_values(snapshot, stamp)))
             conn.execute(issues().update().where(issues().c.application_id == snapshot["application_id"],
                          issues().c.resolved_at.is_(None)).values(resolved_at=now()))
         return "BOARDED"
@@ -34,9 +41,11 @@ def insert_snapshot(snapshot):
         # A concurrent writer may have committed first. A new transaction sees
         # the winning row even under MySQL repeatable-read isolation.
         with database("lms").begin() as conn:
-            existing = conn.execute(select(target.c.source_hash).where(
-                target.c.application_id == snapshot["application_id"])).scalar_one_or_none()
-            if existing == snapshot["source_hash"]:
+            existing = conn.execute(select(target).where(
+                target.c.application_id == snapshot["application_id"])).mappings().one_or_none()
+            if existing and existing["source_hash"] == snapshot["source_hash"]:
+                opening = conn.execute(select(openings()).where(openings().c.application_id == snapshot["application_id"])).mappings().one_or_none()
+                verify_opening(existing, opening)
                 conn.execute(issues().update().where(issues().c.application_id == snapshot["application_id"],
                              issues().c.resolved_at.is_(None)).values(resolved_at=now()))
                 return "REPLAYED"
@@ -68,7 +77,7 @@ def scope(target, branches):
 
 
 def serialize(row):
-    return {key: str(value) if isinstance(value, Decimal) else value.isoformat() if isinstance(value, datetime) else value
+    return {key: str(value) if isinstance(value, Decimal) else value.isoformat() if isinstance(value, date) else value
             for key, value in row.items()}
 
 
@@ -125,3 +134,25 @@ def summary(branches):
         blocked = conn.scalar(select(func.count()).select_from(issue).where(
             *scope(issue, branches), issue.c.resolved_at.is_(None)))
     return {"live_accounts": counts.get(False, 0), "test_accounts": counts.get(True, 0), "boarding_issues": blocked}
+
+
+def get_ledger(branches, application_id):
+    target, opening = accounts(), openings()
+    with database("lms").connect() as conn:
+        account = conn.execute(select(target).where(
+            *scope(target, branches), target.c.application_id == application_id)).mappings().one_or_none()
+        if account is None:
+            return None
+        evidence = conn.execute(select(opening).where(opening.c.application_id == application_id)).mappings().one_or_none()
+        verify_opening(account, evidence)
+        return {
+            "loan_number": account["loan_number"], "simulated": account["simulated"],
+            "opening_principal": str(evidence["principal_debit"]),
+            "net_disbursal": str(account["net_disbursal"]),
+            "deducted_fees": str(account["gross_principal"] - account["net_disbursal"]),
+            "entries": [{"type": "PRINCIPAL_OPENING", "effective_date": evidence["effective_date"].isoformat(),
+                         "principal_debit": str(evidence["principal_debit"]), "principal_credit": "0.00",
+                         "balance_after_entry": str(evidence["principal_debit"]), "reference": account["utr"]}],
+            "collections_enabled": False, "current_outstanding": None, "days_past_due": None,
+            **schedule_view(account, evidence),
+        }
