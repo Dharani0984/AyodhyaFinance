@@ -54,10 +54,13 @@ def create_router(actor_dependency):
             headers={"Content-Disposition": "attachment; filename=ayodhya-audit.csv"})
 
     @router.get("/pending-changes")
-    def pending_changes(module: str | None = None, page: int = Query(1, ge=1),
-                        page_size: int = Query(50, ge=1, le=200), user: int = Depends(actor_dependency)):
+    def pending_changes(module: str | None = None, entity: str | None = None,
+                        entity_id: str | None = None, approval_url: str | None = None,
+                        page: int = Query(1, ge=1), page_size: int = Query(50, ge=1, le=200),
+                        user: int = Depends(actor_dependency)):
         authorize(user, checker_roles)
-        items, total = list_pending_changes({"module": module}, page, page_size)
+        items, total = list_pending_changes({"module": module, "entity": entity,
+                                             "entity_id": entity_id, "approval_url": approval_url}, page, page_size)
         return {"items": items, "total": total, "page": page, "page_size": page_size}
 
     @router.post("/pending-changes/{change_id}/decision")

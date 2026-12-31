@@ -62,3 +62,43 @@ def test_allocation_change_serializes_nested_database_snapshot(monkeypatch):
     with pytest.raises(PermissionError):
         repo.decide_pending_change(created["id"], 10, "ADMIN", True, None)
     assert repo.decide_pending_change(created["id"], 11, "ADMIN", True, "Reviewed")["status"] == "APPROVED"
+
+
+def test_pending_scope_lookup_filters_exact_role_and_action(monkeypatch):
+    _store(monkeypatch)
+    for role_id, url in ((1, "/api/org/roles/1/access-scope"), (1, "/api/org/roles/1"),
+                         (2, "/api/org/roles/2/access-scope")):
+        repo.create_pending_change("identity_org", "role", role_id, "UPDATE", 10, "Maker", "SUPER_ADMIN",
+            None, {"access_scope": "BRANCH"}, {"access_scope": "ALL_BRANCHES"}, {}, url, "Scope update")
+    items, total = repo.list_pending_changes({"module": "identity_org", "entity": "role", "entity_id": "1",
+                                               "approval_url": "/api/org/roles/1/access-scope"}, 1, 50)
+    assert total == 1
+    assert items[0]["new_value"]["access_scope"] == "ALL_BRANCHES"
+    assert items[0]["reason"] == "Scope update"
+    repo.decide_pending_change(items[0]["id"], 11, "ADMIN", True, "Reviewed")
+    assert repo.list_pending_changes({"module": "identity_org", "entity": "role", "entity_id": "1",
+                                       "approval_url": "/api/org/roles/1/access-scope"}, 1, 50) == ([], 0)
+
+
+def test_pending_scope_filter_api_preserves_authorization(monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from app.modules.audit.api import router
+
+    allowed = [False]
+    monkeypatch.setattr(router, "has_role", lambda *_: allowed[0])
+    seen = []
+    monkeypatch.setattr(router, "list_pending_changes", lambda filters, page, size: (
+        seen.append((filters, page, size)) or [], 0))
+    app = FastAPI()
+    app.include_router(router.create_router(lambda: 10))
+    client = TestClient(app)
+    params = {"module": "identity_org", "entity": "role", "entity_id": "1",
+              "approval_url": "/api/org/roles/1/access-scope"}
+    assert client.get("/api/audit/pending-changes", params=params).status_code == 403
+    assert seen == []
+    allowed[0] = True
+    response = client.get("/api/audit/pending-changes", params=params)
+    assert response.status_code == 200
+    assert seen == [(params, 1, 50)]

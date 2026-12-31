@@ -601,7 +601,7 @@ test('role scope request is available from Settings and fits three desktop width
   ]}}));
   let payload;
   await page.route('**/api/org/roles/1/access-scope',route=>{
-    payload=route.request().postDataJSON();return route.fulfill({json:{status:'PENDING'}});
+    payload=route.request().postDataJSON();return route.fulfill({json:{id:9,status:'PENDING',old_value:{access_scope:'BRANCH'},new_value:{access_scope:payload.access_scope},reason:payload.reason}});
   });
   await page.getByRole('button',{name:'Masters',exact:true}).click();
   await page.getByRole('button',{name:'Roles & Permissions',exact:true}).click();
@@ -615,8 +615,8 @@ test('role scope request is available from Settings and fits three desktop width
     expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
   }
   await expect(submit).toBeDisabled();
-  await page.getByLabel('Access scope',{exact:true}).selectOption('ALL_BRANCHES');
-  await page.getByLabel('Reason',{exact:true}).fill('Central credit desk');
+  await page.getByLabel('New access scope',{exact:true}).selectOption('ALL_BRANCHES');
+  await page.getByLabel('Reason for change',{exact:true}).fill('Central credit desk');
   await submit.click();
   await expect(page.getByText(/Existing access is unchanged until approval/)).toBeVisible();
   expect(payload).toEqual({access_scope:'ALL_BRANCHES',reason:'Central credit desk'});

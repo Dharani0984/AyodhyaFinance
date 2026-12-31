@@ -898,3 +898,15 @@ button,input,select{border-radius:6px}
 .policy-detail-dialog .section-title,.branch-source-preview .section-title,.policy-form-actions{flex-wrap:wrap}
 .policy-form-actions .action-block-reason{flex-basis:100%}
 @media(max-width:600px){.policy-detail-dialog,.branch-source-preview{max-height:calc(100dvh - 32px)}}
+
+.role-scope-editor{gap:12px;border-color:#d7e2f4}
+.role-scope-editor h3,.role-scope-editor p{margin:0}
+.role-scope-editor small{color:#64748b}
+.role-scope-summary,.role-scope-pending dl{display:grid;gap:10px;margin:0}
+.role-scope-summary{padding:12px;border-radius:8px;background:#eff5ff}
+.role-scope-summary dt,.role-scope-pending dt{font-size:11px;color:#526078;font-weight:650}
+.role-scope-summary dd,.role-scope-pending dd{margin:3px 0 0;font-size:13px;font-weight:650;overflow-wrap:anywhere}
+.role-scope-fields{grid-template-columns:minmax(0,1fr)}
+.role-scope-pending{padding:12px;border:1px solid #f2d49a;border-radius:8px;background:#fff9ec;display:grid;gap:10px}
+.role-scope-pending p{font-size:12px}
+.role-scope-editor .button-row{flex-wrap:wrap}

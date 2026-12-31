@@ -64,8 +64,9 @@ def decide_pending_change(change_id, checker_id, checker_role, approved, reason)
 def list_pending_changes(filters, page, page_size):
     target = table("audit", "pending_changes")
     conditions = [target.c.status == "PENDING"]
-    if filters.get("module"):
-        conditions.append(target.c.module == filters["module"])
+    for key in ("module", "entity", "entity_id", "approval_url"):
+        if filters.get(key) is not None:
+            conditions.append(target.c[key] == filters[key])
     query = select(target).where(and_(*conditions))
     with database("audit").connect() as connection:
         total = connection.scalar(select(func.count()).select_from(target).where(and_(*conditions))) or 0
