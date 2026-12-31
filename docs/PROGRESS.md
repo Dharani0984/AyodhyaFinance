@@ -1983,3 +1983,42 @@ Scope: shared global navigation only, not full mobile case-stage or login redesi
   mapping, SignDesk and Easebuzz contracts; Windows local MySQL.
   No business documents requested for this technical scope; no real
   loan approval, provider request or UAT/production deployment.
+
+### Step 10 — Credit Approval read-only role regression (2026-12-31)
+
+- Verified development d4050f35d7a2a354678c94446be006f745a70dae,
+  exact local base tree b4e8fa52879924b3a3110bbed4bdfdacb9f9d4c5.
+  Hosted run 52954758786: Windows job 163952832573 succeeded;
+  isolated MySQL job 163952832321 failed (71 passed, 1 failed).
+  The new final Credit acceptance stopped at the SUPER01 negative
+  assertion (409 instead of 403): that seed also grants CREDIT_MANAGER
+  in branch 1. Correct test to use CREDITANALYST002, the seeded CAM maker,
+  including direct inbox denial. Subsequent final approval/conditions
+  assertions not yet verified on hosted MySQL; backend policy unchanged.
+- E2E10-17: fix user-reported analyst read-only Credit Approval screen
+  showing repeated access denied errors after Recommendation. Only roles
+  permitted by existing inbox API request/render it; authorized errors
+  remain visible, prior request results invalidated on context change.
+  Case authority/terms and server authorization remain unchanged.
+- Focused Vitest 12 passed; full backend pytest 509 passed, 24 warnings,
+  8 subtests (44.89s); full Vitest 308 passed / 47 files (11.22s);
+  Vite build passed (3.08s, existing large-chunk warning). Full fixture
+  run 48 passed, 4 isolated-MySQL skips (1m) before adding new analyst
+  browser scenario. Final focused Credit-stage file: 3 passed (7.6s)
+  including analyst read-only, no approval action or inbox fetch, and
+  layout checks at 390/680/1366/1536/1920 widths. Initial new test
+  asserted disabled instead of absent action; corrected and reran.
+  Restricted Ruff F821/F401 and compileall passed; full Ruff 598
+  unchanged. No local MySQL execution.
+- Manual local evidence (user screenshots, not automated acceptance):
+  Hyderabad case 000002 progressed through Recommendation, Credit
+  Approval and Sanction Decision. Switching from LMS to development
+  and restarting the local UI exposed the Template library. LD-01 EN v2
+  and LD-03 EN v3 shown Active; consolidated readiness still requests
+  approved LD-02, LD-04, LD-05 and LD-14 English source sections. No
+  legal content invented or auto-approved; request authorized editable
+  sources. No new case required solely because of missing master content.
+- Admin all-branch scope proposal remains pending explicit approval;
+  no role/access assignment or expansion performed. Full lead-to-payout
+  actual MySQL/business acceptance, actual provider contracts and Windows
+  local MySQL remain pending. No UAT/production or real provider calls.

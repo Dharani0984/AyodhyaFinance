@@ -137,3 +137,27 @@ it('blocks repeat approval for the submitted level while waiting for new server 
   expect(screen.getByRole('button',{name:'Approve'}).disabled).toBe(true);
   expect(request.mock.calls.filter(([path])=>path.endsWith('/final-approval'))).toHaveLength(1);
 });
+
+it('shows the assigned analyst the approval chain without requesting an unauthorized inbox',async()=>{
+  const request=vi.fn().mockRejectedValue(Object.assign(new Error('Credit Approval inbox access denied'),{status:403}));
+  render(<CreditApprovalWorkspace request={request} applicationId={1}
+    data={{...data,roles:['CREDIT_ANALYST']}} session={{role_codes:['CREDIT_ANALYST'],employee_id:99}}/>);
+  expect(await screen.findByRole('heading',{name:'Required approval levels'})).toBeTruthy();
+  expect(screen.getByText(/waiting for Credit Manager/)).toBeTruthy();
+  expect(screen.queryByRole('heading',{name:'Waiting for my approval'})).toBeNull();
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(request).not.toHaveBeenCalled();
+});
+
+it('keeps the authorized manager inbox and clears it when switching to an analyst',async()=>{
+  const request=vi.fn(async()=>({items:[{id:2,application_number:'APP-INBOX-002',role_code:'CREDIT_MANAGER',requested_amount:'50000'}]}));
+  const {rerender}=render(<CreditApprovalWorkspace request={request} applicationId={1}
+    data={data} session={{role_codes:['CREDIT_MANAGER'],employee_id:7}}/>);
+  expect(await screen.findByText('APP-INBOX-002')).toBeTruthy();
+  expect(request).toHaveBeenCalledWith('/los/credit/approval-inbox');
+  rerender(<CreditApprovalWorkspace request={request} applicationId={1}
+    data={{...data,roles:['CREDIT_ANALYST']}} session={{role_codes:['CREDIT_ANALYST'],employee_id:99}}/>);
+  expect(screen.queryByText('APP-INBOX-002')).toBeNull();
+  expect(screen.queryByRole('heading',{name:'Waiting for my approval'})).toBeNull();
+  expect(request).toHaveBeenCalledTimes(1);
+});

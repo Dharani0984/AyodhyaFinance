@@ -1,7 +1,7 @@
 import {test,expect} from '@playwright/test';
 import {checkCaseLayout} from './case-layout-checks.js';
 
-for(const scenario of ['credit','presanction'])test(scenario==='credit'?'Credit application opens the configured allocation workspace':'Pre-Sanction conditions review fits three desktop widths',async({page})=>{
+for(const scenario of ['credit','presanction','analyst'])test(scenario==='credit'?'Credit application opens the configured allocation workspace':scenario==='analyst'?'Credit Analyst sees approval chain without requesting the restricted inbox':'Pre-Sanction conditions review fits three desktop widths',async({page})=>{
   const creditSteps=['Credit Allocation','CAM (Credit Appraisal Memo)','Deviations','Recommendation','Credit Approval'].map((label,index)=>({code:label.toLowerCase().replaceAll(' ','_'),label,sort_order:index+1,owner_role:'CREDIT'}));
   const preSteps=['Conditions Review'].map((label,index)=>({code:label.toLowerCase().replaceAll(' ','_'),label,sort_order:index+1,owner_role:'PRESANCTION'}));
   const stages=[{code:'Application',label:'Application',sort_order:1,steps:[{code:'sales_submission',label:'Sales Submission',sort_order:1}]},{code:'Pre-Ops',label:'Pre-Ops',sort_order:2,steps:[{code:'document_scrutiny',label:'Document Scrutiny',sort_order:1}]},{code:'Credit',label:'Credit',sort_order:3,steps:creditSteps},{code:'Pre-Sanction',label:'Pre-Sanction',sort_order:4,steps:preSteps},...['Sanction','Post-Ops','QC','Disbursal'].map((label,index)=>({code:label,label,sort_order:index+5,steps:[{code:label.toLowerCase(),label:`${label} step`,sort_order:1}]}))];
@@ -13,13 +13,24 @@ for(const scenario of ['credit','presanction'])test(scenario==='credit'?'Credit 
     Object.assign(record,{stage:'Pre-Sanction',sub_stage:'Conditions Review'});
     Object.assign(credit,{stage:'Pre-Sanction',step:'Conditions Review',roles:['PRESANCTION']});
   }
-  let assigned=false;
-  let currentStep='Credit Allocation';
+  if(scenario==='analyst'){
+    Object.assign(session,{role_codes:['CREDIT_ANALYST'],review_roles:[[1,'CREDIT_ANALYST']]});
+    Object.assign(record,{sub_stage:'Credit Approval'});
+    Object.assign(credit,{step:'Credit Approval',roles:['CREDIT_ANALYST']});
+  }
+  let inboxRequests=0;
+  let assigned=scenario==='analyst';
+  let currentStep=scenario==='analyst'?'Credit Approval':'Credit Allocation';
   await page.addInitScript(value=>localStorage.setItem('employee',JSON.stringify(value)),session);
   await page.route('**/api/**',async route=>{
     const path=new URL(route.request().url()).pathname;
     let body={};
-    if(path==='/api/session') body=session;
+    if(path==='/api/los/credit/approval-inbox'){
+      inboxRequests++;
+      if(scenario==='analyst')return route.fulfill({status:403,contentType:'application/json',body:JSON.stringify({detail:'Credit Approval inbox access denied'})});
+      body={items:[]};
+    }
+    else if(path==='/api/session') body=session;
     else if(path==='/api/workflow-master')body={configuration:{stages,products:{PERSONAL_EMPLOYEE:{stages,tabs:['Summary','Borrower','Financial','Bureau','Bank Summary','Deviation','Query','Fees','TAT','Timeline']}}},menu_catalog:[],revision:2};
     else if(path==='/api/branches/1/cases/APP-DEMO-003')body=record;
     else if(path==='/api/branches/1/cases/APP-DEMO-003/history'||path==='/api/branches/1/cases/APP-DEMO-003/sections'||path==='/api/branches/1/cases/APP-DEMO-003/documents'||path==='/api/branches/1/cases/APP-DEMO-003/queries')body=[];
@@ -32,6 +43,16 @@ for(const scenario of ['credit','presanction'])test(scenario==='credit'?'Credit 
   await expect(page.getByText('CUS-ABCDEF123456',{exact:true})).toBeVisible();
   await expect(page.getByText('Not assigned',{exact:true})).toBeVisible();
   await page.getByRole('button',{name:'Expand stage panel'}).click();
+  if(scenario==='analyst'){
+    await expect(page.getByRole('heading',{name:'Required approval levels'})).toBeVisible();
+    await expect(page.getByRole('heading',{name:'Waiting for my approval'})).toHaveCount(0);
+    await expect(page.getByRole('button',{name:'Approve',exact:true})).toHaveCount(0);
+    await expect(page.getByText(/waiting for Credit Manager/)).toBeVisible();
+    await checkCaseLayout(page,'Credit','Credit Approval',width=>test.info().outputPath('analyst-approval-'+width+'.png'));
+    expect(inboxRequests).toBe(0);
+    await expect(page.getByText('Credit Approval inbox access denied')).toHaveCount(0);
+    return;
+  }
   if(scenario==='presanction'){
     await expect(page.getByRole('heading',{name:'Conditions Review',exact:true,level:2})).toBeVisible();
     await expect(page.getByRole('button',{name:'Add condition'})).toBeVisible();

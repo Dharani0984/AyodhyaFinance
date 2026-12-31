@@ -1373,3 +1373,20 @@ and the existing synthetic authority matrix via the normal policy
 checker; it asserts no LAN before approval, one LAN on approval/replay,
 locked terms, query gates, and the configured Sanction owner. It stops
 at Sanction Decision, not approval, document issuance or signing.
+
+### Step 10 — Credit Approval read-only visibility
+
+The Credit Approval case page may display the approval chain,
+recommendation and terms to an already authorized case viewer without
+requiring access to the separate personal approval inbox. Request and
+render that inbox only for session roles admitted by its existing API:
+CREDIT_MANAGER, REGIONAL_CREDIT, CHIEF_CREDIT_OFFICER, ADMIN, SUPER_ADMIN.
+Discard stale inbox responses when changing case, employee or inbox
+eligibility. Preserve genuine authorized inbox errors and retry controls.
+Branch access, delegation, maker-checker, and final decision authority
+remain server-enforced and unchanged.
+
+The isolated final Credit acceptance negative check uses the seeded
+analyst CAM maker, not SUPER01 (also seeded with CREDIT_MANAGER in
+branch 1). The test must verify both inbox and final-decision denial
+without expanding roles or changing production policy.

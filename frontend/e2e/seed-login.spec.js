@@ -492,7 +492,11 @@ test('isolated MySQL final Credit approval issues one LAN and routes conditions 
   const lan='/api/los/credit/loan-numbers/by-application/'+initial.id;
   const approval={decision:'APPROVE',comment:'Isolated synthetic final Credit acceptance',validity_days:30};
   expect((await api.get(lan)).status()).toBe(404);
-  await login(request,'SUPER01');
+  // SUPER01 also has a seeded CREDIT_MANAGER role in branch 1.
+  // Use the actual CAM maker (analyst-only) for the negative role check.
+  const maker=await login(request,'CREDITANALYST002');
+  expect(maker.role_codes).not.toContain('CREDIT_MANAGER');
+  expect((await request.get('/api/los/credit/approval-inbox')).status()).toBe(403);
   expect((await request.post(credit+'/final-approval',{data:approval})).status()).toBe(403);
   await login(request,'POLICYAPPROVER01');
   const catalog=await json(await request.get('/api/policies',{params:{product_code:'PERSONAL_EMPLOYEE'}}));

@@ -1,8 +1,9 @@
 import {GuardedAction} from './WorkflowUI.jsx';
-import React, {useEffect, useState} from 'react';
+import React, {useEffect, useRef, useState} from 'react';
 import {formatDate, formatIndianAmount} from './formatters';
 import TechnicalErrorDetails from './TechnicalErrorDetails.jsx';
 
+const INBOX_ROLES=new Set(['CREDIT_MANAGER','REGIONAL_CREDIT','CHIEF_CREDIT_OFFICER','ADMIN','SUPER_ADMIN']);
 const ROLE_LABEL={CREDIT_MANAGER:'Credit Manager',REGIONAL_CREDIT:'Regional Credit Head',CHIEF_CREDIT_OFFICER:'Chief Credit Officer'};
 const money=value=>value==null?'—':formatIndianAmount(value);
 const dateTime=value=>value?formatDate(value):'—';
@@ -10,6 +11,7 @@ const dateTime=value=>value?formatDate(value):'—';
 export default function CreditApprovalWorkspace({request,applicationId,data,session,rejectionOptions=[],onUpdated}) {
   const [inbox,setInbox]=useState([]);const [inboxLoading,setInboxLoading]=useState(false);const [inboxError,setInboxError]=useState('');
   const [inboxFailure,setInboxFailure]=useState(null);
+  const inboxRequest=useRef(0);
   const [busy,setBusy]=useState(false);const [error,setError]=useState('');const [notice,setNotice]=useState('');const [errorKind,setErrorKind]=useState('');const [needsRefresh,setNeedsRefresh]=useState(false);const [submittedLevel,setSubmittedLevel]=useState(null);
   const [actionFailure,setActionFailure]=useState(null);
   const [remarks,setRemarks]=useState('');const [reasonCode,setReasonCode]=useState('');const [target,setTarget]=useState('ANALYST');
@@ -18,6 +20,7 @@ export default function CreditApprovalWorkspace({request,applicationId,data,sess
   const [delegateFrom,setDelegateFrom]=useState(new Date().toISOString().slice(0,10));const [delegateTo,setDelegateTo]=useState('');const [delegateReason,setDelegateReason]=useState('');
   const roleCodes=session?.role_codes||[];const current=data?.current_approval;const appraisal=data?.appraisals?.[0];
   const recommendation=data?.recommendation;const payload=appraisal?.recommendation||{};
+  const canViewInbox=roleCodes.some(role=>INBOX_ROLES.has(role));
   const canAct=Boolean(current?.status==='PENDING'&&(data?.roles||roleCodes).includes(current.role_code));
   const makerBlocked=Boolean(appraisal?.created_by===session?.employee_id||recommendation?.maker_id===session?.employee_id);
   const readOnly=data?.stage!=='Credit'||data?.step!=='Credit Approval'||Boolean(data?.decision_locked_at)||['Rejected','Cancelled','Completed','Declined','Lapsed','Expired','Disbursed','Closed'].includes(data?.status);
@@ -31,8 +34,22 @@ export default function CreditApprovalWorkspace({request,applicationId,data,sess
   function delegateReasonText(){return delegateReason.trim().length<5||delegateReason.trim().length>500?'Enter a delegation reason of 5–500 characters.':'';}
 
 
-  async function loadInbox(){setInboxLoading(true);setInboxError('');setInboxFailure(null);try{const response=await request('/los/credit/approval-inbox');setInbox(response.items||[]);}catch(e){setInbox([]);setInboxFailure(e);setInboxError('The approval list could not be loaded. Please retry.');}finally{setInboxLoading(false);}}
-  useEffect(()=>{loadInbox();},[applicationId]);
+  async function loadInbox(){
+    if(!canViewInbox)return;
+    const generation=++inboxRequest.current;
+    setInboxLoading(true);setInboxError('');setInboxFailure(null);
+    try{
+      const response=await request('/los/credit/approval-inbox');
+      if(generation===inboxRequest.current)setInbox(response.items||[]);
+    }catch(e){
+      if(generation===inboxRequest.current){setInbox([]);setInboxFailure(e);setInboxError('The approval list could not be loaded. Please retry.');}
+    }finally{if(generation===inboxRequest.current)setInboxLoading(false);}
+  }
+  useEffect(()=>{
+    setInbox([]);setInboxError('');setInboxFailure(null);setInboxLoading(false);
+    if(canViewInbox)loadInbox();
+    return ()=>{inboxRequest.current+=1;};
+  },[applicationId,session?.employee_id,canViewInbox]);
   useEffect(()=>{setRemarks('');setReasonCode('');setCondition('');setTarget('ANALYST');setValidity(30);setShowDelegation(false);setDelegates([]);setDelegateId('');setDelegateTo('');setDelegateReason('');setNeedsRefresh(false);setError('');setErrorKind('');},[applicationId,levelKey]);
   async function act(decision){
     const blocker=decision==='REJECT'?rejectReason:decision==='SEND_BACK'?sendBackReason:decision==='ESCALATE'?escalationReason:decisionReason;
@@ -66,11 +83,11 @@ export default function CreditApprovalWorkspace({request,applicationId,data,sess
     {error&&<div className="error-banner" role="alert"><span>{error}</span><TechnicalErrorDetails failure={actionFailure}/>{errorKind==='decision'&&<GuardedAction type="button" className="secondary" disabled={busy||!onUpdated} reason={busy?'An action is in progress.':'Reopen the case to confirm current approval status.'} onClick={async()=>{setBusy(true);try{await onUpdated();setNeedsRefresh(false);setError('');setErrorKind('');}catch{setError('Case status could not be refreshed. Reopen the case.');}finally{setBusy(false);}}}>Refresh case</GuardedAction>}</div>}
     {notice&&<p className="success-banner" role="status">{notice}</p>}
 
-    <section className="panel credit-approval-inbox">
+    {canViewInbox&&<section className="panel credit-approval-inbox">
       <div className="section-title"><div><span className="eyebrow">MY WORK</span><h3>Waiting for my approval</h3></div><button className="secondary" type="button" disabled={inboxLoading} onClick={loadInbox}>{inboxLoading?'Loading…':'Refresh'}</button></div>
       {inboxError&&<div className="field-error" role="alert">{inboxError}<TechnicalErrorDetails failure={inboxFailure}/> <button className="secondary" type="button" disabled={inboxLoading} onClick={loadInbox}>Retry</button></div>}
       {inbox.length>0?<div className="credit-approval-inbox-list">{inbox.map(row=><article key={row.id}><strong>{row.application_number}</strong><span>{ROLE_LABEL[row.role_code]||row.role_code}</span><b>{money(row.requested_amount)}</b><small>{row.tat_due_at?`TAT due ${dateTime(row.tat_due_at)}`:'TAT active'}</small></article>)}</div>:!inboxLoading&&!inboxError&&<p className="empty">No cases are waiting for your approval.</p>}
-    </section>
+    </section>}
 
     {!appraisal&&<section className="panel credit-data-card"><h3>Credit details are not ready</h3><p className="muted-copy">Complete Credit Appraisal and Recommendation before approval can start.</p></section>}
     {appraisal&&<>

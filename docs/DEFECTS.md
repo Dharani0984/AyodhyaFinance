@@ -685,3 +685,10 @@ general atomicity certification.
 Full lead-to-payout, approved legal templates and live providers remain
 open. No historical case restaging, automatic business approval or
 change to production settings in this increment.
+
+### Step 10 — Credit Approval workspace access
+
+| ID | Severity | Reproduction | Status |
+| --- | --- | --- | --- |
+| E2E10-17 | Medium | Analyst submits Recommendation, opens Credit Approval; unconditional personal inbox fetch returns 403 and surfaces misleading data-refresh errors despite legitimate case visibility. | Gate inbox fetch and panel by existing endpoint role set; retain read-only current authority, chain and terms; invalidate stale fetch results on case/employee/eligibility change. Component regressions pass. No authorization expansion. |
+| E2E10-18 | High | Hosted isolated MySQL run 52954758786, job 163952832321, final Credit scenario expected SUPER01 final approval to return 403 but got 409; SUPER01 also has CREDIT_MANAGER in branch 1. | Correct negative fixture to the existing analyst CAM maker; assert no CM role and 403 on inbox and final approval. Hosted rerun required. Later assertions in failed run were not reached. |
