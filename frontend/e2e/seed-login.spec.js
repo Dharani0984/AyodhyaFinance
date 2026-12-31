@@ -379,3 +379,55 @@ for(const [identifier,expected] of Object.entries(menus)){
     expect(await page.pageErrors()).toEqual([]);
   });
 }
+
+// Run after the seeded navigation/queue inventory checks, which expect
+// this practice application to remain in its original Pre-Ops stage.
+// This is actual HTTP + isolated MySQL, not provider acceptance or a
+// continuation of the other synthetic lead (which is in branch 5).
+test('isolated MySQL KYC practice requires consent and all checks before Screening',async({page,request})=>{
+  test.skip(process.env.LOS_E2E!=='1','Requires isolated MySQL');
+  const login=async(api,identifier)=>{
+    const response=await api.post('/api/login',{data:{identifier,password:process.env.DEMO_EMPLOYEE_PASSWORD}});
+    expect(response.status(),await response.text()).toBe(200);
+  };
+  const json=async(response,status=200)=>{
+    expect(response.status(),await response.text()).toBe(status);
+    return response.json();
+  };
+  await login(page.request,'PREOPS001');
+  await login(request,'SM001');
+  const api=page.request;
+  const root='/api/branches/1/cases/APP-PREOPS-KYC-DEMO-001';
+  const preops=root+'/preops';
+  const readiness=async()=>json(await api.get(preops+'/readiness',{params:{step:'KYC Verification'}}));
+  const state=async()=>json(await api.get(preops+'/state'));
+  const complete=()=>api.post(preops+'/kyc-verification/complete',{data:{remarks:'Synthetic KYC acceptance'}});
+  const evidence={check:'pan',status:'VERIFIED',remarks:'Synthetic test KYC evidence only'};
+  expect(await json(await api.get(root))).toMatchObject({stage:'Pre-Ops',sub_stage:'KYC Verification'});
+  const initial=await state();
+  expect(initial.kyc_consent).toEqual({});
+  expect(initial.kyc_results).toEqual({});
+  expect((await readiness()).ready).toBe(false);
+  expect((await complete()).status()).toBe(409);
+  expect((await api.post(preops+'/kyc/manual',{data:evidence})).status()).toBe(409);
+  const consent={consented:true,purpose:'Synthetic isolated KYC verification',source:'CUSTOMER',consent_mode:'IN_PERSON'};
+  expect((await request.post(preops+'/kyc/consent',{data:consent})).status()).toBe(403);
+  await json(await api.post(preops+'/kyc/consent',{data:consent}));
+  expect((await state()).kyc_consent).toMatchObject({source:'CUSTOMER',purpose:consent.purpose});
+  expect((await complete()).status()).toBe(409);
+  for(const check of ['pan','aadhaar','address','bank_account']){
+    await json(await api.post(preops+'/kyc/manual',{data:{...evidence,check,status:check==='pan'?'MISMATCH':'VERIFIED'}}));
+  }
+  expect((await readiness()).ready).toBe(false);
+  expect((await complete()).status()).toBe(409);
+  await json(await api.post(preops+'/kyc/manual',{data:evidence}));
+  expect((await readiness()).ready).toBe(true);
+  for(const check of ['pan','aadhaar','address','bank_account']){
+    expect((await state()).kyc_results[check]).toMatchObject({status:'VERIFIED',verification_mode:'MANUAL'});
+  }
+  expect(await json(await complete())).toMatchObject({stage:'Pre-Ops',step:'Screening (dedupe, bureau, CERSAI)'});
+  expect(await json(await api.get(root))).toMatchObject({stage:'Pre-Ops',sub_stage:'Screening (dedupe, bureau, CERSAI)'});
+  expect((await state()).completed_steps).toContain('KYC Verification');
+  expect((await api.post(preops+'/kyc/manual',{data:evidence})).status()).toBe(409);
+  expect((await complete()).status()).toBe(409);
+});

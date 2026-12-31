@@ -1846,3 +1846,46 @@ Scope: shared global navigation only, not full mobile case-stage or login redesi
   scripts and provider settings unchanged. The preceding local test
   evidence and hosted MySQL run apply to the unchanged executable tree;
   no new application test pass is claimed for this documentation edit.
+
+### Step 10 — Pre-Ops KYC coverage and Credit referral handoff guard (2026-12-31)
+
+- Verified development `1eecfaa07bf7d41691da2b5cc0958229a20c9c5d`
+  matches local base tree `2c59b7cf671231310e232ecdd7aef7d34985fc57`.
+  The preceding documentation-only CI run 52944820169 completed
+  successfully. No actual legal document supplied in this continuation;
+  continue independent technical testing only.
+- Audit found migration 0036 renamed Credit Deviation Review to
+  Deviations and sets CAM as entry. Pre-Ops REFER/FAIL completion still
+  looked for the old label, writing Query Clearance completed before
+  discovering the missing route. The modern deviation decision also
+  needs a submitted CAM, so aliasing the old label is insufficient and
+  could skip required controls. Move completion write after destination
+  validation and give explicit conflict requiring Credit policy owner
+  decision. Keep PASS, configured legacy routing and recorded screening
+  evidence unchanged. No new business approval or routing rule; modern
+  non-pass case remains blocked until confirmed. Separate transaction
+  behavior on configured routes unchanged.
+- Added actual API-route SQLite regression (PASS, REFER, FAIL and
+  legacy REFER); four passed, verified no completion or transition for
+  missing referral route. Added live isolated MySQL KYC practice test
+  after existing queue inventory checks: actual consent, denied Sales
+  actor, manual mismatch correction, four check readbacks, Screening
+  handoff and old-step replay denial. Separate practice case, not a
+  continuation of the branch-5 lead test. JS syntax check and live test
+  collection passed (71 tests, 13 files), no local MySQL available.
+- Full Ruff baseline comparison using a clean archive of current base
+  and same Ruff version/environment: 599 findings before and after,
+  no new findings (earlier run in a different environment reported 597).
+  Restricted Ruff F821/F401 and compileall passed.
+- Full local pytest 504 passed, 24 warnings, 8 subtests (71.79s);
+  Vitest 305 passed in 47 files (16.64s); Vite build passed (4.17s,
+  pre-existing warnings); Chromium 158 fixture Playwright 48 passed,
+  4 actual-MySQL skips, 0 failures (1.3m). The new live KYC scenario
+  is collected but not executed locally; the hosted job must verify it.
+  Pre/post commit integrity scan and verified fast-forward publication
+  to development only. No UAT/production deployment.
+- Required business decision before modern non-pass handoff can be
+  completed: confirm exact REFER and FAIL treatment (mandatory CAM,
+  independent deviation authority and when a hard stop applies).
+  Do not change existing screening decisions or invent an approval
+  policy. Approved LD-14, Kotak and provider contracts remain open.

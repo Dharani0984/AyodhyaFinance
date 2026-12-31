@@ -1297,3 +1297,25 @@ current approved SignDesk/Easebuzz sandbox interface contracts before
 their corresponding integrations can be certified. Store no credentials
 or actual customer documents in source or CI. Step 10 does not authorize
 UAT or production deployment.
+
+### Step 10 — Pre-Ops Credit handoff fail-closed guard
+
+For Query Clearance, resolve the configured Credit destination before
+recording the step complete. PASS continues to the configured Credit
+entry step. Legacy workflows explicitly containing Deviation Review
+retain existing REFER/FAIL routing. In the CAM-first workflow
+(migration 0036), Deviation Review has been replaced by Deviations,
+which requires a submitted CAM and independent approval. Until the
+Credit policy owner confirms the non-pass screening-to-CAM/deviation
+handoff, return an actionable conflict rather than falsely recording
+clearance or skipping mandatory CAM. Preserve the screening decision;
+do not weaken the eligibility gate or synthesize a deviation approval.
+This increment does not change the separate transition transaction or
+other screening, eligibility, or authorization policies.
+
+The isolated KYC practice acceptance test uses the actual HTTP API with
+seeded PREOPS/SM identities and synthetic manual KYC evidence, checks
+consent, all four checks, mismatch blocking, progression to Screening
+and read-only enforcement. It is distinct from the lead-to-Pre-Ops
+case; no provider credential/use, and no claim of a continuous
+end-to-end lead-to-payout run.

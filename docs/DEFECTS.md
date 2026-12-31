@@ -653,3 +653,14 @@ source material. Windows/manual checks and full lead-to-payout remain pending.
 
 Windows local MySQL, actual legal documents, provider contracts and full
 business acceptance remain open; no production-readiness claim.
+
+### Step 10 — Pre-Ops screening handoff audit
+
+| ID | Severity | Reproduction | Status |
+| --- | --- | --- | --- |
+| E2E10-11 | High | Non-pass screening at Query Clearance searches for legacy Deviation Review, removed by migration 0036, after already writing the completed state. Merely renaming the route to Deviations would skip CAM, which must exist for deviation decisions. | Fail closed before writing completion, actionable 409, decision retained. PASS and explicitly configured legacy routes unchanged. Four actual-route SQLite regression cases verify. Modern non-pass routing remains blocked pending Credit policy owner decision; not a complete business routing fix. |
+| E2E10-12 | Medium | Hosted actual-DB stage test stops at Application submission, with no actual-DB KYC consent/check progression. | Added isolated seeded practice-case HTTP test, covers unauthorized consent, missing consent/checks, mismatch, readback, handoff and replay denial. Hosted execution pending; no real KYC provider call. |
+
+The existing separate state and stage-transition transactions for
+configured destinations are unchanged; this is not a concurrency or
+general atomicity certification.

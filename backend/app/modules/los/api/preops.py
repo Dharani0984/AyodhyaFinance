@@ -538,7 +538,10 @@ def create_preops_router(actor_dependency, identify, branch_access, case_loader,
             save_state(record, user, completed=done, step_state=preops_steps)
             audit(user, record, "PREOPS_STEP_COMPLETED", old_value={"step": expected}, new_value={"step": steps[index + 1]})
             return {"stage": "Pre-Ops", "step": steps[index + 1], "status": "Submitted"}
-        save_state(record, user, completed=done, step_state=preops_steps)
+        # Resolve the destination before recording Query Clearance as complete.
+        # A newer CAM-first Credit workflow must not be sent directly to an
+        # empty Deviations step; its screening referral policy needs an
+        # explicit, approved handoff, not an inferred replacement label.
         screening = state_value.get("screening") or {}
         policy_decision = ((screening.get("bureau") or {}).get("policy_decision"))
         target_step = workflow_substage("Credit")
@@ -548,8 +551,10 @@ def create_preops_router(actor_dependency, identify, branch_access, case_loader,
             deviation = next((item.get("label") for item in (credit or {}).get("steps", [])
                               if item.get("label") == "Deviation Review"), None)
             if not deviation:
-                raise HTTPException(503, "Workflow master has no configured Credit deviation review step")
+                raise HTTPException(409, "Screening requires Credit review, but no legacy Deviation Review route is configured. "
+                    "Ask the Credit policy owner to confirm the CAM and deviation handoff before completing Query Clearance.")
             target_step = deviation
+        save_state(record, user, completed=done, step_state=preops_steps)
         move_case(record, user, "Pre-Ops", record["status"], "Credit", target_step, "Pending Review", data.remarks.strip())
         return {"stage": "Credit", "step": target_step, "status": "Pending Review"}
 
