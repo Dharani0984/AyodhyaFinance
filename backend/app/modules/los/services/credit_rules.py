@@ -570,3 +570,18 @@ def resolve_pricing_band(bands, bureau_score, amount):
             continue
         matches.append(row)
     return matches[0] if len(matches) == 1 else None
+
+
+PREOPS_REFERRAL_RULE = "PREOPS_BUREAU_REFERRAL"
+
+def require_screening_referral(eligibility, screening):
+    """Bind a modern Pre-Ops referral to CAM's independent deviation gate."""
+    if (screening or {}).get("credit_handoff") != "CAM_REFERRAL":
+        return eligibility
+    result = dict(eligibility)
+    rules = [row for row in result.get("rules", []) if row.get("rule_code") != PREOPS_REFERRAL_RULE]
+    rules.append({"rule_code": PREOPS_REFERRAL_RULE, "label": "Pre-Ops bureau referral",
+                  "actual_value": (screening.get("bureau") or {}).get("policy_decision"),
+                  "threshold": "PASS", "passed": False, "required_deviation_type": "BUREAU"})
+    result.update(rules=rules, eligible=False)
+    return result

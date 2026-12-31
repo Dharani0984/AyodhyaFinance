@@ -384,7 +384,7 @@ for(const [identifier,expected] of Object.entries(menus)){
 // this practice application to remain in its original Pre-Ops stage.
 // This is actual HTTP + isolated MySQL, not provider acceptance or a
 // continuation of the other synthetic lead (which is in branch 5).
-test('isolated MySQL KYC practice requires consent and all checks before Screening',async({page,request})=>{
+test('isolated MySQL KYC practice enforces consent, checks and referral handoff to CAM',async({page,request})=>{
   test.skip(process.env.LOS_E2E!=='1','Requires isolated MySQL');
   const login=async(api,identifier)=>{
     const response=await api.post('/api/login',{data:{identifier,password:process.env.DEMO_EMPLOYEE_PASSWORD}});
@@ -430,4 +430,42 @@ test('isolated MySQL KYC practice requires consent and all checks before Screeni
   expect((await state()).completed_steps).toContain('KYC Verification');
   expect((await api.post(preops+'/kyc/manual',{data:evidence})).status()).toBe(409);
   expect((await complete()).status()).toBe(409);
+
+  // Only the isolated mock adapter is used here. A retry outcome produces
+  // REFER without depending on an invented bureau score/threshold.
+  const screeningInput={outcome:'retry'};
+  const duplicates=await json(await api.get(preops+'/screening/dedupe'));
+  if(duplicates.matches.length){
+    expect((await api.post(preops+'/screening/run',{data:screeningInput})).status()).toBe(409);
+    let reasons=await json(await api.get(preops+'/reason-codes/DUPLICATE_OVERRIDE'));
+    if(!reasons.length){
+      await login(request,'SUPER01');
+      await json(await request.post('/api/masters/reason_codes',{data:{code:'E2E_DUPLICATE_REVIEW',
+        reason_type:'DUPLICATE_OVERRIDE',text:'Synthetic isolated duplicate review',stage:'Pre-Ops',status:'ACTIVE'}}),201);
+      await login(request,'SM001');
+      reasons=await json(await api.get(preops+'/reason-codes/DUPLICATE_OVERRIDE'));
+    }
+    expect(reasons.length).toBeGreaterThan(0);
+    screeningInput.duplicate_override_reason_code=reasons[0].code;
+    screeningInput.duplicate_override_reason='Reviewed synthetic test duplicate';
+  }
+  const screenComplete=preops+'/screening-dedupe-bureau-cersai/complete';
+  expect((await api.post(screenComplete,{data:{remarks:'Synthetic screening'}})).status()).toBe(409);
+  const result=await json(await api.post(preops+'/screening/run',{data:screeningInput}));
+  expect(result.bureau).toMatchObject({mode:'MOCK',policy_decision:'REFER'});
+  expect(await json(await api.post(screenComplete,{data:{remarks:'Synthetic referral screening'}})))
+    .toMatchObject({stage:'Pre-Ops',step:'Query Clearance'});
+  const clearance=()=>api.post(preops+'/query-clearance/complete',{data:{remarks:'Synthetic referral handoff'}});
+  const query=await json(await api.post(root+'/queries',{data:{subject:'Synthetic review',query_text:'Confirm synthetic evidence',
+    assigned_role:'SM'}}),201);
+  expect((await clearance()).status()).toBe(409);
+  await json(await request.post(root+'/queries/'+query.id+'/respond',{data:{response_text:'Synthetic evidence confirmed'}}));
+  expect((await clearance()).status()).toBe(409);
+  await json(await api.post(root+'/queries/'+query.id+'/clear'));
+  expect(await json(await clearance())).toMatchObject({stage:'Credit',step:'CAM (Credit Appraisal Memo)'});
+  expect(await json(await api.get(root))).toMatchObject({stage:'Credit',sub_stage:'CAM (Credit Appraisal Memo)'});
+  const routed=await state();
+  expect(routed.screening).toMatchObject({credit_handoff:'CAM_REFERRAL',bureau:{policy_decision:'REFER'}});
+  expect(routed.completed_steps).toContain('Query Clearance');
+  expect((await clearance()).status()).toBe(409);
 });

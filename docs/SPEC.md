@@ -1319,3 +1319,39 @@ consent, all four checks, mismatch blocking, progression to Screening
 and read-only enforcement. It is distinct from the lead-to-Pre-Ops
 case; no provider credential/use, and no claim of a continuous
 end-to-end lead-to-payout run.
+
+### Step 10 — modern Credit screening referral routing
+
+The subsequent user instruction to continue was interpreted as general
+assent to PASS -> CAM, REFER -> CAM with independent deviation review,
+and FAIL -> hold/reject only under approved policy. For CAM-first product
+workflows, modern PASS and REFER enter CAM; FAIL stays at Query Clearance
+with a clear hold/conflict (no automatic rejection or terminal state).
+An unknown/missing screening decision also blocks. REFER needs both CAM
+and Deviations configured. Existing explicitly configured legacy
+Deviation Review destinations retain their previous behavior; they are
+not automatically converted.
+
+The modern referral marker is written in the same database transaction
+as Query Clearance completion and stage move. Recheck the case step,
+blocking queries and prior screening evidence under the transaction
+before updating; a failed stage move rolls back completion and marker.
+For a marked referral, the actual stored screening outcome contributes
+the server-owned PREOPS_BUREAU_REFERRAL eligibility failure in CAM
+preview and submission, even if a later manually assessed bureau score
+or other eligibility result passes. This is a workflow guard, not a
+replacement for existing bureau score/approved eligibility calculations.
+The type is BUREAU, not selectable as another cheaper authority;
+require the existing active deviation reason/mitigant, approved
+deviation matrix and independent checker, with recommendation/final
+approval blocked until that current-CAM referral is approved. No default
+threshold, approval authority, or legal/provider configuration is seeded.
+Existing unmarked historical Credit cases are not retroactively restaged.
+
+The isolated practice case extends to a mock retry/REFER screening,
+dedupe review if necessary, actual query raise/respond/clear gates and
+CAM handoff; the actual-DB test uses synthetic inputs and no provider
+transport. A separate SQLite real-route test covers CAM preview/draft,
+wrong-type and missing-authority denial, independent approval and
+recommendation progression. Hosted real-MySQL full CAM approval and
+continuous lead-to-payout are still pending.

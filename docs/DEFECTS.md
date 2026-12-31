@@ -664,3 +664,12 @@ business acceptance remain open; no production-readiness claim.
 The existing separate state and stage-transition transactions for
 configured destinations are unchanged; this is not a concurrency or
 general atomicity certification.
+
+### Step 10 — modern CAM-first referral routing
+
+| ID | Severity | Reproduction | Status |
+| --- | --- | --- | --- |
+| E2E10-11 | High | Modern REFER previously remained blocked at Query Clearance or would skip CAM if routed directly to the renamed Deviations step. | Implemented CAM-first handoff with atomic persisted referral, independent BUREAU deviation required by CAM preview/submit and existing downstream gates. Modern FAIL held without automatic reject; legacy explicit routes retained. Configured authority and real business acceptance still required. |
+| E2E10-12 | Medium | Prior live KYC acceptance ended at Screening. | CI run 52950581177 verified the previously added KYC test (71 browser tests passed). Expanded actual-DB test to mock screening referral, query gates and Credit CAM handoff; expanded test awaits new hosted execution. |
+| E2E10-13 | High | Query Clearance state was committed before stage transition; a failed transition could leave a false completion/referral. | Final clearance writes and stage move now share the transaction, with step/evidence/query rechecks; rollback regression passed using SQLite real route. |
+| E2E10-14 | High | CAM manual bureau/eligibility values could otherwise erase a stored Pre-Ops referral or a different deviation type could select another approval authority. | Server-owned referral rule in preview/submit and downstream blockers, fixed BUREAU type in CAM UI, real-route wrong-type/missing-authority/maker approval denials and independent checker regression. No general risk-policy change or historical case conversion. |

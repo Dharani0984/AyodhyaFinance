@@ -1889,3 +1889,53 @@ Scope: shared global navigation only, not full mobile case-stage or login redesi
   independent deviation authority and when a hard stop applies).
   Do not change existing screening decisions or invent an approval
   policy. Approved LD-14, Kotak and provider contracts remain open.
+
+### Step 10 — modern Credit referral progression (2026-12-31)
+
+- Development base `a6ff59104e4c82760368fe3a35383b1c50f35328`
+  matched local tree `3bbeeeb4d2ecab219f58892bc305a0968a612417`.
+  Hosted run 52950581177 Windows and isolated MySQL jobs both passed;
+  MySQL: 221 first seed records, 0 second seed records, 71 browser tests
+  passed (2.5m), including the previously added KYC practice test.
+- User said continue in response to proposed PASS/CAM, REFER/CAM then
+  independent deviation, FAIL/hold or reject under approved policy.
+  Interpret as authorization for the technical modern referral route,
+  not automatic rejection or invented business authority. Modern
+  FAIL remains blocked at Pre-Ops without terminal status; legacy
+  configured routes unchanged. No actual legal document supplied.
+- Fix E2E10-11: modern REFER targets configured CAM with a server-owned
+  CAM_REFERRAL marker in stored screening. Final clearance completion
+  and stage transition use the existing move_case transaction callback;
+  recheck current step, open queries, screening/completion state and
+  roll back on failed movement. Missing decision/configuration blocks.
+- CAM preview and recomputation attach mandatory PREOPS_BUREAU_REFERRAL
+  failure from persisted evidence, even if other rules pass or the
+  analyst uses a manual bureau assessment. Required type BUREAU is
+  locked in UI and enforced on submission; existing approved matrix,
+  active reasons, mitigant and independent checker retained. Current
+  referral approval is also required by downstream deviation review,
+  recommendation and final approval blockers. No approved authority
+  inserted; missing matrix/type remains blocking. Existing historical
+  unmarked cases and bureau score calculations unchanged.
+- Focused actual-route SQLite 20 passed, 1 warning (3.69s), including
+  PASS/REFER/FAIL/legacy/missing route and simulated transaction rollback,
+  otherwise eligible referral, wrong type/missing matrix denial, maker
+  denial, independent checker and recommendation step. CAM focused
+  Vitest 18 passed (2.68s). Expanded previous actual MySQL KYC practice
+  to mock retry->REFER, dedupe reason only if needed in disposable DB,
+  open/responded query denial, clear, CAM handoff and replay denial.
+  JS syntax and live test collection (71 in 13 files) pass. No local
+  MySQL, expanded hosted execution pending; actual CAM approval in
+  MySQL and lead-to-payout remain unverified.
+- Full Ruff 598 findings, compared with same environment clean base 599;
+  restricted F821/F401 and compileall passed. No broad lint rewrite.
+- Full local verification: pytest 508 passed, 24 warnings, 8 subtests
+  (79.61s); Vitest 306 passed / 47 files (17.02s); Vite build
+  passed (4.07s, existing build warnings); Chromium 158 fixture
+  Playwright 48 passed, 4 actual-MySQL skips, 0 failed (1.3m).
+  The expanded hosted MySQL test is collected but not executed here.
+  Source integrity before/after commit and verified development-only
+  publication required. Approved LD-14, corrected Kotak form/mappings,
+  provider contracts, actual full lead-to-payout and Windows local
+  MySQL remain open. No UAT/production deployment, no actual credit
+  decision or provider request.

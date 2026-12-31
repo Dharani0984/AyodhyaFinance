@@ -10,6 +10,7 @@ from cryptography.fernet import Fernet
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from app.modules.los.services.document_parties import master_party_requirements, borrower_requirement
+from app.modules.los.services.application_queries import lock_query_case, require_no_blocking_queries
 from sqlalchemy import func, select
 
 from app.modules.audit.public import make_event, publish_event
@@ -538,24 +539,50 @@ def create_preops_router(actor_dependency, identify, branch_access, case_loader,
             save_state(record, user, completed=done, step_state=preops_steps)
             audit(user, record, "PREOPS_STEP_COMPLETED", old_value={"step": expected}, new_value={"step": steps[index + 1]})
             return {"stage": "Pre-Ops", "step": steps[index + 1], "status": "Submitted"}
-        # Resolve the destination before recording Query Clearance as complete.
-        # A newer CAM-first Credit workflow must not be sent directly to an
-        # empty Deviations step; its screening referral policy needs an
-        # explicit, approved handoff, not an inferred replacement label.
-        screening = state_value.get("screening") or {}
-        policy_decision = ((screening.get("bureau") or {}).get("policy_decision"))
+        # Resolve the actual configured Credit path before completion. A modern
+        # referral needs a submitted CAM and a server-bound BUREAU deviation.
+        screening = dict(state_value.get("screening") or {})
+        policy_decision = (screening.get("bureau") or {}).get("policy_decision")
+        credit = next((item for item in product_flow.get("stages", workflow_config.get("stages", []))
+                       if item.get("label") == "Credit"), None)
+        credit_steps = [item.get("label") for item in (credit or {}).get("steps", [])]
         target_step = workflow_substage("Credit")
-        if policy_decision in {"REFER", "FAIL"}:
-            credit = next((item for item in product_flow.get("stages", workflow_config.get("stages", []))
-                           if item.get("label") == "Credit"), None)
-            deviation = next((item.get("label") for item in (credit or {}).get("steps", [])
-                              if item.get("label") == "Deviation Review"), None)
-            if not deviation:
-                raise HTTPException(409, "Screening requires Credit review, but no legacy Deviation Review route is configured. "
-                    "Ask the Credit policy owner to confirm the CAM and deviation handoff before completing Query Clearance.")
-            target_step = deviation
-        save_state(record, user, completed=done, step_state=preops_steps)
-        move_case(record, user, "Pre-Ops", record["status"], "Credit", target_step, "Pending Review", data.remarks.strip())
+        if policy_decision not in {"PASS", "REFER", "FAIL"}:
+            raise HTTPException(409, "Complete Screening and record its decision before Query Clearance.")
+        if "CAM (Credit Appraisal Memo)" in credit_steps:
+            if policy_decision == "FAIL":
+                raise HTTPException(409, "Screening FAIL is held in Pre-Ops. An authorized Credit policy decision is required; "
+                    "the application has not been rejected or advanced.")
+            target_step = "CAM (Credit Appraisal Memo)"
+            if policy_decision == "REFER":
+                if "Deviations" not in credit_steps:
+                    raise HTTPException(409, "The configured Credit workflow requires CAM and Deviations for a referral.")
+                screening["credit_handoff"] = "CAM_REFERRAL"
+            else:
+                screening.pop("credit_handoff", None)
+        elif policy_decision in {"REFER", "FAIL"}:
+            if "Deviation Review" not in credit_steps:
+                raise HTTPException(409, "Screening requires Credit review but no configured referral route is available.")
+            target_step = "Deviation Review"
+
+        def record_clearance(connection):
+            # The same transaction moves the stage and records the referral,
+            # so a rejected transition never leaves a completed clearance.
+            current_case = lock_query_case(connection, table("los", "los_summary"), record["id"])
+            if current_case["stage"] != "Pre-Ops" or current_case["sub_stage"] != expected:
+                raise HTTPException(409, "Case step changed; refresh before completing Query Clearance.")
+            require_no_blocking_queries(connection, table("los", "application_queries"), record["id"])
+            states = table("los", "preops_case_state")
+            current = connection.execute(select(states).where(
+                states.c.application_id == record["id"]).with_for_update()).mappings().one_or_none()
+            if not current or (current.get("screening") or {}) != (state_value.get("screening") or {}) or (
+                current.get("completed_steps") or []) != (state_value.get("completed_steps") or []):
+                raise HTTPException(409, "Pre-Ops evidence changed; refresh the case before completing Query Clearance.")
+            connection.execute(states.update().where(states.c.application_id == record["id"]).values(
+                completed_steps=done, step_state=preops_steps, screening=screening, updated_by=user, updated_at=now()))
+
+        move_case(record, user, "Pre-Ops", record["status"], "Credit", target_step, "Pending Review",
+                  data.remarks.strip(), write_extra=record_clearance)
         return {"stage": "Credit", "step": target_step, "status": "Pending Review"}
 
     return router

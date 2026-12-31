@@ -6,7 +6,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 import pytest
 from sqlalchemy import (Boolean, Column, Date, DateTime, Integer, JSON, LargeBinary, MetaData,
-                        String, Table, create_engine)
+                        String, Table, create_engine, select)
 
 from app.modules.los.api import credit_workflow as cam_api
 from app.modules.los.services.credit_rules import cam_draft_version
@@ -36,6 +36,7 @@ def _test_api(monkeypatch, eligibility_pass=True, database_path=None):
             Column("effective_to", Date), Column("change_reason", String), Column("created_by", Integer),
             Column("approved_by", Integer), Column("created_at", DateTime), Column("approved_at", DateTime)],
     }
+    schemas[("los", "preops_case_state")] = [Column("application_id", Integer, primary_key=True), Column("screening", JSON)]
     schemas[("los", "credit_assignments")] = [Column("id", Integer, primary_key=True), Column("application_id", Integer),
         Column("analyst_id", Integer), Column("released_at", DateTime), Column("assigned_by", Integer),
         Column("allocation_type", String), Column("reason", String), Column("workload_snapshot", JSON),
@@ -137,11 +138,22 @@ def _test_api(monkeypatch, eligibility_pass=True, database_path=None):
     return TestClient(app), tables, fees, schedule, engine
 
 
-@pytest.mark.parametrize("eligibility_pass", [True, False], ids=["clean-case", "foir-fail-case"])
-def test_cam_real_routes_preview_save_each_tab_submit_and_download_pdf(monkeypatch, tmp_path, eligibility_pass):
+@pytest.mark.parametrize("eligibility_pass,referral", [(True, False), (False, False), (True, True)],
+    ids=["clean-case", "foir-fail-case", "preops-referral"])
+def test_cam_real_routes_preview_save_each_tab_submit_and_download_pdf(monkeypatch, tmp_path, eligibility_pass, referral):
     database_path = tmp_path / "cam.sqlite"
     client, tables, fees, schedule, engine = _test_api(monkeypatch, eligibility_pass=eligibility_pass,
         database_path=database_path)
+    if referral:
+        from app.modules.los.services.credit_rules import deviation_authority
+
+        product = cam_api.get_application_product("PERSONAL_EMPLOYEE", "STANDARD")
+        product["policies"]["credit_deviation_approval_matrix"]["rules"].append({
+            "role": "CREDIT_MANAGER", "deviation_type": "BUREAU", "max_amount": 500000, "max_count": 10})
+        monkeypatch.setattr(cam_api, "deviation_authority", deviation_authority)
+        with engine.begin() as connection:
+            connection.execute(tables[("los", "preops_case_state")].insert().values(
+                application_id=8, screening={"credit_handoff": "CAM_REFERRAL", "bureau": {"policy_decision": "REFER"}}))
     terms = client.post("/api/los/credit/cases/8/appraisal/terms-preview",
         json={"amount": 300000, "tenure_months": 24, "annual_rate_pct": 24})
     assert terms.status_code == 200, terms.text
@@ -176,6 +188,14 @@ def test_cam_real_routes_preview_save_each_tab_submit_and_download_pdf(monkeypat
     deviation_values = [] if eligibility_pass else [{"rule_code": "FOIR", "deviation_type": "FOIR",
         "actual_value": "70", "policy_value": "60", "reason_code": "EXCEPTION",
         "mitigant": "Verified stable income and repayment history"}]
+    if referral:
+        assert eligibility.json()["eligible"] is False
+        assert eligibility.json()["rules"][-1] == {
+            "rule_code": "PREOPS_BUREAU_REFERRAL", "label": "Pre-Ops bureau referral",
+            "actual_value": "REFER", "threshold": "PASS", "passed": False, "required_deviation_type": "BUREAU"}
+        deviation_values = [{"rule_code": "PREOPS_BUREAU_REFERRAL", "deviation_type": "BUREAU",
+            "actual_value": "REFER", "policy_value": "PASS", "reason_code": "EXCEPTION",
+            "mitigant": "Synthetic independently reviewed referral"}]
     saved_eligibility = client.post("/api/los/credit/cases/8/appraisal/draft", json={
         "tab_code": "eligibility", "values": {"preview": eligibility.json(), "deviations": deviation_values},
         "draft_version": version})
@@ -241,21 +261,58 @@ def test_cam_real_routes_preview_save_each_tab_submit_and_download_pdf(monkeypat
     assert restarted.json()["completed_tabs"] == expected_completed
     assert restarted.json()["draft_version"] == saved_version
 
+    if referral:
+        # A client cannot substitute a cheaper unrelated approval type.
+        wrong = client.post("/api/los/credit/cases/8/appraisal/draft", json={
+            "tab_code": "eligibility", "values": {"preview": refreshed.json(),
+            "deviations": [dict(deviation_values[0], deviation_type="FOIR")]}, "draft_version": saved_version})
+        assert wrong.status_code == 200, wrong.text
+        denied = client.post("/api/los/credit/cases/8/appraisal", json={"draft_version": wrong.json()["draft_version"]})
+        assert denied.status_code == 422 and "requires BUREAU" in denied.text
+        corrected = client.post("/api/los/credit/cases/8/appraisal/draft", json={
+            "tab_code": "eligibility", "values": expected_payload["eligibility"],
+            "draft_version": wrong.json()["draft_version"]})
+        assert corrected.status_code == 200, corrected.text
+        saved_version = corrected.json()["draft_version"]
+        # No current approved BUREAU route means no CAM submission.
+        rules = product["policies"]["credit_deviation_approval_matrix"]["rules"]
+        configured = rules.pop()
+        unavailable = client.post("/api/los/credit/cases/8/appraisal", json={"draft_version": saved_version})
+        assert unavailable.status_code == 409 and "matrix" in unavailable.text
+        rules.append(configured)
     submitted = client.post("/api/los/credit/cases/8/appraisal", json={
         "draft_version": saved_version})
     assert submitted.status_code == 200, submitted.text
     assert {"version", "next_step", "memo_pdf_url", "memo_pdf_sha256"}.issubset(submitted.json())
-    assert submitted.json()["next_step"] == ("Recommendation" if eligibility_pass else "Deviations")
+    assert submitted.json()["next_step"] == ("Recommendation" if eligibility_pass and not referral else "Deviations")
     pdf = client.get("/api/los/credit/cases/8/memo.pdf")
     assert pdf.status_code == 200
     assert pdf.content.startswith(b"%PDF")
 
+    if referral:
+        # Even an otherwise eligible case must record a separate approval.
+        devs = tables[("los", "credit_deviations")]
+        with restarted_engine.connect() as connection:
+            referral_row = connection.execute(select(devs)).mappings().one()
+        assert referral_row["rule_code"] == "PREOPS_BUREAU_REFERRAL"
+        assert referral_row["deviation_type"] == "BUREAU"
+        assert referral_row["status"] == "PENDING"
+        assert client.post("/api/los/credit/cases/8/deviations/complete").status_code == 409
+        decision_url = f"/api/los/credit/cases/8/deviations/{referral_row['id']}/decision"
+        assert client.post(decision_url, json={"decision": "APPROVE", "comment": "Maker cannot approve"}).status_code == 403
     # A manager creates a new draft generation from the submitted version; no
     # previously saved values or done states are reset.
     monkeypatch.setattr(cam_api, "role_codes", lambda *_args: {"CREDIT_MANAGER"})
     manager_app = FastAPI()
     manager_app.include_router(cam_api.create_credit_workflow_router(lambda: 8))
     manager = TestClient(manager_app)
+    if referral:
+        approved = manager.post(decision_url, json={"decision": "APPROVE", "comment": "Independent synthetic review"})
+        assert approved.status_code == 200, approved.text
+        assert approved.json()["next_step"] == "Recommendation"
+        with restarted_engine.connect() as connection:
+            saved = connection.execute(select(devs)).mappings().one()
+        assert saved["checker_id"] == 8 and saved["maker_id"] == 7
     reopened = manager.post("/api/los/credit/cases/8/appraisal/reopen", json={"reason": "Correct CAM assessment"})
     assert reopened.status_code == 200, reopened.text
     next_draft = manager.get("/api/los/credit/cases/8/appraisal/draft")

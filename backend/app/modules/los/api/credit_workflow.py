@@ -43,6 +43,7 @@ from app.modules.los.services.credit_rules import (
     maximum_eligible_amount, resolve_pricing_band, workflow_credit_settings,
     evaluate_cam_readiness, validate_cam_tab, credit_approval_inbox_query,
     cam_decimal, cam_draft_version, CamValidationError, super_admin_decision_denied,
+    require_screening_referral, PREOPS_REFERRAL_RULE,
 )
 
 
@@ -81,6 +82,7 @@ def create_credit_workflow_router(actor_dependency):
     legacy_appraisal_drafts = table("los", "credit_appraisal_drafts")
     history = table("los", "stage_history")
     queries = table("los", "application_queries")
+    preops_state = table("los", "preops_case_state")
 
     def now():
         return datetime.now(timezone.utc).replace(tzinfo=None)
@@ -359,10 +361,26 @@ def create_credit_workflow_router(actor_dependency):
             deviations.c.application_id == application_id,
             deviations.c.appraisal_id == latest_appraisal_id(application_id))).mappings().all()
 
+    def read_preops_screening(connection, application_id, *, for_update=False):
+        query = select(preops_state.c.screening).where(preops_state.c.application_id == application_id)
+        if for_update:
+            query = query.with_for_update()
+        screening = connection.execute(query).scalar_one_or_none() or {}
+        if screening.get("credit_handoff") == "CAM_REFERRAL" and (screening.get("bureau") or {}).get("policy_decision") != "REFER":
+            raise HTTPException(409, "Pre-Ops referral evidence no longer matches the recorded screening result.")
+        return screening
+
     def deviation_review_blockers(connection, application_id, appraisal):
         rows = current_deviation_rows(connection, application_id)
         blockers = [row["rule_code"] for row in rows if row["status"] != "APPROVED"]
         approved = {row["rule_code"] for row in rows if row["status"] == "APPROVED"}
+        screening = read_preops_screening(connection, application_id)
+        if screening.get("credit_handoff") == "CAM_REFERRAL" and not any(
+            row["rule_code"] == PREOPS_REFERRAL_RULE and row["deviation_type"] == "BUREAU"
+            and row["status"] == "APPROVED" and row.get("checker_id") is not None
+            and row["checker_id"] != row["maker_id"] for row in rows
+        ):
+            blockers.append(PREOPS_REFERRAL_RULE)
         for rule in ((appraisal or {}).get("eligibility") or {}).get("rules", []):
             if not rule.get("passed") and rule["rule_code"] not in approved:
                 blockers.append(rule["rule_code"])
@@ -1050,6 +1068,7 @@ def create_credit_workflow_router(actor_dependency):
         if eligibility.get("is_draft"):
             raise HTTPException(409, "Eligibility cannot be checked until product policies are approved")
         with database("los").begin() as connection:
+            eligibility = require_screening_referral(eligibility, read_preops_screening(connection, application_id))
             current = current_cam_draft(connection, application_id, for_update=True)
             eligibility_tab = {"preview": eligibility, "deviations": []}
             current, saved_at = write_cam_tab(connection, application_id, user, "eligibility",
@@ -1310,6 +1329,9 @@ def create_credit_workflow_router(actor_dependency):
             raise HTTPException(409, str(exc)) from exc
         if eligibility.get("is_draft"):
             raise HTTPException(409, "Credit appraisal requires approved product and policy values")
+        with database("los").connect() as connection:
+            submitted_screening = read_preops_screening(connection, application_id)
+        eligibility = require_screening_referral(eligibility, submitted_screening)
         missing_policy_rules = [rule for rule in eligibility.get("rules", [])
                                 if not rule.get("passed") and
                                 str(rule.get("rule_code", "")).startswith("POLICY_REQUIRED_")]
@@ -1343,6 +1365,9 @@ def create_credit_workflow_router(actor_dependency):
             if requested is None:
                 raise HTTPException(422, {"message": "Every failed policy rule needs a deviation reason and mitigant",
                                           "failed_rules": failed_rules})
+            required_type = rule.get("required_deviation_type")
+            if required_type and requested.deviation_type != required_type:
+                raise HTTPException(422, f"{rule['rule_code']} requires {required_type} deviation approval.")
             reason = get_reason_code(requested.reason_code, "DEVIATION", "Credit")
             if not reason:
                 raise HTTPException(422, f"Select an active reason code for {rule['rule_code']}")
@@ -1366,6 +1391,8 @@ def create_credit_workflow_router(actor_dependency):
         with database("los").begin() as connection:
             connection.execute(select(applications.c.id).where(
                 applications.c.id == application_id).with_for_update()).first()
+            if read_preops_screening(connection, application_id, for_update=True) != submitted_screening:
+                raise HTTPException(409, "Pre-Ops screening changed; refresh eligibility before submitting CAM.")
             locked_draft = current_cam_draft(connection, application_id, for_update=True)
             if not locked_draft or draft_token(locked_draft["payload"], locked_draft["completed_tabs"],
                     locked_draft["updated_at"], locked_draft["cam_version"]) != submitted_draft_version:

@@ -2,7 +2,7 @@
 from datetime import datetime
 
 import pytest
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from sqlalchemy import (
     JSON,
@@ -20,14 +20,17 @@ from sqlalchemy.pool import StaticPool
 from app.modules.los.api import preops
 
 
-@pytest.mark.parametrize("decision,credit_steps,expected_status,expected_step", [
-    ("PASS", ["CAM (Credit Appraisal Memo)", "Deviations"], 200, "CAM (Credit Appraisal Memo)"),
-    ("REFER", ["CAM (Credit Appraisal Memo)", "Deviations"], 409, None),
-    ("FAIL", ["CAM (Credit Appraisal Memo)", "Deviations"], 409, None),
-    ("REFER", ["Credit Appraisal", "Deviation Review"], 200, "Deviation Review"),
+@pytest.mark.parametrize("decision,credit_steps,expected_status,expected_step,move_failure", [
+    ("PASS", ["CAM (Credit Appraisal Memo)", "Deviations"], 200, "CAM (Credit Appraisal Memo)", False),
+    ("REFER", ["CAM (Credit Appraisal Memo)", "Deviations"], 200, "CAM (Credit Appraisal Memo)", False),
+    ("FAIL", ["CAM (Credit Appraisal Memo)", "Deviations"], 409, None, False),
+    ("REFER", ["CAM (Credit Appraisal Memo)"], 409, None, False),
+    (None, ["CAM (Credit Appraisal Memo)", "Deviations"], 409, None, False),
+    ("REFER", ["Credit Appraisal", "Deviation Review"], 200, "Deviation Review", False),
+    ("REFER", ["CAM (Credit Appraisal Memo)", "Deviations"], 409, None, True),
 ])
 def test_query_clearance_resolves_credit_route_before_recording_completion(
-    monkeypatch, decision, credit_steps, expected_status, expected_step,
+    monkeypatch, decision, credit_steps, expected_status, expected_step, move_failure,
 ):
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     meta = MetaData()
@@ -40,6 +43,9 @@ def test_query_clearance_resolves_credit_route_before_recording_completion(
         Column("category", String), Column("review_status", String))
     Table("application_queries", meta, Column("id", Integer, primary_key=True), Column("application_id", Integer),
         Column("status", String))
+    summary = Table("los_summary", meta, Column("application_id", Integer, primary_key=True),
+        Column("stage", String), Column("sub_stage", String), Column("status", String),
+        Column("assignee_user_id", Integer), Column("stage_entered_at", DateTime))
     meta.create_all(engine)
     screening = {"bureau": {"policy_decision": decision}}
     prior = ["Document Scrutiny", "KYC Verification", "Screening (dedupe, bureau, CERSAI)"]
@@ -48,25 +54,38 @@ def test_query_clearance_resolves_credit_route_before_recording_completion(
     with engine.begin() as conn:
         conn.execute(states.insert().values(application_id=1, screening=screening, kyc_consent={},
             kyc_results={}, completed_steps=prior, step_state={"Query Clearance": "In Progress"}))
+        conn.execute(summary.insert().values(application_id=1, stage="Pre-Ops", sub_stage="Query Clearance",
+            status="Submitted", stage_entered_at=datetime.now(), assignee_user_id=5))
         conn.execute(workflow.insert().values(id=1, configuration={"stages": stages}))
     monkeypatch.setattr(preops, "database", lambda _: engine)
     monkeypatch.setattr(preops, "table", lambda _, name: meta.tables[name])
     record = {"id": 1, "branch_id": 1, "stage": "Pre-Ops", "status": "Submitted",
         "sub_stage": "Query Clearance", "product_code": "PERSONAL_EMPLOYEE", "stage_entered_at": datetime.now()}
     transitions = []
+    def move(*args, write_extra):
+        with engine.begin() as conn:
+            write_extra(conn)
+            if move_failure:
+                raise HTTPException(409, "Synthetic transition failure")
+            conn.execute(summary.update().where(summary.c.application_id == 1).values(stage=args[4], sub_stage=args[5]))
+        transitions.append(args)
+
     app = FastAPI()
     app.include_router(preops.create_preops_router(lambda: 5, lambda *_: [{"code": "PREOPS"}],
         lambda *_: None, lambda *_: record,
-        lambda *args: transitions.append(args), lambda _: credit_steps[0]))
+        move, lambda _: credit_steps[0]))
     with TestClient(app) as client:
         result = client.post("/api/branches/1/cases/SYNTHETIC/preops/query-clearance/complete",
             json={"remarks": "Synthetic handoff verification"})
     assert result.status_code == expected_status, result.text
     with engine.connect() as conn:
         persisted = conn.execute(select(states)).mappings().one()
-    assert persisted["screening"] == screening
+    expected_screening = dict(screening)
+    if expected_status == 200 and decision == "REFER" and expected_step == "CAM (Credit Appraisal Memo)":
+        expected_screening["credit_handoff"] = "CAM_REFERRAL"
+    assert persisted["screening"] == expected_screening
     if expected_status == 409:
-        assert "Credit policy owner" in result.json()["detail"]
+        assert result.json()["detail"]
         assert persisted["completed_steps"] == prior
         assert persisted["step_state"]["Query Clearance"] == "In Progress"
         assert transitions == []

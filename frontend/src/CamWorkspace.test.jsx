@@ -98,6 +98,26 @@ describe('CAM tab checklist',()=>{
     }),'POST');
   });
 
+  it('locks a saved screening referral to BUREAU and refreshes the required type before save',async()=>{
+    const rule={rule_code:'PREOPS_BUREAU_REFERRAL',label:'Pre-Ops bureau referral',actual_value:'REFER',threshold:'PASS',passed:false,required_deviation_type:'BUREAU'};
+    const preview={rules:[rule],eligible:false};
+    const existing={rule_code:rule.rule_code,deviation_type:'FOIR',reason_code:'EXCEPTION',mitigant:'Synthetic referral review'};
+    const saved={preview,deviations:[existing]};
+    const request=vi.fn().mockResolvedValueOnce({...preview,draft_version:'referral-v2'})
+      .mockResolvedValueOnce({draft_version:'referral-v3',payload:{eligibility:{preview,deviations:[{...existing,deviation_type:'BUREAU'}]}},
+        completed_tabs:['applicant','income','bureau','bank_analysis','eligibility']});
+    render(<CamWorkspace request={request} data={{...baseData,deviation_types:['FOIR','BUREAU'],
+      appraisal_draft:{payload:{eligibility:saved},completed_tabs:['applicant','income','bureau','bank_analysis']}}}
+      session={analyst} stage="Credit" step="Credit Appraisal" deviationOptions={[{code:'EXCEPTION',label:'Exception'}]}/>);
+    const type=document.getElementById('cam-deviation-PREOPS_BUREAU_REFERRAL-type');
+    expect(type.value).toBe('BUREAU');
+    expect(type.disabled).toBe(true);
+    fireEvent.click(screen.getByRole('button',{name:'Save and go to next tab'}));
+    await waitFor(()=>expect(request).toHaveBeenCalledTimes(2));
+    expect(request).toHaveBeenNthCalledWith(2,'/los/credit/cases/44/appraisal/draft',
+      expect.objectContaining({values:expect.objectContaining({deviations:[expect.objectContaining({deviation_type:'BUREAU',actual_value:'REFER'})]})}),'POST');
+  });
+
   it('re-runs Eligibility from the server even when a previous preview was saved',async()=>{
     const freshPreview={rules:[{rule_code:'FOIR',actual_value:'70.49',threshold:'50',passed:false}],policy_versions:{foir_max_pct:1}};
     const request=vi.fn()
