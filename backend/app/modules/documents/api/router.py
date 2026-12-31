@@ -306,7 +306,7 @@ def create_router(actor_dependency, identify, context_loader):
     def create_execution_mapping(data: ExecutionMappingInput, request: Request, user: int = Depends(actor_dependency)):
         require_admin(user)
         if data.product_code == "PERSONAL_EMPLOYEE":
-            raise HTTPException(409, "Earlier execution mappings are read-only for Personal / Employee Loan. Use PDF document configuration.")
+            raise HTTPException(409, "Earlier execution mappings are read-only for Personal / Employee Loan. Use Masters > Products > Documents > Generated PDF rules.")
         from sqlalchemy.exc import IntegrityError
         target = table("documents", "execution_mappings")
         values = data.model_dump(exclude={"expected_version"})
@@ -333,7 +333,7 @@ def create_router(actor_dependency, identify, context_loader):
             if not row:
                 raise HTTPException(404, "Mapping not found")
             if row["product_code"] == "PERSONAL_EMPLOYEE":
-                raise HTTPException(409, "Earlier execution mappings are read-only for Personal / Employee Loan. Use PDF document configuration.")
+                raise HTTPException(409, "Earlier execution mappings are read-only for Personal / Employee Loan. Use Masters > Products > Documents > Generated PDF rules.")
             if row["approval_status"] != "DRAFT" or row["maker_id"] == user:
                 raise HTTPException(409, "A different Admin must approve the draft mapping")
             latest = conn.execute(select(target.c.version).where(*mapping_scope(target, row))

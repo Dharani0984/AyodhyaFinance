@@ -56,7 +56,7 @@ def prepare_configured_postops(context, language, *, stage="POST_OPS"):
             configs.c.language == language, configs.c.approval_status == "APPROVED"
             ).order_by(configs.c.version.desc()).limit(1)).mappings().one_or_none()
         if not policy:
-            raise ValueError(f"No approved product document configuration for {context['product_code']} / {context.get('sub_product_code') or 'STANDARD'} / {language}. Ask an authorized master maker to select the approved templates in Masters > Products > PDF document configuration, then a different Admin to approve the revision.")
+            raise ValueError(f"No approved product document configuration for {context['product_code']} / {context.get('sub_product_code') or 'STANDARD'} / {language}. Ask an authorized master maker to select the approved templates in Masters > Products > Documents > Generated PDF rules, then a different Admin to approve the revision.")
         rows = conn.execute(select(templates).where(templates.c.id.in_(
             [rule["template_id"] for rule in policy["rules"]]))).mappings().all()
         collected = conn.execute(select(values.c.source, values.c.values_json).where(

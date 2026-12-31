@@ -1,6 +1,6 @@
 import React,{useEffect,useMemo,useState} from 'react';
 
-const stages=[['APPLICATION','Application','Customer documents are uploaded once and reused throughout the case.'],['PRE_OPS','Pre-Ops','Review the existing customer documents and KYC.'],['CREDIT','Credit','Request additional evidence through the case Query tab.'],['PRE_SANCTION','Pre-Sanction','Review applicable conditions and existing evidence.'],['SANCTION','Sanction','Generate the configured KFS and applicable insurance documents.'],['POST_OPS','Post-Ops','Generate the consolidated agreement and applicable guarantee.'],['QC','QC','Verify the existing evidence; do not regenerate signed documents.'],['DISBURSAL','Disbursal','Check clearance and independently approved payout.' ],['POST_DISBURSAL','Post-Disbursement','Generate unsigned customer documents after payout.']];
+const stages=[['APPLICATION','Application','Customer documents are uploaded once and reused throughout the case.'],['PRE_OPS','Pre-Ops','Review the existing customer documents and KYC.'],['CREDIT','Credit','Request additional evidence through the case Query tab.'],['PRE_SANCTION','Pre-Sanction','Review applicable conditions and existing evidence.'],['SANCTION','Sanction','Generate the configured KFS and applicable insurance documents.'],['POST_OPS','Post-Ops','For earlier split-flow cases, generate the configured agreement and applicable guarantee.'],['QC','QC','Verify the existing evidence; do not regenerate signed documents.'],['DISBURSAL','Disbursal','Check clearance and independently approved payout.' ],['POST_DISBURSAL','Post-Disbursement','Generate unsigned customer documents after payout.']];
 const supported=new Set(['SANCTION','POST_OPS','POST_DISBURSAL']);
 const roles=['borrower','co_borrower','joint_life_co_borrower','guarantor','company'];
 const label=x=>({'co_borrower':'Co-applicant','joint_life_co_borrower':'Joint-life co-applicant','BOTH':'Manual / Digital','NONE':'Not required','INSURANCE_OPTED':'Insurance opted','GUARANTOR_EXISTS':'Guarantor exists'}[x]||String(x).replaceAll('_',' ').toLowerCase().replace(/^./,c=>c.toUpperCase()));
@@ -34,6 +34,11 @@ export default function WorkflowDocumentConfiguration({request,products=[],sessi
     fetchScope().then(result=>{if(active)apply(result);}).catch(e=>{if(active)setError(e.message);}).finally(()=>{if(active)setBusy(false);});
     return()=>{active=false;};
   },[product,sub,language]);
+  async function refreshTemplates(){
+    setBusy(true);setError('');setNotice('');
+    try {const master=await request('/documents/templates?product_code='+encodeURIComponent(product));setTemplates(master.items||[]);setNotice('Template choices refreshed; unsaved rule edits are preserved.');}
+    catch(e){setError(e.message);}finally{setBusy(false);}
+  }
   const change=(i,key,value)=>setRules(old=>old.map((r,n)=>n===i?{...r,[key]:value}:r));
   async function save(approve=false){
     setBusy(true);setError('');setNotice('');
@@ -50,7 +55,8 @@ export default function WorkflowDocumentConfiguration({request,products=[],sessi
   function add(stage){setRules(old=>[...old,{name:'New document',template_id:null,requirement:'MANDATORY',condition:'ALWAYS',generation_stage:stage,verification_stage:stage,signing_method:'NONE',estamp:false,signers:[],per_guarantor:false,order:Math.min(1000,Math.max(0,...old.map(r=>r.order))+10)}]);}
 
   return <section className="panel entry workflow-document-config">
-    <div className="section-title"><div><h2>Product document configuration</h2><p>One approved configuration per product, sub-product and customer language. Issued and signed PDFs remain unchanged.</p></div>{onTemplates&&<button className="secondary" disabled={!product||busy} onClick={()=>onTemplates(product)}>Open template master</button>}</div>
+    <div className="section-title"><div><h2>Product document configuration</h2><p>One approved configuration per product, sub-product and customer language. Issued and signed PDFs remain unchanged.</p></div>{onTemplates&&<button className="secondary" disabled={!product||busy} onClick={()=>onTemplates(product)}>Open template library</button>}</div>
+    {product==='PERSONAL_EMPLOYEE'&&<p className="muted-copy">These rules support earlier split Sanction / Post-Ops cases and configured post-disbursement outputs. The consolidated manual Sanction pack uses its fixed approved template sources, actual signer and stamp checks; it does not generate another agreement in Post-Ops.</p>}
     <div className="workflow-config-scope">
       <label>Product / sub-product<select disabled={busy} value={product?product+'|'+sub:''} onChange={e=>setScope(e.target.value)}>{variants.map(p=><option value={p.product_code+'|'+(p.sub_product_code||'STANDARD')} key={p.product_code+'|'+(p.sub_product_code||'STANDARD')}>{p.product_name||p.product_code} / {p.sub_product_code||'STANDARD'}</option>)}</select></label>
       <label>Language<select disabled={busy} value={language} onChange={e=>setLanguage(e.target.value)}><option value="EN">English</option><option value="TE">Telugu</option></select></label>
@@ -80,7 +86,7 @@ export default function WorkflowDocumentConfiguration({request,products=[],sessi
       </fieldset>)}
       {supported.has(stage)&&<button type="button" className="secondary" disabled={editorDisabled} title={editorDisabled?'Wait for configuration to load.':''} onClick={()=>add(stage)}>Add {title} document</button>}
     </section>)}
-    <details><summary>Existing template versions ({options.length})</summary><ul>{options.map(t=><li key={t.id}>{templateText(t)} · {t.approval_status}{usable(t)?' · available':' · not selectable'}</li>)}</ul></details>
+    <button type="button" className="secondary" disabled={editorDisabled} onClick={refreshTemplates}>Refresh template choices</button><details><summary>Existing template versions ({options.length})</summary><ul>{options.map(t=><li key={t.id}>{templateText(t)} · {t.approval_status}{usable(t)?' · available':' · not selectable'}</li>)}</ul></details>
     {legacy.length>0&&<details><summary>Earlier execution mappings (read-only)</summary><p>These records are retained. They are not copied into approved workflow configurations automatically. Review the exact template versions before choosing them above.</p>{legacy.map(m=><p key={m.id}>{stageName(m.execution_stage)} · v{m.version} · {m.approval_status} — {m.template_ids.map(id=>{const t=templates.find(row=>row.id===id);return t?templateText(t):'Template #'+id;}).join(', ')}</p>)}</details>}
     <p className="muted-copy">Compliance must verify approved legal wording, KFS fields, APR and fees. Do not select an unrelated template simply to pass readiness.</p>
     <label>Change reason<input disabled={editorDisabled} value={reason} onChange={e=>setReason(e.target.value)}/></label>

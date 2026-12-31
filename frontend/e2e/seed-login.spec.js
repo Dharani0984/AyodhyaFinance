@@ -232,10 +232,13 @@ test('isolated MySQL seed permits Hyderabad BM login and shows the assigned lead
     await expect(page.getByRole('button',{name:'Complete tab'})).toBeEnabled();
   }
   await nav.getByRole('button',{name:/Borrower/}).click();
+  // Registered borrower data is prefilled and edits must carry an audit reason.
+  await page.getByLabel('Reason for modifying saved data').fill('Complete synthetic borrower residence details for acceptance');
   for(const [name,value] of Object.entries({current_address:'Current address',current_pincode:'500001',
     permanent_address:'Permanent address',permanent_pincode:'500001',residence_type:'OWNED',years_at_residence:'5',
     marital_status:'MARRIED',dependants:'1'}))await page.locator('[name="'+name+'"]').fill(value);
   await expect(page.getByText(/^Saved [0-9]+:[0-9]+$/)).toBeVisible();
+  await expect.poll(async()=>{const result=await page.request.get(intakeUrl);expect(result.ok()).toBeTruthy();return (await result.json()).sections.find(s=>s.section_code==='borrower')?.payload?.current_address;}).toBe('Current address');
   await nav.getByRole('button',{name:/Financial/}).click();
   await nav.getByRole('button',{name:/Borrower/}).click();
   await expect(page.locator('[name="current_address"]')).toHaveValue('Current address');

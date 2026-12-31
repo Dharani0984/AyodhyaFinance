@@ -1252,3 +1252,31 @@ focus and an actionable selector (not obscured by sticky UI). The
 workspace may scroll; resizing alone does not imply a fixed page scroll
 position. The actual MySQL browser workflow retains its document mapping,
 upload, submission and evidence review assertions.
+
+### Step 10 — restore generated-document operations within one Documents master
+
+The Step 3 single Documents navigation destination remains. Within it,
+Upload requirements continues to manage customer/document catalogue
+metadata. Authorized ADMIN/SUPER_ADMIN users additionally have Generated
+PDF rules and Template library sections backed by the existing document
+workflow configuration and template APIs; no separate legacy menu items.
+Read-only/non-admin catalogue access does not expose these editors.
+Switching within Documents preserves in-progress rule edits; Refresh
+template choices reloads approved-template candidates without replacing
+the edited rules. Template library uses existing draft and different-Admin
+approval routes for legal content; configured rules retain independent
+maker/checker approval. No automatic mapping, approval, template content
+creation or conversion of earlier signed cases. Diagnostic messages point
+to Masters > Products > Documents > Generated PDF rules.
+
+Rules for earlier split execution and post-disbursement outputs remain
+distinct from the fixed consolidated Sanction original pack, which reads
+approved template sections by code and language, validates actual signers
+and stamp evidence and hands off completed manual copies to eNACH rather
+than generating another agreement. Restoring editor access does not
+certify legal wording or make a missing approved template available.
+
+The actual MySQL application acceptance fixture must enter an audit change
+reason when modifying the prefilled registered borrower section; verify
+persisted data after autosave, retaining existing authorization and
+change-audit requirements.

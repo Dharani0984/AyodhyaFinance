@@ -75,6 +75,8 @@ def test_configured_postops_database_readiness_and_render(monkeypatch, tmp_path)
     context = _context()
     context["application"]["id"] = 13
     context.update(product_code="PERSONAL_EMPLOYEE", signers=[{"role":"borrower"},{"role":"company"}])
+    with pytest.raises(ValueError, match="Documents > Generated PDF rules"):
+        prepare_configured_postops(context, "TE")
     _, selected = prepare_configured_postops(context, "EN")
     assert len(selected) == 1 and selected[0]["workflow_configuration_version"] == 2
     try:

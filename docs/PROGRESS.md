@@ -1762,3 +1762,48 @@ Scope: shared global navigation only, not full mobile case-stage or login redesi
   4 real-MySQL skips, 0 failed (57.2s). Ruff F821/F401 and compileall pass,
   full Ruff remains 597. Verify 563 tracked text sources before and after
   commit (HEAD/index/worktree) and publish matching tree, development only.
+
+### Step 10 — Documents master reachability and borrower autosave acceptance (2026-12-31)
+
+- Verified remote development base `b4dc6e406f5c64d855e176d03fd95f74e3c72261`
+  with matching local tree. CI run 52931472614: Windows checks passed,
+  real MySQL browser suite 68 passed/1 failed (2.6m). The previous
+  document-control viewport assertion passed; live Hyderabad BM
+  case proceeded through documents and PSR, then was blocked on
+  waiting for autosave of a prefilled borrower section without its required
+  change reason. Test now enters the audit reason and verifies actual
+  persisted borrower address via case GET. No policy bypass.
+- User's local Post-Ops screenshot confirmed an actionable gap: the
+  required approved product/sub-product/language configuration is absent,
+  while the diagnostic led to a retired separate screen. ProductMasters
+  retained customer DocumentsMaster but no longer mounted existing
+  WorkflowDocumentConfiguration or DocumentTemplateStudio. Reuse both
+  in a unified DocumentsWorkspace (Upload requirements, Generated PDF
+  rules, Template library), with no new top-level master routes. Admin-only
+  access matches backend role gate. Preserve visited panes and support
+  refreshing template choices without discarding rule changes.
+- Existing template studio supports direct admin save and independent
+  draft approval; the restored legal-template section deliberately uses
+  the existing independent draft/approval path. Existing APIs and direct
+  save behavior elsewhere unchanged. Workflow rule approval retains a
+  different Admin and exact approved template IDs. Clarify fixed Sanction
+  pack vs earlier split-flow rules; update backend guidance to new path,
+  including blocked legacy mapping writes. No seeded approvals, schema
+  changes, actual legal content, real provider calls, case conversion,
+  UAT or production deployment.
+- Added integration component and browser assertions for single entry,
+  admin role, missing configuration, template library, unsaved rule
+  preservation, template refresh, independent approval, three desktop
+  widths and actual-MySQL catalogue navigation. Backend regression checks
+  missing configuration points to the reachable editor. Focused frontend
+  24 passed in 3 files (5.66s before final wording changes). First focused
+  browser run had one ambiguous test locator matching both Sanction and
+  Pre-Sanction; corrected to exact accessible name and rerun.
+- Full local verification: pytest 500 passed, 24 warnings, 8 subtests
+  passed (65.06s); Vitest 305 passed across 47 files (43.49s); Vite build
+  passed (4.61s, existing chunk warning); final focused Chromium 2 passed
+  (6.1s); complete fixture suite 48 passed, 4 real-MySQL skips, no
+  failures (1.2m). Live inventory 70 tests in 13 files, not executed here;
+  new hosted CI needed. Ruff F821/F401 and compileall pass; full Ruff
+  remains 597. Text integrity scan before/after commit. No actual
+  approved source, provider acceptance or full workflow sign-off.

@@ -10,7 +10,7 @@ describe('Document template studio',()=>{
     const request=vi.fn((path,payload,method)=>path==='/documents/templates'
       ?Promise.resolve({id:8,version:1,approval_status:'DRAFT'})
       :Promise.resolve({items:[]}));
-    render(<DocumentTemplateStudio request={request} products={[{product_code:'PERSONAL_EMPLOYEE',is_active:true}]} session={admin} initialProductCode="PERSONAL_EMPLOYEE"/>);
+    render(<DocumentTemplateStudio request={request} products={[{product_code:'PERSONAL_EMPLOYEE',is_active:true}]} session={{...admin,role_codes:['ADMIN']}} independentApproval initialProductCode="PERSONAL_EMPLOYEE"/>);
     fireEvent.click(await screen.findByRole('button',{name:'New template'}));
     expect(screen.getByLabelText('Product').value).toBe('PERSONAL_EMPLOYEE');
     fireEvent.change(screen.getByLabelText('Document code'),{target:{value:'ABFPL/PL/LD-01'}});
@@ -35,7 +35,7 @@ describe('Document template studio',()=>{
       stage:'PRE_DISBURSAL',language:'EN',version:1,approval_status:'DRAFT',maker_id:11,html_body:'<p>approved wording</p>',
       signers:['borrower'],required_fields:[],condition_json:{},sort_order:1};
     const request=vi.fn((path)=>Promise.resolve({items:path.startsWith('/documents/templates')?[draft]:[]}));
-    render(<DocumentTemplateStudio request={request} products={[{product_code:'PERSONAL_EMPLOYEE',is_active:true}]} session={admin}/>);
+    render(<DocumentTemplateStudio request={request} products={[{product_code:'PERSONAL_EMPLOYEE',is_active:true}]} session={{...admin,role_codes:['ADMIN']}} independentApproval/>);
     const approve=await screen.findByRole('button',{name:'Approve'});
     expect(approve.disabled).toBe(true);
     expect(approve.title).toMatch(/different Admin/i);
@@ -109,7 +109,7 @@ it('keeps Personal/Employee execution rules out of the reusable template editor'
   fireEvent.change(screen.getByLabelText('Document title'),{target:{value:'Insurance form'}});
   expect(screen.queryByLabelText(/Workflow assignment/i)).toBeNull();
   expect(screen.queryByLabelText(/Signer roles/)).toBeNull();
-  expect(screen.getByText(/controlled in PDF document configuration/)).toBeTruthy();
+  expect(screen.getByText(/controlled in Documents → Generated PDF rules/)).toBeTruthy();
   fireEvent.change(screen.getByLabelText('HTML body'),{target:{value:'<p>Insurance test wording</p>'}});
   fireEvent.click(screen.getByRole('button',{name:'Save draft version'}));
   await waitFor(()=>expect(request).toHaveBeenCalledWith('/documents/templates',expect.objectContaining({

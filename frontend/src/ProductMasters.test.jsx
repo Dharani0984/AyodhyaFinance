@@ -18,6 +18,8 @@ function setup(session){
     if(path==='/masters/products')return {items:products};
     if(path==='/masters/charges')return {items:[]};
     if(path==='/masters/documents')return {items:catalogue};
+    if(path.startsWith('/documents/workflow-configurations?'))return {items:[{id:4,version:1,maker_id:11,approval_status:'DRAFT',rules:[{name:'KFS',template_id:1,generation_stage:'SANCTION',verification_stage:'SANCTION',requirement:'MANDATORY',condition:'ALWAYS',signing_method:'MANUAL',signers:['borrower'],estamp:false,per_guarantor:false,order:10}]}]};
+    if(path.startsWith('/documents/templates'))return {items:[{id:1,title:'KFS',doc_code:'ABFPL/PL/LD-02',product_code:'PERSONAL_EMPLOYEE',stage:'PRE_DISBURSAL',language:'EN',version:1,approval_status:'APPROVED',html_body:'<p>Synthetic test only</p>',signers:['borrower'],required_fields:[],condition_json:{},sort_order:10}]};
     if(path==='/masters/products/10/mappings')return {charges:[],documents:[{document_version_id:1}]};
     if(path==='/masters/products/11/mappings')return {charges:[],documents:assigned};
     if(path==='/masters/products/10'&&method==='PUT'){products=[draft,approved];return draft;}
@@ -39,10 +41,31 @@ describe('Single Documents master',()=>{
     expect(within(screen.getByRole('dialog')).getByRole('combobox',{name:'Category',exact:true}).value).toBe('Agreement');
     expect(screen.getByText('Products (none selected = all)')).toBeTruthy();
   });
+  it('admin reaches generated rules and template library without extra master navigation; preserves unsaved edits',async()=>{
+    const request=setup({role_codes:['ADMIN'],employee_id:11});
+    await screen.findByRole('row',{name:/Aadhaar/});
+    fireEvent.click(screen.getByRole('button',{name:'Generated PDF rules'}));
+    await screen.findByDisplayValue('KFS');
+    expect(screen.getByRole('button',{name:'Approve configuration'}).disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText('Change reason'),{target:{value:'Review synthetic rule'}});
+    fireEvent.click(screen.getByRole('button',{name:'Open template library'}));
+    expect(await screen.findByRole('button',{name:'New version'})).toBeTruthy();
+    expect(screen.queryByRole('button',{name:'Edit',exact:true})).toBeNull();
+    fireEvent.click(screen.getByRole('button',{name:'Generated PDF rules'}));
+    expect(screen.getByLabelText('Change reason').value).toBe('Review synthetic rule');
+    fireEvent.click(screen.getByRole('button',{name:'Refresh template choices'}));
+    await screen.findByText(/unsaved rule edits are preserved/);
+    expect(screen.getByLabelText('Change reason').value).toBe('Review synthetic rule');
+    expect(request.mock.calls.some(([, ,method])=>method==='POST'||method==='PUT')).toBe(false);
+    fireEvent.click(screen.getByRole('button',{name:'Upload requirements'}));
+    expect(screen.getByRole('row',{name:/Aadhaar/})).toBeTruthy();
+  });
   it('checker sees documents without edit permission',async()=>{
     setup({can_approve_policy:true});
     await screen.findByRole('row',{name:/Aadhaar/});
     expect(screen.queryByRole('button',{name:'New document'})).toBeNull();
+    expect(screen.queryByRole('button',{name:'Generated PDF rules'})).toBeNull();
+    expect(screen.queryByRole('button',{name:'Template library'})).toBeNull();
     expect(screen.getByText(/Only master administrators/)).toBeTruthy();
   });
 });

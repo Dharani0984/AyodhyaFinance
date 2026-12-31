@@ -139,7 +139,7 @@ def prepare_workflow_documents(context, language, execution_stage="SANCTION"):
     if execution_stage == "SANCTION":
         approved = require_sanction_pair(approved)
     if not approved:
-        raise ValueError(f"No applicable approved PDF mapping for {context['product_code']} / {execution_stage} / {language}. Open Masters > Products > PDF document configuration; select approved templates and have a different Admin approve the mapping.")
+        raise ValueError(f"No applicable approved PDF mapping for {context['product_code']} / {execution_stage} / {language}. Open Masters > Products > Documents > Generated PDF rules; select approved templates and have a different Admin approve the mapping.")
     failures = validate_document_pack(context, approved)
     if failures:
         raise ValueError("; ".join(item["message"] for item in failures))

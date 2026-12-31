@@ -59,7 +59,7 @@ const previewHtml = body => {
   return String(body||'').replace(/{{\s*([a-zA-Z0-9_.-]+)\s*}}/g,(match,key)=>samples[key]||`[Missing value: ${key}]`);
 };
 
-export default function DocumentTemplateStudio({request,products=[],session,initialProductCode='*'}) {
+export default function DocumentTemplateStudio({request,products=[],session,initialProductCode='*',independentApproval=false}) {
   const [rows,setRows]=useState([]);const [productCode,setProductCode]=useState(initialProductCode||'*');
   const [editor,setEditor]=useState(null);const [busy,setBusy]=useState(false);const [error,setError]=useState('');const [notice,setNotice]=useState('');
   const [caseId,setCaseId]=useState(''),[preview,setPreview]=useState(null);
@@ -67,7 +67,7 @@ export default function DocumentTemplateStudio({request,products=[],session,init
   const bodyRef=useRef(null);const fileGeneration=useRef(0);
   const productCodes=useMemo(()=>['*',...new Set(products.filter(row=>row.is_active!==false).map(row=>row.product_code).filter(Boolean))],[products]);
   const isAdmin=Boolean(session?.access_admin||session?.role_codes?.some(role=>['ADMIN','SUPER_ADMIN'].includes(role)));
-  const direct=Boolean(session?.role_codes?.some(role=>['ADMIN','SUPER_ADMIN'].includes(role)));
+  const direct=!independentApproval&&Boolean(session?.role_codes?.some(role=>['ADMIN','SUPER_ADMIN'].includes(role)));
   const [history,setHistory]=useState(null);
   const historyRef=useModalFocus(direct&&Boolean(history),()=>setHistory(null));
   const draft=useDraftBaseline(editor);
@@ -170,7 +170,7 @@ export default function DocumentTemplateStudio({request,products=[],session,init
   return <section className="document-template-studio">
     <section className="panel document-template-intro">
       <div><span className="eyebrow">DOCUMENT TEMPLATE MASTER</span><h2>Document templates</h2>
-        <p>Upload approved HTML wording or a fillable PDF. Assign templates separately in Product document configuration. For Personal / Employee Loan, only the approved product configuration controls new generation. Earlier assignments remain historical.</p></div>
+        <p>Upload approved HTML wording or a fillable PDF. Use Generated PDF rules for configured execution and historical split-flow cases. The fixed consolidated Sanction pack selects approved source templates by document code and language. Earlier issued documents and assignments remain unchanged.</p></div>
       <label>Product filter<select value={productCode} onChange={event=>setProductCode(event.target.value)}>{productCodes.map(code=><option key={code} value={code}>{code==='*'?'All products':code}</option>)}</select></label>
       <GuardedAction className="accent" type="button" disabled={!isAdmin} reason={'Administrator access is required.'} title={!isAdmin?'Only administrators may create templates':undefined} onClick={()=>openEditor()}>New template</GuardedAction>
     </section>
@@ -202,7 +202,7 @@ export default function DocumentTemplateStudio({request,products=[],session,init
           {editor.stage==='PRE_DISBURSAL'&&editor.product_code!=='PERSONAL_EMPLOYEE'&&<label>Legacy workflow assignment<select value={editor.execution_stage||workflowStage({...editor,condition_json:{}})} onChange={event=>setEditor({...editor,execution_stage:event.target.value})}><option value="UNASSIGNED">Not assigned to workflow</option><option value="SANCTION">Sanction Order + KFS</option><option value="POST_OPS">Post-Ops · Agreement generation</option></select><small>Only approved, included documents in the selected customer language are generated.</small></label>}
           <label>Language<select disabled={Boolean(editor.id)} value={editor.language} onChange={event=>setEditor({...editor,language:event.target.value})}><option value="EN">English</option><option value="TE">Telugu</option></select></label>
           <label>Order in PDF<input required type="number" min="1" value={editor.sort_order} onChange={event=>setEditor({...editor,sort_order:event.target.value})}/></label>
-          {editor.product_code==='PERSONAL_EMPLOYEE'&&<p className="document-template-wide">Signing, mandatory/conditional requirements and stage assignment are controlled in PDF document configuration, not this template.</p>}
+          {editor.product_code==='PERSONAL_EMPLOYEE'&&<p className="document-template-wide">Signing, mandatory/conditional requirements and stage assignment are controlled in Documents → Generated PDF rules, not this template.</p>}
           {editor.product_code!=='PERSONAL_EMPLOYEE'&&<><label>Signer roles<input value={editor.signers} onChange={event=>setEditor({...editor,signers:event.target.value})} placeholder="borrower, guarantor, company"/><small>Comma-separated: borrower, co_borrower, guarantor, company</small></label>
           <label>Condition JSON<input value={editor.condition_json} onChange={event=>setEditor({...editor,condition_json:event.target.value})} placeholder="{}"/><small>Optional condition, e.g. insurance_elected (opt-in only) or insurance_offered (offer/election form).</small></label></>}
           <label className="document-template-wide">Required fields JSON<input value={editor.required_fields} onChange={event=>setEditor({...editor,required_fields:event.target.value})} placeholder={'["borrower.full_name"]'}/></label>

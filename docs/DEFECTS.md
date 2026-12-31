@@ -628,3 +628,15 @@ actual provider sandbox evidence remain open independently of CI.
 The actual MySQL schema/seed evidence is genuine; remaining live
 lead-to-payout workflow, legal/provider and Windows/MySQL acceptance
 remain open. No actual customer document or external provider call.
+
+### Step 10 — unified Documents configuration access and borrower edit test
+
+| ID | Severity | Reproduction | Status |
+| --- | --- | --- | --- |
+| E2E10-08 | High | Existing Post-Ops case reports missing approved configuration for PERSONAL_EMPLOYEE / STANDARD / EN and directs employees to a PDF configuration screen hidden during Step 3 unification. Template and rule components remain present but were unreachable in the application. | Reconnected existing generated PDF rule and template editors as admin-only sections inside the one Documents master; diagnostics now refer to that reachable path. Existing draft/separate-checker API route used for legal content and rules, no automatic approval/mapping or change to stored evidence. |
+| E2E10-09 | Medium | Hosted CI run 52931472614 passed changed document-control checks and continued through document upload/PSR, then failed waiting for borrower autosave because the prefilled section requires a change reason. | Live acceptance test supplies the required audit reason and verifies persistence using an actual case GET. No weakening of change rules; hosted rerun pending. |
+
+Existing customer screenshots showed earlier split-flow Sanction evidence,
+not a completed consolidated signed pack. New UI restores configuration
+access but does not transform an earlier case or replace approved legal
+source material. Windows/manual checks and full lead-to-payout remain pending.

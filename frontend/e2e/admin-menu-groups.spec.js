@@ -47,6 +47,26 @@ test('one Documents master editor fits three desktop widths',async({page})=>{
   }
 });
 
+test('single Documents master exposes generated rules and template library at three desktop widths',async({page})=>{
+  await openAdmin(page);
+  await page.getByRole('button',{name:'Masters',exact:true}).click();
+  await page.getByRole('button',{name:'Products',exact:true}).click();
+  await page.getByRole('button',{name:'Documents',exact:true}).last().click();
+  await page.getByRole('button',{name:'Generated PDF rules'}).click();
+  await expect(page.getByRole('heading',{name:'Product document configuration'})).toBeVisible();
+  await expect(page.getByRole('region',{name:'Sanction document configuration',exact:true})).toBeVisible();
+  await page.getByRole('button',{name:'Open template library'}).click();
+  await expect(page.getByRole('button',{name:'New template'})).toBeVisible();
+  for(const width of [1366,1536,1920]){
+    await page.setViewportSize({width,height:900});
+    for(const pane of ['Generated PDF rules','Template library','Upload requirements']){
+      await page.getByRole('button',{name:pane,exact:true}).click();
+      await expect(page.getByRole('button',{name:pane,exact:true})).toHaveAttribute('aria-pressed','true');
+      expect(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth+1)).toBeTruthy();
+    }
+  }
+});
+
 test('isolated MySQL Documents master loads real catalogue',async({page})=>{
   test.skip(process.env.LOS_E2E!=='1','Requires isolated MySQL');
   const login=await page.request.post('/api/login',{data:{identifier:'SUPER01',password:process.env.DEMO_EMPLOYEE_PASSWORD}});
@@ -60,6 +80,11 @@ test('isolated MySQL Documents master loads real catalogue',async({page})=>{
   const api=await page.request.get('/api/masters/documents');
   expect(api.status()).toBe(200);
   expect((await api.json()).items.length).toBeGreaterThan(0);
+  await page.getByRole('button',{name:'Generated PDF rules'}).click();
+  await expect(page.getByRole('heading',{name:'Product document configuration'})).toBeVisible();
+  await expect(page.getByRole('button',{name:'Refresh template choices'})).toBeEnabled();
+  await page.getByRole('button',{name:'Open template library'}).click();
+  await expect(page.getByRole('button',{name:'New template'})).toBeVisible();
 });
 
 test('reference master history and product names fit three desktop widths',async({page})=>{
