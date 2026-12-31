@@ -37,7 +37,7 @@ test('real MySQL session restoration and expired cookie require sign in',async({
   await expect(page.getByRole('alert').filter({hasText:'Your session expired'})).toBeVisible();
   expect(urls).toEqual(['/api/session']);
   await page.getByLabel('Mobile number, email or employee code').fill('DEMO_BM_HYD');
-  await page.getByLabel('Password').fill(process.env.DEMO_EMPLOYEE_PASSWORD);
+  await page.getByLabel('Password',{exact:true}).fill(process.env.DEMO_EMPLOYEE_PASSWORD);
   await page.getByRole('button',{name:'Sign in'}).click();
   await expect(page.getByRole('navigation',{name:'Main navigation'})).toBeVisible();
 });

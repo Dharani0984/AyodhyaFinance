@@ -6,7 +6,7 @@ test('blocking API errors show a reference, persistent toast and fit three deskt
       technical_details:{exception_summary:'OperationalError',traceback:'secret payload'}}}}));
   await page.goto('/');
   await page.getByLabel('Mobile number, email or employee code').fill('TEST');
-  await page.getByLabel('Password').fill('invalid-test');
+  await page.getByLabel('Password',{exact:true}).fill('invalid-test');
   await page.getByRole('button',{name:'Sign in'}).click();
   const dialog=page.getByRole('alertdialog');
   await expect(dialog).toBeVisible();

@@ -105,7 +105,7 @@ test('organisation branch staff, approved transfer and allocation filters use re
     expect((await request.put('/api/org/employees/'+employee.id,{data:{...employee.payload,branch_id:hyd.id,password:null}})).status()).toBe(409);
     await page.goto('/');
     await page.getByLabel('Mobile number, email or employee code').fill('SUPER01');
-    await page.getByLabel('Password').fill(password);
+    await page.getByLabel('Password',{exact:true}).fill(password);
     await page.getByRole('button',{name:'Sign in'}).click();
     await expect(page.getByRole('navigation',{name:'Main navigation'})).toBeVisible();
     // Directory and transfer routes operate on real identity data.

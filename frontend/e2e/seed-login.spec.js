@@ -6,7 +6,7 @@ test('isolated MySQL seed permits Hyderabad BM login and shows the assigned lead
   test.setTimeout(120000);
   await page.goto('/?branch=1&case=OLD-UNAVAILABLE-CASE');
   await page.getByLabel('Mobile number, email or employee code').fill('DEMO_BM_HYD');
-  await page.getByLabel('Password').fill(process.env.DEMO_EMPLOYEE_PASSWORD);
+  await page.getByLabel('Password',{exact:true}).fill(process.env.DEMO_EMPLOYEE_PASSWORD);
   const login = page.waitForResponse(r => r.url().endsWith('/api/login') && r.request().method() === 'POST');
   await page.getByRole('button', {name:'Sign in'}).click();
   const loginResponse=await login;

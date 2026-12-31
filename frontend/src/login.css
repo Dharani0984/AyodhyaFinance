@@ -1,0 +1,83 @@
+/* Login-only design; keep authenticated workspace styles and auth contracts separate. */
+.af-auth{
+  min-height:100vh;min-height:100dvh;display:grid;place-items:center;
+  padding:clamp(16px,3vw,40px);background:#edf1f6;color:#182841;color-scheme:light;
+  font-family:"Segoe UI",system-ui,sans-serif;
+}
+.af-auth-shell{
+  width:min(100%,1200px);min-height: min(690px,calc(100dvh - 80px));
+  display:grid;grid-template-columns:minmax(0,1.04fr) minmax(0,1fr);
+  border:1px solid #d8e0e9;border-radius:24px;background:#fff;overflow:hidden;
+  box-shadow:0 24px 70px #172d4520,0 3px 10px #172d450a;
+}
+.af-auth-brand{
+  position:relative;isolation:isolate;overflow:hidden;display:flex;flex-direction:column;
+  justify-content:space-between;gap:34px;padding:clamp(30px,4vw,62px);
+  color:#fff;background:radial-gradient(ellipse at 90% 110%,#2a405d 0%,transparent 65%),linear-gradient(148deg,#182d48,#0e1f36 85%);
+}
+.af-auth-logo{display:block;width:clamp(140px,15vw,190px);height:auto;border-radius:10px;box-shadow:0 8px 26px #08142548}
+.af-auth-brand-copy{position:relative;z-index:1;max-width:470px}
+.af-auth-brand-copy h1{font-size:clamp(36px,4.3vw,60px);font-weight:650;line-height:1.06;letter-spacing:-.048em;margin:0 0 18px}
+.af-auth-brand-copy h1 span{color:#ff9b50}
+.af-auth-brand-copy p{font-size:clamp(15px,1.45vw,18px);line-height:1.6;color:#d2dfed;max-width:35ch;margin:0}
+.af-auth-brand-footer{position:relative;z-index:1;display:flex;align-items:center;gap:10px;font-size:13px;font-weight:600;letter-spacing:.015em;color:#d2dfed}
+.af-auth-brand-footer::before{content:"";width:8px;height:8px;flex:none;border-radius:50%;background:#ff9b50;box-shadow:0 0 0 4px #ff9b5020}
+.af-auth-orbit{position:absolute;z-index:-1;pointer-events:none;width:510px;height:510px;bottom:-285px;right:-190px;border-radius:50%;border:1px solid #eeb47c42;transform:rotate(-24deg);animation:af-auth-float 9s ease-in-out infinite alternate}
+.af-auth-orbit i{position:absolute;inset:29px;border:1px solid #eeb47c30;border-radius:inherit}
+.af-auth-orbit i:nth-child(2){inset:62px;border-color:#bdd1ed25}
+.af-auth-orbit i:nth-child(3){inset:98px;background:radial-gradient(ellipse at 50% 20%,#f9a76919,transparent 75%);border-color:#eeb47c40}
+.af-auth-content{min-width:0;display:grid;place-items:center;padding:clamp(28px,5.5vw,80px)}
+.af-auth-form,.af-auth-restore{width:100%;max-width:390px;display:grid;gap:24px}
+.af-auth-form-header h2,.af-auth-restore h2{font-size:clamp(28px,3vw,36px);font-weight:680;line-height:1.15;letter-spacing:-.04em;color:#182841;margin:0 0 10px}
+.af-auth-form-header p,.af-auth-restore p{color:#52627a;font-size:14px;line-height:1.55}
+.af-auth-alert{border:1px solid #f3c1ba;border-left:3px solid #b42318;border-radius:9px;padding:12px 14px;color:#861d15;background:#fff4f2;overflow-wrap:anywhere;font-size:13px}
+.af-auth-fields{display:grid;grid-template-columns:minmax(0,1fr);gap:8px}
+.af-auth-fields label{font-size:13px;font-weight:650;color:#2d405a;line-height:1.4;margin:0}
+.af-auth-fields label:not(:first-child){margin-top:12px}
+.af-auth-fields input{width:100%;min-width:0;min-height:52px;border:1px solid #bfccd9;border-radius:9px;padding:13px 15px;background:#fff;color:#14233b;font-size:16px;transition:border-color .15s,box-shadow .15s}
+.af-auth-fields input::placeholder{color:#677991;opacity:1}
+.af-auth-fields input:focus{outline:none;border-color:#a73e0b;box-shadow:0 0 0 3px #a73e0b22}
+.af-auth-fields input[readonly]{background:#f4f6f9}
+.af-auth-password{position:relative;min-width:0}
+.af-auth-password input{padding-right:86px}
+.af-auth-password-toggle{position:absolute;top:5px;height:42px;right:5px;min-width:66px;display:grid;place-items:center;border:0;border-radius:7px;background:transparent;color:#354c66;font-size:13px;font-weight:650;padding:8px 9px}
+.af-auth-password-toggle:hover{background:#edf1f7;color:#182841}
+.af-auth-password-toggle:disabled{opacity:.6}
+.af-auth-caps{min-height:0;color:#8c3b06;font-size:12px;line-height:1.4}
+.af-auth-submit{min-height:52px;display:flex;align-items:center;justify-content:center;gap:9px;width:100%;border:1px solid #a43a09;border-radius:10px;background:linear-gradient(110deg,#a43a09,#be480a);color:#fff;font-size:15px;font-weight:700;box-shadow:0 6px 16px #a43a0927;transition:background .15s,box-shadow .15s}
+.af-auth-submit:hover{background:#903207;border-color:#903207;box-shadow:0 7px 17px #a43a0933}
+.af-auth-submit:disabled{background:#ad582e;border-color:#ad582e;color:#fff;opacity:1;cursor:wait;box-shadow:none}
+.af-auth :where(button):focus-visible{outline:3px solid #a43a09;outline-offset:3px}
+.af-auth-help{margin:0;text-align:center;color:#52627a;font-size:12px;line-height:1.6}
+.af-auth-restore{gap:10px;text-align:center;justify-items:center}
+.af-auth-restore h2{margin:4px 0 0}
+.af-auth-loader,.af-auth-inline-loader{border:2px solid #e4eaf1;border-top-color:#a43a09;border-radius:50%;width:30px;height:30px;animation:af-auth-spin .8s linear infinite}
+.af-auth-inline-loader{width:18px;height:18px;border-color:#ffffff65;border-top-color:#fff}
+@keyframes af-auth-spin{to{transform:rotate(360deg)}}
+@keyframes af-auth-float{from{transform:translate(0,0) rotate(-24deg)}to{transform:translate(-14px,-14px) rotate(-24deg)}}
+@media(max-width:800px){
+  .af-auth{padding:16px;place-items:center}
+  .af-auth-shell{width:min(100%,540px);min-height:0;grid-template-columns:minmax(0,1fr);border-radius:18px}
+  .af-auth-brand{padding:25px 28px;gap:16px}
+  .af-auth-logo{width:120px;border-radius:7px}
+  .af-auth-brand-copy h1{font-size:29px;line-height:1.14;margin-bottom:8px}
+  .af-auth-title-break{display:none}
+  .af-auth-brand-copy p{font-size:13px;max-width:45ch}
+  .af-auth-brand-footer{font-size:12px}
+  .af-auth-orbit{width:340px;height:340px;bottom:-210px;right:-110px}
+  .af-auth-content{padding:30px 28px 34px}
+  .af-auth-form{gap:20px}
+  .af-auth-form-header h2{font-size:29px}
+}
+@media(max-width:420px){
+  .af-auth{padding:10px}
+  .af-auth-brand{padding:20px;gap:12px}
+  .af-auth-logo{width:108px}
+  .af-auth-brand-copy h1{font-size:24px}
+  .af-auth-content{padding:25px 20px 28px}
+  .af-auth-form-header h2{font-size:27px}
+  .af-auth-form{gap:18px}
+}
+@media(prefers-reduced-motion:reduce){
+  .af-auth *, .af-auth *::before, .af-auth *::after{animation:none!important;transition:none!important}
+}

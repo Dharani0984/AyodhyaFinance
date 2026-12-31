@@ -1606,3 +1606,50 @@ Scope: shared global navigation only, not full mobile case-stage or login redesi
   Ruff F821/F401 and compileall passed; full Ruff baseline remains 600.
   Final complete Playwright: 44 passed (57.5s); 4 skipped. No failed tests.
   Text integrity: 559 tracked text files; scan worktree/index/HEAD.
+
+## Step 9 — Premium Login Redesign (2026-12-31)
+
+- User accepted Step 8 conditionally and gave explicit continuation for
+  Step 9. Remaining Step 8 manual/role/device and Windows/MySQL checks
+  carry forward to Step 10 without claiming completion of them.
+- Confirmed development base `04565d3ab13fbcc638df1d4a7c91536dfa60b44b`
+  with matching local tree; previous GitHub CI run 52923956509 succeeded.
+- Dedicated LoginScreen and login-only CSS: existing logo, orange accent,
+  navy panel, responsive form, subtle motion/reduced-motion support,
+  password reveal, Caps Lock announcement, in-flight duplicate guard,
+  safe inline error notice and restoration state. Existing endpoint,
+  payload, cookie/session/branch authorization, required inputs and
+  password autocomplete preserved. No backend, policy or schema change.
+- Focused LoginScreen Vitest: 6 passed. Focused browser: 4 passed, 1 live
+  MySQL skip (new login viewport/keyboard, failure/loading/retry and
+  session restore, plus previous expired-session fixture). Inspected
+  screenshots at 390, 680, 1366, 1536, 1920 widths: no visible clipping
+  or horizontal overflow. New visual design is based on existing logo
+  and brand colors, not copied from another product.
+- Backend full pytest: 494 passed, 20 warnings, 8 subtests (36.10s).
+  First full Vitest: 304 passed in 47 files. First full browser run
+  exposed ambiguous old password locators (input and newly labelled
+  reveal button); changed old locator to exact input label in all six
+  affected test files without weakening assertions. Final full rerun below.
+- Manual Windows follow-up: pull verified development via
+  `git pull --ff-only origin development`, install existing dependencies
+  with `npm --prefix frontend ci`, activate local venv and run
+  `.\scripts\test.ps1`. Existing locally configured demo employees:
+  SM/BM, Pre-Ops, Credit Analyst/Manager, Pre-Sanction, Sanction, Post-Ops,
+  QC, Disbursal and authorized Admin. Check valid/invalid sign-in, keyboard
+  navigation, revealed/masked password, Caps Lock, pending/duplicate
+  submit, session restoration/expiry, authorized branch selection and
+  unauthorized link handling. Use synthetic accounts only; never log
+  passwords or actual customer data. Check five widths and OS reduced motion.
+- Step 9 implementation and fixture testing only; real Windows/MySQL,
+  actual device/assistive-technology checks, prior provider/legal blockers
+  and complete workflow acceptance remain Step 10 work. No UAT or
+  production deployment; stop and wait for explicit Step 10 authorization.
+- Final full Vitest: 304 passed (47 files, 31.55s). Final Playwright:
+  47 passed, 4 isolated MySQL skips, 0 failed (1.0m), including prior
+  blocking alert/reference and application sign-in tests. Final production
+  build passed (2.91s; existing bundle warnings), Ruff F821/F401 and
+  compileall passed; full backend Ruff remains 600 findings. The final
+  responsive browser screenshots were reviewed again at mobile and desktop
+  widths. Text integrity gate covers 563 tracked text files after staging;
+  publication must match the verified local tree.

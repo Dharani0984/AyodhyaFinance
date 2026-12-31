@@ -6,6 +6,7 @@ import React, {useEffect, useRef, useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {request} from './apiClient';
 import logo from './assets/ayodhya-finance.webp';
+import LoginScreen from './LoginScreen.jsx';
 import EmployeeAccess from './EmployeeAccess';
 import OrgMasters from './OrgMasters';
 import ProductMasters from './ProductMasters';
@@ -820,7 +821,7 @@ function App() {
       replaceBranchRoute(next,validLink);
       setPage(validLink&&params.has('application_lead')?'application_stage':'dashboard');
       setBranch(next); setSession(data);
-    } catch (failure) {setError(failure.message);} finally {setBusy(false);}
+    } catch (failure) {setAuthNotice(failure.message);} finally {setBusy(false);}
   }
   async function enterViewAs(nextSession) {
     localStorage.setItem('employee', JSON.stringify(nextSession));
@@ -1366,21 +1367,7 @@ function App() {
   const visibleEvidence=detailTab==='Documents'?evidenceRows.filter(file=>evidenceForParty(file,documentPartyFilter)):evidenceRows;
   const previewDocument=visibleEvidence.find(file=>String(file.id)===String(selectedDocumentId))||visibleEvidence[0]||null;
 
-  if (!session) return <main className="login-layout">
-    <div className="login-masthead">
-      <img src={logo} className="auth-logo" alt="Ayodhya Finance" />
-      <h1>Employee workspace</h1>
-    </div>
-    <section className="login-content">
-      {restoringSession?<div className="login-form" role="status">Checking your session…</div>:<form className="login-form" onSubmit={signIn}>
-        <h2>Employee sign in</h2>
-        {authNotice&&<p role="alert">{authNotice}</p>}
-        <label>Mobile number, email or employee code<input name="identifier" required autoComplete="username" placeholder="Enter your sign-in ID" /></label>
-        <label>Password<input name="password" type="password" required autoComplete="current-password" placeholder="Enter your password" /></label>
-        <button className="accent" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
-      </form>}
-    </section>
-  </main>;
+  if (!session) return <LoginScreen restoringSession={restoringSession} busy={busy} notice={authNotice} onSignIn={signIn}/>;
 
   return <>
     <header className="topbar app-ribbon" inert={mobileOverlayOpen}>

@@ -1153,3 +1153,34 @@ The Application case-shell Sales Submission action links its disabled
 state to the server readiness registry result or readiness availability
 error. No new readiness rules, role/approval policy, backend, migration
 or provider behavior is introduced.
+
+## Confirmed ten-step delivery — Step 9: Premium Login Redesign (2026-12-31)
+
+Dharani accepted Step 8 conditionally and authorized Step 9. The remaining
+Step 8 Windows/MySQL, exhaustive role/product/device/accessibility and
+actual provider/end-to-end checks are carried forward, not marked passed.
+
+The employee login is a dedicated responsive view, using the existing
+Ayodhya Finance logo, original orange brand accent, navy brand panel,
+and a compact, high-contrast light sign-in form. The brand panel collapses
+to a single-column composition on narrow screens; the form can scroll on
+short displays without horizontal overflow. Decorative motion and spinner
+animation are disabled under the user's reduced-motion preference, with
+static loading text retained.
+
+The existing named identifier and password inputs, required validation,
+username/current-password autocomplete and `POST /api/login` contract
+remain unchanged. Password is masked by default, can be revealed or
+hidden through a separately labelled keyboard-operable button, and is
+masked on submit. Caps Lock information is linked to the password field
+and updated via keyboard events with a polite live announcement. Pending
+submission locks repeat form submits and preserves the entered credentials
+only in the existing browser form; no credential persistence is added.
+Session restoration displays a dedicated loading state without credential
+entry or workspace access until the server validates the cached session.
+
+Login failures retain the existing API feedback, field validation,
+persistent toasts and blocking dialogs/references, with safe inline error
+copy also visible on the login form. Session expiry and redirect/authorized
+branch behavior are unchanged. No password reset, MFA, new authentication
+route, token/cookie change, backend policy or deployment is introduced.

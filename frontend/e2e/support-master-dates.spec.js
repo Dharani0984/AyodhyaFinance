@@ -24,7 +24,7 @@ test('reference masters save blank effective dates on real MySQL',async({page,re
   }
   await page.goto('/');
   await page.getByLabel('Mobile number, email or employee code').fill('SUPER01');
-  await page.getByLabel('Password').fill(password);
+  await page.getByLabel('Password',{exact:true}).fill(password);
   await page.getByRole('button',{name:'Sign in'}).click();
   await expect(page.getByRole('navigation',{name:'Main navigation'})).toBeVisible();
   await page.getByRole('button',{name:'Masters',exact:true}).click();

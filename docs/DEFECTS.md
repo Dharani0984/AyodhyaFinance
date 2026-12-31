@@ -577,3 +577,17 @@ Remaining: exhaustive controls and role/product combinations (including
 configured live delegated authority), Windows/MySQL and real devices,
 vendor/legal evidence, and actual end-to-end acceptance. No blanket claim
 of all screen accessibility or production readiness.
+
+### Step 9 — login presentation, accessibility and feedback
+
+| ID | Severity | Reproduction | Status |
+| --- | --- | --- | --- |
+| LOGIN9-01 | Medium | Login has a minimal inherited layout and lacks a dedicated responsive brand treatment. | Dedicated responsive login view and stylesheet; original company logo retained; five-width Chromium layout and visual review. |
+| LOGIN9-02 | Medium | Employee cannot toggle password visibility or detect Caps Lock from the login screen. | Keyboard-operable password reveal, mask on submit, linked Caps Lock status; password autocomplete preserved. |
+| LOGIN9-03 | Medium | Repeated submissions during a sign-in request can start another action before the busy UI settles. | Synchronous form-side in-flight guard plus existing busy state; regression verifies one request. |
+| LOGIN9-04 | Medium | Failed sign-in uses shared feedback but leaves no persistent inline explanation after toast/modal closure. | Safe inline error notice alongside existing shared feedback and named field errors; session restore/expiry unchanged. |
+| LOGIN9-05 | Medium | Session restoration and sign-in loading have limited presentation; animated additions must respect reduced motion. | Dedicated restoration and submit state; no credential controls during restoration, CSS reduced-motion rule, static textual feedback. |
+
+Live Windows/MySQL login across configured roles and physical devices,
+actual assistive-technology testing, full workflow acceptance, prior
+provider/legal issues and 600 existing Ruff findings remain open.
