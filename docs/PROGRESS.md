@@ -1697,3 +1697,32 @@ Scope: shared global navigation only, not full mobile case-stage or login redesi
   Ruff F821/F401 and compileall passed. Previous Step 9 GitHub CI
   run 52925848699 succeeded. Text integrity scan before and after
   committing is required; publish only to development using matching tree.
+
+### Step 10 — automated isolated MySQL CI increment (2026-12-31)
+
+- Verified remote development still at
+  `efd4378a51a4e0daa7f1f72255badc60f67ea510` with matching local tree;
+  previous CI run 52927216426 completed successfully.
+- Existing CI only ran Windows Python/component/build checks; it did not
+  execute the existing isolated MySQL lifecycle. Added a separate
+  Ubuntu job with disposable MySQL 8.4, dynamic mapped port, read-only
+  token, synthetic service password and no repository secrets.
+  Browser installation and existing runner handle real migration/seed
+  (twice), fixture and Playwright; the existing Windows job is unchanged.
+  No deployment or provider calls.
+- Parsed workflow YAML and asserted trigger/Windows job equality,
+  isolated service/loopback/dynamic port, runner invocation and absence
+  of repository secrets. Live Playwright discovery: 69 tests in 13 files;
+  this is inventory, not a successful live run.
+- Local regression: full pytest 500 passed, 24 warnings, 8 subtests
+  (43.80s); Vitest 304 passed in 47 files (28.00s); Vite build passed
+  (3.72s, existing large-chunk warning). Ruff F821/F401 and compileall
+  passed; full Ruff remains 597 findings. Local MySQL server unavailable.
+  Chromium standalone recovered for fixture-browser verification.
+- Hosted job must be checked after publication; no hosted MySQL pass,
+  full workflow acceptance, Windows/MySQL pass, legal sign-off or actual
+  integration verification claimed. Step 10 remains in progress.
+- Final local Chromium fixture suite: 47 passed, 4 real-MySQL skips,
+  0 failed (58.3s). Text source integrity gate run against HEAD/index/
+  worktree before and after committing; remote publication must match
+  verified local tree.

@@ -1214,3 +1214,22 @@ These checks are incremental acceptance evidence, not completion of
 Step 10. Genuine lead-to-payout MySQL execution and the full scenario
 matrix, manual role/device acceptance and approved provider/legal evidence
 remain separate gates. No UAT or production deployment.
+
+### Step 10 — automated isolated MySQL acceptance gate
+
+Retain the existing Windows checks job. Development push and pull-request
+CI additionally schedules an isolated Ubuntu browser job with a disposable
+MySQL 8.4 service, dynamically mapped host port, read-only repository
+permissions and no repository secrets. The job installs the existing
+Python/Node dependencies and Playwright Chromium, then invokes the same
+`python -m scripts.local_los e2e` lifecycle used by the local Windows
+wrapper. The service password is a synthetic CI-only value. Test schemas,
+document roots, provider mock mode and cleanup remain controlled by the
+runner; no development or production database is connected. The job is
+time-limited and any migration, seed or browser failure fails the job.
+Existing fixture tests and real-MySQL browser tests remain distinguishable
+in the run output. The pipeline does not deploy the application, issue
+real mandates, sign actual documents or make payments.
+
+The job verifies the existing executable test inventory, not a blanket
+complete lead-to-payout acceptance or Windows MySQL verification.

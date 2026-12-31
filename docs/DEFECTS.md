@@ -608,3 +608,12 @@ Windows/manual role and device accessibility checks, approved LD-14 and
 Kotak forms/mappings, actual SignDesk/Easebuzz provider documentation and
 authorized test verification. Full backend Ruff has 597 findings
 (previously 600); no broad automatic lint rewrite.
+
+### Step 10 — automated real-MySQL coverage gate
+
+| ID | Severity | Reproduction | Status |
+| --- | --- | --- | --- |
+| E2E10-06 | High | Existing GitHub Actions checks pass without executing the isolated MySQL migration/seed/browser lifecycle; actual MySQL tests require a separate local run. | Added a separate ephemeral MySQL 8.4 CI service and Chromium job invoking the existing isolated runner, with no repository secrets. YAML/configuration validation passed; actual hosted MySQL job result pending at commit time. |
+
+Full lead-to-payout coverage, Windows/MySQL, legal/provider approval and
+actual provider sandbox evidence remain open independently of CI.
