@@ -48,7 +48,12 @@ def _database(monkeypatch, tmp_path, configuration=None):
         Column("status", String(30)), Column("checker_id", BigInteger))
     tables["los_summary"] = Table("los_summary", metadata,
         Column("application_id", BigInteger, primary_key=True), Column("stage", String(50)),
-        Column("sub_stage", String(100)), Column("status", String(50)), Column("stage_entered_at", DateTime))
+        Column("sub_stage", String(100)), Column("status", String(50)), Column("stage_entered_at", DateTime),
+        Column("assignee_user_id", BigInteger))
+    tables["allocation_stage_events"] = Table("allocation_stage_events", metadata,
+        Column("id", Integer, primary_key=True), Column("event_key", String(160), unique=True),
+        Column("application_id", BigInteger), Column("stage_code", String(40)), Column("source_stage", String(40)),
+        Column("created_at", DateTime), Column("result", String(16)), Column("details", JSON))
     tables["credit_workflow_state"] = Table("credit_workflow_state", metadata,
         Column("application_id", BigInteger, primary_key=True), Column("step_state", JSON),
         Column("updated_at", DateTime), Column("decision_locked_at", DateTime))
@@ -67,7 +72,7 @@ def _database(monkeypatch, tmp_path, configuration=None):
             updated_at=datetime(2026, 1, 1)))
         for app_id in range(1, 51):
             connection.execute(tables["los_summary"].insert().values(application_id=app_id,
-                stage="Pre-Sanction", sub_stage="Conditions Review", status="Credit approved"))
+                stage="Pre-Sanction", sub_stage="Conditions Review", status="Credit approved", assignee_user_id=42))
             connection.execute(tables["credit_workflow_state"].insert().values(application_id=app_id,
                 step_state={"Conditions Review": "Pending"}, updated_at=datetime(2026, 1, 1),
                 decision_locked_at=datetime(2026, 1, 1)))
@@ -158,6 +163,9 @@ def test_allocation_rolls_back_and_rejects_unapproved_case(monkeypatch, tmp_path
         raise RuntimeError("rollback")
     with engine.connect() as connection:
         assert connection.execute(select(tables["loan_numbers"])).first() is None
+        assert connection.execute(select(tables["allocation_stage_events"])).first() is None
+        assert connection.scalar(select(tables["los_summary"].c.assignee_user_id).where(
+            tables["los_summary"].c.application_id == 1)) == 42
     with engine.begin() as connection:
         connection.execute(tables["credit_decisions"].delete().where(tables["credit_decisions"].c.application_id == 2))
     with pytest.raises(ValueError, match="final Credit approval"):
@@ -184,3 +192,46 @@ def test_expiry_voids_unpaid_number_but_never_completed_payout(monkeypatch, tmp_
     with engine.connect() as connection:
         assert connection.scalar(select(tables["los_summary"].c.status).where(
             tables["los_summary"].c.application_id == 1)) == "Lapsed"
+
+
+def test_personal_loan_skips_presanction_and_queues_one_sanction_assignment(monkeypatch, tmp_path):
+    config = {"products": {"PERSONAL_EMPLOYEE": {"stages": [
+        {"code": "Pre-Sanction", "steps": [{"label": "Conditions Review"}]},
+        {"code": "Sanction", "entry_substage": "Sanction Decision"}],
+        "credit_workspace": {"loan_number_format": "AF{YY}{SEQ:05d}"}}}}
+    engine, tables = _database(monkeypatch, tmp_path, config)
+    monkeypatch.setattr(service.event_bus, "publish", lambda *args: None)
+    monkeypatch.setattr(service, "publish_event", lambda *args: None)
+    first = service._credit_approved(_event(1))
+    assert service._credit_approved(_event(1))["id"] == first["id"]
+    with engine.connect() as connection:
+        summary = connection.execute(select(tables["los_summary"]).where(
+            tables["los_summary"].c.application_id == 1)).mappings().one()
+        assert (summary["stage"], summary["sub_stage"], summary["assignee_user_id"]) == (
+            "Sanction", "Sanction Decision", None)
+        assert connection.scalar(select(tables["credit_workflow_state"].c.step_state).where(
+            tables["credit_workflow_state"].c.application_id == 1)) == {"Conditions Review": "Skipped"}
+        entry = connection.execute(select(tables["allocation_stage_events"])).mappings().one()
+        assert (entry["stage_code"], entry["source_stage"], entry["result"]) == ("Sanction", "Credit", "PENDING")
+        assert entry["application_id"] == 1 and entry["details"] == {"branch_id": 1}
+
+
+def test_configured_valuation_route_retained_and_replay_does_not_clear_new_owner(monkeypatch, tmp_path):
+    config = {"products": {"PERSONAL_EMPLOYEE": {"stages": [
+        {"code": "Pre-Sanction", "entry_substage": "Valuation", "steps": [{"label": "Valuation"}]}],
+        "credit_workspace": {"loan_number_format": "AF{YY}{SEQ:05d}"}}}}
+    engine, tables = _database(monkeypatch, tmp_path, config)
+    monkeypatch.setattr(service.event_bus, "publish", lambda *args: None)
+    monkeypatch.setattr(service, "publish_event", lambda *args: None)
+    first = service._credit_approved(_event(1))
+    with engine.begin() as connection:
+        connection.execute(tables["los_summary"].update().where(
+            tables["los_summary"].c.application_id == 1).values(assignee_user_id=77))
+    assert service._credit_approved(_event(1))["id"] == first["id"]
+    with engine.connect() as connection:
+        entry = connection.execute(select(tables["allocation_stage_events"])).mappings().one()
+        assert (entry["stage_code"], entry["source_stage"]) == ("Pre-Sanction", "Credit")
+        summary = connection.execute(select(tables["los_summary"]).where(
+            tables["los_summary"].c.application_id == 1)).mappings().one()
+        assert (summary["stage"], summary["sub_stage"], summary["assignee_user_id"]) == (
+            "Pre-Sanction", "Valuation", 77)

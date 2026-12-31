@@ -692,3 +692,13 @@ change to production settings in this increment.
 | --- | --- | --- | --- |
 | E2E10-17 | Medium | Analyst submits Recommendation, opens Credit Approval; unconditional personal inbox fetch returns 403 and surfaces misleading data-refresh errors despite legitimate case visibility. | Gate inbox fetch and panel by existing endpoint role set; retain read-only current authority, chain and terms; invalidate stale fetch results on case/employee/eligibility change. Component regressions pass. No authorization expansion. |
 | E2E10-18 | High | Hosted isolated MySQL run 52954758786, job 163952832321, final Credit scenario expected SUPER01 final approval to return 403 but got 409; SUPER01 also has CREDIT_MANAGER in branch 1. | Correct negative fixture to the existing analyst CAM maker; assert no CM role and 403 on inbox and final approval. Hosted rerun required. Later assertions in failed run were not reached. |
+
+### Step 10 — Final Personal Loan Credit approval
+
+| ID | Severity | Reproduction | Status |
+| --- | --- | --- | --- |
+| E2E10-18 | High | Corrected analyst-only negative fixture in hosted run 52961033166 reached final approval; subsequent assertion expected Pre-Sanction, but actual result was Sanction Decision. | Previous incorrect-role assertion passed. Correct Personal Loan expected route to Sanction Decision per original SPEC, assert Conditions Review Skipped and reject stale Conditions Review calls. New hosted execution pending. No route change. |
+| E2E10-19 | High | Final Credit approval/LAN transition committed stage/history while retaining old Credit assignee; only a best-effort post-commit allocation call existed. A failure before allocation event insertion could lose handoff and leave stale owner. | Clear prior assignee and persist one target-stage allocation event atomically in the LAN transaction. Existing post-response outbox consumer handles assignment. SQLite service regressions verify both direct Sanction and configured valuation route, replay, and rollback; hosted MySQL assignment acceptance pending. |
+
+Agreement/Insurance module explicitly deferred by user to a separate session.
+No changes to template, signing, insurance or document issuance logic.

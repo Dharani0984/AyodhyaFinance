@@ -266,6 +266,14 @@ def _write_number_history(connection, event, number_row, stamp):
     if not current:
         return
     target_stage, target_step = _next_stage(connection, event.product_code)
+    # Final approval temporarily writes Pre-Sanction before the configured
+    # destination is resolved. Queue the actual stage entry from Credit,
+    # along with the number/history, instead of retaining the former owner
+    # until a best-effort post-commit allocation call.
+    events = table("los", "allocation_stage_events")
+    event_key = f"{event.application_id}:{target_stage}:{stamp.isoformat()}"
+    if connection.scalar(select(events.c.id).where(events.c.event_key == event_key)) is not None:
+        return
     current_step_state = table("los", "credit_workflow_state")
     state = connection.execute(select(current_step_state).where(
         current_step_state.c.application_id == event.application_id
@@ -291,8 +299,12 @@ def _write_number_history(connection, event, number_row, stamp):
         values["to_status"] = "Credit approved"
     connection.execute(history.insert().values(**values))
     connection.execute(summary.update().where(summary.c.application_id == event.application_id).values(
-        stage=target_stage, sub_stage=target_step, status="Credit approved", stage_entered_at=stamp
+        stage=target_stage, sub_stage=target_step, status="Credit approved", stage_entered_at=stamp,
+        assignee_user_id=None
     ))
+    connection.execute(events.insert().values(event_key=event_key,
+        application_id=event.application_id, stage_code=target_stage, source_stage="Credit",
+        created_at=stamp, result="PENDING", details={"branch_id": event.branch_id}))
 
 
 def _next_stage(connection, product_code: str):

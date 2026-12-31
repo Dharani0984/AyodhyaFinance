@@ -472,7 +472,7 @@ test('isolated MySQL KYC practice enforces consent, checks and referral handoff 
 
 // Exercise the seeded CM approval practice application only in the disposable DB.
 // Use the normal policy checker and role-specific endpoints, never a provider.
-test('isolated MySQL final Credit approval issues one LAN and routes conditions to Sanction owner',async({page,request})=>{
+test('isolated MySQL final Personal Loan Credit approval issues one LAN and routes directly to Sanction owner',async({page,request})=>{
   test.skip(process.env.LOS_E2E!=='1','Requires isolated MySQL');
   const login=async(api,identifier)=>{
     const response=await api.post('/api/login',{data:{identifier,password:process.env.DEMO_EMPLOYEE_PASSWORD}});
@@ -508,28 +508,24 @@ test('isolated MySQL final Credit approval issues one LAN and routes conditions 
     await json(await request.post('/api/policies/'+draft.id+'/approve',{data:{remarks:'Isolated seeded authority matrix test only'}}));
   }
   const accepted=await json(await api.post(credit+'/final-approval',{data:approval}));
-  expect(accepted).toMatchObject({status:'APPROVED',stage:'Pre-Sanction',next_step:'Conditions Review',decision_locked:true});
+  expect(accepted).toMatchObject({status:'APPROVED',stage:'Sanction',next_step:'Sanction Decision',decision_locked:true});
   expect(accepted.loan_number).toMatch(/^AF\d{7}$/);
   const issued=await json(await api.get(lan));
   expect(issued).toMatchObject({loan_number:accepted.loan_number,status:'ACTIVE'});
   expect(await json(await api.post(credit+'/final-approval',{data:approval}))).toMatchObject({loan_number:issued.loan_number});
   expect((await json(await api.get(lan))).id).toBe(issued.id);
-  const frozen=(await json(await api.get(credit))).final_approval;
-  expect(frozen.payload).toMatchObject({approved_amount:'250000',approved_tenure_months:24,annual_rate_pct:'26',loan_number:issued.loan_number});
+  const creditState=await json(await api.get(credit));
+  expect(creditState.step_state['Conditions Review']).toBe('Skipped');
+  expect(creditState.final_approval.payload).toMatchObject({approved_amount:'250000',approved_tenure_months:24,annual_rate_pct:'26',loan_number:issued.loan_number});
 
+  // Personal Loan explicitly skips Pre-Sanction. Do not force the case
+  // through Conditions Review; even a Pre-Sanction operator cannot restage it.
   await login(api,'PRESAN001');
-  const condition={description:'Synthetic condition for isolated Sanction handoff',condition_type:'SANCTION',
+  const condition={description:'Synthetic condition outside current step',condition_type:'SANCTION',
     owner_role:'SANCTION',due_stage:'Sanction Decision'};
-  const review={items:[condition],remarks:'Synthetic conditions review'};
+  const review={items:[condition],remarks:'Synthetic stale conditions request'};
   await login(request,'SM001');
   expect((await request.post(credit+'/conditions',{data:review})).status()).toBe(403);
-  const q=await json(await api.post(root+'/queries',{data:{subject:'Synthetic conditions query',
-    query_text:'Confirm the synthetic condition',assigned_role:'SM'}}),201);
-  expect((await api.post(credit+'/conditions',{data:review})).status()).toBe(409);
-  await json(await request.post(root+'/queries/'+q.id+'/respond',{data:{response_text:'Synthetic evidence confirmed'}}));
-  expect((await api.post(credit+'/conditions',{data:review})).status()).toBe(409);
-  await json(await api.post(root+'/queries/'+q.id+'/clear'));
-  expect(await json(await api.post(credit+'/conditions',{data:review}))).toMatchObject({count:1,next_step:'Sanction Decision'});
   expect((await api.post(credit+'/conditions',{data:review})).status()).toBe(409);
   await login(request,'DEMO_WORKFLOW001');
   const sanction=await json(await request.get('/api/los/post-sanction/cases/'+initial.id));

@@ -2022,3 +2022,45 @@ Scope: shared global navigation only, not full mobile case-stage or login redesi
   no role/access assignment or expansion performed. Full lead-to-payout
   actual MySQL/business acceptance, actual provider contracts and Windows
   local MySQL remain pending. No UAT/production or real provider calls.
+
+### Step 10 — Personal Loan final approval and Sanction allocation (2026-12-31)
+
+- Verified remote development 3d460ca29008dc9da60304fd78bfd4e65684c3f4
+  equals local base tree 44052f30452d72e1b58432471d42ca9dfcb78d75.
+  Hosted CI run 52961033166: Windows job 163973648345 passed;
+  isolated MySQL job 163973648047 failed (72 passed, 1 failed, 2.6m).
+  The corrected analyst-only negative role checks passed. The next
+  assertion observed actual APPROVED/decision_locked true/Sanction
+  Decision rather than expected Pre-Sanction Conditions Review.
+  Original SPEC defaults explicitly skip Pre-Sanction for Personal Loan;
+  loan_number_service already implements this. Correct live fixture,
+  assert Skipped step and stale conditions denial rather than change
+  the business routing. Subsequent LAN readback/replay/assignment
+  assertions were not reached in that hosted run.
+- E2E10-19: final approval previously relied on best-effort post-commit
+  allocation, so old assignee could remain if a team was missing or an
+  exception occurred before event insertion. The LAN transaction now
+  clears former owner and writes one PENDING allocation event for the
+  actual configured target, source Credit. Existing API middleware
+  drains the durable event; same-key replay leaves successor owner
+  intact. Existing valuation/legal route, approval matrix, allocation
+  eligibility and Conditions Review endpoint remain unchanged.
+  SQLite service tests cover direct Sanction, retained valuation route,
+  duplicate replay/new owner preservation, and rollback of LAN,
+  assignee change and event. Focused 7 passed (0.90s).
+- Full local verification: backend pytest 511 passed, 24 warnings,
+  8 subtests (53.35s); Vitest 308 passed / 47 files (13.29s);
+  Vite build passed (3.30s, existing bundle warning); Chromium fixture
+  Playwright 49 passed, 4 actual-MySQL skips (1.1m). JS syntax and live
+  collection 73 tests / 13 files pass. Restricted Ruff F821/F401
+  and compileall pass; full Ruff 597 findings (previous 598).
+  No local MySQL; new hosted actual-DB execution pending.
+- User explicitly deferred Agreement & Insurance to another session.
+  This increment stops at Sanction entry and does not alter legal
+  template, document generation, insurance or signing code. Further
+  independent Post-Ops/eNACH/QC/Disbursal fixture and actual-DB testing
+  remains possible without claiming continuous lead-to-payout.
+  Global Admin scope expansion not authorized; unchanged.
+  Vendor contracts, actual legal content and Windows local acceptance
+  remain open. No production or UAT deployment, real provider requests
+  or actual credit decisions. Development-only publication required.

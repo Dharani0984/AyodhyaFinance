@@ -2188,11 +2188,9 @@ def create_credit_workflow_router(actor_dependency):
             with database("los").connect() as connection:
                 current_stage = connection.execute(select(summary.c.stage, summary.c.sub_stage).where(
                     summary.c.application_id == application_id)).mappings().one()
-            try:
-                from app.modules.los.services.allocation_service import allocate_stage_entry
-                allocate_stage_entry(application_id, current_stage["stage"], "Credit", record["branch_id"], entered_at=stamp)
-            except Exception:
-                logger.exception("Stage allocation failed after final credit approval application_id=%s", application_id)
+            # The LAN transaction queued the actual stage entry. The API
+            # middleware processes the durable event, including on later
+            # requests if immediate processing cannot finish.
             result["stage"] = current_stage["stage"]
             result["next_step"] = current_stage["sub_stage"]
         return result

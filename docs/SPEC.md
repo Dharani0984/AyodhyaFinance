@@ -1390,3 +1390,22 @@ The isolated final Credit acceptance negative check uses the seeded
 analyst CAM maker, not SUPER01 (also seeded with CREDIT_MANAGER in
 branch 1). The test must verify both inbox and final-decision denial
 without expanding roles or changing production policy.
+
+### Step 10 — Final Personal Loan approval and durable allocation
+
+The original Personal Loan default remains unchanged: final Credit approval
+issues the immutable LAN and proceeds directly to Sanction Decision, marking
+Conditions Review Skipped. Configured products with valuation/legal
+Pre-Sanction steps retain their existing route. Do not force a Personal Loan
+into Conditions Review for an acceptance test. The earlier Step 10 conditions
+review scenario remains applicable only to a case that actually enters that
+stage.
+
+The final approval/LAN transaction now clears the previous stage assignee
+and writes one pending allocation event for the resolved actual target stage,
+with Credit as source, together with stage/history and LAN. Reuse the existing
+post-response allocation worker. If immediate allocation is unavailable,
+the saved event remains pending, and a Credit owner is not inherited as the
+Sanction operator. Replayed identical allocation-event keys must not reset a
+new stage owner. Existing configured team eligibility, approval matrix and
+maker-checker gates remain unchanged.
