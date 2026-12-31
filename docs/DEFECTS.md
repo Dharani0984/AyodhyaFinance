@@ -673,3 +673,15 @@ general atomicity certification.
 | E2E10-12 | Medium | Prior live KYC acceptance ended at Screening. | CI run 52950581177 verified the previously added KYC test (71 browser tests passed). Expanded actual-DB test to mock screening referral, query gates and Credit CAM handoff; expanded test awaits new hosted execution. |
 | E2E10-13 | High | Query Clearance state was committed before stage transition; a failed transition could leave a false completion/referral. | Final clearance writes and stage move now share the transaction, with step/evidence/query rechecks; rollback regression passed using SQLite real route. |
 | E2E10-14 | High | CAM manual bureau/eligibility values could otherwise erase a stored Pre-Ops referral or a different deviation type could select another approval authority. | Server-owned referral rule in preview/submit and downstream blockers, fixed BUREAU type in CAM UI, real-route wrong-type/missing-authority/maker approval denials and independent checker regression. No general risk-policy change or historical case conversion. |
+
+### Step 10 — Pre-Sanction → Sanction allocation and query gates
+
+| ID | Severity | Reproduction | Status |
+| --- | --- | --- | --- |
+| E2E10-12 | Medium | Expanded KYC screening/referral practice case previously awaiting hosted execution. | Hosted run 52953503406, MySQL job 163948636713: 71 passed, including expanded mock REFER and query-gated CAM handoff. No real provider call. |
+| E2E10-15 | High | Completing Pre-Sanction Conditions Review changed the stage using history_row but retained the old Credit/Pre-Sanction assignee and did not schedule Sanction allocation. The Sanction submission endpoint requires the assigned owner. | Clear prior assignee and create the existing allocation outbox entry atomically with completion, condition revisions and stage history. SQLite actual-route regression verifies persisted event and replay rejection; new actual MySQL scenario pending. |
+| E2E10-16 | High | Conditions Review could progress with an open/responded query, a missing configured stage edge, or a stale concurrent request. | Lock case and recheck stage/step/status/assignment and outstanding queries, require the configured edge, then write. SQLite regression checks denied requests leave conditions/state/outbox unchanged. Actual MySQL acceptance pending. |
+
+Full lead-to-payout, approved legal templates and live providers remain
+open. No historical case restaging, automatic business approval or
+change to production settings in this increment.

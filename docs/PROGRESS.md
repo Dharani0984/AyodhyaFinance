@@ -1939,3 +1939,47 @@ Scope: shared global navigation only, not full mobile case-stage or login redesi
   provider contracts, actual full lead-to-payout and Windows local
   MySQL remain open. No UAT/production deployment, no actual credit
   decision or provider request.
+
+### Step 10 — final Credit approval acceptance and Sanction allocation (2026-12-31)
+
+- Verified remote development 99cb062ec5bcca924848e1a9bc80ee609b1bef49
+  equals local base tree 4b8fb8c300a19232baea2be206563bed0e7a2216.
+  Hosted run 52953503406 both Windows and isolated MySQL jobs succeeded.
+  MySQL job 163948636713: 71 browser tests passed (2.4m), including
+  expanded KYC practice mock retry/REFER, query gates and CAM handoff.
+  Not continuous lead-to-payout or external provider acceptance.
+- Fix E2E10-15/E2E10-16: Conditions Review used history_row to change
+  stage but retained the preceding stage owner and failed to request
+  Sanction allocation. It also lacked transactional query/route guards.
+  Take existing Credit state and case locks; compare live stage, step,
+  status, entry timestamp and assignment; block open/responded/reopened
+  queries and absent configured edge. Condition revisions, completion,
+  stage/history, resetting assignee and one allocation outbox event
+  are committed together. Reuse existing middleware allocation worker.
+  No change to configured authority, conditions policy or historic cases.
+- Actual SQLite route tests: 14 passed (3.44s), including the new test
+  which checks role denial, OPEN/RESPONDED/missing edge rollback,
+  condition revision, one pending allocation event and replay denial.
+  Final focused test rerun after lint cleanup: 1 passed (1.08s).
+- Added isolated MySQL E2E on the separate existing CM approval practice
+  case (not a continuation of the KYC or branch-5 lead). Only in the
+  isolated test DB, approve existing synthetic matrix via policy
+  checker if necessary. Verify no LAN before final approval, Super Admin
+  denial, one active LAN on replay, frozen terms, query denial at
+  Pre-Sanction, clearance and handoff to configured Sanction owner.
+  Stops at Sanction Decision; no synthetic or real legal document
+  issuance or sanction approval in this scenario. JS syntax and
+  live collection: 72 tests in 13 files; new live test is not executed
+  locally and requires the next hosted MySQL run.
+- Full local pytest 509 passed, 24 warnings, 8 subtests (75.68s);
+  Vitest 306 passed / 47 files (19.34s); build passed (4.14s,
+  existing bundle warning); Chromium 158 fixture Playwright 48 passed,
+  4 actual-MySQL skips (1.3m). Restricted Ruff F821/F401 and compileall
+  pass, full Ruff 598 findings (unchanged from previous base).
+  Pre/post NUL/BOM integrity scan and verified development-only push.
+- Open: latest hosted acceptance for this increment; actual full CAM
+  approval and Sanction through payout across all scenarios; approved
+  LD-14 blank editable legal source/mappings, corrected Kotak form and
+  mapping, SignDesk and Easebuzz contracts; Windows local MySQL.
+  No business documents requested for this technical scope; no real
+  loan approval, provider request or UAT/production deployment.

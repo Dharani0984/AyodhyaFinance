@@ -1,5 +1,5 @@
 """Route-level CAM regression tests using the real FastAPI handlers and SQLite."""
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timezone
 from types import SimpleNamespace
 
 from fastapi import FastAPI
@@ -43,7 +43,13 @@ def _test_api(monkeypatch, eligibility_pass=True, database_path=None):
         Column("assigned_at", DateTime)]
     schemas[("los", "allocation_assignments")] = [Column("id", Integer, primary_key=True), Column("application_id", Integer),
         Column("stage_code", String), Column("status", String), Column("team_id", Integer), Column("assigned_user_id", Integer)]
-    schemas[("los", "credit_conditions")] = [Column("id", Integer, primary_key=True), Column("application_id", Integer)]
+    schemas[("los", "credit_conditions")] = [Column("id", Integer, primary_key=True), Column("application_id", Integer),
+        Column("condition_type", String), Column("description", String), Column("owner_role", String),
+        Column("due_stage", String), Column("status", String), Column("source_template_code", String),
+        Column("created_by", Integer), Column("created_at", DateTime)]
+    schemas[("los", "allocation_stage_events")] = [Column("id", Integer, primary_key=True),
+        Column("event_key", String, unique=True), Column("application_id", Integer), Column("stage_code", String),
+        Column("source_stage", String), Column("created_at", DateTime), Column("result", String), Column("details", JSON)]
     schemas[("los", "loan_numbers")] = [Column("id", Integer, primary_key=True), Column("application_id", Integer)]
     schemas[("los", "loan_number_counters")] = [Column("id", Integer, primary_key=True)]
     schemas[("los", "credit_approval_chain")] = [Column("id", Integer, primary_key=True), Column("application_id", Integer),
@@ -52,7 +58,8 @@ def _test_api(monkeypatch, eligibility_pass=True, database_path=None):
         Column("started_at", DateTime), Column("decided_at", DateTime), Column("decision", String),
         Column("remarks", String), Column("details", JSON)]
     schemas[("los", "credit_approval_delegations")] = [Column("id", Integer, primary_key=True)]
-    schemas[("los", "application_queries")] = [Column("id", Integer, primary_key=True)]
+    schemas[("los", "application_queries")] = [Column("id", Integer, primary_key=True),
+        Column("application_id", Integer), Column("status", String)]
     schemas[("los", "credit_decisions")] = [Column("id", Integer, primary_key=True),
         Column("application_id", Integer), Column("decision_type", String), Column("decision", String),
         Column("payload", JSON), Column("status", String), Column("version", Integer),
@@ -552,3 +559,55 @@ def test_legacy_deviation_review_can_complete_without_blockers(monkeypatch,tmp_p
     result=client.post("/api/los/credit/cases/8/deviations/complete",json={})
     assert result.status_code==200,result.text
     assert result.json()["next_step"]=="Recommendation"
+
+
+def test_conditions_review_gates_and_queues_sanction_allocation(monkeypatch, tmp_path):
+    client, tables, _, _, engine = _test_api(monkeypatch, database_path=tmp_path/"presanction.sqlite")
+    summary = tables[("los", "los_summary")]
+    conditions = tables[("los", "credit_conditions")]
+    queries = tables[("los", "application_queries")]
+    workflow = tables[("los", "workflow_master")]
+    events = tables[("los", "allocation_stage_events")]
+    state = tables[("los", "credit_workflow_state")]
+    monkeypatch.setattr(cam_api, "list_workflow_templates", lambda *_args: [])
+    stamp = datetime.now(UTC).replace(tzinfo=None)
+    with engine.begin() as connection:
+        connection.execute(summary.update().values(stage="Pre-Sanction", sub_stage="Conditions Review",
+            status="Credit approved", assignee_user_id=7))
+        connection.execute(state.update().values(decision_locked_at=stamp,
+            step_state={"Conditions Review": "In Progress"}))
+        connection.execute(conditions.insert().values(application_id=8, description="Prior synthetic condition",
+            status="OPEN"))
+        connection.execute(queries.insert().values(application_id=8, status="OPEN"))
+        connection.execute(workflow.insert().values(id=1, configuration={}))
+    data = {"items": [{"description": "Synthetic evidence", "condition_type": "SANCTION",
+        "owner_role": "SANCTION", "due_stage": "Sanction Decision"}], "remarks": "Reviewed synthetic evidence"}
+    endpoint = "/api/los/credit/cases/8/conditions"
+    assert client.post(endpoint, json=data).status_code == 403
+    monkeypatch.setattr(cam_api, "role_codes", lambda *_args: {"PRESANCTION"})
+    for status in ("OPEN", "RESPONDED", "CLEARED"):
+        with engine.begin() as connection:
+            connection.execute(queries.update().values(status=status))
+        result = client.post(endpoint, json=data)
+        assert result.status_code == 409, result.text
+        assert ("queries" if status != "CLEARED" else "not configured") in result.json()["detail"]
+        with engine.connect() as connection:
+            assert connection.scalar(select(conditions.c.status)) == "OPEN"
+            assert connection.scalar(select(summary.c.stage)) == "Pre-Sanction"
+            assert connection.scalar(select(events.c.id)) is None
+            assert connection.scalar(select(state.c.step_state)) == {"Conditions Review": "In Progress"}
+    with engine.begin() as connection:
+        connection.execute(workflow.update().values(configuration={"allowed_stage_transitions": [
+            {"from": "Pre-Sanction", "to": "Sanction"}]}))
+    result = client.post(endpoint, json=data)
+    assert result.status_code == 200, result.text
+    assert result.json()["next_step"] == "Sanction Decision"
+    assert client.post(endpoint, json=data).status_code == 409
+    with engine.connect() as connection:
+        row = connection.execute(select(summary)).mappings().one()
+        assert (row["stage"], row["sub_stage"], row["assignee_user_id"]) == ("Sanction", "Sanction Decision", None)
+        assert connection.execute(select(conditions.c.status).order_by(conditions.c.id)).scalars().all() == ["SUPERSEDED", "OPEN"]
+        event = connection.execute(select(events)).mappings().one()
+        assert (event["stage_code"], event["source_stage"], event["result"]) == ("Sanction", "Pre-Sanction", "PENDING")
+        assert event["event_key"] == f"8:Sanction:{row['stage_entered_at'].isoformat()}"
+        assert connection.scalar(select(state.c.step_state)) == {"Conditions Review": "Completed"}

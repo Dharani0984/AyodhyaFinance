@@ -469,3 +469,69 @@ test('isolated MySQL KYC practice enforces consent, checks and referral handoff 
   expect(routed.completed_steps).toContain('Query Clearance');
   expect((await clearance()).status()).toBe(409);
 });
+
+// Exercise the seeded CM approval practice application only in the disposable DB.
+// Use the normal policy checker and role-specific endpoints, never a provider.
+test('isolated MySQL final Credit approval issues one LAN and routes conditions to Sanction owner',async({page,request})=>{
+  test.skip(process.env.LOS_E2E!=='1','Requires isolated MySQL');
+  const login=async(api,identifier)=>{
+    const response=await api.post('/api/login',{data:{identifier,password:process.env.DEMO_EMPLOYEE_PASSWORD}});
+    expect(response.status(),await response.text()).toBe(200);
+    return response.json();
+  };
+  const json=async(response,status=200)=>{
+    expect(response.status(),await response.text()).toBe(status);
+    return response.json();
+  };
+  const api=page.request;
+  await login(api,'CREDITMGR001');
+  const root='/api/branches/1/cases/APP-CREDIT-APPROVAL-CM-001';
+  const initial=await json(await api.get(root));
+  expect(initial).toMatchObject({stage:'Credit',sub_stage:'Credit Approval',loan_number:null});
+  const credit='/api/los/credit/cases/'+initial.id;
+  const lan='/api/los/credit/loan-numbers/by-application/'+initial.id;
+  const approval={decision:'APPROVE',comment:'Isolated synthetic final Credit acceptance',validity_days:30};
+  expect((await api.get(lan)).status()).toBe(404);
+  await login(request,'SUPER01');
+  expect((await request.post(credit+'/final-approval',{data:approval})).status()).toBe(403);
+  await login(request,'POLICYAPPROVER01');
+  const catalog=await json(await request.get('/api/policies',{params:{product_code:'PERSONAL_EMPLOYEE'}}));
+  const rows=catalog.items.filter(row=>row.policy_key==='credit_approval_authority_matrix');
+  if(!rows.some(row=>row.status==='APPROVED')){
+    const draft=rows.find(row=>row.status==='DRAFT_PENDING_APPROVAL');
+    expect(draft).toBeTruthy();
+    expect((await api.post(credit+'/final-approval',{data:approval})).status()).toBe(409);
+    await json(await request.post('/api/policies/'+draft.id+'/approve',{data:{remarks:'Isolated seeded authority matrix test only'}}));
+  }
+  const accepted=await json(await api.post(credit+'/final-approval',{data:approval}));
+  expect(accepted).toMatchObject({status:'APPROVED',stage:'Pre-Sanction',next_step:'Conditions Review',decision_locked:true});
+  expect(accepted.loan_number).toMatch(/^AF\d{7}$/);
+  const issued=await json(await api.get(lan));
+  expect(issued).toMatchObject({loan_number:accepted.loan_number,status:'ACTIVE'});
+  expect(await json(await api.post(credit+'/final-approval',{data:approval}))).toMatchObject({loan_number:issued.loan_number});
+  expect((await json(await api.get(lan))).id).toBe(issued.id);
+  const frozen=(await json(await api.get(credit))).final_approval;
+  expect(frozen.payload).toMatchObject({approved_amount:'250000',approved_tenure_months:24,annual_rate_pct:'26',loan_number:issued.loan_number});
+
+  await login(api,'PRESAN001');
+  const condition={description:'Synthetic condition for isolated Sanction handoff',condition_type:'SANCTION',
+    owner_role:'SANCTION',due_stage:'Sanction Decision'};
+  const review={items:[condition],remarks:'Synthetic conditions review'};
+  await login(request,'SM001');
+  expect((await request.post(credit+'/conditions',{data:review})).status()).toBe(403);
+  const q=await json(await api.post(root+'/queries',{data:{subject:'Synthetic conditions query',
+    query_text:'Confirm the synthetic condition',assigned_role:'SM'}}),201);
+  expect((await api.post(credit+'/conditions',{data:review})).status()).toBe(409);
+  await json(await request.post(root+'/queries/'+q.id+'/respond',{data:{response_text:'Synthetic evidence confirmed'}}));
+  expect((await api.post(credit+'/conditions',{data:review})).status()).toBe(409);
+  await json(await api.post(root+'/queries/'+q.id+'/clear'));
+  expect(await json(await api.post(credit+'/conditions',{data:review}))).toMatchObject({count:1,next_step:'Sanction Decision'});
+  expect((await api.post(credit+'/conditions',{data:review})).status()).toBe(409);
+  await login(request,'DEMO_WORKFLOW001');
+  const sanction=await json(await request.get('/api/los/post-sanction/cases/'+initial.id));
+  expect(sanction).toMatchObject({stage:'Sanction',sub_stage:'Sanction Decision',
+    loan_number:issued.loan_number,approved_credit_terms:{amount:'250000',tenure_months:24,annual_interest_rate:'26'}});
+  expect(sanction.assignee_user_id).toBe(sanction.actor_id);
+  expect((await json(await request.get(root))).assignee_user_id).toBe(sanction.actor_id);
+  // No legal documents, SignDesk calls or actual customer sanction are produced.
+});

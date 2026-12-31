@@ -34,6 +34,7 @@ from app.shared.events.contracts import (
     CREDIT_APPROVED, CREDIT_APPROVED_VERSION, CreditApprovedV1,
     NOTIFICATION_REQUESTED, NOTIFICATION_REQUESTED_VERSION, NotificationRequestedV1,
 )
+from app.modules.los.services.application_queries import lock_query_case, require_no_blocking_queries
 from app.modules.los.services.credit_rules import (
     authority_for_amount, calculate_foir, can_access_assigned_credit_case, can_access_credit_queue, choose_analyst,
     approval_action_result, credit_approval_chain, credit_approver_is_independent,
@@ -1865,6 +1866,18 @@ def create_credit_workflow_router(actor_dependency):
                 "description": description, "condition_type": condition_type,
                 "owner_role": owner_role, "due_stage": due_stage})
         with database("los").begin() as connection:
+            current_state = state_row(connection, application_id)
+            current = lock_query_case(connection, summary, application_id)
+            if any(current[key] != record[key] for key in
+                   ("stage", "sub_stage", "status", "stage_entered_at", "assignee_user_id")):
+                raise HTTPException(409, "Application workflow state changed; refresh and retry")
+            require_no_blocking_queries(connection, table("los", "application_queries"), application_id)
+            master = table("los", "workflow_master")
+            workflow = connection.scalar(select(master.c.configuration).where(master.c.id == 1)) or {}
+            edges = {(item.get("from"), item.get("to")) for item in
+                     workflow.get("allowed_stage_transitions", []) if isinstance(item, dict)}
+            if ("Pre-Sanction", "Sanction") not in edges:
+                raise HTTPException(409, "Workflow transition Pre-Sanction → Sanction is not configured")
             connection.execute(conditions.update().where(conditions.c.application_id == application_id,
                 conditions.c.status == "OPEN").values(status="SUPERSEDED"))
             for item in normalized:
@@ -1872,14 +1885,22 @@ def create_credit_workflow_router(actor_dependency):
                     condition_type=item["condition_type"], description=item["description"],
                     owner_role=item["owner_role"], due_stage=item["due_stage"],
                     source_template_code=item["template_code"], status="OPEN", created_by=user, created_at=now()))
-            current_state = state_row(connection, application_id)
             step_state = dict(current_state.get("step_state") or {})
             step_state["Conditions Review"] = "Completed"
             connection.execute(state.update().where(state.c.application_id == application_id).values(
                 step_state=step_state, updated_at=now()))
-            history_row(connection, user, record, "CONDITIONS_REVIEWED", to_stage="Sanction", to_step="Sanction Decision",
+            entered = history_row(connection, user, record, "CONDITIONS_REVIEWED", to_stage="Sanction", to_step="Sanction Decision",
                 status="Awaiting Sanction", remarks=data.remarks,
                 details={"conditions": normalized})
+            # A Pre-Sanction assignee is not automatically a Sanction owner.
+            # Queue the existing allocation worker atomically with this transition.
+            connection.execute(summary.update().where(summary.c.application_id == application_id).values(
+                assignee_user_id=None))
+            events = table("los", "allocation_stage_events")
+            connection.execute(events.insert().values(
+                event_key=f"{application_id}:Sanction:{entered.isoformat()}",
+                application_id=application_id, stage_code="Sanction", source_stage="Pre-Sanction",
+                created_at=entered, result="PENDING", details={"branch_id": record["branch_id"]}))
         audit(user, record, "CONDITIONS_REVIEWED", new_value={"conditions": normalized}, reason=data.remarks, request=request)
         return {"count": len(normalized), "next_step": "Sanction Decision"}
 

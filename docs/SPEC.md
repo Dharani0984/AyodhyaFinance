@@ -1355,3 +1355,21 @@ transport. A separate SQLite real-route test covers CAM preview/draft,
 wrong-type and missing-authority denial, independent approval and
 recommendation progression. Hosted real-MySQL full CAM approval and
 continuous lead-to-payout are still pending.
+
+### Step 10 — Pre-Sanction to Sanction workflow handoff
+
+Completing Conditions Review requires the existing authorized
+Pre-Sanction role, unchanged valid condition input, the current case
+stage/step/status/assignment under lock, no outstanding OPEN, RESPONDED
+or REOPENED queries, and the configured Pre-Sanction → Sanction edge.
+The condition revisions, completion state, history, new stage and
+pending allocation event commit together. Clear the old assignee at
+stage entry: the existing allocation worker selects an eligible
+Sanction owner or leaves the case for allocation review. It must not
+inherit a Credit/Pre-Sanction owner by accident. No change to condition
+content policy, final Credit authority, or maker-checker rules.
+The new isolated DB acceptance test uses the seeded CM approval case
+and the existing synthetic authority matrix via the normal policy
+checker; it asserts no LAN before approval, one LAN on approval/replay,
+locked terms, query gates, and the configured Sanction owner. It stops
+at Sanction Decision, not approval, document issuance or signing.
