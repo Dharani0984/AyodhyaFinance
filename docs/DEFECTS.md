@@ -702,3 +702,14 @@ change to production settings in this increment.
 
 Agreement/Insurance module explicitly deferred by user to a separate session.
 No changes to template, signing, insurance or document issuance logic.
+
+### Step 10 — MOCK eNACH and fallback controls
+
+| ID | Severity | Reproduction | Status |
+| --- | --- | --- | --- |
+| E2E10-18/19 | High | Previous hosted rerun required for Personal Loan final approval, role denial, LAN replay and allocation. | Run 52963901789: Windows test job 163983172774 and isolated MySQL job 163983173030 both succeeded; MySQL browser suite 73 passed (2.1m). No continuous lead-to-payout or vendor acceptance claimed. |
+| E2E10-20 | High | Legacy Post-Ops case without a pinned owner could allow a different authorized officer to register, refresh or request fallback, including when unassigned. | Require current assignment matching actor and pinned owner if present; recheck locked state. Real-route tests exercise wrong officer, unassigned and legacy assigned cases; UI regression covers blocked actions. |
+| E2E10-21 | High | Failed mandate fallback could be submitted against another account reference or approved after signed terms or the failed attempt changed. | Store binding to failed MOCK reference, EMI, schedule digest and masked suffix; validate before request and approval. Reject/resubmit old unbound pending requests; no automatic approval or historical rewrite. Regression covers wrong suffix, stale EMI/reference, same-maker denial and independent rejection/resubmission. |
+
+Agreement & Insurance remains deferred. New actual-DB verification of these
+changes and real Easebuzz integration remain pending.

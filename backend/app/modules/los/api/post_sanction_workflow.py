@@ -2092,6 +2092,25 @@ def create_post_sanction_router(actor_dependency):
         digest = hashlib.sha256(json.dumps(schedule, sort_keys=True, default=str).encode()).hexdigest()
         return emi, digest
 
+    def require_mandate_owner(record, user, state):
+        # Older cases may not carry a pinned Sanction workflow owner.
+        # Such cases still require an actual current assignment.
+        owner = (state.get("sanction") or {}).get("workflow_owner_id") or record.get("assignee_user_id")
+        if not owner or record.get("assignee_user_id") != owner or int(user) != int(owner):
+            raise HTTPException(403, "Only the assigned workflow owner may act.")
+
+    def failed_mandate_binding(record, state):
+        mandate = state.get("enach") or {}
+        emi, schedule_hash = mandate_terms(state)
+        bank = mandate_bank(record)
+        if (mandate.get("status") != "FAILED" or mandate.get("mode") != "MOCK"
+                or not mandate.get("mandate_reference") or mandate.get("schedule_hash") != schedule_hash
+                or mandate.get("approved_emi") != str(emi)
+                or (bank["last_four"] and mandate.get("account_last4") != bank["last_four"])):
+            raise HTTPException(409, "Failed mandate evidence is outdated. Request correction before continuing.")
+        return {"mandate_reference": mandate["mandate_reference"], "schedule_hash": schedule_hash,
+                "approved_emi": str(emi), "account_last4": mandate.get("account_last4")}
+
     def advance_mandate(connection, record, user, state, mandate, fallback, remarks):
         steps = dict(state.get("step_state") or {})
         steps.update({"eNACH Mandate": "Completed", "Pre-disbursement Clearance": "In Progress"})
@@ -2102,7 +2121,7 @@ def create_post_sanction_router(actor_dependency):
     @router.post("/cases/{application_id}/enach")
     def create_enach(application_id: int, data: ENachInput, request: Request, user: int = Depends(actor_dependency)):
         record=case_record(application_id,user);guard(record,user,"eNACH Mandate")
-        require_pinned_owner(record, user)
+        require_mandate_owner(record, user, read_state(application_id) or {})
         if not enach_mock_enabled():
             raise HTTPException(409, "Easebuzz live transport is not configured. Use explicitly enabled MOCK only with test cases.")
         if data.fallback_mode:
@@ -2133,6 +2152,7 @@ def create_post_sanction_router(actor_dependency):
             if any(current.get(key) != state.get(key) for key in ("enach", "fallback_payment", "agreement", "esign")):
                 raise HTTPException(409, "Mandate or agreement changed; refresh before retrying.")
             require_query_clearance(connection, record)
+            require_mandate_owner(record, user, current)
             result = register_enach_mandate({"idempotency_key": f"{application_id}:nach:{attempt_no}:{uuid.uuid4().hex}",
                 "account_reference": "TEST-" + account_reference[-4:], "approved_emi": str(emi)}, outcome="pending")
             timestamp = now().isoformat()
@@ -2150,12 +2170,13 @@ def create_post_sanction_router(actor_dependency):
     def refresh_enach(application_id: int, data: ENachRefreshInput, request: Request, user: int = Depends(actor_dependency)):
         record = case_record(application_id, user)
         guard(record, user, "eNACH Mandate")
-        require_pinned_owner(record, user)
+        require_mandate_owner(record, user, read_state(application_id) or {})
         if not enach_mock_enabled():
             raise HTTPException(409, "Easebuzz status retrieval is not configured. No live request was sent.")
         with database("los").begin() as connection:
             state = ensure_state(connection, record, user)
             require_query_clearance(connection, record)
+            require_mandate_owner(record, user, state)
             old = state.get("enach") or {}
             if old.get("mode") != "MOCK" or old.get("mandate_reference") != data.mandate_reference:
                 raise HTTPException(409, "The test attempt changed. Refresh the case before checking status.")
@@ -2194,7 +2215,7 @@ def create_post_sanction_router(actor_dependency):
     @router.post("/cases/{application_id}/enach/fallback")
     def request_enach_fallback(application_id: int, data: ENachInput, request: Request, user: int = Depends(actor_dependency)):
         record = case_record(application_id, user); guard(record, user, "eNACH Mandate")
-        require_pinned_owner(record, user)
+        require_mandate_owner(record, user, read_state(application_id) or {})
         if not enach_mock_enabled():
             raise HTTPException(409, "Fallback testing requires an explicitly enabled MOCK environment.")
         evidence = str(data.fallback_details.get("evidence_reference") or "").strip()
@@ -2203,15 +2224,18 @@ def create_post_sanction_router(actor_dependency):
         with database("los").begin() as connection:
             state = ensure_state(connection, record, user)
             require_query_clearance(connection, record)
+            require_mandate_owner(record, user, state)
             if (state.get("enach") or {}).get("status") != "FAILED":
                 raise HTTPException(409, "A failed mandate is required before requesting fallback.")
-            mandate_terms(state)
+            binding = failed_mandate_binding(record, state)
+            if data.account_reference.strip()[-4:] != binding["account_last4"]:
+                raise HTTPException(422, "The fallback reference must match the failed mandate account digits.")
             previous = state.get("fallback_payment") or {}
             if previous.get("status") == "PENDING":
                 raise HTTPException(409, "A fallback approval is already pending.")
             fallback = {"mode": data.fallback_mode, "status": "PENDING", "evidence_reference": evidence,
                         "maker_id": user, "remarks": data.remarks, "requested_at": now().isoformat(),
-                        "previous": previous or None}
+                        "mandate_binding": binding, "previous": previous or None}
             connection.execute(state_table().update().where(state_table().c.application_id == application_id).values(
                 fallback_payment=fallback, updated_by=user, updated_at=now()))
         audit_action(user, record, "ENACH_FALLBACK_REQUESTED", request, new=fallback)
@@ -2235,8 +2259,13 @@ def create_post_sanction_router(actor_dependency):
             fallback = dict(fallback, status="APPROVED" if data.approve else "REJECTED", checker_id=user,
                             checked_at=now().isoformat(), checker_remarks=data.remarks)
             if data.approve:
+                if fallback.get("mandate_binding") != failed_mandate_binding(record, state):
+                    raise HTTPException(409, "Fallback evidence changed or is incomplete. Reject and submit a new request after correction.")
                 advance_mandate(connection, record, user, state, state["enach"], fallback, data.remarks)
             else:
+                current = lock_query_case(connection, table("los", "los_summary"), application_id)
+                if any(current[key] != record[key] for key in ("stage", "sub_stage", "status", "stage_entered_at", "assignee_user_id")):
+                    raise HTTPException(409, "Application workflow state changed; refresh and retry")
                 connection.execute(state_table().update().where(state_table().c.application_id == application_id).values(
                     fallback_payment=fallback, updated_by=user, updated_at=now()))
         audit_action(user, record, "ENACH_FALLBACK_" + fallback["status"], request, new=fallback)

@@ -431,6 +431,18 @@ it('keeps a pending eNACH fallback read-only for its maker',async()=>{
   expect(screen.getByRole('button',{name:'Reject fallback'}).disabled).toBe(true);
 });
 
+it('allows a different officer to reject but not approve an old unbound fallback',async()=>{
+  const record={...base,actor_id:9,assignee_user_id:8,stage:'Post-Ops',sub_stage:'eNACH Mandate',roles:['POSTOPS'],flow:{stages:[{label:'Post-Ops',steps:[{label:'eNACH Mandate',owner_role:'POSTOPS'}]}]},
+    state:{sanction:{workflow_owner_id:8},agreement:{schedule:{emi:'879.16'}},esign:{status:'SUCCESS'},enach:{status:'FAILED'},fallback_payment:{mode:'PDC',status:'PENDING',maker_id:8}},enach_configuration:{mock_ready:true}};
+  const request=vi.fn(async path=>path.endsWith('/options')?{}:record);
+  render(<PostSanctionWorkspace request={request} applicationId={13} stage="Post-Ops" step="eNACH Mandate" session={{role_codes:['POSTOPS']}}/>);
+  fireEvent.change(await screen.findByLabelText('Decision remarks'),{target:{value:'Review evidence'}});
+  const approve=screen.getByRole('button',{name:'Approve fallback'});
+  expect(approve.disabled).toBe(true);
+  expect(description(approve)).toMatch(/Reject the old unbound fallback/);
+  expect(screen.getByRole('button',{name:'Reject fallback'}).disabled).toBe(false);
+});
+
 it('never offers another payout when the existing test payout is uncertain',async()=>{
   const record={...base,actor_id:8,assignee_user_id:8,stage:'Disbursal',sub_stage:'Payout (UTR)',roles:['POSTOPS'],
     flow:{stages:[{label:'Disbursal',steps:[{label:'Payout (UTR)',owner_role:'POSTOPS'}]}]},
@@ -554,10 +566,10 @@ it('prefills masked KYC bank details and checks the same pending test mandate',a
   await waitFor(()=>expect(request).toHaveBeenCalledWith('/los/post-sanction/cases/13/enach/refresh',{mandate_reference:'NACH-TEST',remarks:'Check test authorization status'},'POST'));
 });
 
-it('does not let another Post-Ops officer initiate a pinned mandate',async()=>{
-  const record={...base,actor_id:9,assignee_user_id:8,stage:'Post-Ops',sub_stage:'eNACH Mandate',roles:['POSTOPS'],
+it.each([['pinned',8,8],['legacy assigned',null,8],['unassigned',null,null]])('does not let another Post-Ops officer initiate a %s mandate',async(_label,pinned,assignee)=>{
+  const record={...base,actor_id:9,assignee_user_id:assignee,stage:'Post-Ops',sub_stage:'eNACH Mandate',roles:['POSTOPS'],
     flow:{stages:[{label:'Post-Ops',steps:[{label:'eNACH Mandate',owner_role:'POSTOPS'}]}]},
-    state:{sanction:{workflow_owner_id:8},agreement:{schedule:{emi:'879.16'}},esign:{status:'SUCCESS'}},
+    state:{sanction:{workflow_owner_id:pinned},agreement:{schedule:{emi:'879.16'}},esign:{status:'SUCCESS'}},
     enach_configuration:{mock_ready:true,bank:{name:'Test Bank',last_four:'1234'}}};
   const request=vi.fn(async path=>path.endsWith('/options')?{}:record);
   render(<PostSanctionWorkspace request={request} applicationId={13} stage="Post-Ops" step="eNACH Mandate" session={{role_codes:['POSTOPS']}}/>);

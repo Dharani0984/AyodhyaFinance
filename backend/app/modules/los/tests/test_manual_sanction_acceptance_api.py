@@ -707,14 +707,49 @@ def test_manual_signed_copies_and_stage_transition(monkeypatch, tmp_path, agreem
     if scenario == "RESTORE":
         with engine.begin() as c:
             c.execute(products.update().values(configuration={"integration_mock":{"enach":"failed"}}))
+        with engine.begin() as c:
+            pinned_sanction=c.execute(select(state.c.sanction)).scalar_one()
+            legacy_sanction={key:value for key,value in pinned_sanction.items() if key!="workflow_owner_id"}
+            c.execute(state.update().values(sanction=legacy_sanction))
+        assert client.post(base+"/enach",headers={"X-User":"8"},json=body).status_code == 403
+        with engine.begin() as c:
+            c.execute(summary.update().values(assignee_user_id=None))
+        assert client.post(base+"/enach",headers=headers,json=body).status_code == 403
+        with engine.begin() as c:
+            c.execute(summary.update().values(assignee_user_id=5))
         mandate=register_and_refresh(body, "FAILED")
         assert client.post(base+"/enach",headers=headers,json=body).status_code == 409
         mandate=register_and_refresh({**body,"retry":True}, "FAILED")
         assert len(mandate.json()["attempts"]) == 2
-        fallback=client.post(base+"/enach/fallback",headers=headers,json={**body,"fallback_mode":"PDC","fallback_details":{"evidence_reference":"TEST-PDC"}})
+        fallback_body={**body,"fallback_mode":"PDC","fallback_details":{"evidence_reference":"TEST-PDC"}}
+        checker={"X-User":"9"}
+        decision={"approve":True,"remarks":"Reviewed"}
+        assert client.post(base+"/enach/fallback",headers={"X-User":"8"},json=fallback_body).status_code == 403
+        assert client.post(base+"/enach/fallback",headers=headers,json={**fallback_body,"account_reference":"TEST-9999"}).status_code == 422
+        fallback=client.post(base+"/enach/fallback",headers=headers,json=fallback_body)
         assert fallback.status_code == 200, fallback.text
-        assert client.post(base+"/enach/fallback/decision",headers=headers,json={"approve":True,"remarks":"Reviewed"}).status_code == 403
-        assert client.post(base+"/enach/fallback/decision",headers={"X-User":"9"},json={"approve":True,"remarks":"Reviewed"}).status_code == 200
+        saved=fallback.json()
+        assert saved["mandate_binding"]["mandate_reference"] == mandate.json()["mandate_reference"]
+        assert client.post(base+"/enach/fallback/decision",headers=headers,json=decision).status_code == 403
+        with engine.begin() as c:
+            old_agreement=c.execute(select(state.c.agreement)).scalar_one()
+            old_mandate=c.execute(select(state.c.enach)).scalar_one()
+            c.execute(state.update().values(agreement=dict(old_agreement,schedule=dict(old_agreement["schedule"],emi="999"))))
+        assert client.post(base+"/enach/fallback/decision",headers=checker,json=decision).status_code == 409
+        with engine.begin() as c:
+            c.execute(state.update().values(agreement=old_agreement,enach=dict(old_mandate,mandate_reference="NACH-STALE")))
+        assert client.post(base+"/enach/fallback/decision",headers=checker,json=decision).status_code == 409
+        with engine.begin() as c:
+            c.execute(state.update().values(enach=old_mandate,fallback_payment={key:value for key,value in saved.items() if key!="mandate_binding"}))
+        assert client.post(base+"/enach/fallback/decision",headers=checker,json=decision).status_code == 409
+        with engine.connect() as c:
+            assert c.execute(select(summary.c.sub_stage)).scalar_one()=="eNACH Mandate"
+            assert c.execute(select(state.c.fallback_payment)).scalar_one()["status"]=="PENDING"
+        assert client.post(base+"/enach/fallback/decision",headers=checker,json={**decision,"approve":False}).status_code == 200
+        assert client.post(base+"/enach/fallback",headers=headers,json=fallback_body).status_code == 200
+        assert client.post(base+"/enach/fallback/decision",headers=checker,json=decision).status_code == 200
+        with engine.begin() as c:
+            c.execute(state.update().values(sanction=pinned_sanction))
     else:
         if scenario == "EXTERNAL":
             with engine.begin() as c:

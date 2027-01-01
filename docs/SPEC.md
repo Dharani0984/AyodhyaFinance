@@ -1409,3 +1409,24 @@ the saved event remains pending, and a Credit owner is not inherited as the
 Sanction operator. Replayed identical allocation-event keys must not reset a
 new stage owner. Existing configured team eligibility, approval matrix and
 maker-checker gates remain unchanged.
+
+### Step 10 — MOCK eNACH ownership and fallback evidence
+
+Only the assigned workflow owner may register, refresh or request fallback
+for a test mandate. Legacy cases without a pinned owner still require an
+actual current assignee matching the caller; unassigned cases do not permit
+these writes. A pinned owner must also match the current assignment. Recheck
+ownership after locking workflow state and the case. The independent checker
+retains the existing branch and authorized role gates and cannot be the maker.
+
+PDC/SI fallback requires a failed MOCK mandate with the current signed EMI,
+schedule digest and the verified KYC account suffix where available. The
+request account suffix must match the failed attempt; bind the request to
+its reference, EMI, schedule digest and masked suffix. At approval compare
+that saved binding with current failed evidence before advancing. Old pending
+requests without a binding cannot be approved; an authorized independent
+checker may reject them and the owner may submit a fresh request. Rejection
+must still recheck workflow state/assignment and may resolve a pending
+request even when a query is open. Existing approved historical records are
+not rewritten. No new vendor transport, legal document, insurance or
+production behavior is introduced.

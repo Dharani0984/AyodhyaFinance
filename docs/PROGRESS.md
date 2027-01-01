@@ -2064,3 +2064,36 @@ Scope: shared global navigation only, not full mobile case-stage or login redesi
   Vendor contracts, actual legal content and Windows local acceptance
   remain open. No production or UAT deployment, real provider requests
   or actual credit decisions. Development-only publication required.
+
+### Step 10 — MOCK eNACH and fallback evidence (2026-12-31)
+
+- Verified development base 2d42a614d9c5e4014463971690ba807018748bca
+  and matching local tree 6b264cdc6e92cdfa16a185f63b0144d506752b0f.
+  Hosted run 52963901789 for that base: Windows test job 163983172774
+  succeeded; isolated MySQL job 163983173030 succeeded (73 passed, 2.1m).
+  This resolves the previous final Credit fixture failure and validates
+  the new LAN and actual Sanction routing/assignment assertions.
+- E2E10-20: require current assigned owner for MOCK eNACH registration,
+  status refresh and fallback creation, including legacy cases without
+  pinned owner. Reject unassigned and wrong officer writes; recheck
+  ownership after locks. Frontend controls match server assignment gates.
+- E2E10-21: bind fallback to the failed MOCK attempt's reference, signed
+  EMI, schedule digest and masked account suffix. Reject mismatched
+  request reference and stale evidence before approval. An independent
+  checker can reject unbound legacy pending requests, and assigned owner
+  can submit a new bound request. Rejection also locks and rechecks case
+  workflow state. No retroactive modification to approved historical
+  records. Existing independent approval role/branch gates remain.
+- Focused actual-route SQLite test file 15 passed (6.68s); focused
+  PostSanctionWorkspace Vitest 83 passed. Full backend 511 passed,
+  24 warnings, 8 subtests (49.90s); full Vitest 311 passed / 47 files
+  (10.89s); Vite build passed (3.06s, existing chunk-size warning);
+  fixture Chromium Playwright 49 passed, 4 actual-MySQL skips (1.1m).
+  Live collection 73 tests / 13 files. Restricted Ruff F821/F401 and
+  compileall pass; full Ruff 597 existing findings. Text source integrity
+  565 tracked text files pass. New hosted MySQL run pending.
+- Agreement & Insurance module explicitly deferred by user; no changes to
+  its legal wording, generation, signing or insurance logic. No global
+  Admin expansion, actual Easebuzz provider integration, UAT/production
+  deployment or live requests. Actual-DB coverage of new eNACH guards,
+  continuous lead-to-payout and Windows local user acceptance remain open.
