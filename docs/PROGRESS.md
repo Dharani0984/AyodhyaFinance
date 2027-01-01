@@ -2489,3 +2489,19 @@ passed, 136 warnings. No UAT or production deployment.
   Credit/Pre-Sanction browser regression repeated after preserving case
   deadline detail. Actual Windows/MySQL acceptance and live document
   generation remain pending. No backend changes or production deployment.
+
+### 2027-01-01 — compact internal query dialogs (UI-15)
+
+- Case Query tab is list-first, with live pending/total count, query text,
+  status badges and an empty state. Raise query and Respond open native
+  dialogs; Application and Pre-Ops raise actions reuse the same component.
+  Existing payloads, authorization, clear/reopen actions and workflow rules
+  are unchanged.
+- Dialogs preserve drafts on failure, prevent duplicate submissions, close
+  on success and restore focus. Verified Escape, required fields, exact
+  request payload, status/count updates and bounds at 1366, 1920, 1015 and
+  390px using browser fixtures; reviewed desktop dialog screenshot.
+- Production build passed (existing bundle size warning). Vitest 334 passed
+  / 53 files; full fixture Playwright 56 passed, 4 live MySQL tests skipped.
+  Actual Windows/MySQL acceptance remains pending. No backend changes or
+  production deployment.

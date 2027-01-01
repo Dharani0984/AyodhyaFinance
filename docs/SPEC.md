@@ -1707,3 +1707,15 @@ step state compactly. Step details opens the remaining case identity,
 assignment date and due-date information. Native detail dialogs support
 Escape, focus restoration, responsive bounds and internal table scrolling;
 opening/closing does not reset working forms or alter approval guards.
+
+#### Compact internal query workspace (UI-15)
+Keep the Query tab independent of workflow sub-stage tabs. Show the actual
+query list first, with pending (not cleared) and total counts, status and an
+empty state. Raise query opens a compact accessible modal; the canonical
+case Query tab also uses a modal for Respond. Application and Pre-Ops query
+creation use the shared modal. Retain the existing fields, assignment roles,
+links, due dates, validation, permissions, and API payloads. Preserve the
+entered draft on failed save, prevent duplicate submissions while saving, and
+close on confirmed save or explicit cancellation. Restore focus on close;
+support Escape and responsive two-column/one-column form layouts. Existing
+clear/reopen actions and backend authorization remain unchanged.

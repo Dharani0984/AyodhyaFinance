@@ -73,10 +73,11 @@ test('isolated MySQL seed permits Hyderabad BM login and shows the assigned lead
   await expect(nav.getByRole('button',{name:/Bank Summary/})).toBeVisible();
   await expect(page.getByText(/Application · Due/)).toBeVisible();
   await page.getByText(/Query inbox .*Raise a query/).click();
+  await page.getByRole('button',{name:'Raise query',exact:true}).click();
   await page.getByLabel('Question',{exact:true}).fill('Please confirm the address');
   await page.getByLabel('Due date and time').fill('2030-10-20T10:30');
   const opened=page.waitForResponse(r=>r.url().endsWith('/queries')&&r.request().method()==='POST');
-  await page.getByRole('button',{name:'Raise query',exact:true}).click();
+  await page.getByRole('dialog',{name:'Raise query'}).getByRole('button',{name:'Raise query',exact:true}).click();
   const raised=await opened;
   expect(raised.status(),await raised.text()).toBe(201);
   const queryUrl=raised.url()+'/'+(await raised.json()).id;

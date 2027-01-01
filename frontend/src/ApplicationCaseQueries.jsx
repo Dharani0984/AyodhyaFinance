@@ -1,4 +1,5 @@
 import React,{useEffect,useState} from 'react';
+import QueryFormDialog from './QueryFormDialog.jsx';
 import {formatDate} from './formatters';
 
 const queryRoles=['SM','BM','PREOPS','CREDIT','PRESANCTION','SANCTION','POSTOPS','QC','DISBURSEMENT'];
@@ -25,8 +26,10 @@ export default function ApplicationCaseQueries({request,branch,number,documents=
       setNotice(message);
       setRevision(value=>value+1);
       await onChanged?.();
+      return true;
     } catch(e) {
       setState(current=>({...current,error:e.message||'Could not save the query.'}));
+      return false;
     } finally {
       setPending(false);
     }
@@ -35,21 +38,19 @@ export default function ApplicationCaseQueries({request,branch,number,documents=
   const visible=state.path===path?state.items:null;
   const error=state.path===path?state.error:'';
   return <section className="panel entry application-stage-form">
-    <h2>Internal queries</h2>
-    <form className="form-grid" onSubmit={e=>{
+    <div className="section-title"><h2>Internal queries</h2><QueryFormDialog busy={pending} errorText={error} onSubmit={e=>{
       e.preventDefault();const form=e.currentTarget;const data=Object.fromEntries(new FormData(form));
-      update(path,{subject:data.subject,assigned_role:data.assigned_role,
+      return update(path,{subject:data.subject,assigned_role:data.assigned_role,
         linked_document_id:data.linked_document_id?Number(data.linked_document_id):null,
         query_text:data.query_text,due_at:data.due_at?new Date(data.due_at).toISOString():null},
-      'Query raised.',()=>form.reset());
+      'Query raised.');
     }}>
       <label>Subject<input name="subject" minLength="2" maxLength="160" required/></label>
       <label>Assign to role<select name="assigned_role">{queryRoles.map(role=><option key={role}>{role}</option>)}</select></label>
       <label>Linked document<select name="linked_document_id"><option value="">None</option>{documents.filter(doc=>doc.canonical_id).map(doc=><option key={doc.canonical_id} value={doc.canonical_id}>{doc.file_name}</option>)}</select></label>
       <label>Due date<input name="due_at" type="datetime-local" required/></label>
       <label className="field-wide">Query<textarea name="query_text" required minLength="2" maxLength="2000"/></label>
-      <button className="accent" type="submit" disabled={pending}>Raise query</button>
-    </form>
+    </QueryFormDialog></div>
     {error&&<p role="alert">{error}</p>}
     {!visible&&<button type="button" onClick={()=>setRevision(value=>value+1)} disabled={pending}>{error?'Retry loading queries':'Refresh queries'}</button>}
     {notice&&<p role="status">{notice}</p>}

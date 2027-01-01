@@ -1,5 +1,6 @@
 import React,{useState} from 'react';
 import {applicationErrorToast,mapApplicationFieldErrors} from './applicationFieldErrors';
+import QueryFormDialog from './QueryFormDialog.jsx';
 import {useToast} from './WorkflowUI';
 
 export function Clock({clock,label}) {
@@ -36,18 +37,20 @@ export default function ApplicationQueries({detail,tab,roles,request,refresh,par
       if(form.isConnected)form.reset();
       notify('success','Query updated.');
       await refresh();
+      return true;
     } catch(error) {
       const fields=mapApplicationFieldErrors(error);
       setErrors({id,fields});
       notify('error',applicationErrorToast(fields)||error.message);
       form.elements.namedItem(Object.keys(fields)[0])?.focus();
+      return false;
     } finally {setBusy(false);}
   }
   const hint=(field,id)=>errors.id===id&&<small className="application-field-error">{errors.fields?.[field]}</small>;
   return <details className="panel entry">
     <summary>Query inbox ({pending.length} pending) · Raise a query</summary>
     {pending.length>0&&<p>Sales Submission is paused until every query is cleared.</p>}
-    <form className="form-grid" onSubmit={e=>save(e)}>
+    <QueryFormDialog busy={busy} onSubmit={e=>save(e)}>
       <label>Query type<select value={kind} onChange={e=>setKind(e.target.value)}>
         <option>Clarification</option><option>Data</option><option>Document</option>
       </select></label>
@@ -61,8 +64,7 @@ export default function ApplicationQueries({detail,tab,roles,request,refresh,par
       <label>Assign to<select name="assigned_role"><option>BM</option><option>SM</option></select>{hint('assigned_role')}</label>
       <label>Due date and time<input name="due_at" type="datetime-local" required/>{hint('due_at')}</label>
       <label>Question<textarea name="query_text" minLength={2} maxLength={2000} required/>{hint('query_text')}</label>
-      <button disabled={busy}>Raise query</button>
-    </form>
+    </QueryFormDialog>
     {busy&&<span role="status">Saving query…</span>}
     {queries.map(q=><article key={q.id}>
       <strong>{q.subject} · {q.status}</strong>

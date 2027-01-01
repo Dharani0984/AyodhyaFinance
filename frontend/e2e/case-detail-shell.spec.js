@@ -308,3 +308,61 @@ test('long case identifiers and return dialog remain reachable without clipping 
   }
   expect(pageErrors).toEqual([]);
 });
+
+
+test('internal query list uses a compact responsive editor and preserves query requests',async({page})=>{
+  await page.setViewportSize({width:1366,height:768});
+  await openCaseFixture(page);
+  const posted=[];
+  let rows=[];
+  await page.route('**/api/branches/1/cases/APP-DEMO-003/queries',async route=>{
+    if(route.request().method()==='POST'){
+      const payload=route.request().postDataJSON();posted.push(payload);
+      rows=[{id:8,...payload,status:'OPEN',permissions:{respond:true,clear:false,reopen:false}}];
+      return route.fulfill({status:201,contentType:'application/json',body:JSON.stringify(rows[0])});
+    }
+    return route.fulfill({contentType:'application/json',body:JSON.stringify(rows)});
+  });
+  await page.getByRole('navigation',{name:'Workflow step tabs'}).getByRole('button',{name:'Query',exact:true}).click();
+  const panel=page.locator('.internal-query-panel');
+  const trigger=panel.getByRole('button',{name:'Raise query',exact:true});
+  await expect(panel.getByText('No internal queries on this application.')).toBeVisible();
+  await expect(panel.getByLabel('Subject')).toHaveCount(0);
+  for(const [width,height] of [[1366,768],[1920,1080],[1015,760],[390,720]]){
+    await page.setViewportSize({width,height});
+    await trigger.click();
+    const dialog=page.getByRole('dialog',{name:'Raise query'});
+    await expect(dialog.getByLabel('Subject')).toBeFocused();
+    await dialog.getByLabel('Subject').fill('Temporary query');
+    const bounds=await dialog.boundingBox();
+    expect(bounds.x).toBeGreaterThanOrEqual(0);
+    expect(bounds.y).toBeGreaterThanOrEqual(0);
+    expect(bounds.x+bounds.width).toBeLessThanOrEqual(width+1);
+    expect(bounds.y+bounds.height).toBeLessThanOrEqual(height+1);
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth)).toBe(true);
+    await page.screenshot({path:test.info().outputPath('query-dialog-'+width+'.png')});
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    await expect(trigger).toBeFocused();
+  }
+  await page.setViewportSize({width:1366,height:768});
+  await trigger.click();
+  const dialog=page.getByRole('dialog',{name:'Raise query'});
+  await expect(dialog.getByLabel('Subject')).toHaveValue('');
+  await dialog.getByLabel('Subject').fill('Confirm employer');
+  await dialog.getByLabel('Assign to role').selectOption('CREDIT');
+  await dialog.getByLabel('Linked field').fill('field-employer_name');
+  await dialog.getByLabel('Linked document').selectOption('44');
+  await dialog.getByLabel('Due date').fill('2030-01-02T10:30');
+  await dialog.getByLabel('Query',{exact:true}).fill('Confirm updated evidence.');
+  await dialog.getByRole('button',{name:'Raise query',exact:true}).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(panel.getByText('Confirm employer')).toBeVisible();
+  await expect(panel.getByText('Confirm updated evidence.')).toBeVisible();
+  await expect(panel.getByText('1 pending · 1 total')).toBeVisible();
+  await expect(panel.getByRole('button',{name:'Clear',exact:true})).toHaveCount(0);
+  expect(posted).toHaveLength(1);
+  expect(posted[0]).toMatchObject({subject:'Confirm employer',assigned_role:'CREDIT',linked_field:'field-employer_name',linked_document_id:44,query_text:'Confirm updated evidence.'});
+  expect(Number.isNaN(Date.parse(posted[0].due_at))).toBe(false);
+  await page.screenshot({path:test.info().outputPath('query-list-1366.png')});
+});
