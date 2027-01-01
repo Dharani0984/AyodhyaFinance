@@ -2097,3 +2097,119 @@ Scope: shared global navigation only, not full mobile case-stage or login redesi
   Admin expansion, actual Easebuzz provider integration, UAT/production
   deployment or live requests. Actual-DB coverage of new eNACH guards,
   continuous lead-to-payout and Windows local user acceptance remain open.
+
+### Active Customer Acceptance correction (31 Dec 2026)
+
+Historical implementation notes and test counts below are from the earlier
+branch; see the development integration verification at the end of this file.
+- Audit: fixed-pack generation was exposed only on the document review tab;
+  Customer Acceptance still had the old layout. The renderer still read
+  approved section content from the template master.
+- Both views now show compact generation, review and manual signing in one
+  screen; the existing upload/acceptance API is reused. Existing legacy
+  signing in progress is preserved. A release-owned, digest-checked format
+  loader is available without template-master lookup when the approved
+  sources are installed. No source legal text was invented or shipped.
+- Tests: full pytest 583 passed, 8 subtests passed, 136 warnings (117.73s);
+  subsequent focused consolidated tests 22 passed (including the additional
+  release-only lookup regression). Final Vitest 271 passed in 48 files;
+  build passed with existing chunk warning. Ruff F401/F821 passed; full
+  Ruff still reports existing broad findings (627). Seven targeted
+  Playwright cases failed at Chromium launch, not at assertions. Actual
+  viewport checks, Windows/MySQL, final legal format generation and vendor
+  signing remain unverified. No migration or UAT/production deployment.
+
+### Final two-row Sanction screen (1 Jan 2027)
+Audit: code already had fixed consolidated issuance, preserved issue history,
+and manual upload acceptance; UI still exposed a separate re-issue toggle and
+optional standalone KFS. The active screen now has one Generate Sanction Order
+action and a compact table, with one inline original-review attestation, per-PDF
+physical signing/stamp evidence and previous issue links. Case revision changes
+block review/upload until regeneration. API regression covers a fresh issue after
+a data change, old signed copy rejection even after history reset, and automatic
+Post-Ops transition only after current signed outputs exist.
+User confirmed they will supply the blank approved Loan Agreement PDF/Word and
+corrected insurer-approved blank form; do not release sample customer data or
+unconfirmed legal text. Digital signing of this pack remains not enabled.
+
+Verification: full backend pytest 584 passed, 8 subtests passed, 136 warnings
+(98.35s); focused manual Sanction API 13 passed. Frontend 272 passed in 48 files,
+focused Sanction suite 53 passed, final build passed with existing chunk warning.
+Ruff F401/F821 passed; full Ruff retains 627 pre-existing findings.
+Playwright targeted 7 cases failed at browser launch; retry using the OS
+Chromium wrapper failed because its executable was absent, and browser download
+also failed. Actual three-width visual checks, Windows/MySQL and real provider
+transactions remain unverified. No migration, UAT or production deployment.
+
+### LAP / insurance prefill source inventory (2027-01-01)
+
+Extracted the supplied LAP RAR privately, processed all 18 Word files and
+inventoried 61 insurance input groups without copying sample values. Reused
+source-bound Word converter, added LAP-specific reviewed row mappings and a
+development/test local case reader using existing LOS context. Synthetic source
+run filled 40 Word occurrences and 18 insurance fields; remaining Word
+occurrences 1,143, insurance unmapped 27/manual 16. No sample or customer
+document bytes committed. See docs/LAP_DOCUMENT_FIELD_MAPPING.md for user action
+list. Main LAP agreement, blank approved PL agreement and corrected insurance
+form are pending; source review does not enable Sanction issuance.
+
+Verification of final review changes: full backend pytest 588 passed, 8 subtests
+passed (136 warnings); focused review tests 8 passed. Frontend 272 passed,
+production build passed (existing chunk-size warning). Changed Python files pass
+Ruff; full repository Ruff still reports 675 existing findings. Playwright
+post-sanction suite 7 failures at browser launch because Chromium is unavailable;
+desktop widths, real Windows/MySQL case review and final document layout
+remain unverified. No UAT/production deployment.
+
+### Personal Loan release gate and local field review (2027-01-01)
+
+Extended the existing private review CLI to PL sources without duplicating the
+LAP path. Inventory-only run against 14 Word documents and the insurance source
+counted all sections LD-01 through LD-13 plus declarations, 770 Word occurrences
+(66 mapped occurrences, 704 require review), and 61 insurer input groups. Reference
+PDF page count is 72; user confirmed that structure with case-dependent
+pagination and will provide the approved blank main agreement. Actual blank
+main agreement still required. No source
+customer data or signed reference bytes committed. The compact Sanction table
+shows actual page counts and refuses to use older template-master fallback for
+fresh consolidated issuance when the approved release is not installed. The
+existing manual upload and transition gates are unchanged.
+
+Local Windows PowerShell 5.1 inventory/real-case review (run from the repository
+root; put source files in a private-documents folder; use an authorized local
+administrator and the internal application ID, not an application number):
+
+    $env:ENVIRONMENT = "development"
+    $env:PYTHONPATH = "$PWD\backend;$PWD"
+    python -m scripts.review_lap_prefill .\private-documents\pl-source .\private-documents\insurance.html .\private-documents\pl-review --product PL --reference-pdf .\private-documents\reference.pdf
+    # For a real case, choose a new output folder and append:
+    # --application-id <internal-id> --employee-id <admin-id>
+
+The local report is review-only; do not send it to SignDesk. No migration or
+deployment required for these changes.
+
+Verification: full frontend 272 passed (48 files); production build passed
+(existing chunk warning). Focused PL/LAP source and consolidated document tests
+32 passed. Changed Python files pass F821/F401; full Ruff has 675 pre-existing
+findings. Playwright post-sanction 7 failed before navigation because the
+Chromium executable is absent. Desktop visual checks, local Windows/MySQL
+real-case prefill and final live signing remain unverified.
+Final backend suite after the source-mapping changes: 590 passed, 8 subtests
+passed, 136 warnings. No UAT or production deployment.
+
+### Development-only LOS integration (2027-01-01)
+
+- Ported the reviewed fixed Sanction generation, manual-signing and source
+  prefill changes onto development head c82710ec, preserving its dashboard
+  modernization, eNACH, QC and disbursal controls. No LMS-specific code is
+  included, no LMS history rewritten and no database migration required.
+- Verified full backend: 519 passed, 8 subtests passed, 24 warnings.
+  Full frontend on the final development base: 323 passed (50 files);
+  Vite build passed (existing chunk-size warning). Changed Python files
+  passed Ruff F821/F401; broad Ruff check reports 640 findings.
+- Targeted Playwright: 14 failed before navigation because Chromium's
+  executable was missing; installation was attempted and failed. Actual
+  visual checks at 1366, 1536 and 1920 pixels, Windows/MySQL, real-case
+  prefill and final signing remain unverified.
+- No filled customer sample or unapproved legal format is included.
+  Pending final blank agreement, corrected insurer form and vendor contract.

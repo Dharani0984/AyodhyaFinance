@@ -898,3 +898,18 @@ button,input,select{border-radius:6px}
 .policy-detail-dialog .section-title,.branch-source-preview .section-title,.policy-form-actions{flex-wrap:wrap}
 .policy-form-actions .action-block-reason{flex-basis:100%}
 @media(max-width:600px){.policy-detail-dialog,.branch-source-preview{max-height:calc(100dvh - 32px)}}
+
+/* Fixed loan pack: one action and two document rows, no separate review screen. */
+.fixed-sanction-toolbar{display:flex;flex-wrap:wrap;align-items:flex-start;gap:12px;margin-block:12px}
+.fixed-sanction-toolbar label{flex:0 1 230px;min-width:0}
+.fixed-sanction-toolbar .guarded-action{align-self:start}
+.fixed-sanction-table{width:100%;min-width:620px;table-layout:fixed}
+.fixed-sanction-table th:nth-child(1){width:22%}
+.fixed-sanction-table th:nth-child(2){width:17%}
+.fixed-sanction-table th:nth-child(3){width:36%}
+.fixed-sanction-table th:nth-child(4){width:13%}
+.fixed-sanction-table td{vertical-align:top;overflow-wrap:anywhere}
+.fixed-sanction-table td small,.fixed-sanction-table td a{display:block;margin-block:4px}
+.fixed-upload{display:grid;gap:5px;min-width:0}
+.fixed-upload input[type=file]{width:100%;min-width:0}
+.fixed-original-review{margin-block:12px}

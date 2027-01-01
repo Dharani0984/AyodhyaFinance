@@ -713,3 +713,73 @@ No changes to template, signing, insurance or document issuance logic.
 
 Agreement & Insurance remains deferred. New actual-DB verification of these
 changes and real Easebuzz integration remain pending.
+
+### Active Sanction screen correction
+- Fixed: the prior simplified generation controls were only shown in the
+  document-review tab, while the active Customer Acceptance tab displayed
+  legacy signing controls. Both views now use one compact fixed-pack screen
+  for eligible Personal/Employee cases. Current signatures, vendor requests
+  and accepted historical files are preserved.
+- Open: reviewed blank LD-14 agreement content, final approved mappings and
+  insurer form; without them or existing approved content, generation must
+  remain blocked. Release-owned format loading now bypasses template master
+  lookup when the reviewed release is installed. This does not establish
+  legal approval or verify live SignDesk signing/ retrieval.
+- Open: Chromium executable missing; desktop and browser workflow checks
+  must be rerun on an equipped machine. Windows/MySQL and actual vendor
+  signing/payout remain unverified.
+
+### Compact Sanction regeneration and stale evidence
+- Fixed: separate KFS toggle, multiple generation/re-issue controls and
+  separate review panel conflicted with the final two-document requirement.
+  The active fixed-pack view now uses one generation button, a two-row table
+  and an explicit inline review attestation; the existing protected API is reused.
+- Fixed: a changed case revision could previously permit another review/upload
+  before the final acceptance check blocked the stale issue. Both now reject
+  stale consolidated issues before storing new evidence. Retired originals
+  and signed copies are checked by stored hash even if the active issue history
+  is reset by authorized case-data rework.
+- Unresolved dependencies: no blank approved main agreement LD-14 in supplied
+  source archive, insurer field alignment/approved mapping, consolidated
+  SignDesk execution contract. No legal source release payload is added;
+  actual PDF generation from final approved content remains unverified.
+
+### LAP / insurer source completion — open
+
+LAP archive includes LD-01 through LD-17 plus declarations; LD-14 is property
+declaration, not a main LAP agreement. Main approved LAP/PL agreement and
+corrected insurer-approved blank form remain missing. Review tool only: 40 of
+1,183 Word occurrences mapped using synthetic values; 1,143 require review,
+including legal/manual choices. Insurance: 18 mapped, 27 unmapped, 16 manual.
+Exact real-case values, property/security data source and insurer units/enums
+remain unverified; no release of incomplete templates. Field ownership and
+Windows local review procedure: docs/LAP_DOCUMENT_FIELD_MAPPING.md.
+
+### PL final signing pack — open source and vendor gates
+
+- Fixed new consolidated generation silently falling back to older approved
+  template-master rows when the reviewed format release is absent. Existing
+  issued PDFs and their signature/acceptance evidence are not modified.
+- 14 supplied blank Word files inventoried; 770 occurrences, of which 66 have
+  candidate data keys and 704 still require source/manual review. No actual
+  case values read in the inventory-only run. Insurance sample controls:
+  18 mapped candidates, 27 unmapped and 16 manual evidence groups.
+- The supplied filled reference has 72 pages (main agreement pages 38–72).
+  Final blank main agreement, approved insurer form
+  and full field/pagination review are outstanding. The user confirmed the
+  72-page reference structure with case-dependent pagination. Neither the filled legal
+  reference nor sample customer values may be used as reusable originals.
+- Consolidated digital signing remains blocked pending approved per-party
+  positions, stamp sequencing and signed-document status/download contract.
+  No synthetic provider response is accepted as a real signature.
+
+### Development integration verification (2027-01-01)
+
+- Open: actual browser validation at 1366, 1536 and 1920 pixels. All 14
+  targeted Playwright cases stopped before navigation; Chromium executable
+  absent and installation unavailable in this test environment.
+- Open: Windows/MySQL acceptance and live provider signing. The final
+  company-approved blank Agreement and corrected insurer form remain
+  required to enable new consolidated issuance.
+- Broad Ruff check reports 640 findings; changed-file F821/F401 passes.
+  Existing signed files and maker-checker validation are preserved.

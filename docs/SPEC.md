@@ -1430,3 +1430,98 @@ must still recheck workflow state/assignment and may resolve a pending
 request even when a query is open. Existing approved historical records are
 not rewritten. No new vendor transport, legal document, insurance or
 production behavior is introduced.
+
+### Single Sanction signing screen (Personal/Employee Loan)
+Both the document step and the active Customer Acceptance step use the same
+compact generation/review/upload screen. No product document mapping is
+required. Agreement includes KFS; already issued separate KFS remains in history.
+Insurance is issued only when applicable. The actual Customer Acceptance
+authorization, expiry, query, locked fees, schedule, original PDF digest,
+signer and stamp validation remain authoritative. Physical signing uses the
+existing attested upload endpoint and automatic acceptance; a blocked
+transition can be retried with the current saved evidence. Accepted or
+in-progress legacy signed/vendor cases retain their existing workflow.
+Consolidated eSign stays disabled with a reason until provider support is
+verified; no simulated signatures are represented as real.
+
+For code-owned approved sources, release engineering may package
+`backend/app/modules/documents/fixed_formats/EN/manifest.json` and the Telugu
+equivalent with reviewed blank legal files alongside each manifest. Release
+manifest fields: positive integer `version`, company `approval_reference`,
+and a `sections` array with `code`, `title`, `file`, `sha256`, and
+`required_fields`. Required agreement codes are LD-01, LD-02, LD-03, LD-04,
+LD-05, LD-14 (prefix ABFPL/PL/); include LD-06 for guarantee and KOTAK/MEMBERSHIP
+for insurance when applicable. Insurance PDF entries also require the complete
+`pdf_field_map`; HTML insurance requires explicit insurer replica approval.
+Only company-approved release assets may be installed; no sample customer
+data, unreviewed legal text or secrets. Source bytes and mapping metadata
+are bound to the issued section identity. Invalid or partial installed
+releases fail closed; when no release is installed, new consolidated issuance
+is blocked. Existing issued documents remain valid. Existing saved case values
+and all validation still apply. No legal format approval is implied by this
+code change. No actual approved release payload is included in this commit.
+
+### Final compact Sanction control
+For new Personal/Employee Loan consolidated issues, both the document view and
+actual Customer Acceptance show the same two-row table: Loan Agreement
+(including KFS and repayment schedule) and Insurance (only when elected).
+The single Generate Sanction Order button is always available to the authorized
+operator for an active unaccepted issue. It regenerates from approved terms
+and current case data with an audit reason; prior originals and signed files
+are retained, not overwritten. If a signed upload exists, regeneration requires
+operator confirmation. No separate-KFS choice or additional re-issue toggle is
+shown. The historic separate-KFS issue remains visible until replaced; other
+legacy active signing cases are preserved.
+
+Original PDF review is a single explicit in-place attestation after the
+operator has checked all issued originals against approved terms. The API
+records the existing review with the exact original hashes. Physical signing
+and stamp attestations are still required per document before upload. No
+independent second review screen and no SignDesk dependency for manual signing.
+All required signed uploads trigger the existing acceptance gate and Post-Ops
+transition. When a data revision differs from the issued pack, display Outdated
+and reject review or upload until fresh generation. Rejected or superseded
+signed/original hashes in the case-document repository cannot be re-uploaded
+as fresh signatures even if the previous issue was cleared by a data correction.
+Consolidated provider signing is not enabled until the vendor execution
+contract and approved form/positions are verified.
+
+### LAP source prefill review (non-issuable)
+
+Keep LAP and Personal/Employee formats separate. The local review utility in
+scripts/review_lap_prefill.py reuses the LOS saved document context, with explicit
+local development/test environment, active administrator, LAP product and locked
+fee snapshot checks. It binds only inspected, source-specific occurrences, leaves
+unconfirmed placeholders and manual evidence untouched, and writes private
+review-only HTML and status inventories (not an issue template). Insurance sample
+controls are inventoried without copying sample values or selecting consents.
+No workflow, legal approval, signed PDF, provider, or maker-checker gate changes.
+See docs/LAP_DOCUMENT_FIELD_MAPPING.md for per-document gaps and local commands.
+
+### Personal / Employee Loan final format readiness (2027-01-01)
+
+The active Sanction screen remains one Generate Sanction Order action, one
+signing-method selector and two document slots (Agreement including KFS, and
+Insurance when opted in). Show actual rendered PDF page counts. New consolidated
+generation must use the reviewed, immutable release-owned formats; absence of
+that release blocks preview/readiness/issuance with a plain reason, not a silent
+fallback to older template-master content. Existing issued originals and signed
+copies remain linked to their original evidence and are not migrated or altered.
+Earlier separate KFS issues remain visible for history and completion.
+
+The private prefill review CLI supports PL and LAP independently. It counts
+reference PDF pages without copying their content, and binds only inspected
+blank Word occurrences to saved case data. Future payout evidence, signature
+lines and consent selections are not inferred. Review output is not issuable.
+No fixed page count is asserted for a different case/party configuration without
+approved final source pagination. The user confirmed the supplied 72-page reference structure as the baseline;
+pagination may change with case data. No additional page is invented. The final blank agreement and insurer-approved
+form, field binding review and provider execution contract remain release gates.
+
+### Branch ownership
+
+LOS workflow fixes and shared LOS changes are published to development. LMS-only
+work belongs on lms; the entire LMS branch is not merged to apply a LOS fix.
+Existing development eNACH owner, QC and disbursement maker-checker controls
+remain in force. No branch history is rewritten and no UAT/production deployment
+is implied.

@@ -119,8 +119,9 @@ def run_style(run):
 
 
 class Review:
-    def __init__(self, code, bindings=None):
+    def __init__(self, code, bindings=None, row_candidates=None):
         self.code = code
+        self.row_candidates = ROW_CANDIDATES if row_candidates is None else row_candidates
         self.bindings = bindings or {}
         self.used_bindings = set()
         self.fields = []
@@ -136,14 +137,21 @@ class Review:
         text = "".join(part for part, _ in segments)
         # Record occurrences, not global string replacements. Every anonymous bullet
         # or optional bracketed legal clause is assigned a separate review reference.
-        anonymous_seen = False
+        anonymous_index = 0
         replacements = []
         for occurrence, match in enumerate(TOKEN.finditer(text), 1):
             token = match.group()
             suggestion = CANDIDATES.get(token)
-            if token == "[●]" and not anonymous_seen:
-                suggestion = candidate
-                anonymous_seen = True
+            anonymous = candidate
+            if isinstance(candidate, dict):
+                suggestion = candidate.get(token, suggestion)
+                anonymous = candidate.get("[●]")
+            if token == "[●]":
+                if isinstance(anonymous, tuple):
+                    suggestion = anonymous[anonymous_index] if anonymous_index < len(anonymous) else None
+                elif anonymous_index == 0:
+                    suggestion = anonymous
+                anonymous_index += 1
             ref = f"{self.code}-p{self.paragraphs:04d}-{occurrence:02d}"
             decision = self.bindings.get(ref)
             if decision:
@@ -223,7 +231,7 @@ class Review:
                     raise ValueError("Unsupported Word table column span.")
                 merge = node(props, "vMerge")
                 key = (col, span)
-                candidate = ROW_CANDIDATES.get(self.code, {}).get(previous)
+                candidate = self.row_candidates.get(self.code, {}).get(previous)
                 body = self.blocks(cell, f"{location}/row{row_number}/cell{cell_number}", candidate)
                 previous = " ".join("".join(t.text or "" for t in p.iter(W + "t")).strip()
                                     for p in cell.findall(W + "p")).strip()
@@ -269,19 +277,21 @@ class Review:
         return "".join(result)
 
 
-def review_source(path, code, mapping=None):
+def review_source(path, code, mapping=None, *, product="PL", row_candidates=None):
     """Return safe HTML and a source-bound occurrence inventory, never an issue template."""
+    if product not in {"PL", "LAP"}:
+        raise ValueError("Choose PL or LAP source product.")
     payload = path.read_bytes()
     if len(payload) > 15_000_000:
         raise ValueError("Word source exceeds the review size limit.")
     digest = sha256(payload).hexdigest()
     if mapping is not None and (mapping.get("source_sha256") != digest
-                                or mapping.get("doc_code") != f"ABFPL/PL/{code}"):
+                                or mapping.get("doc_code") != f"ABFPL/{product}/{code}"):
         raise ValueError("Field mapping belongs to a different Word source. Regenerate the inventory.")
     decisions = (mapping or {}).get("bindings", {})
     if not isinstance(decisions, dict) or any(not isinstance(value, dict) for value in decisions.values()):
         raise ValueError("Review bindings must be an object keyed by field reference.")
-    review = Review(code, decisions)
+    review = Review(code, decisions, row_candidates)
     with ZipFile(BytesIO(payload)) as archive:
         root = read_xml(archive, "word/document.xml")
         body = node(root, "body")
@@ -299,7 +309,7 @@ def review_source(path, code, mapping=None):
     review.warnings.add("Review conversion is not a pixel-identical Word/PDF replica.")
     review.warnings.add("Confirm all clauses, optional choices, signature space and dynamic schedule rows.")
     manifest = {"source": path.name, "source_sha256": digest,
-                "doc_code": f"ABFPL/PL/{code}", "language": "EN",
+                "doc_code": f"ABFPL/{product}/{code}", "language": "EN",
                 "status": "REVIEW_ONLY", "paragraphs": review.paragraphs, "tables": review.tables,
                 "fields": review.fields, "warnings": sorted(review.warnings)}
     fragment = (f'<section {MARKER}="true"><div class="review">REVIEW ONLY - NOT FOR SIGNING '

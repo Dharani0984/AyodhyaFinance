@@ -471,6 +471,12 @@ def create_post_sanction_router(actor_dependency):
                 raise
             credit_terms_error = exc.detail
         requires_stamp = not issued_sanction_documents(state) or any(doc.get("estamp", doc["category"] == "KFS") for doc in issued_sanction_documents(state))
+        sanction = state.get("sanction") or {}
+        refresh_required = False
+        if sanction.get("document_mode") == "CONSOLIDATED_PACK":
+            from app.modules.los.public import current_revision
+            refresh_required = sanction.get("pack_revision") != current_revision(application_id)
+
         return {"application_id": application_id, "application_number": record["application_number"],
             "branch_id": record["branch_id"], "actor_id": user,
             "product_code": record["product_code"], "product_name": record["product_name"],
@@ -484,6 +490,7 @@ def create_post_sanction_router(actor_dependency):
             "open_query_count": open_queries,
             "state": state, "issued_sanction_documents": issued_sanction_documents(state),
             "sanction_documents_reviewed": sanction_documents_reviewed(state),
+            "sanction_document_refresh_required": refresh_required,
             "sanction_execution_configuration": signdesk_configuration(record["product_code"], require_stamp=requires_stamp),
             "enach_configuration": {"mock_ready": enach_mock_enabled(), "live_ready": False,
                                     "bank": mandate_bank(record)}, "payout_configuration": {"mock_ready": payout_mock_ready()}, "conditions": [dict(row) for row in condition_rows],
@@ -680,6 +687,15 @@ def create_post_sanction_router(actor_dependency):
             raise HTTPException(503, message) from exc
         if (election or {}).get("id") != expected_id:
             raise HTTPException(409, "Insurance election changed. Re-issue the current approved documents before signing or clearance.")
+
+    def require_current_consolidated_issue(application_id, sanction):
+        if sanction.get("document_mode") != "CONSOLIDATED_PACK":
+            return
+        from app.modules.los.public import current_revision
+
+        if sanction.get("pack_revision") != current_revision(application_id):
+            raise HTTPException(409, "Case data changed. Generate Sanction Order again before signing.")
+        require_consolidated_election(application_id, sanction.get("pack_insurance_election_id"))
 
     def manual_pair(state, language):
         pair = execution_pair(state, language)
@@ -1124,6 +1140,7 @@ def create_post_sanction_router(actor_dependency):
             if (not sanction or sanction.get("customer_acceptance") or sanction.get("signdesk_execution")
                     or not sanction_documents_reviewed(current) or date.today() > date.fromisoformat(sanction["valid_until"])):
                 raise HTTPException(409, "Active reviewed sanction without a vendor request is required")
+            require_current_consolidated_issue(application_id, sanction)
             language = sanction.get("manual_document_language") or sanction.get("document_language") or document_language
             if document_language and document_language != language:
                 raise HTTPException(409, "Manual signing language is already locked")
@@ -1145,8 +1162,13 @@ def create_post_sanction_router(actor_dependency):
                 raise HTTPException(422, "Upload a signed version of a current reviewed PDF, not the original")
             superseded_hashes = {copy.get("sha256") for entry in sanction.get("document_issue_history") or []
                                  for copy in (entry.get("manual_signed_documents") or {}).values()}
-            if digest in superseded_hashes:
-                raise HTTPException(422, "This signed copy belongs to a superseded issue; sign the current reviewed PDF")
+            retired = connection.execute(select(documents.c.id).where(
+                documents.c.application_id == application_id,
+                documents.c.category.in_(("SANCTION_SIGNED_COPY", "SANCTION_ORDER", "KFS", "SANCTION_TEMPLATE")),
+                documents.c.sha256 == digest,
+                documents.c.review_status.in_(("SUPERSEDED", "REJECTED"))).limit(1)).first()
+            if digest in superseded_hashes or retired:
+                raise HTTPException(422, "This PDF belongs to a superseded or rejected issue; sign the current reviewed PDF")
             original = connection.execute(select(documents).where(
                 documents.c.id == source_id, documents.c.application_id == application_id
             ).with_for_update()).mappings().one_or_none()
@@ -1225,6 +1247,7 @@ def create_post_sanction_router(actor_dependency):
             sanction = dict(current.get("sanction") or {})
             if sanction.get("customer_acceptance"):
                 raise HTTPException(409, "Customer acceptance is already recorded")
+            require_current_consolidated_issue(application_id, sanction)
             try:
                 manifest = sanction_document_manifest(current)
             except ValueError as exc:

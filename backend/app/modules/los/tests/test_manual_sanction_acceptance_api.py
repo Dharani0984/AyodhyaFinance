@@ -155,7 +155,8 @@ def test_manual_signed_copies_and_stage_transition(monkeypatch, tmp_path, agreem
         with engine.begin() as c:
             sanction["schedule"] = schedule
             c.execute(state.update().values(sanction=sanction))
-        monkeypatch.setattr(los_public, "current_revision", lambda *_: 0)
+        revision = [0]
+        monkeypatch.setattr(los_public, "current_revision", lambda *_: revision[0])
         monkeypatch.setattr(los_public, "load_document_context", lambda *_: {})
         borrower = {"key": "borrower", "role": "Borrower", "name": "Test Borrower"}
         company = {"key": "company", "role": "Company", "name": "Test Officer"}
@@ -195,13 +196,50 @@ def test_manual_signed_copies_and_stage_transition(monkeypatch, tmp_path, agreem
             {str(doc["id"]):doc["sha256"] for doc in generated}, "remarks":"Reviewed approved terms"}).status_code == 200
         assert client.post(base+"/acceptance", json={"mode":"ESIGN","accepted_at":date.today().isoformat()+"T00:00:00",
             "document_language":"English","confirm_mock":True}).status_code == 409
-        def confirmed_upload(doc, reference=None):
+        def confirmed_upload(doc, reference=None, content=None):
             form = {"confirm_upload":"true","original_sha256":doc["sha256"]}
             if reference:
                 form["stamp_reference"] = reference
             return client.post(base+f"/sanction/documents/{doc['id']}/signed-copy?document_language=English",
-                data=form, files={"file":("signed.pdf",pdf("Signed "+doc["slot"]),"application/pdf")})
+                data=form, files={"file":("signed.pdf",content or pdf("Signed "+doc["slot"]),"application/pdf")})
         assert confirmed_upload(generated[0]).status_code == 422
+        additional_rows = 0
+        additional_issues = 0
+        if scenario == "CONSOLIDATED":
+            # A data correction makes the active issue outdated even before acceptance.
+            old_signed = pdf("Old physical agreement")
+            uploaded = confirmed_upload(generated[0], "TEST-STAMP", old_signed)
+            assert uploaded.status_code == 200, uploaded.text
+            old_signed_id = uploaded.json()["id"]
+            revision[0] = 1
+            assert confirmed_upload(generated[1]).status_code == 409
+            assert client.post(base+"/sanction/documents/review", json={"documents":
+                {str(doc["id"]):doc["sha256"] for doc in generated}, "remarks":"Reviewed stale issue"}).status_code == 409
+            plan["revision"] = 1
+            plan["documents"] = [rendered("agreement", codes, [borrower, company], stamp),
+                                 rendered("insurance", [INSURANCE_CODE], [borrower], None)]
+            fresh = client.post(path, json={"document_language":"English","separate_kfs":False,
+                                            "reissue_reason":"Regenerate after approved case data change"})
+            assert fresh.status_code == 200, fresh.text
+            old_docs, generated = generated, fresh.json()["documents"]
+            assert not {doc["id"] for doc in old_docs}.intersection(doc["id"] for doc in generated)
+            with engine.connect() as c:
+                assert c.execute(select(docs.c.review_status).where(docs.c.id==old_signed_id)).scalar_one() == "REJECTED"
+                assert c.execute(select(docs.c.id).where(docs.c.id==old_docs[0]["id"])).scalar_one() == old_docs[0]["id"]
+            assert client.post(base+"/sanction/documents/review", json={"documents":
+                {str(doc["id"]):doc["sha256"] for doc in generated}, "remarks":"Reviewed fresh issue"}).status_code == 200
+            assert confirmed_upload(generated[0], "TEST-STAMP", old_signed).status_code == 422
+            # The old signed row is also rejected if a correction cleared the issue history.
+            with engine.begin() as c:
+                saved = c.execute(select(state.c.sanction)).scalar_one()
+                history = saved.pop("document_issue_history")
+                c.execute(state.update().values(sanction=saved))
+            assert confirmed_upload(generated[0], "TEST-STAMP", old_signed).status_code == 422
+            with engine.begin() as c:
+                saved["document_issue_history"] = history
+                c.execute(state.update().values(sanction=saved))
+            additional_rows = len(old_docs) + 1
+            additional_issues = 1
         for doc in generated[:-1]:
             assert confirmed_upload(doc, "TEST-STAMP" if doc["estamp"] else None).status_code == 200
             with engine.connect() as c:
@@ -216,8 +254,8 @@ def test_manual_signed_copies_and_stage_transition(monkeypatch, tmp_path, agreem
             assert saved["esign"]["mode"] == "MANUAL"
             assert c.execute(select(summary.c.sub_stage)).scalar_one() == "eNACH Mandate"
             assert len(saved["sanction"]["customer_acceptance"]["signed_documents"]) == len(generated)
-            assert len(saved["sanction"]["document_issue_history"]) == 1
-            assert len(c.execute(select(docs)).all()) == 2+2*len(generated)
+            assert len(saved["sanction"]["document_issue_history"]) == 1+additional_issues
+            assert len(c.execute(select(docs)).all()) == 2+2*len(generated)+additional_rows
         # Simulate the separately tested allocation outbox restoring the same owner.
         monkeypatch.setattr(api, "role_codes", lambda user, *args: {"SANCTION", "POSTOPS"} if user == 5 else {"POSTOPS"})
         with engine.begin() as c:
