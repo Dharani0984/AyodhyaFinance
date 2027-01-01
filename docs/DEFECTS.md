@@ -559,3 +559,18 @@ MySQL and remaining stage/role/substep acceptance remain open.
 - Open: Chromium executable missing; desktop and browser workflow checks
   must be rerun on an equipped machine. Windows/MySQL and actual vendor
   signing/payout remain unverified.
+
+### Compact Sanction regeneration and stale evidence
+- Fixed: separate KFS toggle, multiple generation/re-issue controls and
+  separate review panel conflicted with the final two-document requirement.
+  The active fixed-pack view now uses one generation button, a two-row table
+  and an explicit inline review attestation; the existing protected API is reused.
+- Fixed: a changed case revision could previously permit another review/upload
+  before the final acceptance check blocked the stale issue. Both now reject
+  stale consolidated issues before storing new evidence. Retired originals
+  and signed copies are checked by stored hash even if the active issue history
+  is reset by authorized case-data rework.
+- Unresolved dependencies: no blank approved main agreement LD-14 in supplied
+  source archive, insurer field alignment/approved mapping, consolidated
+  SignDesk execution contract. No legal source release payload is added;
+  actual PDF generation from final approved content remains unverified.

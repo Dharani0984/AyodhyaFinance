@@ -123,10 +123,10 @@ for (const scenario of ['decision','postops','acceptance','fixed','mandate','qc'
       await page.setViewportSize({width,height:900});
       await expect(page.getByText('Loan Agreement',{exact:true})).toBeVisible();
       await expect(page.getByText('Insurance',{exact:true})).toBeVisible();
-      await expect(page.getByRole('button',{name:'Generate documents'})).toBeEnabled();
+      await expect(page.getByRole('button',{name:'Generate Sanction Order'})).toBeEnabled();
       expect(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth)).toBe(true);
     }
-    await page.getByRole('button',{name:'Generate documents'}).click();
+    await page.getByRole('button',{name:'Generate Sanction Order'}).click();
     await expect(page.getByText('Company-approved legal source is unavailable.').first()).toBeVisible();
     return;
   }

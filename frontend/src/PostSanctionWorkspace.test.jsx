@@ -514,8 +514,7 @@ it('issues the approved consolidated originals, not the review PDF',async()=>{
   const request=vi.fn(async(path,payload)=>payload?{status:'PENDING_REVIEW'}:path.endsWith('/options')?{}:
     path.includes('consolidated-readiness')?{ready:true,execution_enabled:true,message:'Ready to issue',slots:[]}:record);
   render(<PostSanctionWorkspace request={request} applicationId={13} stage="Sanction" step="Sanction Order + KFS" session={{role_codes:['SANCTION']}}/>);
-  expect(screen.queryByRole('button',{name:'Generate Sanction Order'})).toBeNull();
-  fireEvent.click(await screen.findByRole('button',{name:'Generate documents'}));
+  fireEvent.click(await screen.findByRole('button',{name:'Generate Sanction Order'}));
   await waitFor(()=>expect(request).toHaveBeenCalledWith('/los/post-sanction/cases/13/sanction/documents/consolidated-issue',
     {document_language:'English',separate_kfs:false},'POST'));
 });
@@ -681,7 +680,7 @@ it('shows the two intended loan document slots and calls the final issuance gate
   expect(await screen.findByText('Loan Agreement')).toBeTruthy();
   expect(screen.getByText('Only when the customer opted for insurance')).toBeTruthy();
   expect(screen.queryByRole('button',{name:'Check consolidated pack'})).toBeNull();
-  fireEvent.click(screen.getByRole('button',{name:'Generate documents'}));
+  fireEvent.click(screen.getByRole('button',{name:'Generate Sanction Order'}));
   await waitFor(()=>expect(request).toHaveBeenCalledWith('/los/post-sanction/cases/13/sanction/documents/consolidated-issue',
     {document_language:'English',separate_kfs:false},'POST'));
   expect(await screen.findByText('The final legal source is unavailable.')).toBeTruthy();
@@ -706,7 +705,7 @@ it('uses the same simple signing screen in the actual Customer Acceptance step',
   expect(screen.getByLabelText('Signing method').value).toBe('SIGNED_COPY');
   expect(screen.queryByText('Document verification pending')).toBeNull();
   expect(screen.queryByText('Record customer acceptance')).toBeNull();
-  fireEvent.click(screen.getByRole('button',{name:'Generate documents'}));
+  fireEvent.click(screen.getByRole('button',{name:'Generate Sanction Order'}));
   await waitFor(()=>expect(request).toHaveBeenCalledWith('/los/post-sanction/cases/13/sanction/documents/consolidated-issue',
     {document_language:'English',separate_kfs:false},'POST'));
 });
@@ -722,11 +721,9 @@ it('reviews and uploads the consolidated original on the active step without leg
     return path.endsWith('/options')?{}:{...record};
   });
   render(<PostSanctionWorkspace request={request} applicationId={13} stage="Sanction" step="Customer Acceptance" session={{role_codes:['SANCTION']}}/>);
-  fireEvent.click(await screen.findByLabelText('Reviewed PDF and terms'));
-  fireEvent.change(screen.getByLabelText('Review remarks'),{target:{value:'Reviewed approved terms'}});
-  fireEvent.click(screen.getByRole('button',{name:'Confirm originals'}));
-  await waitFor(()=>expect(request).toHaveBeenCalledWith('/los/post-sanction/cases/13/sanction/documents/review',{documents:{'71':'original'},remarks:'Reviewed approved terms'},'POST'));
-  const file=await screen.findByLabelText('Upload signed PDF');
+  fireEvent.click(await screen.findByLabelText(/I reviewed every generated original PDF/));
+  await waitFor(()=>expect(request).toHaveBeenCalledWith('/los/post-sanction/cases/13/sanction/documents/review',{documents:{'71':'original'},remarks:'Officer reviewed all issued originals and approved terms'},'POST'));
+  const file=await screen.findByLabelText('Upload signed Loan Agreement PDF');
   expect(file.disabled).toBe(true);
   fireEvent.click(screen.getByLabelText(/I have compared the signed PDF/));
   expect(file.disabled).toBe(false);
@@ -734,4 +731,21 @@ it('reviews and uploads the consolidated original on the active step without leg
   await waitFor(()=>expect(request.mock.calls.some(([path,body])=>path.includes('/71/signed-copy')&&body.get('original_sha256')==='original'&&body.get('confirm_upload')==='true')).toBe(true));
   expect(await screen.findByText('Signed documents verified. Application moved to Post-Ops.')).toBeTruthy();
   expect(screen.queryByText(/UAT configuration checks/)).toBeNull();
+});
+
+it('keeps one generation action and blocks stale originals until regeneration',async()=>{
+  const original={id:71,slot:'agreement',title:'Agreement pack',category:'SANCTION_TEMPLATE',sha256:'old',language:'English',signing_method:'MANUAL',signer_roles:['borrower'],estamp:false};
+  const record={...base,product_code:'PERSONAL_EMPLOYEE',sub_stage:'Customer Acceptance',status:'In Progress',
+    sanction_document_refresh_required:true,sanction_documents_reviewed:true,
+    state:{sanction:{document_mode:'CONSOLIDATED_PACK',document_language:'English',valid_until:'2099-01-01'}},
+    sanction_access:{'los.sanction.acceptance':true},issued_sanction_documents:[original]};
+  const request=workspace(record,'Customer Acceptance');
+  expect(await screen.findByText(/Case data changed. Generate Sanction Order again before signing/)).toBeTruthy();
+  expect(screen.queryByLabelText('Upload signed Loan Agreement PDF')).toBeNull();
+  expect(screen.queryByText('Separate KFS PDF (optional)')).toBeNull();
+  expect(screen.queryByRole('button',{name:'Re-issue documents'})).toBeNull();
+  expect(screen.getAllByRole('button',{name:'Generate Sanction Order'})).toHaveLength(1);
+  fireEvent.click(screen.getByRole('button',{name:'Generate Sanction Order'}));
+  await waitFor(()=>expect(request).toHaveBeenCalledWith('/los/post-sanction/cases/13/sanction/documents/consolidated-issue',{
+    document_language:'English',separate_kfs:false,reissue_reason:'Sanction officer requested regeneration of current approved loan documents'},'POST'));
 });

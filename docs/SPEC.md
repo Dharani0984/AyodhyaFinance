@@ -1095,3 +1095,28 @@ releases fail closed; when no release is installed, previously approved
 reusable content is supported for compatibility. Existing saved case values
 and all validation still apply. No legal format approval is implied by this
 code change. No actual approved release payload is included in this commit.
+
+### Final compact Sanction control
+For new Personal/Employee Loan consolidated issues, both the document view and
+actual Customer Acceptance show the same two-row table: Loan Agreement
+(including KFS and repayment schedule) and Insurance (only when elected).
+The single Generate Sanction Order button is always available to the authorized
+operator for an active unaccepted issue. It regenerates from approved terms
+and current case data with an audit reason; prior originals and signed files
+are retained, not overwritten. If a signed upload exists, regeneration requires
+operator confirmation. No separate-KFS choice or additional re-issue toggle is
+shown. The historic separate-KFS issue remains visible until replaced; other
+legacy active signing cases are preserved.
+
+Original PDF review is a single explicit in-place attestation after the
+operator has checked all issued originals against approved terms. The API
+records the existing review with the exact original hashes. Physical signing
+and stamp attestations are still required per document before upload. No
+independent second review screen and no SignDesk dependency for manual signing.
+All required signed uploads trigger the existing acceptance gate and Post-Ops
+transition. When a data revision differs from the issued pack, display Outdated
+and reject review or upload until fresh generation. Rejected or superseded
+signed/original hashes in the case-document repository cannot be re-uploaded
+as fresh signatures even if the previous issue was cleared by a data correction.
+Consolidated provider signing is not enabled until the vendor execution
+contract and approved form/positions are verified.

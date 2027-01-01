@@ -1470,3 +1470,25 @@ remain unverified. Text scan includes staged/committed blobs; no migration.
   Playwright cases failed at Chromium launch, not at assertions. Actual
   viewport checks, Windows/MySQL, final legal format generation and vendor
   signing remain unverified. No migration or UAT/production deployment.
+
+### Final two-row Sanction screen (1 Jan 2027)
+Audit: code already had fixed consolidated issuance, preserved issue history,
+and manual upload acceptance; UI still exposed a separate re-issue toggle and
+optional standalone KFS. The active screen now has one Generate Sanction Order
+action and a compact table, with one inline original-review attestation, per-PDF
+physical signing/stamp evidence and previous issue links. Case revision changes
+block review/upload until regeneration. API regression covers a fresh issue after
+a data change, old signed copy rejection even after history reset, and automatic
+Post-Ops transition only after current signed outputs exist.
+User confirmed they will supply the blank approved Loan Agreement PDF/Word and
+corrected insurer-approved blank form; do not release sample customer data or
+unconfirmed legal text. Digital signing of this pack remains not enabled.
+
+Verification: full backend pytest 584 passed, 8 subtests passed, 136 warnings
+(98.35s); focused manual Sanction API 13 passed. Frontend 272 passed in 48 files,
+focused Sanction suite 53 passed, final build passed with existing chunk warning.
+Ruff F401/F821 passed; full Ruff retains 627 pre-existing findings.
+Playwright targeted 7 cases failed at browser launch; retry using the OS
+Chromium wrapper failed because its executable was absent, and browser download
+also failed. Actual three-width visual checks, Windows/MySQL and real provider
+transactions remain unverified. No migration, UAT or production deployment.
