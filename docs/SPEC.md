@@ -1120,3 +1120,15 @@ signed/original hashes in the case-document repository cannot be re-uploaded
 as fresh signatures even if the previous issue was cleared by a data correction.
 Consolidated provider signing is not enabled until the vendor execution
 contract and approved form/positions are verified.
+
+### LAP source prefill review (non-issuable)
+
+Keep LAP and Personal/Employee formats separate. The local review utility in
+scripts/review_lap_prefill.py reuses the LOS saved document context, with explicit
+local development/test environment, active administrator, LAP product and locked
+fee snapshot checks. It binds only inspected, source-specific occurrences, leaves
+unconfirmed placeholders and manual evidence untouched, and writes private
+review-only HTML and status inventories (not an issue template). Insurance sample
+controls are inventoried without copying sample values or selecting consents.
+No workflow, legal approval, signed PDF, provider, or maker-checker gate changes.
+See docs/LAP_DOCUMENT_FIELD_MAPPING.md for per-document gaps and local commands.

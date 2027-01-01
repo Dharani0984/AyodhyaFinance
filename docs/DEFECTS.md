@@ -574,3 +574,14 @@ MySQL and remaining stage/role/substep acceptance remain open.
   source archive, insurer field alignment/approved mapping, consolidated
   SignDesk execution contract. No legal source release payload is added;
   actual PDF generation from final approved content remains unverified.
+
+### LAP / insurer source completion — open
+
+LAP archive includes LD-01 through LD-17 plus declarations; LD-14 is property
+declaration, not a main LAP agreement. Main approved LAP/PL agreement and
+corrected insurer-approved blank form remain missing. Review tool only: 40 of
+1,183 Word occurrences mapped using synthetic values; 1,143 require review,
+including legal/manual choices. Insurance: 18 mapped, 27 unmapped, 16 manual.
+Exact real-case values, property/security data source and insurer units/enums
+remain unverified; no release of incomplete templates. Field ownership and
+Windows local review procedure: docs/LAP_DOCUMENT_FIELD_MAPPING.md.

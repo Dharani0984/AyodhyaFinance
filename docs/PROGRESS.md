@@ -1492,3 +1492,23 @@ Playwright targeted 7 cases failed at browser launch; retry using the OS
 Chromium wrapper failed because its executable was absent, and browser download
 also failed. Actual three-width visual checks, Windows/MySQL and real provider
 transactions remain unverified. No migration, UAT or production deployment.
+
+### LAP / insurance prefill source inventory (2027-01-01)
+
+Extracted the supplied LAP RAR privately, processed all 18 Word files and
+inventoried 61 insurance input groups without copying sample values. Reused
+source-bound Word converter, added LAP-specific reviewed row mappings and a
+development/test local case reader using existing LOS context. Synthetic source
+run filled 40 Word occurrences and 18 insurance fields; remaining Word
+occurrences 1,143, insurance unmapped 27/manual 16. No sample or customer
+document bytes committed. See docs/LAP_DOCUMENT_FIELD_MAPPING.md for user action
+list. Main LAP agreement, blank approved PL agreement and corrected insurance
+form are pending; source review does not enable Sanction issuance.
+
+Verification of final review changes: full backend pytest 588 passed, 8 subtests
+passed (136 warnings); focused review tests 8 passed. Frontend 272 passed,
+production build passed (existing chunk-size warning). Changed Python files pass
+Ruff; full repository Ruff still reports 675 existing findings. Playwright
+post-sanction suite 7 failures at browser launch because Chromium is unavailable;
+desktop widths, real Windows/MySQL case review and final document layout
+remain unverified. No UAT/production deployment.
