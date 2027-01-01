@@ -801,3 +801,19 @@ Windows local review procedure: docs/LAP_DOCUMENT_FIELD_MAPPING.md.
 | UI-08 | High | Dashboard Disbursed metric included cases still in Disbursal queue; card/register predicates duplicated; filter choices narrowed themselves and stale product/sub-product combinations could remain. | Shared metric predicate, successful payout status evidence, deduplicate before filtering, independent product choices with sub-product reset, loading/error and retry guard. Fixture reconciliation verified; actual MySQL/reporting acceptance pending. |
 
 | UI-09 | High | Stage dropdown overlapped common applicant tabs; Sanction employee could open Credit workspace and receive access-denied errors; common data menu persisted in unrelated operational stages. | Inline configured steps, branch/role-scoped navigation and render guard, independent Query, future-stage lock and handoff notice. Verified fixture browser and unit tests; actual Windows/MySQL acceptance remains pending. |
+
+### Consolidated Sanction-to-Disbursal coverage and payout evidence
+
+- Fixed: a previously cleared consolidated issue could reach a new payout
+  using the QC state snapshot without re-reading the accepted PDFs. Reuse the
+  same consolidated acceptance validation immediately before submission;
+  rejected or unavailable signed evidence blocks the attempt.
+- Fixed: when inspecting an earlier stage, the next action was not apparent.
+  The current-step shortcut and guidance use the actual case stage and
+  respect existing role-scoped navigation.
+- Regression coverage now exercises the consolidated route through mandate,
+  QC rework, independent approval, net payout, failure/retry and output
+  idempotency using isolated synthetic documents and provider MOCKs.
+- Still open: approved blank Agreement and corrected insurer PDF source,
+  real-case field binding and vendor contracts (user confirmed sources not
+  available yet); actual local MySQL and live end-to-end browser/provider tests.

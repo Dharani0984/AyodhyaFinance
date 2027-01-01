@@ -1071,3 +1071,27 @@ it('keeps one generation action and blocks stale originals until regeneration',a
   await waitFor(()=>expect(request).toHaveBeenCalledWith('/los/post-sanction/cases/13/sanction/documents/consolidated-issue',{
     document_language:'English',separate_kfs:false,reissue_reason:'Sanction officer requested regeneration of current approved loan documents'},'POST'));
 });
+
+describe('Current workflow guidance',()=>{
+  it('links a historical Sanction view to the authoritative Post-Ops step',async()=>{
+    const navigate=vi.fn();
+    workspace({...base,stage:'Post-Ops',sub_stage:'eNACH Mandate',state:{sanction:{document_mode:'CONSOLIDATED_PACK'},enach:{status:'PENDING'}},flow:{stages:[...base.flow.stages,{label:'Post-Ops',steps:[{label:'eNACH Mandate',owner_role:'POSTOPS'}]}]}},'Customer Acceptance',navigate);
+    await screen.findByText('Refresh the pending mandate status.');
+    expect(screen.getByText('Responsible role: POSTOPS')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button',{name:'Go to current step'}));
+    expect(navigate).toHaveBeenCalledWith('eNACH Mandate','Post-Ops');
+  });
+  it('does not offer a shortcut into a role-restricted stage',async()=>{
+    const navigate=vi.fn();
+    const record={...base,stage:'QC',sub_stage:'QC Checklist',flow:{stages:[...base.flow.stages,{label:'QC',steps:[{label:'QC Checklist',owner_role:'QC'}]}]}};
+    const request=vi.fn(async path=>path.endsWith('/options')?{}:record);
+    render(<PostSanctionWorkspace request={request} applicationId={13} stage="Sanction" step="Customer Acceptance" session={{role_codes:['SANCTION']}} canNavigateCurrent={false} onNavigateStep={navigate}/>);
+    expect(await screen.findByText('The current step is not available to your role.')).toBeTruthy();
+    expect(screen.queryByRole('button',{name:'Go to current step'})).toBeNull();
+  });
+  it('prioritizes outstanding queries instead of encouraging a blocked action',async()=>{
+    workspace({...base,open_query_count:1});
+    expect(await screen.findByText('Clear outstanding queries before advancing.')).toBeTruthy();
+    expect(screen.getByText('1 outstanding query')).toBeTruthy();
+  });
+});

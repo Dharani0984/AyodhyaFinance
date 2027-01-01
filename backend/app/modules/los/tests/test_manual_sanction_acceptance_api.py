@@ -124,6 +124,181 @@ def test_manual_signed_copies_and_stage_transition(monkeypatch, tmp_path, agreem
     def accept(verified, user=5):
         return client.post(base+"/acceptance", json={"mode":"SIGNED_COPY","accepted_at":date.today().isoformat()+"T00:00:00",
             "document_language":"English","confirm_manual":True,"verified_signed_documents":verified,"confirmed_manual_signers":confirmed_manual},headers={"X-User":str(user)})
+    def complete_qc_and_payout(los_public):
+        headers={"X-User":"5"}
+        monkeypatch.setattr(api, "role_codes", lambda user,*args: {"SANCTION","POSTOPS","DISBURSEMENT"} if user==5 else {"QC"} if user in (10,11) else {"DISBURSEMENT","SUPER_ADMIN"} if user==13 else {"DISBURSEMENT"} if user in (12,14) else {"POSTOPS"})
+        # Independent QC, rework and same-owner return; isolated allocation result is simulated.
+        monkeypatch.setattr(api,"list_workflow_templates",lambda kind,*args:[{"code":"TERMS","title":"Terms match"}] if kind=="QC_CHECKLIST" else [])
+        monkeypatch.setattr(api,"get_reason_code",lambda *args:{"code":"REWORK"})
+        qc_checks={"TERMS":True,"PARTY_borrower_DOCUMENTS":True,"PARTY_borrower_SIGNATURES":True,
+            "PARTY_company_SIGNATURES":True}
+        if scenario == "EXTERNAL":
+            qc_checks.update(PARTY_guarantor_DOCUMENTS=True,PARTY_guarantor_SIGNATURES=True)
+        elif scenario == "CONSOLIDATED":
+            qc_checks.update(PARTY_guarantor_1_DOCUMENTS=True,PARTY_guarantor_1_SIGNATURES=True)
+            # The consolidated documents must never be independently regenerated in Post-Ops.
+            blocked=client.post(base+"/qc/checklist",headers={"X-User":"10"},json={"checks":{},"failed_step":"Agreement Generation","reason_code":"REWORK","remarks":"Document correction"})
+            assert blocked.status_code==409 and "signed in Sanction" in blocked.json()["detail"]
+        rework=client.post(base+"/qc/checklist",headers={"X-User":"10"},json={"checks":{},"failed_step":"Pre-disbursement Clearance","reason_code":"REWORK","remarks":"Review clearance"})
+        assert rework.status_code==200,rework.text
+        with engine.begin() as c:
+            assert c.execute(select(state.c.sanction)).scalar_one()["workflow_owner_id"]==5
+            c.execute(summary.update().values(assignee_user_id=5))
+        assert client.post(base+"/pre-disbursement-clearance",headers={"X-User":"8"},json={"remarks":"Wrong owner"}).status_code==403
+        assert client.post(base+"/pre-disbursement-clearance",headers=headers,json={"remarks":"Rechecked"}).status_code==200
+        passed=client.post(base+"/qc/checklist",headers={"X-User":"10"},json={"checks":qc_checks,"remarks":"QC verified"})
+        assert passed.status_code==200,passed.text
+        assert passed.json()["status"]=="PASSED"
+        assert client.post(base+"/qc/approval",headers={"X-User":"10"},json={"remarks":"Same maker"}).status_code==403
+        approved=client.post(base+"/qc/approval",headers={"X-User":"11"},json={"remarks":"Independent QC approval"})
+        assert approved.status_code==200,approved.text
+        with engine.begin() as c:
+            c.execute(summary.update().values(assignee_user_id=5))
+            c.execute(allocation_assignments.insert().values(application_id=13, stage_code="Disbursal",
+                assigned_user_id=5, team_id=2, status="OPEN"))
+            flow["post_sanction_workflow"].update(disbursement_payment_mode_policy_key="payment",disbursement_approval_policy_key="authority")
+            c.execute(master.update().values(configuration={"products":{"PERSONAL_EMPLOYEE":flow},"allowed_stage_transitions":[]}))
+        monkeypatch.setattr(api,"get_application_product",lambda *args:{"policies":{"penny_drop_min_name_match_score":80,"payment":[{"modes":["NEFT"]}],"authority":[{"role":"DISBURSEMENT","max_amount":100000}]}})
+        monkeypatch.setattr(api,"is_working_day",lambda *args:True)
+        monkeypatch.setattr(api,"branch_snapshot",lambda *args:{"name":"Test Branch"})
+        monkeypatch.setattr(api,"allocation_stage_team",lambda stage,**kwargs:{"team_id":2})
+        monkeypatch.setattr(api,"allocation_member_available",lambda team,user,**kwargs:team==2 and user==12)
+        monkeypatch.setenv("INTEGRATION_PAYOUT_MODE","MOCK")
+        monkeypatch.setenv("INTEGRATION_BANK_ACCOUNT_MODE","MOCK")
+        bank={"beneficiary_name":"Test Borrower","account_reference":"TEST-ACCOUNT","ifsc":"TEST0000001"}
+        assert client.post(base+"/bank-verification",headers={"X-User":"12"},json=bank).status_code==403
+        verified_bank=client.post(base+"/bank-verification",headers=headers,json=bank)
+        assert verified_bank.status_code==200,verified_bank.text
+        proposal={**bank,"amount":"9900.00","payment_mode":"NEFT","disbursement_date":date.today().isoformat(),"remarks":"Test payout"}
+        assert client.post(base+"/disbursement-request",headers=headers,json={**proposal,"amount":"10000.00"}).status_code==422
+        def request_and_approve():
+            out=client.post(base+"/disbursement-request",headers=headers,json=proposal)
+            assert out.status_code==200,out.text
+            path=base+f"/disbursement-approval/{out.json()['approval_id']}"
+            decision={"decision":"APPROVE","comment":"Reviewed"}
+            assert client.post(path,headers=headers,json=decision).status_code==403
+            assert client.post(path,headers={"X-User":"13"},json=decision).status_code==403
+            wrong_team=client.post(path,headers={"X-User":"14"},json=decision)
+            assert wrong_team.status_code==403 and "approved Disbursal team" in wrong_team.json()["detail"]
+            with monkeypatch.context() as patch:
+                patch.setattr(api, "allocation_stage_team", lambda *args,**kwargs:None)
+                missing_team=client.post(path,headers={"X-User":"12"},json=decision)
+            assert missing_team.status_code==409 and "Configure" in missing_team.json()["detail"]
+            with monkeypatch.context() as patch:
+                patch.setattr(api, "allocation_stage_team", lambda *args,**kwargs:{"team_id":9})
+                changed_team=client.post(path,headers={"X-User":"12"},json=decision)
+            assert changed_team.status_code==409 and "Restore" in changed_team.json()["detail"]
+            approved=client.post(path,headers={"X-User":"12"},json=decision)
+            assert approved.status_code==200,approved.text
+            return out.json()["request"]["idempotency_key"]
+        monkeypatch.setattr(los_public,"load_document_context",lambda *args:{"schedule":{"schedule":[{"payment":"879.16"}],"emi":"879.16"},"signers":[{"role":"borrower","name":"Test Borrower"}]})
+        event_calls=[]
+        monkeypatch.setattr(api.event_bus,"publish",lambda name,version,payload:event_calls.append((name,payload.model_dump())))
+        with engine.begin() as c:
+            c.execute(products.update().values(configuration={"integration_mock":{"payout":payout_outcome or "failure"}}))
+        first_key=request_and_approve()
+        with engine.begin() as c:
+            c.execute(queries.insert().values(application_id=13,status="RESPONDED"))
+        with monkeypatch.context() as patch:
+            patch.setattr(api, "submit_payout", lambda *a, **kw: pytest.fail("Payout adapter called with an outstanding query"))
+            blocked=client.post(base+"/payout",headers=headers,json={"remarks":"Blocked payout"})
+        assert blocked.status_code==409 and "Query tab" in blocked.json()["detail"]
+        with engine.begin() as c:
+            assert c.execute(select(state.c.payout_attempts)).scalar_one() in (0, None)
+            assert c.execute(select(summary.c.sub_stage)).scalar_one()=="Payout (UTR)"
+            c.execute(queries.update().values(status="CLEARED"))
+        if scenario.startswith("CONSOLIDATED"):
+            # QC approval snapshots alone cannot prove the original and signed
+            # files still exist. Rejected evidence must block actual payout.
+            with engine.begin() as c:
+                saved_sanction=c.execute(select(state.c.sanction)).scalar_one()
+                signed_id=saved_sanction["customer_acceptance"]["signed_documents"][0]["id"]
+                c.execute(docs.update().where(docs.c.id==signed_id).values(review_status="REJECTED"))
+            with monkeypatch.context() as patch:
+                patch.setattr(api, "submit_payout", lambda *a, **kw: pytest.fail("Payout adapter called with rejected signed evidence"))
+                invalid=client.post(base+"/payout",headers=headers,json={"remarks":"Invalid signed evidence"})
+            assert invalid.status_code==409 and "signed consolidated PDF" in invalid.json()["detail"]
+            with engine.begin() as c:
+                assert c.execute(select(state.c.payout_attempts)).scalar_one() in (0,None)
+                c.execute(docs.update().where(docs.c.id==signed_id).values(review_status="VERIFIED"))
+                signed_key=c.execute(select(docs.c.storage_key).where(docs.c.id==signed_id)).scalar_one()
+            read_document=api.get_application_document
+            def missing_signed_file(key):
+                if key==signed_key:
+                    raise FileNotFoundError("Fixture storage missing")
+                return read_document(key)
+            with monkeypatch.context() as patch:
+                patch.setattr(api, "get_application_document", missing_signed_file)
+                patch.setattr(api, "submit_payout", lambda *a, **kw: pytest.fail("Payout adapter called with unavailable signed file"))
+                invalid=client.post(base+"/payout",headers=headers,json={"remarks":"Missing signed file"})
+            assert invalid.status_code==409 and "signed consolidated PDF is unavailable" in invalid.json()["detail"]
+            assert not event_calls
+
+        failure=client.post(base+"/payout",headers=headers,json={"remarks":"Test outcome"})
+        assert failure.status_code==200,failure.text
+        if payout_outcome in ("pending", "timeout"):
+            original = failure.json()
+            assert original["status"] == payout_outcome.upper()
+            assert original["idempotency_key"] == first_key
+            assert original["utr"] is None
+            assert original["reconciliation_status"] == "PENDING_RECONCILIATION"
+            assert event_calls == []
+            # A later mock success must not trigger a second transfer or let a
+            # new maker/checker request replace the uncertain transaction.
+            with engine.begin() as c:
+                c.execute(products.update().values(configuration={"integration_mock":{"payout":"success"}}))
+            with monkeypatch.context() as patch:
+                patch.setattr(api, "submit_payout", lambda *a, **kw: pytest.fail("Uncertain payout was submitted again"))
+                replay = client.post(base+"/payout",headers=headers,json={"remarks":"Repeat uncertain result"})
+                assert replay.status_code == 200, replay.text
+                assert replay.json()["replayed"] is True
+                assert replay.json()["status"] == original["status"]
+                assert replay.json()["idempotency_key"] == first_key
+                assert replay.json()["utr"] is None
+                assert client.post(base+"/disbursement-request",headers=headers,json=proposal).status_code == 409
+                assert client.post(base+"/payout/outputs",headers=headers,json={}).status_code == 409
+            assert event_calls == []
+            with engine.connect() as c:
+                saved = c.execute(select(state.c.payout,state.c.payout_attempts,
+                    state.c.payout_idempotency_key,state.c.reconciliation_status)).mappings().one()
+                assert saved["payout_attempts"] == 1
+                assert saved["payout_idempotency_key"] == first_key
+                assert saved["payout"]["status"] == original["status"]
+                assert saved["reconciliation_status"] == "PENDING_RECONCILIATION"
+                assert c.execute(select(summary.c.sub_stage)).scalar_one() == "Payout (UTR)"
+                assert c.execute(select(summary.c.status)).scalar_one() != "Completed"
+            return
+        assert failure.json()["status"]=="FAILURE"
+        with engine.begin() as c:
+            c.execute(products.update().values(configuration={"integration_mock":{"payout":"success"}}))
+        second_key=request_and_approve()
+        assert first_key!=second_key
+        def no_template(*args):
+            raise ValueError("Approved welcome template is missing.")
+        monkeypatch.setattr(api,"render_post_disbursal",no_template)
+        success=client.post(base+"/payout",headers=headers,json={"remarks":"Test retry"})
+        assert success.status_code==200,success.text
+        paid=success.json()
+        assert paid["status"]=="SUCCESS" and paid["document_status"]=="PENDING"
+        assert len(event_calls)==2
+        assert event_calls[1][1]["mandate"]["umrn"] is None and event_calls[1][1]["parties"][0]["role"]=="borrower"
+        replay=client.post(base+"/payout",headers=headers,json={"remarks":"Repeat"})
+        assert replay.json()["utr"]==paid["utr"] and replay.json()["replayed"] is True
+        monkeypatch.setattr(api,"submit_payout",lambda *args,**kw:pytest.fail("Output retry called payout adapter"))
+        monkeypatch.setattr(api,"render_post_disbursal",lambda *args:[
+            ({"id":21,"doc_code":"WELCOME","title":"Welcome","workflow_configuration_id":9,"workflow_configuration_version":1},pdf("Welcome")),
+            ({"id":22,"doc_code":"SCHEDULE","title":"Schedule","workflow_configuration_id":9,"workflow_configuration_version":1},pdf("Schedule"))])
+        output=client.post(base+"/payout/outputs",headers=headers,json={})
+        assert output.status_code==200,output.text
+        assert len(output.json()["post_documents"])==2
+        assert len(event_calls)==3
+        again=client.post(base+"/payout/outputs",headers=headers,json={})
+        assert again.json()["post_documents"]==output.json()["post_documents"]
+        assert len(event_calls)==3
+        with engine.connect() as c:
+            assert c.execute(select(state.c.payout_attempts)).scalar_one()==2
+            assert c.execute(select(summary.c.status)).scalar_one()=="Completed"
+
     execution = {"status":"SIGNING_PENDING","signers":[{"signer_ref_id":"DOC-1-BORROWER",
         "reference_doc_id":"DOC-1","signer_id":"TEST","invitation_link":"https://example.invalid/sign/test"}]}
     with engine.begin() as c:
@@ -160,6 +335,8 @@ def test_manual_signed_copies_and_stage_transition(monkeypatch, tmp_path, agreem
         monkeypatch.setattr(los_public, "load_document_context", lambda *_: {})
         borrower = {"key": "borrower", "role": "Borrower", "name": "Test Borrower"}
         company = {"key": "company", "role": "Company", "name": "Test Officer"}
+        guarantor = {"key": "guarantor_1", "role": "Guarantor", "name": "Test Guarantor"}
+        agreement_signers = [borrower, company] + ([guarantor] if scenario == "CONSOLIDATED" else [])
         stamp = {"id": 1, "version": 1, "state_code": "TS", "amount": "50.00", "required": True,
                  "document_type": "AGREEMENT"}
         def rendered(slot, codes, signers, stamp_rule):
@@ -170,8 +347,10 @@ def test_manual_signed_copies_and_stage_transition(monkeypatch, tmp_path, agreem
         separate = scenario == "CONSOLIDATED_SEPARATE"
         include_insurance = scenario != "CONSOLIDATED_NO_INSURANCE"
         codes = [code for code in AGREEMENT_CODES if not (separate and code.endswith("LD-02"))]
+        if scenario == "CONSOLIDATED":
+            codes.append("ABFPL/PL/LD-06")
         plan = {"revision": 0, "schedule": schedule, "insurance_election_id": 9, "documents": [
-            rendered("agreement", codes, [borrower, company], stamp)]}
+            rendered("agreement", codes, agreement_signers, stamp)]}
         if include_insurance:
             plan["documents"].append(rendered("insurance", [INSURANCE_CODE], [borrower], None))
         if separate:
@@ -216,7 +395,7 @@ def test_manual_signed_copies_and_stage_transition(monkeypatch, tmp_path, agreem
             assert client.post(base+"/sanction/documents/review", json={"documents":
                 {str(doc["id"]):doc["sha256"] for doc in generated}, "remarks":"Reviewed stale issue"}).status_code == 409
             plan["revision"] = 1
-            plan["documents"] = [rendered("agreement", codes, [borrower, company], stamp),
+            plan["documents"] = [rendered("agreement", codes, agreement_signers, stamp),
                                  rendered("insurance", [INSURANCE_CODE], [borrower], None)]
             fresh = client.post(path, json={"document_language":"English","separate_kfs":False,
                                             "reissue_reason":"Regenerate after approved case data change"})
@@ -267,8 +446,20 @@ def test_manual_signed_copies_and_stage_transition(monkeypatch, tmp_path, agreem
         assert mandate.status_code == 200, mandate.text
         assert mandate.json()["approved_emi"] == schedule["emi"]
         assert mandate.json()["status"] == "PENDING"
+        if scenario == "CONSOLIDATED":
+            with engine.begin() as c:
+                c.execute(products.update().values(configuration={"integration_mock":{"enach":"failed"}}))
+            failed = client.post(base+"/enach/refresh", json={"mandate_reference":mandate.json()["mandate_reference"], "remarks":"Fixture failure"})
+            assert failed.status_code == 200 and failed.json()["status"] == "FAILED", failed.text
+            assert client.post(base+"/pre-disbursement-clearance", json={"remarks":"Premature clearance"}).status_code == 409
+            with engine.begin() as c:
+                c.execute(products.update().values(configuration={"integration_mock":{"enach":"success"}}))
+            mandate = client.post(base+"/enach", json={"account_reference":"TEST-ACCOUNT","remarks":"Fixture retry","retry":True})
+            assert mandate.status_code == 200, mandate.text
         refreshed = client.post(base+"/enach/refresh", json={"mandate_reference":mandate.json()["mandate_reference"], "remarks":"Fixture refresh"})
         assert refreshed.status_code == 200 and refreshed.json()["status"] == "SUCCESS", refreshed.text
+        if scenario == "CONSOLIDATED":
+            assert [attempt["status"] for attempt in refreshed.json()["attempts"]] == ["FAILED","SUCCESS"]
         signed_id = saved["sanction"]["customer_acceptance"]["signed_documents"][0]["id"]
         with engine.begin() as c:
             c.execute(docs.update().where(docs.c.id == signed_id).values(review_status="REJECTED"))
@@ -278,6 +469,8 @@ def test_manual_signed_copies_and_stage_transition(monkeypatch, tmp_path, agreem
         cleared = client.post(base+"/pre-disbursement-clearance", json={"remarks":"Fixture clearance"})
         assert cleared.status_code == 200, cleared.text
         assert cleared.json()["stage"] == "QC"
+        if scenario != "CONSOLIDATED_SEPARATE":
+            complete_qc_and_payout(los_public)
         return
     if scenario in ("CONFIGURED_MOCK", "CONFIGURED_UAT"):
         from app.modules.los import public as los_public
@@ -825,144 +1018,7 @@ def test_manual_signed_copies_and_stage_transition(monkeypatch, tmp_path, agreem
 
     if scenario != "EXTERNAL":
         return
-    # Independent QC, rework and same-owner return; isolated allocation result is simulated.
-    monkeypatch.setattr(api,"list_workflow_templates",lambda kind,*args:[{"code":"TERMS","title":"Terms match"}] if kind=="QC_CHECKLIST" else [])
-    monkeypatch.setattr(api,"get_reason_code",lambda *args:{"code":"REWORK"})
-    qc_checks={"TERMS":True,"PARTY_borrower_DOCUMENTS":True,"PARTY_borrower_SIGNATURES":True,
-        "PARTY_guarantor_DOCUMENTS":True,"PARTY_guarantor_SIGNATURES":True,"PARTY_company_SIGNATURES":True}
-    rework=client.post(base+"/qc/checklist",headers={"X-User":"10"},json={"checks":{},"failed_step":"Pre-disbursement Clearance","reason_code":"REWORK","remarks":"Review clearance"})
-    assert rework.status_code==200,rework.text
-    with engine.begin() as c:
-        assert c.execute(select(state.c.sanction)).scalar_one()["workflow_owner_id"]==5
-        c.execute(summary.update().values(assignee_user_id=5))
-    assert client.post(base+"/pre-disbursement-clearance",headers={"X-User":"8"},json={"remarks":"Wrong owner"}).status_code==403
-    assert client.post(base+"/pre-disbursement-clearance",headers=headers,json={"remarks":"Rechecked"}).status_code==200
-    passed=client.post(base+"/qc/checklist",headers={"X-User":"10"},json={"checks":qc_checks,"remarks":"QC verified"})
-    assert passed.status_code==200,passed.text
-    assert passed.json()["status"]=="PASSED"
-    assert client.post(base+"/qc/approval",headers={"X-User":"10"},json={"remarks":"Same maker"}).status_code==403
-    approved=client.post(base+"/qc/approval",headers={"X-User":"11"},json={"remarks":"Independent QC approval"})
-    assert approved.status_code==200,approved.text
-    with engine.begin() as c:
-        c.execute(summary.update().values(assignee_user_id=5))
-        c.execute(allocation_assignments.insert().values(application_id=13, stage_code="Disbursal",
-            assigned_user_id=5, team_id=2, status="OPEN"))
-        flow["post_sanction_workflow"].update(disbursement_payment_mode_policy_key="payment",disbursement_approval_policy_key="authority")
-        c.execute(master.update().values(configuration={"products":{"PERSONAL_EMPLOYEE":flow},"allowed_stage_transitions":[]}))
-    monkeypatch.setattr(api,"get_application_product",lambda *args:{"policies":{"penny_drop_min_name_match_score":80,"payment":[{"modes":["NEFT"]}],"authority":[{"role":"DISBURSEMENT","max_amount":100000}]}})
-    monkeypatch.setattr(api,"is_working_day",lambda *args:True)
-    monkeypatch.setattr(api,"branch_snapshot",lambda *args:{"name":"Test Branch"})
-    monkeypatch.setattr(api,"allocation_stage_team",lambda stage,**kwargs:{"team_id":2})
-    monkeypatch.setattr(api,"allocation_member_available",lambda team,user,**kwargs:team==2 and user==12)
-    monkeypatch.setenv("INTEGRATION_PAYOUT_MODE","MOCK")
-    monkeypatch.setenv("INTEGRATION_BANK_ACCOUNT_MODE","MOCK")
-    bank={"beneficiary_name":"Test Borrower","account_reference":"TEST-ACCOUNT","ifsc":"TEST0000001"}
-    assert client.post(base+"/bank-verification",headers={"X-User":"12"},json=bank).status_code==403
-    verified_bank=client.post(base+"/bank-verification",headers=headers,json=bank)
-    assert verified_bank.status_code==200,verified_bank.text
-    proposal={**bank,"amount":"9900.00","payment_mode":"NEFT","disbursement_date":date.today().isoformat(),"remarks":"Test payout"}
-    assert client.post(base+"/disbursement-request",headers=headers,json={**proposal,"amount":"10000.00"}).status_code==422
-    def request_and_approve():
-        out=client.post(base+"/disbursement-request",headers=headers,json=proposal)
-        assert out.status_code==200,out.text
-        path=base+f"/disbursement-approval/{out.json()['approval_id']}"
-        decision={"decision":"APPROVE","comment":"Reviewed"}
-        assert client.post(path,headers=headers,json=decision).status_code==403
-        assert client.post(path,headers={"X-User":"13"},json=decision).status_code==403
-        wrong_team=client.post(path,headers={"X-User":"14"},json=decision)
-        assert wrong_team.status_code==403 and "approved Disbursal team" in wrong_team.json()["detail"]
-        with monkeypatch.context() as patch:
-            patch.setattr(api, "allocation_stage_team", lambda *args,**kwargs:None)
-            missing_team=client.post(path,headers={"X-User":"12"},json=decision)
-        assert missing_team.status_code==409 and "Configure" in missing_team.json()["detail"]
-        with monkeypatch.context() as patch:
-            patch.setattr(api, "allocation_stage_team", lambda *args,**kwargs:{"team_id":9})
-            changed_team=client.post(path,headers={"X-User":"12"},json=decision)
-        assert changed_team.status_code==409 and "Restore" in changed_team.json()["detail"]
-        approved=client.post(path,headers={"X-User":"12"},json=decision)
-        assert approved.status_code==200,approved.text
-        return out.json()["request"]["idempotency_key"]
-    monkeypatch.setattr(los_public,"load_document_context",lambda *args:{"schedule":{"schedule":[{"payment":"879.16"}],"emi":"879.16"},"signers":[{"role":"borrower","name":"Test Borrower"}]})
-    event_calls=[]
-    monkeypatch.setattr(api.event_bus,"publish",lambda name,version,payload:event_calls.append((name,payload.model_dump())))
-    with engine.begin() as c:
-        c.execute(products.update().values(configuration={"integration_mock":{"payout":payout_outcome}}))
-    first_key=request_and_approve()
-    with engine.begin() as c:
-        c.execute(queries.update().values(status="RESPONDED"))
-    with monkeypatch.context() as patch:
-        patch.setattr(api, "submit_payout", lambda *a, **kw: pytest.fail("Payout adapter called with an outstanding query"))
-        blocked=client.post(base+"/payout",headers=headers,json={"remarks":"Blocked payout"})
-    assert blocked.status_code==409 and "Query tab" in blocked.json()["detail"]
-    with engine.begin() as c:
-        assert c.execute(select(state.c.payout_attempts)).scalar_one() in (0, None)
-        assert c.execute(select(summary.c.sub_stage)).scalar_one()=="Payout (UTR)"
-        c.execute(queries.update().values(status="CLEARED"))
-
-    failure=client.post(base+"/payout",headers=headers,json={"remarks":"Test outcome"})
-    assert failure.status_code==200,failure.text
-    if payout_outcome in ("pending", "timeout"):
-        original = failure.json()
-        assert original["status"] == payout_outcome.upper()
-        assert original["idempotency_key"] == first_key
-        assert original["utr"] is None
-        assert original["reconciliation_status"] == "PENDING_RECONCILIATION"
-        assert event_calls == []
-        # A later mock success must not trigger a second transfer or let a
-        # new maker/checker request replace the uncertain transaction.
-        with engine.begin() as c:
-            c.execute(products.update().values(configuration={"integration_mock":{"payout":"success"}}))
-        with monkeypatch.context() as patch:
-            patch.setattr(api, "submit_payout", lambda *a, **kw: pytest.fail("Uncertain payout was submitted again"))
-            replay = client.post(base+"/payout",headers=headers,json={"remarks":"Repeat uncertain result"})
-            assert replay.status_code == 200, replay.text
-            assert replay.json()["replayed"] is True
-            assert replay.json()["status"] == original["status"]
-            assert replay.json()["idempotency_key"] == first_key
-            assert replay.json()["utr"] is None
-            assert client.post(base+"/disbursement-request",headers=headers,json=proposal).status_code == 409
-            assert client.post(base+"/payout/outputs",headers=headers,json={}).status_code == 409
-        assert event_calls == []
-        with engine.connect() as c:
-            saved = c.execute(select(state.c.payout,state.c.payout_attempts,
-                state.c.payout_idempotency_key,state.c.reconciliation_status)).mappings().one()
-            assert saved["payout_attempts"] == 1
-            assert saved["payout_idempotency_key"] == first_key
-            assert saved["payout"]["status"] == original["status"]
-            assert saved["reconciliation_status"] == "PENDING_RECONCILIATION"
-            assert c.execute(select(summary.c.sub_stage)).scalar_one() == "Payout (UTR)"
-            assert c.execute(select(summary.c.status)).scalar_one() != "Completed"
-        return
-    assert failure.json()["status"]=="FAILURE"
-    with engine.begin() as c:
-        c.execute(products.update().values(configuration={"integration_mock":{"payout":"success"}}))
-    second_key=request_and_approve()
-    assert first_key!=second_key
-    def no_template(*args):
-        raise ValueError("Approved welcome template is missing.")
-    monkeypatch.setattr(api,"render_post_disbursal",no_template)
-    success=client.post(base+"/payout",headers=headers,json={"remarks":"Test retry"})
-    assert success.status_code==200,success.text
-    paid=success.json()
-    assert paid["status"]=="SUCCESS" and paid["document_status"]=="PENDING"
-    assert len(event_calls)==2
-    assert event_calls[1][1]["mandate"]["umrn"] is None and event_calls[1][1]["parties"][0]["role"]=="borrower"
-    replay=client.post(base+"/payout",headers=headers,json={"remarks":"Repeat"})
-    assert replay.json()["utr"]==paid["utr"] and replay.json()["replayed"] is True
-    monkeypatch.setattr(api,"submit_payout",lambda *args,**kw:pytest.fail("Output retry called payout adapter"))
-    monkeypatch.setattr(api,"render_post_disbursal",lambda *args:[
-        ({"id":21,"doc_code":"WELCOME","title":"Welcome","workflow_configuration_id":9,"workflow_configuration_version":1},pdf("Welcome")),
-        ({"id":22,"doc_code":"SCHEDULE","title":"Schedule","workflow_configuration_id":9,"workflow_configuration_version":1},pdf("Schedule"))])
-    output=client.post(base+"/payout/outputs",headers=headers,json={})
-    assert output.status_code==200,output.text
-    assert len(output.json()["post_documents"])==2
-    assert len(event_calls)==3
-    again=client.post(base+"/payout/outputs",headers=headers,json={})
-    assert again.json()["post_documents"]==output.json()["post_documents"]
-    assert len(event_calls)==3
-    with engine.connect() as c:
-        assert c.execute(select(state.c.payout_attempts)).scalar_one()==2
-        assert c.execute(select(summary.c.status)).scalar_one()=="Completed"
+    complete_qc_and_payout(los_public)
 
 
 def test_mock_payout_watermark_does_not_claim_legal_signature():

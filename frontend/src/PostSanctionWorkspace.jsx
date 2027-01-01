@@ -17,7 +17,7 @@ function compareMoney(left,right){
 }
 
 
-export default function PostSanctionWorkspace({request,applicationId,stage,step,session,onUpdated,onNavigateStep,onOpenQueries}) {
+export default function PostSanctionWorkspace({request,applicationId,stage,step,session,onUpdated,onNavigateStep,onOpenQueries,canNavigateCurrent=true}) {
   const [data,setData]=useState(null); const [agreementReadiness,setAgreementReadiness]=useState(null); const [readinessRevision,setReadinessRevision]=useState(0); const [options,setOptions]=useState({});
   const [busy,setBusy]=useState(false); const [error,setError]=useState(''); const [notice,setNotice]=useState('');
   const [packReadiness,setPackReadiness]=useState(null);
@@ -276,9 +276,38 @@ export default function PostSanctionWorkspace({request,applicationId,stage,step,
         {manualCopies[doc.id]&&<><a href={docUrl(manualCopies[doc.id])} target="_blank" rel="noopener noreferrer">View uploaded signed copy</a>{!fixedScreen&&<><label className="check-row"><input type="checkbox" checked={checks['signed_'+doc.id]===manualCopies[doc.id].sha256} onChange={e=>check('signed_'+doc.id,e.target.checked?manualCopies[doc.id].sha256:false)}/>I compared the original and verified all required signatures and applicable stamp evidence</label>{requiredSigners.filter(s=>s.docId===doc.id).map(s=><label className="check-row" key={s.key}><input type="checkbox" checked={checks['manual_'+s.key]===manualCopies[doc.id].sha256} onChange={e=>check('manual_'+s.key,e.target.checked?manualCopies[doc.id].sha256:false)}/>Verified signature: {s.display}</label>)}</>}</>}
       </article>)}
     </div>;
+  // Use the server's active stage/step, not the tab the employee is viewing.
+  const currentStep=data?.sub_stage;
+  const nextActions={
+    'Sanction Decision':pendingApproval?'Review the pending sanction decision with the authorized checker.':'Review Credit-approved terms and issue sanction.',
+    'Sanction Order + KFS':'Generate the approved loan documents.',
+    'Customer Acceptance':fixedProduct&&!issuedDocs.some(doc=>doc.slot==='agreement')?'Generate Sanction Order to prepare Agreement and applicable Insurance PDFs.':needsRegeneration?'Regenerate the documents after the case correction.':reviewed?'Download, sign and upload every required PDF to complete customer acceptance.':'Review the original PDFs before signing.',
+    'Agreement Generation':consolidated?'Review the already accepted Sanction pack; do not generate a duplicate agreement.':'Generate the approved agreement.',
+    'Agreement Verification':'Verify terms, parties and repayment schedule against the originals.',
+    'eSign':'Complete required signing and stamp evidence.',
+    'eNACH Mandate':mandate.status==='PENDING'?'Refresh the pending mandate status.':mandate.status==='FAILED'?'Retry the failed mandate or request the approved fallback.':'Register the mandate for the approved EMI.',
+    'Pre-disbursement Clearance':clearanceReason||'Confirm readiness and send to QC.',
+    'QC Checklist':'Review each required check and record pass or rework.',
+    'QC Approval':'Independent QC checker reviews the recorded checklist.',
+    'Bank Verification':'Verify the beneficiary bank account.',
+    'Disbursement Request':'Submit the locked net amount for independent approval.',
+    'Disbursement Approval':'Independent authorized checker approves or rejects the payout request.',
+    'Payout (UTR)':state.payout?.status==='PENDING'||state.payout?.status==='TIMEOUT'?'Reconcile the existing payout; do not submit a second transfer.':'Execute the approved payout and record the UTR.'
+  };
+  const activeStepConfig=data?.flow?.stages?.find(row=>row.label===data?.stage)?.steps?.find(row=>row.label===currentStep);
+  const activeRole=(Array.isArray(activeStepConfig?.owner_role)?activeStepConfig.owner_role:[activeStepConfig?.owner_role]).filter(Boolean).map(role=>String(role).replaceAll('_',' ')).join(' / ');
+  const nextActionText=data?.open_query_count>0?'Clear outstanding queries before advancing.':nextActions[currentStep]||'Review the current workflow step.';
   if(!data)return <section className="panel post-sanction-workspace"><h2>{step}</h2>{error?<><p role="alert">{error}</p><button onClick={()=>{setError('');load();}}>Retry</button></>:'Loading workflow…'}</section>;
   return <div className="post-sanction-workspace">
     <section className="panel credit-workspace-heading"><div><span className="eyebrow">{stage.toUpperCase()} · LOS WORKFLOW</span><h2>{step}</h2><p>{data.application_number} · {data.product_name||data.product_code} · {data.status}</p></div><div className="credit-tat"><span>Step status</span><strong>{isOrder&&state.sanction&&!reviewed&&!state.sanction.customer_acceptance?'Pending Review':state.step_state?.[step]||(isCurrent?data.status:'Not reached')}</strong><small>{state.tat_paused_by_query?'TAT paused: outstanding query':state.tat_configuration_required?'TAT unavailable: check branch working hours':state.tat_breached?'TAT breached':state.tat_due_at?`Due ${formatDate(state.tat_due_at)}`:'TAT tracked by policy'}</small></div></section>
+    {!closed&&<section className="panel workflow-next-action" aria-label="What to do next">
+      <div><strong>What to do next</strong><p>{data.stage} · {currentStep}</p><p>{nextActionText}</p>
+        {activeRole&&<small>Responsible role: {activeRole}</small>}
+      </div>
+      {!isCurrent&&onNavigateStep&&canNavigateCurrent&&<button type="button" onClick={()=>onNavigateStep(currentStep,data.stage)}>Go to current step</button>}
+      {!isCurrent&&!canNavigateCurrent&&<small>The current step is not available to your role.</small>}
+      {isCurrent&&!canAct&&!(fixedScreen&&canReview)&&<small>Only the authorized officer can complete this step.</small>}
+    </section>}
     {!closed&&isCurrent&&data.open_query_count>0&&<section className="panel entry" role="status">
       <strong>{data.open_query_count===1?'1 outstanding query':`${data.open_query_count} outstanding queries`}</strong>
       <p>Clear the case queries before advancing this step.</p>

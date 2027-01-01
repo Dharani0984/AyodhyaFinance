@@ -2316,6 +2316,52 @@ def create_post_sanction_router(actor_dependency):
         audit_action(user,record,"PRE_DISBURSAL_CONDITION_COMPLETED",request,new={"condition_id":condition_id,"evidence_reference":data.evidence_reference},reason=data.remarks)
         return {"condition_id":condition_id,"status":"SATISFIED"}
 
+    def require_current_consolidated_acceptance(connection, application_id, state):
+        """Recheck the actual accepted pack, not just the cached QC state."""
+        docs = table("los", "application_documents")
+        agreement = state.get("agreement") or {}
+        signing = state.get("esign") or {}
+        sanction = state["sanction"]
+        acceptance = sanction.get("customer_acceptance") or {}
+        require_consolidated_election(application_id, sanction.get("pack_insurance_election_id"))
+        from app.modules.los.public import current_revision
+        if (agreement.get("mode") != "CONSOLIDATED_SANCTION" or agreement.get("schedule") != sanction.get("schedule")
+                or agreement.get("source_document_ids") != sanction.get("document_ids")
+                or signing.get("source") != "CONSOLIDATED_SANCTION" or signing.get("status") != "SUCCESS"
+                or signing.get("mode") != "MANUAL" or acceptance.get("mode") != "SIGNED_COPY"
+                or not sanction_documents_reviewed(state) or sanction.get("pack_revision") != current_revision(application_id)):
+            raise HTTPException(409, "Current accepted consolidated agreement evidence is required.")
+        originals = issued_sanction_documents(state)
+        evidence = acceptance.get("signed_documents") or []
+        copies = {str(copy.get("source_document_id")): copy for copy in evidence}
+        try:
+            if len(evidence) != len(copies):
+                raise ValueError("Duplicate consolidated signing evidence.")
+            validate_manual_copies(originals, copies)
+            if set(acceptance.get("verified_signers") or []) != {f"{doc['id']}:{role}" for doc in originals for role in doc["signer_roles"]}:
+                raise ValueError("Required signers are missing")
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        for doc in originals:
+            original = connection.execute(select(docs).where(docs.c.id == doc["id"],
+                docs.c.application_id == application_id).with_for_update()).mappings().one_or_none()
+            original_content = verify_manual_original(original, doc["sha256"])
+            copy = copies[str(doc["id"])]
+            row = connection.execute(select(docs).where(docs.c.id == copy["id"], docs.c.application_id == application_id,
+                docs.c.category == "SANCTION_SIGNED_COPY").with_for_update()).mappings().one_or_none()
+            try:
+                if (original["review_status"] != "VERIFIED" or not row or row["review_status"] != "VERIFIED"
+                        or row["sha256"] != copy["sha256"] or (doc["estamp"] and not copy.get("stamp_reference"))):
+                    raise ValueError("Stale signed evidence")
+                try:
+                    content = get_application_document(row["storage_key"])[0]
+                except Exception:  # noqa: BLE001 - storage adapters can raise provider-specific errors
+                    raise HTTPException(409, "A signed consolidated PDF is unavailable. Ask an administrator to restore the exact signed file.") from None
+                verify_pdf_integrity(content, copy["sha256"])
+                verify_signed_page_count(original_content, content, stamp_required=doc["estamp"])
+            except (OSError, ValueError) as exc:
+                raise HTTPException(409, "A signed consolidated PDF is missing or has changed.") from exc
+
     @router.post("/cases/{application_id}/pre-disbursement-clearance")
     def pre_disbursement_clearance(application_id:int,data:ClearanceInput,request:Request,user:int=Depends(actor_dependency)):
         record=case_record(application_id,user);guard(record,user,"Pre-disbursement Clearance")
@@ -2338,43 +2384,8 @@ def create_post_sanction_router(actor_dependency):
         agreement = state.get("agreement") or {}
         consolidated = (state.get("sanction") or {}).get("document_mode") == "CONSOLIDATED_PACK"
         if consolidated:
-            sanction = state["sanction"]
-            acceptance = sanction.get("customer_acceptance") or {}
-            require_consolidated_election(application_id, sanction.get("pack_insurance_election_id"))
-            from app.modules.los.public import current_revision
-            if (agreement.get("mode") != "CONSOLIDATED_SANCTION" or agreement.get("schedule") != sanction.get("schedule")
-                    or agreement.get("source_document_ids") != sanction.get("document_ids")
-                    or signing.get("source") != "CONSOLIDATED_SANCTION" or acceptance.get("mode") != "SIGNED_COPY"
-                    or not sanction_documents_reviewed(state) or sanction.get("pack_revision") != current_revision(application_id)):
-                raise HTTPException(409, "Current accepted consolidated agreement evidence is required.")
-            originals = issued_sanction_documents(state)
-            evidence = acceptance.get("signed_documents") or []
-            copies = {str(copy.get("source_document_id")): copy for copy in evidence}
-            try:
-                if len(evidence) != len(copies):
-                    raise ValueError("Duplicate consolidated signing evidence.")
-                validate_manual_copies(originals, copies)
-                if set(acceptance.get("verified_signers") or []) != {f"{doc['id']}:{role}" for doc in originals for role in doc["signer_roles"]}:
-                    raise ValueError("Required signers are missing")
-            except ValueError as exc:
-                raise HTTPException(409, str(exc)) from exc
             with database("los").connect() as connection:
-                for doc in originals:
-                    original = connection.execute(select(docs).where(docs.c.id == doc["id"],
-                        docs.c.application_id == application_id)).mappings().one_or_none()
-                    original_content = verify_manual_original(original, doc["sha256"])
-                    copy = copies[str(doc["id"])]
-                    row = connection.execute(select(docs).where(docs.c.id == copy["id"], docs.c.application_id == application_id,
-                        docs.c.category == "SANCTION_SIGNED_COPY")).mappings().one_or_none()
-                    try:
-                        if (original["review_status"] != "VERIFIED" or not row or row["review_status"] != "VERIFIED"
-                                or row["sha256"] != copy["sha256"] or (doc["estamp"] and not copy.get("stamp_reference"))):
-                            raise ValueError("Stale signed evidence")
-                        content = get_application_document(row["storage_key"])[0]
-                        verify_pdf_integrity(content, copy["sha256"])
-                        verify_signed_page_count(original_content, content, stamp_required=doc["estamp"])
-                    except (OSError, ValueError) as exc:
-                        raise HTTPException(409, "A signed consolidated PDF is missing or has changed.") from exc
+                require_current_consolidated_acceptance(connection, application_id, state)
         elif agreement.get("configured_documents"):
             completed = agreement.get("signed_documents") or {}
             required = {str(doc["id"]) for doc in agreement["configured_documents"] if doc["signing_method"] != "NONE"}
@@ -2924,6 +2935,8 @@ def create_post_sanction_router(actor_dependency):
                 raise HTTPException(409,"Payout approval changed; refresh.")
             check_payout_terms(record,current,proposal)
             require_query_clearance(connection, record)
+            if (current.get("sanction") or {}).get("document_mode") == "CONSOLIDATED_PACK":
+                require_current_consolidated_acceptance(connection, application_id, current)
             try:
                 result=submit_payout({"amount":proposal["amount"],"beneficiary_name":proposal["beneficiary_name"],
                     "account_reference":proposal["account_reference"],"payment_mode":proposal["payment_mode"]},key,outcome=outcome)

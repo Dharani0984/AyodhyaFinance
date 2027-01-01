@@ -1459,7 +1459,8 @@ function App() {
           : ['Sanction','Post-Ops','QC','Disbursal'].includes(viewedStage)
             ? <PostSanctionWorkspace key={detail.id} request={request} applicationId={detail.id} stage={viewedStage}
                 step={activeSubstage} session={session} onUpdated={load} onOpenQueries={()=>setDetailTab('Query')}
-                onNavigateStep={nextStep=>{setViewedSubstage(nextStep);inspectStage(viewedStage);setDetailTab('Stage');}} />
+                canNavigateCurrent={caseStageAccess(effectiveCaseStage,caseNavigationRoles).operations}
+                onNavigateStep={(nextStep,nextStage)=>{const target=nextStage||viewedStage;if(!caseStageAccess(target,caseNavigationRoles).operations)return;setViewedSubstage(nextStep);inspectStage(target);setDetailTab('Stage');}} />
           : <><section className="panel workflow">
           <div className="section-title"><div><span className="eyebrow">{stageLabels[viewedStage]||viewedStage}</span><h2>{activeSubstage}</h2></div><span className="status-pill">{isCurrentSubstage ? detail.status : viewedStage===detail.stage?'Not reached':stageHistory.length + ' updates'}</span></div>
           {!isCurrentSubstage && <p className="muted-copy">{viewedStage!==detail.stage&&stageHistory.length ? 'Movement recorded for this stage.' : 'No activity recorded for this sub-stage yet.'}</p>}

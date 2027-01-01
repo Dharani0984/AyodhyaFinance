@@ -2347,3 +2347,29 @@ passed, 136 warnings. No UAT or production deployment.
   Playwright tests passed, 4 live-MySQL tests skipped; build, UI workflow
   map and 583 tracked text files passed. No backend or actual provider
   execution rerun during this frontend integration.
+
+### Sanction-to-Disbursal workflow completion increment (2027-01-01)
+
+| Audit | Existing implementation | Change |
+| --- | --- | --- |
+| Consolidated manual signing | Actual route tested through clearance/QC | Reuse the same full route test through approved net payout |
+| Post-Ops mandate | MOCK and retry, owner and independent fallback checks | Test failed/refreshed/retried mandate in consolidated path |
+| QC and Disbursal | Independent checker, rework, payout idempotency | Exercise both insured and uninsured consolidated cases, guarantor in insured fixture |
+| Integrity | Original/signed validation at acceptance and clearance | Repeat consolidated evidence check immediately before a new payout |
+| UI | Existing separate sub-stage screens | One compact current-step guide and role-restricted shortcut |
+
+- Full backend 519 passed, 8 subtests, 24 warnings; final expanded
+  actual-route SQLite file 15 passed (including the consolidated
+  failure/retry and rejected/missing signed evidence tests).
+  PDF rendering, allocation outcomes and vendor adapters use isolated
+  synthetic fixtures; no actual customer signing or payment.
+- Latest combined navigation base 50613efe: full frontend 332 passed
+  (52 files), build passed. Targeted Playwright 14 failed before navigation
+  because Chromium executable was unavailable; three-width visual checks
+  unverified. Changed Python files Ruff F821/F401 passed; full Ruff
+  640 findings. No LMS changes or UAT/production deployment.
+- User confirmed final blank approved main agreement and corrected
+  insurer form are not presently available. Do not enable new legal
+  issuance using unapproved sample formats. Actual Windows/MySQL,
+  final real-case document prefill, SignDesk, Easebuzz, bank and payout
+  integrations remain unverified.

@@ -1616,3 +1616,22 @@ an explanatory notice, not its workspace or API request. Existing server
 assignment, authorization, stage transition, edit, maker-checker and document
 generation rules remain authoritative; no API or schema change. Historical
 step evidence retains its original verification semantics.
+
+### Sanction-to-Disbursal guided handoff
+
+For Personal/Employee consolidated cases, the accepted Agreement and optional
+Insurance are reused in Post-Ops. The next active step is eNACH; no separate
+agreement generation or signing is required. Each Sanction-to-Disbursal screen
+shows its actual current step, one next-action instruction and responsible
+role. An available shortcut respects the role-scoped stage navigation; a
+restricted stage remains inaccessible. Query clearance takes precedence over
+the next action. Existing owner, authority and maker-checker rules are unchanged.
+
+Before a new payout transport attempt, recheck current consolidated acceptance
+against both original and signed document rows and stored bytes, including
+case revision, insurance election, original hashes, required signers, verified
+stamp reference and page-count evidence. Use the same validation as Post-Ops
+clearance; missing or rejected evidence blocks payout without incrementing
+the attempt or publishing events. Successfully paid or uncertain existing
+attempts replay their recorded status instead of attempting another transfer.
+No actual payout or vendor signing is enabled by this change.
