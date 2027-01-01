@@ -819,3 +819,5 @@ Windows local review procedure: docs/LAP_DOCUMENT_FIELD_MAPPING.md.
 - Still open: approved blank Agreement and corrected insurer PDF source,
   real-case field binding and vendor contracts (user confirmed sources not
   available yet); actual local MySQL and live end-to-end browser/provider tests.
+
+| UI-11 | High | User's screenshot showed a left-clipped return-to-earlier-step form over the case content; the right edge of the captured case was also incomplete. | Removed legacy fixed form and used native viewport-centered, scrollable return dialog with a labeled action, keyboard cancellation, focus restoration and preserved authorization. Added long synthetic Sanction case / historical Pre-Sanction viewport regression; actual Windows screenshot acceptance pending. |

@@ -2404,3 +2404,25 @@ passed, 136 warnings. No UAT or production deployment.
   tests 15 passed (SQLite, one deprecation warning). Browser fixtures can
   log unmocked API proxy warnings; actual Windows/MySQL and live vendor
   execution remain unverified. No production deployment or UAT.
+
+### 2027-01-01 — return dialog clipping follow-up (UI-11)
+
+- Reviewed the user's screenshot after publication 2348594. The return form
+  was positioned fixed under the nested stage-navigation rail and clipped by
+  the surrounding workspace. Replaced it with a native modal (viewport
+  centered, scrollable, keyboard-focus managed). Return trigger now has a
+  visible text label on desktop; stage labels/permissions, earlier-step
+  selection, reason validation and API submission are unchanged.
+- Added an actual-length synthetic Sanction case identifier and historical
+  Pre-Sanction inspection regression at 1366, 1270, 1015, 820, 390 and 1920px.
+  Verified no page-width overflow, workflow/metric/data-tab bounds, native
+  modal bounds, required target/reason, Escape and focus restoration.
+  Reviewed the screenshot at 1015 × 830; no clipped dialog.
+- Build, UI contracts and 583 tracked-text integrity checks passed; existing
+  bundle warning. Vitest 332 passed / 52 files. Full fixture Playwright 54
+  passed, 4 live-MySQL skips. No live customer case return, backend changes,
+  UAT or production deployment. Actual Windows/browser acceptance remains
+  pending; localized UI correction awaits publication approval.
+- User authorized publication and standing approval to push verified
+  AyodhyaFinance code changes to development without repeated confirmation.
+  Production deployment still requires explicit approval.

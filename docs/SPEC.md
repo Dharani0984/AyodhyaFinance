@@ -1650,3 +1650,14 @@ clearance; missing or rejected evidence blocks payout without incrementing
 the attempt or publishing events. Successfully paid or uncertain existing
 attempts replay their recorded status instead of attempting another transfer.
 No actual payout or vendor signing is enabled by this change.
+
+#### Return-to-earlier-step presentation
+For authorized users, expose the return action beside Application history.
+Use a native modal dialog centered in the viewport rather than a fixed form
+inside the case rail. Its entire body must be scrollable at short heights;
+select the earlier step and enter the existing mandatory reason. Cancel or
+Escape closes without submitting and returns keyboard focus to the trigger;
+an in-flight submission cannot be dismissed. Keep existing eligibility,
+target, reason validation and return API unchanged. Preserve actual case
+stage and role-scoped tabs. Long application identifiers and case metrics
+must remain inside the page width at both desktop and narrow viewports.

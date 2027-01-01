@@ -169,7 +169,6 @@ body,.app-shell,.app-shell .workspace,.af-auth{background:var(--af-bg);color:var
 .app-shell .enterprise-horizontal.is-tracker .case-stage-history{grid-column:2;width:auto;justify-self:end;min-height:26px;padding:3px 8px;border:0;background:transparent;text-decoration:none;font-size:12px}
 .app-shell .enterprise-horizontal.is-tracker .case-return-action{grid-column:3;justify-self:end;padding:0;max-width:none;border:0}
 .app-shell .enterprise-horizontal.is-tracker .case-return-action>button{min-height:26px;padding:3px 8px}
-.app-shell .enterprise-horizontal.is-tracker .case-return-action:has(form){grid-column:1/-1;width:100%;max-width:480px}
 .app-shell .enterprise-case-layout .workflow-position,.app-shell .enterprise-intake-layout .workflow-position{padding:5px 10px;gap:5px 12px;margin:0 0 5px;background:var(--af-section);border:1px solid var(--af-border);border-inline-start:3px solid var(--af-orange)}
 .app-shell .enterprise-case-layout .workflow-position-current,.app-shell .enterprise-intake-layout .workflow-position-current{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px}
 .app-shell .enterprise-case-layout .workflow-position-label,.app-shell .enterprise-intake-layout .workflow-position-label{font-size:11px}
@@ -341,3 +340,9 @@ body,.app-shell,.app-shell .workspace,.af-auth{background:var(--af-bg);color:var
 @media (min-width:1200px){.app-shell .enterprise-case-layout:has(.enterprise-horizontal.is-tracker){gap:4px!important}.app-shell .enterprise-case-layout .case-common-data-tabs>button{font-size:12px;padding-inline:4px}}
 @media (max-width:1199px){.app-shell .case-summary-strip.enterprise-reference-summary{grid-template-columns:minmax(0,1fr) auto}.app-shell .enterprise-reference-summary .enterprise-case-metrics{grid-column:1/-1}}
 @media (max-width:680px){.app-ribbon .wordmark{padding-right:4px}.app-ribbon .enterprise-module-nav button.is-active{padding:6px;font-size:13px}.app-ribbon .profile-menu{padding-left:3px}.app-shell .enterprise-reference-summary .enterprise-case-title{font-size:22px}.app-shell .workflow-position .workflow-position-inspected{padding-inline-start:0}.app-shell .enterprise-reference-summary .enterprise-case-metrics .case-summary-item:last-child{border-left:0}.app-shell .case-step-tabs>button,.app-shell .enterprise-case-layout .case-common-data-tabs>button{min-height:36px;white-space:normal}}
+
+/* The return control stays alongside history; the modal lives in the native
+   top layer, outside the legacy clipped/scrolling case pane. */
+.app-shell .enterprise-horizontal.is-tracker .case-return-action>button{height:auto;gap:5px;white-space:normal;color:var(--af-action);font-size:12px}
+.app-shell .enterprise-horizontal.is-tracker .case-return-action{max-height:none}
+@media(max-width:680px){.app-shell .enterprise-horizontal.is-tracker .case-return-action>button>span{display:none}}

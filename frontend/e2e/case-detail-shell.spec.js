@@ -1,7 +1,7 @@
 import {test, expect} from '@playwright/test';
 import {checkCaseLayout,syntheticDocumentPng,syntheticDocumentPdf} from './case-layout-checks.js';
 
-async function openCaseFixture(page,{extraDocuments=false,salesSubmission=false,referenceLayout=false}={}){
+async function openCaseFixture(page,{extraDocuments=false,salesSubmission=false,referenceLayout=false,longCase=false}={}){
   const stages=[
     {code:'Application',label:'Application',sort_order:1,menus:[
       {code:'borrower',label:'Borrower details',screen_key:'Borrower',sort_order:1,active:true,submenus:[]},
@@ -16,12 +16,14 @@ async function openCaseFixture(page,{extraDocuments=false,salesSubmission=false,
   let documentReview='PENDING';
   const document={id:44,file_name:'PAN.pdf',stage:'Application',sub_stage:'Documents Upload',category:'pan',
     size_bytes:2048,mime_type:'application/pdf',review_status:documentReview,uploaded_at:'2026-12-11T10:00:00Z'};
-  const record={id:3,application_number:'APP-DEMO-003',branch_id:1,branch_name:'Branch 1',
+  const applicationNumber=longCase?'DEMO-BRANCH-PERSONAL-2027-000001':'APP-DEMO-003';
+  const record={id:3,application_number:applicationNumber,branch_id:1,branch_name:'Branch 1',
     sourcing_employee_name_snapshot:'Sample BM',sourcing_employee_role_snapshot:'BM',product_code:'PERSONAL_LOAN',
     product_name:'Personal / Employee Loan',sub_product_code:'STANDARD',requested_amount:'300000',tenure_months:17,
     product_configuration:{required_documents:['aadhaar','pan','address_proof','photograph','salary_slips','employment_id']},
     document_checklist:[],
     stage:'Application',sub_stage:'Application Entry',status:'Draft',created_at:'2026-12-11T10:00:00Z',step_state:{'Lead Registration':'Completed','Application Entry':'In Progress'}};
+  if(longCase){record.customer_name='Synthetic Demo Customer';record.customer_code='CUS-DEMO-000001';record.loan_number='AF-DEMO-000001';record.status='Credit approved';record.stage='Sanction';record.sub_stage='Sanction review';}
   if(referenceLayout){record.customer_name='Demo Customer'; record.customer_mobile='98XXXXXX01';}
   if(salesSubmission){
     stages[0].steps.push({code:'sales_submission',label:'Sales Submission',sort_order:4});
@@ -34,20 +36,20 @@ async function openCaseFixture(page,{extraDocuments=false,salesSubmission=false,
     if(path==='/api/session') body=session;
     else if(path==='/api/workflow-master')body={configuration:{stages,products:{PERSONAL_LOAN:{stages,tabs:['Summary','Borrower','Documents','Timeline']}}},revision:1};
     else if(path==='/api/branches/1/cases')body=[record];
-    else if(path==='/api/branches/1/cases/APP-DEMO-003')body=record;
-    else if(path==='/api/branches/1/cases/APP-DEMO-003/readiness'&&salesSubmission)body={ready:false,items:[{rule_code:'TEST',tab:'Documents',label:'Synthetic required document',done:false}]};
-    else if(path==='/api/branches/1/cases/APP-DEMO-003/readiness'&&referenceLayout)body={ready:false,items:[{rule_code:'CUSTOMER',label:'Customer details',tab:'Borrower',done:true},{rule_code:'CONTACT',label:'Contact details',tab:'Borrower',done:true},{rule_code:'DOC',label:'Mandatory documents',tab:'Documents',done:false},{rule_code:'FIN',label:'Financial details',tab:'Financial',done:false}]};
-    else if(path==='/api/branches/1/cases/APP-DEMO-003/history')body=[];
-    else if(path==='/api/branches/1/cases/APP-DEMO-003/sections'||path==='/api/branches/1/cases/APP-DEMO-003/queries')body=[];
-    else if(path==='/api/branches/1/cases/APP-DEMO-003/documents')body=[{...document,review_status:documentReview},...(extraDocuments?[{...document,id:45,file_name:'Synthetic-long-document-name-for-mobile-preview.png',mime_type:'image/png',category:'photograph',review_status:'VERIFIED'},{...document,id:46,file_name:'Synthetic.txt',mime_type:'text/plain',review_status:'VERIFIED'}]:[])];
+    else if(path===`/api/branches/1/cases/${applicationNumber}`)body=record;
+    else if(path===`/api/branches/1/cases/${applicationNumber}/readiness`&&salesSubmission)body={ready:false,items:[{rule_code:'TEST',tab:'Documents',label:'Synthetic required document',done:false}]};
+    else if(path===`/api/branches/1/cases/${applicationNumber}/readiness`&&referenceLayout)body={ready:false,items:[{rule_code:'CUSTOMER',label:'Customer details',tab:'Borrower',done:true},{rule_code:'CONTACT',label:'Contact details',tab:'Borrower',done:true},{rule_code:'DOC',label:'Mandatory documents',tab:'Documents',done:false},{rule_code:'FIN',label:'Financial details',tab:'Financial',done:false}]};
+    else if(path===`/api/branches/1/cases/${applicationNumber}/history`)body=[];
+    else if(path===`/api/branches/1/cases/${applicationNumber}/sections`||path===`/api/branches/1/cases/${applicationNumber}/queries`)body=[];
+    else if(path===`/api/branches/1/cases/${applicationNumber}/documents`)body=[{...document,review_status:documentReview},...(extraDocuments?[{...document,id:45,file_name:'Synthetic-long-document-name-for-mobile-preview.png',mime_type:'image/png',category:'photograph',review_status:'VERIFIED'},{...document,id:46,file_name:'Synthetic.txt',mime_type:'text/plain',review_status:'VERIFIED'}]:[])];
     else if(path.endsWith('/documents/45/download'))return route.fulfill({contentType:'image/png',body:syntheticDocumentPng});
     else if(path.endsWith('/documents/44/download'))return route.fulfill({contentType:'application/pdf',body:syntheticDocumentPdf()});
-    else if(path==='/api/branches/1/cases/APP-DEMO-003/documents/44'&&route.request().method()==='PATCH'){
+    else if(path===`/api/branches/1/cases/${applicationNumber}/documents/44`&&route.request().method()==='PATCH'){
       documentReview=route.request().postDataJSON().review_status;body={review_status:documentReview};
     }
     await route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(body)});
   });
-  await page.goto('/?branch=1&case=APP-DEMO-003');
+  await page.goto(`/?branch=1&case=${applicationNumber}`);
   return {pageErrors};
 }
 
@@ -265,4 +267,39 @@ test('reference case shows horizontal tracker, compact summary, customer form an
     else expect(layout.below).toBe(true);
     await page.screenshot({path:test.info().outputPath('reference-case-'+width+'.png'),fullPage:true});
   }
+});
+
+test('long case identifiers and return dialog remain reachable without clipping at zoomed desktop and mobile widths',async({page})=>{
+  await page.setViewportSize({width:1366,height:768});
+  const {pageErrors}=await openCaseFixture(page,{longCase:true});
+  const trigger=page.getByRole('button',{name:'Return to an earlier step',exact:true});
+  await expect(trigger).toBeEnabled();
+  await page.getByRole('button',{name:/^Pre-Sanction\./}).click();
+  await expect(page.getByRole('navigation',{name:'Application data tabs'})).toBeVisible();
+  const notice=page.getByRole('button',{name:'Dismiss message'});if(await notice.count())await notice.first().click();
+  for(const [width,height] of [[1366,768],[1270,555],[1015,830],[820,600],[390,844],[1920,1080]]){
+    await page.setViewportSize({width,height});
+    await expect.poll(()=>page.evaluate(()=>{
+      const rects=[...document.querySelectorAll('.case-stage-node,.enterprise-case-metrics,.case-common-data-tabs')].map(el=>el.getBoundingClientRect());
+      return document.documentElement.scrollWidth<=innerWidth+1&&rects.every(r=>r.left>=-1&&r.right<=innerWidth+1);
+    })).toBe(true);
+    await trigger.click();
+    const dialog=page.getByRole('dialog',{name:'Return to an earlier step'});
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByLabel('Return case to')).toBeFocused();
+    await dialog.getByLabel('Return case to').selectOption('');
+    await expect(dialog.getByRole('button',{name:'Return case',exact:true})).toBeDisabled();
+    await expect.poll(()=>dialog.evaluate(el=>{
+      const r=el.getBoundingClientRect();
+      return el.matches(':modal')&&r.left>=0&&r.right<=innerWidth&&r.top>=0&&r.bottom<=innerHeight&&el.scrollWidth<=el.clientWidth+1;
+    })).toBe(true);
+    await dialog.getByLabel('Return case to').selectOption({label:'Application · Lead Registration'});
+    await dialog.getByLabel('Reason for return').fill('Synthetic correction reason');
+    await expect(dialog.getByRole('button',{name:'Return case',exact:true})).toBeEnabled();
+    await page.screenshot({path:test.info().outputPath('return-case-'+width+'.png')});
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    await expect(trigger).toBeFocused();
+  }
+  expect(pageErrors).toEqual([]);
 });

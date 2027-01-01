@@ -1,5 +1,5 @@
 import {ExplainedAction, FieldError} from './WorkflowUI.jsx';
-import React, {useEffect, useMemo, useRef, useState} from 'react';
+import React, {useEffect, useId, useMemo, useRef, useState} from 'react';
 import {AlertCircle, Check, ChevronLeft, ChevronRight, Circle, LockKeyhole, RotateCcw} from 'lucide-react';
 import AccordionSidebar from './AccordionSidebar.jsx';
 
@@ -8,6 +8,23 @@ const safeRead = (key, fallback) => { try { const value = localStorage.getItem(k
 
 export function stageNavigationDefaultCollapsed(width = typeof window === 'undefined' ? 1920 : window.innerWidth) { return width <= 1440; }
 export function activeLabelContrast() { const rgb = [49,95,232].map(value => { const channel=value/255; return channel<=0.04045?channel/12.92:((channel+0.055)/1.055)**2.4; }); return 1.05/(0.2126*rgb[0]+0.7152*rgb[1]+0.0722*rgb[2]+0.05); }
+
+// The native modal top layer is independent of the scrollable workspace and
+// sidebar, so a return form cannot be hidden behind the collapsed navigation.
+function ReturnCaseDialog({children, onCancel, busy, triggerRef}) {
+  const ref=useRef(null), titleId=useId();
+  useEffect(()=>{
+    const dialog=ref.current;
+    if(dialog.showModal)dialog.showModal();else dialog.setAttribute('open','');
+    dialog.querySelector('select')?.focus();
+    return ()=>{dialog.close?.();if(triggerRef.current?.isConnected)triggerRef.current.querySelector('button')?.focus();};
+  },[triggerRef]);
+  return <dialog ref={ref} className="workflow-confirm case-return-dialog" aria-labelledby={titleId}
+    onCancel={event=>{event.preventDefault();if(!busy)onCancel();}}>
+    <h2 id={titleId}>Return to an earlier step</h2>
+    {children}
+  </dialog>;
+}
 
 export default function CaseStageNavigation({items = [], activeId, permissions = [], employeeKey = 'guest', horizontal = false, canReturn = false, onReturn}) {
   const storageKey = `ayodhya-case-stage-panel:${employeeKey}`;
@@ -21,6 +38,7 @@ export default function CaseStageNavigation({items = [], activeId, permissions =
   const [returnError, setReturnError] = useState('');
   const nodeRefs = useRef([]);
   const rootRef = useRef(null);
+  const returnTriggerRef = useRef(null);
   const visible = useMemo(() => items.filter(item => item.id !== 'application-history'), [items]);
   const currentIndex = Math.max(0, visible.findIndex(item => item.status === 'current'));
   const activeStage = visible.find(item => item.status === 'current');
@@ -99,9 +117,11 @@ export default function CaseStageNavigation({items = [], activeId, permissions =
       })}
     </nav> : <AccordionSidebar items={items} ariaLabel="Case workflow stages" defaultOpenId={visible.find(item => item.status === 'current')?.id} activeId={activeId} permissions={permissions} className="case-workflow-accordion" onToggleCollapsed={modeToggle} collapsed={false}/>}
     {(narrowViewport||horizontal&&trackerMode)&&historyItem&&<button type="button" className="case-stage-history text-button" aria-current={historyItem.active?'page':undefined} onClick={()=>{if(historyItem.onSelect?.()!==false)setFlyoutId(null);}}>{historyItem.label}</button>}
-    {canReturn&&<div className="case-return-action">
-      {!showReturnForm?<ExplainedAction type="button" className="text-button" reason={!returnTargets.length?'There is no earlier workflow step to return to.':undefined} aria-label="Return to an earlier step" title="Return to an earlier step" onClick={()=>{if(collapsed&&!narrowViewport)setCollapsed(false);setShowReturnForm(true);}}>{trackerMode?<RotateCcw size={16}/>:"Return to an earlier step"}</ExplainedAction>:
-        <form onSubmit={submitReturn}>
+    {canReturn&&<><div className="case-return-action" ref={returnTriggerRef}>
+      <ExplainedAction type="button" className="text-button" reason={!returnTargets.length?'There is no earlier workflow step to return to.':undefined} aria-label="Return to an earlier step" aria-haspopup="dialog" title="Return to an earlier step" onClick={()=>{setReturnError('');setShowReturnForm(true);}}>{trackerMode?<><RotateCcw size={16}/>{horizontal&&<span>Return to earlier step</span>}</>:"Return to an earlier step"}</ExplainedAction>
+    </div>
+      {showReturnForm&&<ReturnCaseDialog triggerRef={returnTriggerRef} busy={returnBusy} onCancel={()=>setShowReturnForm(false)}>
+        <form className="case-return-form" onSubmit={submitReturn}>
           <label>Return case to<select value={returnTarget} required onChange={event=>setReturnTarget(event.target.value)}>
             <option value="">Choose an earlier step</option>
             {returnTargets.map(target=><option key={target.value} value={target.value}>{target.stage} · {target.step}</option>)}
@@ -109,11 +129,12 @@ export default function CaseStageNavigation({items = [], activeId, permissions =
           <label>Reason for return<textarea value={returnReason} maxLength={500} minLength={3} required onChange={event=>setReturnReason(event.target.value)}/></label>
           <small>Choose a step the case has already passed. Enter a reason of at least 3 characters. Saved data stays available and later steps are marked as needing redo.</small>
           <FieldError message={returnReason.length>0&&returnReason.trim().length<3?'Enter at least 3 characters.':''}/>
-          <ExplainedAction type="submit" className="accent" reason={returnBusy?'Returning case…':!returnTarget?'Choose an earlier step.':returnReason.trim().length<3?'A reason is required.':''}>Return case</ExplainedAction>
-          <button type="button" className="text-button" disabled={returnBusy} onClick={()=>setShowReturnForm(false)}>Cancel</button>
           {returnError&&<p className="field-error" role="alert">{returnError}</p>}
-        </form>}
-    </div>}
+          <footer><button type="button" className="secondary" disabled={returnBusy} onClick={()=>setShowReturnForm(false)}>Cancel</button>
+          <ExplainedAction type="submit" className="accent" reason={returnBusy?'Returning case…':!returnTarget?'Choose an earlier step.':returnReason.trim().length<3?'A reason is required.':''}>Return case</ExplainedAction></footer>
+        </form>
+      </ReturnCaseDialog>}
+    </>}
     <div className="case-stage-compact-summary" aria-live="polite">{activeStage?.label}{activeStep ? ` · ${activeStep.label}` : ''}</div>
   </aside>;
 }
