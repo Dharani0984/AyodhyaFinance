@@ -2453,3 +2453,20 @@ passed, 136 warnings. No UAT or production deployment.
   are not ready, and offer Refresh readiness. The existing two-document signing flow
   and final server validation remain intact. The 90 focused Sanction frontend tests
   passed, including no issuance POST while the legal source is missing.
+
+### 2027-01-01 — compact operational workspaces (UI-12 / UI-13)
+
+- Employee directory is list-first with icon Create/Edit actions opening a
+  responsive native dialog. Preserved inputs, validation, API payloads and
+  edit role/branch restrictions; cleared stale case header on organization
+  masters. Added create/edit payload, focus, cancellation and viewport tests.
+- Replaced duplicate post-sanction heading/guidance cards with a compact
+  status and next-action strip. Loan documents toolbar and table have priority.
+  Kept all authorization, query, TAT and document readiness messages.
+- Integrated the concurrent development change 04d5f4d without weakening
+  its document readiness guard or Credit correction access. Verified final
+  build and UI contracts; 333 Vitest tests (52 files) and 55 fixture
+  Playwright tests passed, 4 live MySQL tests skipped. Compact Sanction
+  status strip verified at 1366, 1536 and 1920px; employee dialog verified
+  at desktop and mobile widths. Windows/MySQL and actual approved document
+  generation still pending. No production deployment.

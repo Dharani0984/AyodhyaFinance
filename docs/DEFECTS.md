@@ -841,3 +841,5 @@ Windows local review procedure: docs/LAP_DOCUMENT_FIELD_MAPPING.md.
   checks the existing issuance readiness endpoint first, shows the actual blocker,
   and permits a refresh without attempting issuance. The missing final legal release
   itself remains open; neither approval nor signed evidence is bypassed.
+| UI-12 | Medium | Employee creation occupied the top of the directory even when no employee was being created; retained case context also appeared on organization masters. | Directory-first layout, icon Create/Edit actions, native responsive modal, existing field and role/branch restrictions preserved, no stale case breadcrumb/banner on organization masters. Windows browser autofill and visual acceptance remain to be checked. |
+| UI-13 | Medium | Customer Acceptance repeated case identity and placed status and next action in separate large cards, pushing document work below the fold. | One compact live status/guidance strip and denser document controls/table; mandatory warnings and actual authorization remain visible. Fixture viewport verification added; Windows visual acceptance and approved document source installation remain open. |

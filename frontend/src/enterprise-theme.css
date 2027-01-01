@@ -350,3 +350,50 @@ body,.app-shell,.app-shell .workspace,.af-auth{background:var(--af-bg);color:var
 .app-shell .enterprise-case-layout .case-common-data-tabs{flex-wrap:nowrap;overflow-x:auto;overflow-y:hidden;max-width:100%;min-width:0;scrollbar-width:thin;margin-bottom:4px}
 .app-shell .enterprise-case-layout .case-common-data-tabs>button{flex:0 0 auto;white-space:nowrap;min-height:32px;padding-block:5px}
 .app-shell .enterprise-case-layout .case-common-data-tabs>button:focus-visible{outline-offset:-3px}
+
+/* Employee masters: directory first, compact on-demand create/edit dialog. */
+.app-shell .org-employee-directory{grid-template-columns:minmax(0,1fr);gap:0}
+.app-shell .org-employee-directory .org-list{padding:12px}
+.app-shell .org-employee-directory .section-title{align-items:center;gap:8px;margin-bottom:10px}
+.app-shell .org-create-employee,.app-shell .org-edit-employee{display:inline-flex;align-items:center;justify-content:center;gap:7px;width:auto;flex:none}
+.app-shell .org-create-employee{padding:8px 14px;min-height:36px}
+.app-shell .org-edit-employee{padding:5px 8px;min-height:30px}
+.app-shell .org-employee-directory .org-directory-filters{grid-template-columns:minmax(160px,260px) minmax(180px,380px);gap:10px;margin-bottom:12px}
+.app-shell .org-employee-directory .org-table-wrap th{background:var(--af-section);color:var(--af-text)}
+.app-shell .org-employee-dialog{box-sizing:border-box;width:min(780px,calc(100vw - 32px));max-width:calc(100vw - 32px);max-height:calc(100dvh - 32px);padding:0;margin:auto;border:1px solid var(--af-border);border-radius:10px;background:var(--af-card);color:var(--af-text);overflow:auto;box-shadow:0 12px 34px #071e3b35}
+.org-employee-dialog-header{display:flex;justify-content:space-between;align-items:center;padding:12px 16px;background:var(--af-section);border-bottom:1px solid var(--af-border);gap:8px}
+.app-shell .org-employee-dialog-header h2{font-size:18px;margin:0}
+.app-shell .org-employee-close{display:grid;place-items:center;width:32px;height:32px;padding:0}
+.org-employee-editor{display:grid;gap:12px;padding:16px}
+.org-employee-fields{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px 12px;border:0;padding:0;margin:0;min-width:0}
+.org-employee-fields label{display:grid;align-content:start;gap:4px;min-width:0}
+.org-employee-fields :is(input,select){width:100%;min-width:0;min-height:36px;box-sizing:border-box;padding:7px 8px;border:1px solid var(--af-border);font:inherit}
+.org-employee-fields .field-wide{grid-column:1/-1;margin:0}
+.org-employee-fields small{color:var(--af-muted);overflow-wrap:anywhere}
+.org-employee-dialog-footer{display:flex;justify-content:flex-end;gap:8px;border-top:1px solid var(--af-border);padding-top:12px}
+.org-employee-dialog-footer button{width:auto;min-width:108px}
+@media(max-width:680px){.org-employee-fields{grid-template-columns:repeat(2,minmax(0,1fr))}.app-shell .org-employee-directory .org-directory-filters{grid-template-columns:minmax(0,1fr)}.app-shell .org-employee-directory .section-title{flex-wrap:wrap}.org-employee-editor{padding:12px}}
+@media(max-width:420px){.org-employee-fields{grid-template-columns:minmax(0,1fr)}}
+
+/* Operational workspaces prioritize status and actual work, not repeated case
+   summaries or separate guidance cards. All live status/TAT/blockers remain. */
+.app-shell .application-detail-content .post-sanction-workspace{gap:7px}
+.app-shell .application-detail-content .post-sanction-workspace>.post-sanction-status-strip{padding:7px 11px;border-radius:7px;background:var(--af-card);display:grid;gap:5px}
+.post-sanction-status-line,.post-sanction-next-line{display:flex;align-items:center;flex-wrap:wrap;gap:5px 12px;min-width:0}
+.app-shell .post-sanction-status-line h2{font-size:16px;margin:0;font-weight:600}
+.post-sanction-step-state{display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap;border-radius:5px;padding:3px 7px;background:var(--af-section);font-size:12px;color:var(--af-text)}
+.post-sanction-step-state>span,.post-sanction-tat,.post-sanction-next-line small{font-size:11px;color:var(--af-muted)}
+.post-sanction-next-line{border-top:1px solid var(--af-border);padding-top:5px;font-size:12px}
+.post-sanction-next-copy{min-width:0;overflow-wrap:anywhere;flex:1 1 360px}
+.post-sanction-next-copy strong{color:var(--af-action)}
+.app-shell .post-sanction-next-line button{min-height:28px;padding:3px 8px;font-size:12px}
+.app-shell .application-detail-content .post-sanction-workspace>.fixed-sanction{gap:8px;padding:10px 12px}
+.app-shell .fixed-sanction>.section-title{align-items:center;margin:0;gap:6px 12px}
+.app-shell .fixed-sanction>.section-title h3{margin:0;font-size:18px}
+.app-shell .fixed-sanction>.section-title small{font-size:12px;color:var(--af-muted)}
+.app-shell .fixed-sanction .fixed-sanction-toolbar{align-items:start;margin:5px 0 7px;gap:8px 10px}
+.app-shell .fixed-sanction-actions{display:flex;align-items:center;flex-wrap:wrap;flex:1 1 300px;gap:5px 8px;margin-top:21px;min-width:0}
+.app-shell .fixed-sanction-actions>.workflow-reason{flex:1 1 100%;order:2;margin:0;overflow-wrap:anywhere}
+.app-shell .fixed-sanction .fixed-sanction-toolbar :is(select,button){min-height:34px;padding-block:5px}
+.app-shell .fixed-sanction-table :is(th,td){padding-block:6px}
+@media(max-width:680px){.post-sanction-next-copy{flex-basis:100%}.app-shell .fixed-sanction .fixed-sanction-toolbar label{flex:1 1 150px}}

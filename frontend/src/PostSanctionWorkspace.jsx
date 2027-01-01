@@ -314,15 +314,16 @@ export default function PostSanctionWorkspace({request,applicationId,stage,step,
   const nextActionText=data?.open_query_count>0?'Clear outstanding queries before advancing.':nextActions[currentStep]||'Review the current workflow step.';
   if(!data)return <section className="panel post-sanction-workspace"><h2>{step}</h2>{error?<><p role="alert">{error}</p><button onClick={()=>{setError('');load();}}>Retry</button></>:'Loading workflow…'}</section>;
   return <div className="post-sanction-workspace">
-    <section className="panel credit-workspace-heading"><div><span className="eyebrow">{stage.toUpperCase()} · LOS WORKFLOW</span><h2>{step}</h2><p>{data.application_number} · {data.product_name||data.product_code} · {data.status}</p></div><div className="credit-tat"><span>Step status</span><strong>{isOrder&&state.sanction&&!reviewed&&!state.sanction.customer_acceptance?'Pending Review':state.step_state?.[step]||(isCurrent?data.status:'Not reached')}</strong><small>{state.tat_paused_by_query?'TAT paused: outstanding query':state.tat_configuration_required?'TAT unavailable: check branch working hours':state.tat_breached?'TAT breached':state.tat_due_at?`Due ${formatDate(state.tat_due_at)}`:'TAT tracked by policy'}</small></div></section>
-    {!closed&&<section className="panel workflow-next-action" aria-label="What to do next">
-      <div><strong>What to do next</strong><p>{data.stage} · {currentStep}</p><p>{nextActionText}</p>
+    <section className="panel post-sanction-status-strip" aria-label="Step status and guidance">
+      <div className="post-sanction-status-line"><h2>{step}</h2><span className="post-sanction-step-state"><span>Step status:</span> <strong>{isOrder&&state.sanction&&!reviewed&&!state.sanction.customer_acceptance?'Pending Review':state.step_state?.[step]||(isCurrent?data.status:'Not reached')}</strong></span><small className="post-sanction-tat">{state.tat_paused_by_query?'TAT paused: outstanding query':state.tat_configuration_required?'TAT unavailable: check branch working hours':state.tat_breached?'TAT breached':state.tat_due_at?`Due ${formatDate(state.tat_due_at)}`:'TAT tracked by policy'}</small></div>
+      {!closed&&<div className="post-sanction-next-line" role="group" aria-label="What to do next">
+        <span className="post-sanction-next-copy"><strong>Next:</strong> {!isCurrent&&<span>{data.stage} · {currentStep} — </span>}{nextActionText}</span>
         {activeRole&&<small>Responsible role: {activeRole}</small>}
-      </div>
-      {!isCurrent&&onNavigateStep&&canNavigateCurrent&&<button type="button" onClick={()=>onNavigateStep(currentStep,data.stage)}>Go to current step</button>}
-      {!isCurrent&&!canNavigateCurrent&&<small>The current step is not available to your role.</small>}
-      {isCurrent&&!canAct&&!(fixedScreen&&canReview)&&<small>Only the authorized officer can complete this step.</small>}
-    </section>}
+        {!isCurrent&&onNavigateStep&&canNavigateCurrent&&<button type="button" className="secondary" onClick={()=>onNavigateStep(currentStep,data.stage)}>Go to current step</button>}
+        {!isCurrent&&!canNavigateCurrent&&<small>The current step is not available to your role.</small>}
+        {isCurrent&&!canAct&&!(fixedScreen&&canReview)&&<small>Only the authorized officer can complete this step.</small>}
+      </div>}
+    </section>
     {!closed&&isCurrent&&data.open_query_count>0&&<section className="panel entry" role="status">
       <strong>{data.open_query_count===1?'1 outstanding query':`${data.open_query_count} outstanding queries`}</strong>
       <p>Clear the case queries before advancing this step.</p>
@@ -351,11 +352,11 @@ export default function PostSanctionWorkspace({request,applicationId,stage,step,
     </section>}
     {isDecision&&state.sanction&&data.sub_stage!=='Sanction Decision'&&<section className="panel sanction-review-summary"><h3>Sanction issued</h3><p>Approved by employee {state.sanction.approved_by} · {formatDate(state.sanction.approved_at)}</p><button className="accent" onClick={()=>onNavigateStep?.('Sanction Order + KFS')}>{fixedProduct?'Open document signing':'Review Sanction Order + KFS'}</button></section>}
     {fixedScreen&&<section className="panel entry sanction-document-review fixed-sanction">
-      <div className="section-title"><div><h3>Loan documents & signing</h3><p>Generate, download, sign and upload. All required signed PDFs move the application to Post-Ops.</p></div><span className="status-pill">{needsRegeneration?'Outdated':consolidated?(reviewed?'Ready to sign':'Review required'):'To generate'}</span></div>
+      <div className="section-title"><div><h3>Loan documents & signing</h3><small>All required signed PDFs move the application to Post-Ops.</small></div><span className="status-pill">{needsRegeneration?'Outdated':consolidated?(reviewed?'Ready to sign':'Review required'):'To generate'}</span></div>
       {canReview&&!sanctionExpired?<div className="fixed-sanction-toolbar">
         <label>Document language<select value={packLanguage} onChange={e=>val('issue_language',e.target.value)}><option>English</option><option>Telugu</option></select></label>
         <label>Signing method<select aria-label="Signing method" value="SIGNED_COPY" onChange={()=>{}}><option value="SIGNED_COPY">Manual</option><option value="ESIGN" disabled>eSign – provider support pending</option></select><small>Consolidated eSign is not yet enabled.</small></label>
-        <GuardedAction className="accent" disabled={busy||!fixedIssueReady} reason={busyReason||fixedBlocker} onClick={generateSanctionOrder}>Generate Sanction Order</GuardedAction><GuardedAction type="button" disabled={busy} reason={busyReason} onClick={()=>setReadinessRevision(value=>value+1)}>Refresh readiness</GuardedAction>
+        <div className="fixed-sanction-actions"><GuardedAction className="accent" disabled={busy||!fixedIssueReady} reason={busyReason||fixedBlocker} onClick={generateSanctionOrder}>Generate Sanction Order</GuardedAction><GuardedAction type="button" disabled={busy} reason={busyReason} onClick={()=>setReadinessRevision(value=>value+1)}>Refresh readiness</GuardedAction></div>
       </div>:<p>{sanctionExpired?'Sanction expired. Re-approval is required.':'Only the authorized Sanction officer can issue or sign these documents.'}</p>}
       {needsRegeneration&&<p role="alert">Case data changed. Generate Sanction Order again before signing. Previous documents are retained.</p>}
       {!consolidated&&issuedDocs.length>0&&<details><summary>Previously issued PDFs ({issuedDocs.length})</summary>{issuedDocs.map(doc=><p key={doc.id}><a href={docUrl(doc)}>{doc.title||doc.file_name}</a></p>)}</details>}

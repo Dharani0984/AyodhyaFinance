@@ -617,3 +617,66 @@ test('mobile workspace tools preserve drafts and support scoped search and branc
   }
   expect(writes).toEqual([]);
 });
+
+test('employee directory is list-first and create/edit use compact accessible dialogs',async({page})=>{
+  const staff=[{id:11,emp_code:'DEMO-BM',name:'Demo Manager',email:'manager@example.test',mobile:'9000000000',role:'BM',branch_id:1,branch_name:'Demo Branch',status:'active',joining_date:'2025-01-01'}];
+  const branches=[{id:1,name:'Demo Branch',branch_code:'DEMO',is_effective:true}];
+  const roles=[{id:1,code:'SM',display_name:'Sales Manager',status:'active'},{id:2,code:'BM',display_name:'Branch Manager',status:'active'}];
+  let saved=[];
+  await openAdmin(page);
+  await page.route('**/api/org/branches?*',route=>route.fulfill({json:{items:branches}}));
+  await page.route('**/api/org/roles',route=>route.fulfill({json:{items:roles}}));
+  await page.route('**/api/org/employees',async route=>{
+    if(route.request().method()==='POST'){
+      const body=route.request().postDataJSON();saved.push(body);staff.push({...body,id:12,branch_name:'Demo Branch'});return route.fulfill({json:{id:12}});
+    }
+    return route.fulfill({json:{items:staff}});
+  });
+  await page.route('**/api/org/employees/12',async route=>{const body=route.request().postDataJSON();saved.push(body);Object.assign(staff[1],body);await route.fulfill({json:{id:12}});});
+  await page.getByRole('button',{name:'Masters'}).click();
+  await page.getByRole('button',{name:'Employees',exact:true}).first().click();
+  const create=page.getByRole('button',{name:'Create employee',exact:true});
+  await expect(page.getByText('1 staff assignments')).toBeVisible();
+  await expect(page.getByLabel('Initial password',{exact:false})).toHaveCount(0);
+  await expect(page.getByRole('table')).toBeVisible();
+  for(const [width,height] of [[1366,768],[1920,1080],[1015,650],[390,844]]){
+    await page.setViewportSize({width,height});
+    await expect.poll(()=>page.getByRole('table').evaluate(el=>{const r=el.getBoundingClientRect();return r.top<innerHeight*0.7&&document.documentElement.scrollWidth<=innerWidth+1;})).toBe(true);
+    await create.click();
+    const dialog=page.getByRole('dialog',{name:'Create employee'});
+    await expect(dialog.getByLabel('Employee code')).toBeFocused();
+    await expect(dialog.getByLabel('Email',{exact:true})).toHaveValue('');
+    await expect(dialog.getByLabel('Initial password',{exact:false})).toHaveAttribute('autocomplete','new-password');
+    expect(await dialog.evaluate(el=>{const r=el.getBoundingClientRect();return r.left>=0&&r.right<=innerWidth&&r.top>=0&&r.bottom<=innerHeight&&el.scrollWidth<=el.clientWidth+1;})).toBe(true);
+    await page.screenshot({path:test.info().outputPath('employee-create-'+width+'.png')});
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    await expect(create).toBeFocused();
+  }
+  await page.setViewportSize({width:1366,height:768});
+  await create.click();
+  const dialog=page.getByRole('dialog',{name:'Create employee'});
+  await dialog.getByLabel('Employee code').fill('demo-sm');
+  await dialog.getByLabel('Full name').fill('Demo Employee');
+  await dialog.getByLabel('Mobile').fill('9000000001');
+  await dialog.getByLabel('Email',{exact:true}).fill('employee@example.test');
+  await dialog.getByLabel('Employee branch').selectOption('1');
+  await dialog.getByLabel('Reporting manager').selectOption('DEMO-BM');
+  await dialog.getByLabel('Joining date').fill('2025-01-01');
+  await dialog.getByLabel('Initial password',{exact:false}).fill('Synthetic-test-12!');
+  await dialog.getByRole('button',{name:'Save employee'}).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByText('2 staff assignments')).toBeVisible();
+  expect(saved[0]).toMatchObject({emp_code:'DEMO-SM',branch_id:1,reporting_to:'DEMO-BM',role:'SM'});
+  await page.getByRole('row').filter({hasText:'Demo Employee'}).getByRole('button',{name:'Edit',exact:true}).click();
+  const edit=page.getByRole('dialog',{name:'Edit employee'});
+  await expect(edit.getByLabel('Full name')).toHaveValue('Demo Employee');
+  await expect(edit.getByRole('combobox',{name:'Role',exact:true})).toBeDisabled();
+  await expect(edit.getByRole('combobox',{name:'Employee branch'})).toBeDisabled();
+  await expect(edit.getByLabel('New password',{exact:false})).toHaveValue('');
+  await edit.getByLabel('Full name').fill('Updated Demo Employee');
+  await edit.getByRole('button',{name:'Save employee'}).click();
+  await expect(edit).toHaveCount(0);
+  await expect(page.getByText('Updated Demo Employee')).toBeVisible();
+  expect(saved[1]).toMatchObject({id:12,name:'Updated Demo Employee',password:null});
+});

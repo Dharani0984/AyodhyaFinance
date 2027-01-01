@@ -1677,3 +1677,21 @@ an in-flight submission cannot be dismissed. Keep existing eligibility,
 target, reason validation and return API unchanged. Preserve actual case
 stage and role-scoped tabs. Long application identifiers and case metrics
 must remain inside the page width at both desktop and narrow viewports.
+
+#### Compact employee and post-sanction workspaces
+Employee masters must prioritize the searchable directory and its filters.
+Create and Edit open the same compact responsive native dialog; close and
+Escape discard unsaved input, restore focus and are disabled while saving.
+Preserve existing field requirements, employee create/update contracts and
+role/branch approval boundaries. Use new-password autocomplete metadata for
+the initial/replacement password instead of suggesting sign-in credentials.
+Do not show retained loan breadcrumbs or case-only notices on organization
+masters.
+
+Sanction, Post-Ops, QC and Disbursal detail screens combine step status, TAT,
+next action, responsible role and permitted current-step shortcut in one
+compact strip. Do not repeat application identity already in the case summary.
+Prioritize the actual document table and working controls with compact
+headings, aligned inputs and status indicators. Preserve missing source
+warnings, outstanding query blockers, signing guards, and all actual
+workflow permissions and status values. Do not invent completion percentages.

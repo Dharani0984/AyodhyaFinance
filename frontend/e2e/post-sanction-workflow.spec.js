@@ -283,7 +283,16 @@ for (const scenario of ['decision','postops','acceptance','fixed','mandate','cle
       await expect(page.getByText('Insurance',{exact:true})).toBeVisible();
       await expect(page.getByRole('button',{name:'Generate Sanction Order'})).toBeDisabled();
       await expect(page.getByRole('button',{name:'Generate Sanction Order'})).toHaveAccessibleDescription(/Company-approved legal source is unavailable/);
+      const statusStrip=page.getByRole('region',{name:'Step status and guidance'});
+      await expect(statusStrip.getByText('In Progress',{exact:true})).toBeVisible();
+      await expect(statusStrip.getByRole('group',{name:'What to do next'})).toContainText('Generate Sanction Order');
+      const statusBox=await statusStrip.boundingBox();
+      const tableBox=await page.locator('.fixed-sanction-table').boundingBox();
+      expect(statusBox.height).toBeLessThanOrEqual(100);
+      expect(tableBox.y-statusBox.y).toBeLessThanOrEqual(270);
+      expect(tableBox.y).toBeLessThan(750);
       expect(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth)).toBe(true);
+      await page.screenshot({path:test.info().outputPath('compact-sanction-'+width+'.png')});
     }
     await page.getByRole('button',{name:'Refresh readiness'}).click();
     await expect(page.getByRole('button',{name:'Generate Sanction Order'})).toBeDisabled();
