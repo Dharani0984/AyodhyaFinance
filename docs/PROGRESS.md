@@ -1512,3 +1512,39 @@ Ruff; full repository Ruff still reports 675 existing findings. Playwright
 post-sanction suite 7 failures at browser launch because Chromium is unavailable;
 desktop widths, real Windows/MySQL case review and final document layout
 remain unverified. No UAT/production deployment.
+
+### Personal Loan release gate and local field review (2027-01-01)
+
+Extended the existing private review CLI to PL sources without duplicating the
+LAP path. Inventory-only run against 14 Word documents and the insurance source
+counted all sections LD-01 through LD-13 plus declarations, 770 Word occurrences
+(66 mapped occurrences, 704 require review), and 61 insurer input groups. Reference
+PDF page count is 72; user confirmed that structure with case-dependent
+pagination and will provide the approved blank main agreement. Actual blank
+main agreement still required. No source
+customer data or signed reference bytes committed. The compact Sanction table
+shows actual page counts and refuses to use older template-master fallback for
+fresh consolidated issuance when the approved release is not installed. The
+existing manual upload and transition gates are unchanged.
+
+Local Windows PowerShell 5.1 inventory/real-case review (run from the repository
+root; put source files in a private-documents folder; use an authorized local
+administrator and the internal application ID, not an application number):
+
+    $env:ENVIRONMENT = "development"
+    $env:PYTHONPATH = "$PWD\backend;$PWD"
+    python -m scripts.review_lap_prefill .\private-documents\pl-source .\private-documents\insurance.html .\private-documents\pl-review --product PL --reference-pdf .\private-documents\reference.pdf
+    # For a real case, choose a new output folder and append:
+    # --application-id <internal-id> --employee-id <admin-id>
+
+The local report is review-only; do not send it to SignDesk. No migration or
+deployment required for these changes.
+
+Verification: full frontend 272 passed (48 files); production build passed
+(existing chunk warning). Focused PL/LAP source and consolidated document tests
+32 passed. Changed Python files pass F821/F401; full Ruff has 675 pre-existing
+findings. Playwright post-sanction 7 failed before navigation because the
+Chromium executable is absent. Desktop visual checks, local Windows/MySQL
+real-case prefill and final live signing remain unverified.
+Final backend suite after the source-mapping changes: 590 passed, 8 subtests
+passed, 136 warnings. No UAT or production deployment.

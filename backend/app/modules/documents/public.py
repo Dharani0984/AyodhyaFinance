@@ -194,16 +194,10 @@ def prepare_consolidated_sanction(context, language, *, separate_kfs=False):
     from app.modules.documents.services.fixed_sanction_formats import load_release_formats
     from app.modules.documents.services.sanction_policy import merge_collected_values
     rows = load_release_formats(language)
-    release_installed = rows is not None
+    if rows is None:
+        raise ValueError("The final company-approved Personal / Employee Loan format is not installed. Ask the release administrator to install the reviewed blank Agreement and applicable Insurance formats; no template-master setup is required.")
     values = table("documents", "application_template_values")
     with database("documents").connect() as connection:
-        # Compatibility for installations with approved reusable content before
-        # a release-owned source bundle is available. No product mappings.
-        if rows is None:
-            templates = table("documents", "template_versions")
-            rows = connection.execute(select(templates).where(
-                templates.c.product_code.in_([context["product_code"], "*"]),
-                templates.c.language == language, templates.c.approval_status == "APPROVED")).mappings().all()
         collected = connection.execute(select(values.c.source, values.c.values_json).where(
             values.c.application_id == context["application"]["id"])).all()
     context = dict(context, template_values=merge_collected_values(context.get("template_values") or {}, collected))
@@ -213,8 +207,7 @@ def prepare_consolidated_sanction(context, language, *, separate_kfs=False):
         prefix = "Approve reusable legal section content for the selected language: "
         if str(exc).startswith(prefix):
             missing = str(exc)[len(prefix):]
-            source = "Installed release lacks required sections" if release_installed else "Company-approved loan format is not available"
-            raise ValueError(f"{source}: {missing}. Ask the release administrator for the reviewed blank legal formats.") from None
+            raise ValueError(f"Installed release lacks required sections: {missing}. Ask the release administrator for the reviewed blank legal formats.") from None
         raise
 
 

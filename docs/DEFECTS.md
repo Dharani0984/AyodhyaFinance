@@ -585,3 +585,21 @@ including legal/manual choices. Insurance: 18 mapped, 27 unmapped, 16 manual.
 Exact real-case values, property/security data source and insurer units/enums
 remain unverified; no release of incomplete templates. Field ownership and
 Windows local review procedure: docs/LAP_DOCUMENT_FIELD_MAPPING.md.
+
+### PL final signing pack — open source and vendor gates
+
+- Fixed new consolidated generation silently falling back to older approved
+  template-master rows when the reviewed format release is absent. Existing
+  issued PDFs and their signature/acceptance evidence are not modified.
+- 14 supplied blank Word files inventoried; 770 occurrences, of which 66 have
+  candidate data keys and 704 still require source/manual review. No actual
+  case values read in the inventory-only run. Insurance sample controls:
+  18 mapped candidates, 27 unmapped and 16 manual evidence groups.
+- The supplied filled reference has 72 pages (main agreement pages 38–72).
+  Final blank main agreement, approved insurer form
+  and full field/pagination review are outstanding. The user confirmed the
+  72-page reference structure with case-dependent pagination. Neither the filled legal
+  reference nor sample customer values may be used as reusable originals.
+- Consolidated digital signing remains blocked pending approved per-party
+  positions, stamp sequencing and signed-document status/download contract.
+  No synthetic provider response is accepted as a real signature.

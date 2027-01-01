@@ -307,3 +307,20 @@ def test_prepare_consolidated_release_does_not_read_template_master(monkeypatch)
     _, slots = public.prepare_consolidated_sanction(context, "EN")
     assert list(slots) == ["agreement"]
     assert reads == ["application_template_values"]
+
+
+def test_fixed_generation_requires_release_without_template_master_fallback(monkeypatch):
+    from app.modules.documents import public
+    from app.modules.documents.services import fixed_sanction_formats
+    from app.shared import db
+
+    context, _ = fixture()
+    monkeypatch.setattr(fixed_sanction_formats, "load_release_formats", lambda language: None)
+
+    def unexpected(*args):
+        pytest.fail("Missing approved release must not read obsolete templates or case data.")
+
+    monkeypatch.setattr(db, "database", unexpected)
+    monkeypatch.setattr(db, "table", unexpected)
+    with pytest.raises(ValueError, match="final company-approved"):
+        public.prepare_consolidated_sanction(context, "EN")

@@ -142,11 +142,15 @@ class Review:
         for occurrence, match in enumerate(TOKEN.finditer(text), 1):
             token = match.group()
             suggestion = CANDIDATES.get(token)
+            anonymous = candidate
+            if isinstance(candidate, dict):
+                suggestion = candidate.get(token, suggestion)
+                anonymous = candidate.get("[●]")
             if token == "[●]":
-                if isinstance(candidate, tuple):
-                    suggestion = candidate[anonymous_index] if anonymous_index < len(candidate) else None
+                if isinstance(anonymous, tuple):
+                    suggestion = anonymous[anonymous_index] if anonymous_index < len(anonymous) else None
                 elif anonymous_index == 0:
-                    suggestion = candidate
+                    suggestion = anonymous
                 anonymous_index += 1
             ref = f"{self.code}-p{self.paragraphs:04d}-{occurrence:02d}"
             decision = self.bindings.get(ref)

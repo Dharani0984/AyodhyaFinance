@@ -93,3 +93,30 @@ def test_local_case_reader_requires_active_admin_product_and_locked_snapshot(mon
     monkeypatch.setenv("ENVIRONMENT", "production")
     with pytest.raises(ValueError, match="development or test"):
         load_case(13, 7)
+
+
+def test_pl_review_prefills_only_case_values_and_leaves_future_data_blank(tmp_path):
+    src = tmp_path / "src"
+    src.mkdir()
+    path = src / "01_PL_Sanction_Letter.docx"
+    with ZipFile(path, "w") as archive:
+        archive.writestr("word/document.xml", """<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
+        <w:tbl><w:tr><w:tc><w:p><w:r><w:t>EMI / number / due date</w:t></w:r></w:p></w:tc>
+        <w:tc><w:p><w:r><w:t>₹[●] / [●] EMIs / [●] day; first EMI [●]</w:t></w:r></w:p></w:tc></w:tr>
+        <w:tr><w:tc><w:p><w:r><w:t>Borrower</w:t></w:r></w:p></w:tc>
+        <w:tc><w:p><w:r><w:t>[Name], [Address]; e-mail [●]; mobile [●]</w:t></w:r></w:p></w:tc></w:tr>
+        </w:tbl></w:body></w:document>""")
+    insurance = tmp_path / "insurance.html"
+    insurance.write_text('<input name="member_name" value="Sample Person">')
+    out = tmp_path / "private-documents" / "pl"
+    summary = write_review(src, insurance, out, {"approved_credit": {"emi": 10000,
+        "tenure_months": 24}, "borrower": {"full_name": "Test & Person"}}, product="PL", reference_page_count=72)
+    assert summary["product"] == "PL"
+    assert summary["reference_page_count"] == 72
+    assert len(summary["missing_numbered_sections"]) == 12
+    assert summary["main_agreement"].startswith("NOT_SUPPLIED")
+    assert "₹10000 / 24 EMIs / [●] day; first EMI [●]" in (out / "LD-01.review.html").read_text(encoding="utf-8")
+    assert "Test &amp; Person, [Address]; e-mail [●]; mobile [●]" in (out / "LD-01.review.html").read_text(encoding="utf-8")
+    assert "borrower.current_address" in summary["missing_case_keys"]
+    assert "borrower.full_name" not in summary["missing_case_keys"]
+    assert "Sample Person" not in (out / "insurance-field-review.html").read_text(encoding="utf-8")

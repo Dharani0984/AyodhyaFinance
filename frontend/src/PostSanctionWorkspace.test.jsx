@@ -711,7 +711,7 @@ it('uses the same simple signing screen in the actual Customer Acceptance step',
 });
 
 it('reviews and uploads the consolidated original on the active step without legacy panels',async()=>{
-  const doc={id:71,slot:'agreement',title:'Loan Agreement',category:'SANCTION_TEMPLATE',sha256:'original',language:'English',signing_method:'MANUAL',signer_roles:['borrower'],estamp:false};
+  const doc={id:71,slot:'agreement',title:'Loan Agreement',category:'SANCTION_TEMPLATE',sha256:'original',page_count:72,language:'English',signing_method:'MANUAL',signer_roles:['borrower'],estamp:false};
   const record={...base,product_code:'PERSONAL_EMPLOYEE',sub_stage:'Customer Acceptance',status:'In Progress',
     state:{sanction:{document_mode:'CONSOLIDATED_PACK',document_language:'English',valid_until:'2099-01-01'}},
     sanction_access:{'los.sanction.acceptance':true},issued_sanction_documents:[doc]};
@@ -721,6 +721,7 @@ it('reviews and uploads the consolidated original on the active step without leg
     return path.endsWith('/options')?{}:{...record};
   });
   render(<PostSanctionWorkspace request={request} applicationId={13} stage="Sanction" step="Customer Acceptance" session={{role_codes:['SANCTION']}}/>);
+  expect(await screen.findByText('72 pages')).toBeTruthy();
   fireEvent.click(await screen.findByLabelText(/I reviewed every generated original PDF/));
   await waitFor(()=>expect(request).toHaveBeenCalledWith('/los/post-sanction/cases/13/sanction/documents/review',{documents:{'71':'original'},remarks:'Officer reviewed all issued originals and approved terms'},'POST'));
   const file=await screen.findByLabelText('Upload signed Loan Agreement PDF');

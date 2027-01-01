@@ -1132,3 +1132,23 @@ review-only HTML and status inventories (not an issue template). Insurance sampl
 controls are inventoried without copying sample values or selecting consents.
 No workflow, legal approval, signed PDF, provider, or maker-checker gate changes.
 See docs/LAP_DOCUMENT_FIELD_MAPPING.md for per-document gaps and local commands.
+
+### Personal / Employee Loan final format readiness (2027-01-01)
+
+The active Sanction screen remains one Generate Sanction Order action, one
+signing-method selector and two document slots (Agreement including KFS, and
+Insurance when opted in). Show actual rendered PDF page counts. New consolidated
+generation must use the reviewed, immutable release-owned formats; absence of
+that release blocks preview/readiness/issuance with a plain reason, not a silent
+fallback to older template-master content. Existing issued originals and signed
+copies remain linked to their original evidence and are not migrated or altered.
+Earlier separate KFS issues remain visible for history and completion.
+
+The private prefill review CLI supports PL and LAP independently. It counts
+reference PDF pages without copying their content, and binds only inspected
+blank Word occurrences to saved case data. Future payout evidence, signature
+lines and consent selections are not inferred. Review output is not issuable.
+No fixed page count is asserted for a different case/party configuration without
+approved final source pagination. The user confirmed the supplied 72-page reference structure as the baseline;
+pagination may change with case data. No additional page is invented. The final blank agreement and insurer-approved
+form, field binding review and provider execution contract remain release gates.
