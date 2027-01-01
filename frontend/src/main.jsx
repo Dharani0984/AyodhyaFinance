@@ -16,6 +16,8 @@ import MasterAdmin from './admin/MasterAdmin';
 import ApplicationStage from './ApplicationStage';
 import CreditWorkspace from './CreditWorkspace';
 import CreditMyCases from './CreditMyCases.jsx';
+import DashboardWorkspace from './DashboardWorkspace.jsx';
+import {mergeDashboardRows,matchesDashboardMetric} from './dashboardMetrics.js';
 import PostSanctionWorkspace from './PostSanctionWorkspace';
 import PreOpsWorkspace from './PreOpsWorkspace.jsx';
 import DeveloperTools from './DeveloperTools.jsx';
@@ -40,6 +42,10 @@ import {DocumentPartyFilter,DocumentPartySelect,documentPartyOptions,evidenceFor
 import './style.css';
 import './shell.css';
 import './case-workspace.css';
+import EnterpriseNavbar from './EnterpriseNavbar.jsx';
+import ReadinessPanel from './ReadinessPanel.jsx';
+import {Coins, Landmark, Tag, UserRound, FileText, MessageSquare, ClipboardCheck, Users, Wallet, ShieldCheck, ScrollText} from 'lucide-react';
+import './enterprise-theme.css';
 
 function PackStatus({packId}) {
   const [status,setStatus]=useState(null);
@@ -529,6 +535,8 @@ function App() {
   const [branch, setBranch] = useState(() => workspaceBranch(session,new URLSearchParams(location.search).get('branch')));
   const [cases, setCases] = useState([]);
   const [applicationLeads,setApplicationLeads]=useState([]);
+  const [listState,setListState]=useState({branch:null,status:"loading"});
+  const listRequestRef=useRef(0);
   const [options, setOptions] = useState(null);
   const [detail, setDetail] = useState(null);
   const [history, setHistory] = useState([]);
@@ -590,7 +598,10 @@ function App() {
   const creditAnalystOnly=isCreditAnalystOnly(session);
   async function load() {
     setLoadError(false);
+    const listRequest=++listRequestRef.current;
+    const isCanonicalList=!number&&!creditAnalystOnly;
     if (!session || !branch) return;
+    if(isCanonicalList)setListState({branch,status:"loading"});
     try {
       if (number) {
         const path = base + '/cases/' + encodeURIComponent(number);
@@ -670,10 +681,13 @@ function App() {
             leads.push(...(result.items||[]));total=result.total||0;currentPage+=1;
           } while(leads.length<total);
         }
+        if(listRequest!==listRequestRef.current)return;
         setCases(rowsOf(canonicalCases));
         setApplicationLeads(leads);
+        setListState({branch,status:"ready"});
       }
      } catch (failure) {
+      if(isCanonicalList){if(listRequest!==listRequestRef.current)return;setListState({branch,status:"error"});}
       if(failure.status===403 && (!number||failure.message==='Branch is inactive or outside its effective dates')){
         try {
           const fresh=await request('/session');
@@ -1060,52 +1074,11 @@ function App() {
   const summaryProductName=detail?.product_name||detail?.product_code||detail?.product_configuration?.product_name||detail?.product_fields?.product_name||'Not recorded';
   const summaryAmount=detail?.requested_amount??detail?.amount??detail?.product_fields?.requested_amount;
   const summaryTenure=detail?.tenure_months??detail?.product_fields?.tenure_months;
-  const matchingCases = cases.filter(row => (!productFilter || row.product_code === productFilter) &&
-    (!subProductFilter || row.sub_product_code === subProductFilter));
-  const canonicalNumbers=new Set(matchingCases.map(row=>row.application_number).filter(Boolean));
-  const unconvertedLeads=applicationLeads.filter(row=>
-    (!productFilter||row.product_code===productFilter)&&
-    (!subProductFilter||row.sub_product_code===subProductFilter)&&
-    !row.legacy_application_id&&
-    (!row.application_number||!canonicalNumbers.has(row.application_number))
-  ).map(row=>({...row,is_application_stage_lead:true,_registerKey:'lead-'+row.id,application_number:row.application_number||row.lead_number,sub_stage:row.step}));
-  const dashboardMatchingCases=[...matchingCases,...unconvertedLeads];
-  const matchesRegisterMetric=row=>{
-    if(!registerMetric||registerMetric==='Logins')return true;
-    if(registerMetric==='Submitted')return row.status!=='Draft';
-    if(registerMetric==='Disbursed')return row.stage==='Disbursal'||row.status==='Disbursed';
-    if(registerMetric==='Sanctioned')return row.stage==='Sanction'&&row.status==='Approved';
-    if(registerMetric==='Pre-Sanction / Post-Ops')return row.stage==='Pre-Sanction'||row.stage==='Post-Ops';
-    if(registerMetric==='Pre-Sanction Credit')return row.stage==='Pre-Sanction';
-    if(registerMetric==='Credit Approved')return row.stage==='Credit'&&row.status==='Approved';
-    if(registerMetric==='Rejected')return /reject|declin/i.test(String(row.status||''));
-    if(['Bureau Cleared','RTD','Insurance (Current Month)'].includes(registerMetric))return false;
-    return row.stage===registerMetric;
-  };
-  const visible = dashboardMatchingCases.filter(row => inPeriod(row, period)).filter(row => (!stage || row.stage === stage) &&
-    matchesRegisterMetric(row) &&
-    (!subStageFilter || row.sub_stage === subStageFilter) &&
-    [row.application_number, row.id, row.loan_number, row.customer_code, row.customer_name, row.product_code, row.stage, row.sub_stage].some(value => String(value||'').toLowerCase().includes(search.trim().toLowerCase())));
-  const dashboardRows = dashboardMatchingCases.filter(row => inPeriod(row, period));
-  const stageCount = name => dashboardRows.filter(row => row.stage === name).length;
-  const dashboardMetric = (label,choice) => {
-    const rows=dashboardMatchingCases.filter(row=>inPeriod(row,choice));
-    if(label==='Logins') return rows.length;
-    if(label==='Bureau Cleared'||label==='RTD'||label==='Insurance (Current Month)') return 0;
-    if(label==='Submitted') return rows.filter(row=>row.status!=='Draft').length;
-    if(label==='Disbursed') return rows.filter(row=>row.stage==='Disbursal'||row.status==='Disbursed').length;
-    if(label==='Sanctioned') return rows.filter(row=>row.stage==='Sanction'&&row.status==='Approved').length;
-    if(label==='Pre-Sanction / Post-Ops') return rows.filter(row=>row.stage==='Pre-Sanction'||row.stage==='Post-Ops').length;
-    if(label==='Pre-Sanction Credit') return rows.filter(row=>row.stage==='Pre-Sanction').length;
-    if(label==='Credit Approved') return rows.filter(row=>row.stage==='Credit'&&row.status==='Approved').length;
-    if(label==='Rejected') return rows.filter(row=>/reject|declin/i.test(String(row.status||''))).length;
-    return rows.filter(row=>row.stage===label).length;
-  };
-  const dashboardGroups = [
-    [{label:'Logins'},{label:'Bureau Cleared'},{label:'Submitted'},{label:'Disbursed'}],
-    [{label:'Pre-Ops'},{label:'Credit'},{label:'Sanctioned'},{label:'RTD'},{label:'Pre-Sanction / Post-Ops'}],
-    [{label:'Pre-Sanction Credit'},{label:'Credit Approved'},{label:'QC'},{label:'Rejected'},{label:'Insurance (Current Month)'}],
-  ];
+  const allDashboardRows=mergeDashboardRows(cases,applicationLeads);
+  const dashboardMatchingCases=allDashboardRows.filter(row=>(!productFilter||row.product_code===productFilter)&&(!subProductFilter||row.sub_product_code===subProductFilter));
+  const visible=dashboardMatchingCases.filter(row=>inPeriod(row,period)).filter(row=>(!stage||row.stage===stage)&&
+    matchesDashboardMetric(row,registerMetric)&&(!subStageFilter||row.sub_stage===subStageFilter)&&
+    [row.application_number,row.id,row.loan_number,row.customer_code,row.customer_name,row.product_code,row.stage,row.sub_stage].some(value=>String(value||'').toLowerCase().includes(search.trim().toLowerCase())));
   const openDashboardMetric=(label,choice)=>{
     const target=stages.find(name=>name===label)||(['Pre-Sanction Credit'].includes(label)?'Pre-Sanction':'');
     setPeriod(choice);setStage(target);setSubStageFilter('');setRegisterMetric(label);setSearch('');setPage('register');
@@ -1373,7 +1346,7 @@ function App() {
     <header className="topbar app-ribbon" inert={mobileOverlayOpen}>
       <button ref={mobileNavTrigger} className="ribbon-hamburger" type="button" aria-label="Open navigation" aria-controls="workspace-navigation" aria-expanded={mobileNavOpen} onClick={()=>setMobileDrawerOpen(true)}><SidebarIcon name="nav"/></button>
       <a href={location.pathname} className="wordmark"><img src={logo} alt="Ayodhya Finance" /><span>Ayodhya Finance</span></a>
-      <div className="ribbon-breadcrumb" aria-label="Page breadcrumb"><span>{globalTitle}</span>{(number&&detail||ribbonContext?.stageChip)&&<small>{ribbonContext?.stageChip||(stageLabels[effectiveCaseStage]||effectiveCaseStage)+' · '+(activeSubstage||detail.sub_stage||'Current step')}</small>}</div>
+      <EnterpriseNavbar items={visibleGlobalNavItems} page={isCaseDetailPage?'case':page} onNavigate={openWorkspacePage}/>
       <div className="top-tools">
         <button ref={mobileToolsTrigger} className="ribbon-tools-trigger" type="button" aria-label="Open workspace tools" aria-haspopup="dialog" aria-expanded={mobileToolsVisible} onClick={()=>setMobileToolsOpen(true)}><SidebarIcon name="search" size={18}/></button>
         <form className="ribbon-search" role="search" onSubmit={goGlobalSearch}><SidebarIcon name="search" size={16}/><input ref={desktopSearch} aria-label="Search workspace" placeholder="Search applications" value={globalSearch} onChange={event=>setGlobalSearch(event.target.value)}/></form>
@@ -1399,6 +1372,7 @@ function App() {
     {mobileNavOpen&&<button type="button" className="drawer-backdrop" aria-hidden="true" tabIndex={-1} onClick={closeMobileNavigation}/>}
     <aside ref={mobileNavRef} id="workspace-navigation" tabIndex={mobileNavOpen?-1:undefined} role={mobileNavOpen?'dialog':undefined} aria-label={mobileNavOpen?'Navigation':undefined} aria-modal={mobileNavOpen||undefined} inert={mobileViewport&&!mobileNavOpen} aria-hidden={mobileViewport&&!mobileNavOpen||undefined} className={`branch-sidebar admin-sidebar app-sidebar${mobileNavOpen?' drawer-open':''}`}><AccordionSidebar items={visibleGlobalNavItems} collapsed={sidebarCollapsed&&!mobileViewport} activeId={activeGlobalNavId} permissions={session?.permissions||[]} ariaLabel="Main navigation" onToggleCollapsed={toggleSidebar} mobileOpen={mobileNavOpen} onCloseMobile={closeMobileNavigation}/></aside>
     <main className="workspace" inert={mobileOverlayOpen}>
+            <div className="ribbon-breadcrumb" aria-label="Page breadcrumb"><span>{globalTitle}</span>{(number&&detail||ribbonContext?.stageChip)&&<small>{ribbonContext?.stageChip||(stageLabels[effectiveCaseStage]||effectiveCaseStage)+' · '+(activeSubstage||detail.sub_stage||'Current step')}</small>}</div>
       {loadError?<LoadState error="Could not load the workspace." onRetry={load}/>:number&&!detail&&<LoadState pending/>}
       {number&&detail&&!session?.view_as&&(session?.role_codes||[]).includes('SUPER_ADMIN')&&<div className="view-as-banner" role="status">You can view this case. Decisions are made by the assigned authority role.</div>}
       {session?.view_as&&<div className="view-as-banner" role="status">Viewing as {session.full_name} · testing only <button className="secondary" disabled={busy} onClick={exitViewAs}>Exit</button></div>}
@@ -1412,18 +1386,22 @@ function App() {
         <div className="table-scroll"><table><thead><tr><th>From</th><th>To</th><th>Remarks</th><th>Moved at</th></tr></thead><tbody>{history.map(item=><tr key={item.id}><td>{item.from_stage} · {item.from_sub_stage}</td><td>{item.to_stage} · {item.to_sub_stage}</td><td>{item.remarks||'—'}</td><td>{formatDate(item.created_at)}</td></tr>)}</tbody></table></div>
         {!history.length&&<p>No stage history recorded.</p>}
       </section> : number ? detail && <>
-        <section className="case-summary-strip" aria-label="Application summary">
+        <section className="case-summary-strip enterprise-reference-summary" aria-label="Application summary">
+          <div className="enterprise-case-identity">
+            <h1 className="enterprise-case-title">Loan Application</h1>
           <button type="button" className="case-id-chip" title="Copy application number" onClick={async()=>{try{await navigator.clipboard.writeText(detail.application_number||number);setCopiedApplicationId(true);setTimeout(()=>setCopiedApplicationId(false),1400);}catch{setCopiedApplicationId(false);}}}>
             <span>Application ID</span><strong title={detail.application_number||number}>{detail.application_number||number}</strong><small>{copiedApplicationId?'Copied':'Copy'}</small>
           </button>
-          <div className="case-summary-item loan-number-summary"><span>{detail.loan_number_status==='VOID'?'Loan number · VOID':'Loan number'}</span><strong title={detail.loan_number||'Assigned only on final Credit approval'}>{detail.loan_number||'Not assigned'}</strong></div>{detail.customer_code&&<div className="case-summary-item"><span>Customer number</span><strong title={detail.customer_code}>{detail.customer_code}</strong></div>}
-          <div className="case-summary-item"><span>Branch</span><strong title={detail.branch_name||detail.branch_name_snapshot||`Branch ${detail.branch_id||branch}`}>{detail.branch_name||detail.branch_name_snapshot||`Branch ${detail.branch_id||branch}`}</strong></div>
-          <div className="case-summary-item"><span>SM / BM</span><strong title={detail.sourcing_employee_name_snapshot||detail.sourced_by_name||detail.sourced_by_user_name||'—'}>{detail.sourcing_employee_name_snapshot||detail.sourced_by_name||detail.sourced_by_user_name||'—'}{(detail.sourcing_employee_role_snapshot||detail.sourced_by_role)?` · ${detail.sourcing_employee_role_snapshot||detail.sourced_by_role}`:''}</strong></div>
-          <div className="case-summary-item product-summary"><span>Product</span><strong title={`${displayName(summaryProductName)} · ${displayName(detail.sub_product_name||detail.sub_product_code||'Standard')}`}>{displayName(summaryProductName)} · {displayName(detail.sub_product_name||detail.sub_product_code||'Standard')}</strong></div>
-          <div className="case-summary-item"><span>Requested amount</span><strong title={formatIndianAmount(summaryAmount)}>{formatIndianAmount(summaryAmount)}</strong>{detail.product_fields?.sanctioned_amount!=null&&<small>Sanctioned {formatIndianAmount(detail.product_fields.sanctioned_amount)}</small>}</div>
-          <div className="case-summary-item"><span>Tenure</span><strong title={`${summaryTenure??'Not recorded'} months`}>{summaryTenure??'Not recorded'} months</strong></div>
-          <div className="case-summary-item case-stage-value"><span>Stage / Status</span><strong title={`${stageLabels[effectiveCaseStage]||effectiveCaseStage} · ${detail.status}`}><i className="case-stage-chip">{stageLabels[effectiveCaseStage]||effectiveCaseStage}</i><i className={`case-status-chip status-${String(detail.status||'').toLowerCase().replaceAll(/[^a-z0-9]+/g,'-')}`}>{detail.status}</i></strong></div>
-          <details className="case-more-details"><summary aria-label="More application details" title="More details"><SidebarIcon name="nav" size={15}/></summary><div className="case-more-details-popover"><span>Source <strong>{detail.source||'Not recorded'}</strong></span><span>Source name / code <strong>{detail.source_name_code||'—'}</strong></span><span>Created by <strong>{detail.created_by_name||detail.created_by||'—'}</strong></span><span>Created on <strong>{formatDate(detail.created_at)}</strong></span>
+
+            <span className={`case-status-chip status-${String(detail.status||'').toLowerCase().replaceAll(/[^a-z0-9]+/g,'-')}`}>{detail.status}</span>
+            <div className="enterprise-case-identifiers">{detail.customer_name&&<small className="enterprise-case-customer"><UserRound size={13} aria-hidden="true"/>{detail.customer_name}</small>}{detail.customer_code&&<small>Customer <strong>{detail.customer_code}</strong></small>}<small>Loan number{detail.loan_number_status==='VOID'?' · VOID':''} <strong>{detail.loan_number||'Not assigned'}</strong></small></div>
+          </div>
+          <div className="enterprise-case-metrics">
+            <div className="case-summary-item"><Coins aria-hidden="true"/><span>Requested amount</span><strong title={formatIndianAmount(summaryAmount)}>{formatIndianAmount(summaryAmount)}</strong>{detail.product_fields?.sanctioned_amount!=null&&<small>Sanctioned {formatIndianAmount(detail.product_fields.sanctioned_amount)}</small>}</div>
+            <div className="case-summary-item product-summary"><Tag aria-hidden="true"/><span>Product</span><strong title={`${displayName(summaryProductName)} · ${displayName(detail.sub_product_name||detail.sub_product_code||'Standard')}`}>{displayName(summaryProductName)}</strong><small>{displayName(detail.sub_product_name||detail.sub_product_code||'Standard')}</small></div>
+            <div className="case-summary-item"><Landmark aria-hidden="true"/><span>Branch</span><strong>{detail.branch_name||detail.branch_name_snapshot||`Branch ${detail.branch_id||branch}`}</strong></div>
+          </div>
+          <details className="case-more-details"><summary aria-label="More application details" title="More details"><SidebarIcon name="nav" size={15}/></summary><div className="case-more-details-popover"><span>SM / BM <strong>{detail.sourcing_employee_name_snapshot||detail.sourced_by_name||detail.sourced_by_user_name||'—'}{(detail.sourcing_employee_role_snapshot||detail.sourced_by_role)?' · '+(detail.sourcing_employee_role_snapshot||detail.sourced_by_role):''}</strong></span><span>Tenure <strong>{summaryTenure??'Not recorded'} months</strong></span><span>Stage <strong>{stageLabels[effectiveCaseStage]||effectiveCaseStage}</strong></span><span>Source <strong>{detail.source||'Not recorded'}</strong></span><span>Source name / code <strong>{detail.source_name_code||'—'}</strong></span><span>Created by <strong>{detail.created_by_name||detail.created_by||'—'}</strong></span><span>Created on <strong>{formatDate(detail.created_at)}</strong></span>
             {canManageSourcing&&<section className="application-sourcing-change">
               <strong>{detail.sourcing_employee_name_snapshot?'Change sourcing officer · SM / BM':'Assign sourcing officer · SM / BM'}</strong>
               {detail.sourcing_employee_name_snapshot&&<small>Current officer: {detail.sourcing_employee_name_snapshot} · {detail.sourcing_employee_role_snapshot||'SM/BM'}</small>}
@@ -1437,14 +1415,14 @@ function App() {
             </section>}
           </div></details>
         </section>
-        <div className="application-detail-layout">
+        <div className="application-detail-layout enterprise-case-layout">
           <aside className="application-detail-menu">
-            <CaseStageNavigation items={caseWorkflowItems} activeId={detailTab==='History'?'application-history':detailTab==='Evidence'?`query-${viewedStage}`:`step-${viewedStage}-${stepDefinitions.find(step=>step.label===activeSubstage)?.code||''}`} permissions={session?.permissions||[]} employeeKey={session?.employee_code||'guest'} canReturn={canReturnCase} onReturn={async (reason,target)=>{await request(`/los/allocation/return-to-previous/${detail.id}`,{reason,...target});await load();}}/>
+            <CaseStageNavigation horizontal items={caseWorkflowItems} activeId={detailTab==='History'?'application-history':detailTab==='Evidence'?`query-${viewedStage}`:`step-${viewedStage}-${stepDefinitions.find(step=>step.label===activeSubstage)?.code||''}`} permissions={session?.permissions||[]} employeeKey={session?.employee_code||'guest'} canReturn={canReturnCase} onReturn={async (reason,target)=>{await request(`/los/allocation/return-to-previous/${detail.id}`,{reason,...target});await load();}}/>
           </aside>
           <div className="application-detail-content">
           <div className="application-content">
         <CurrentWorkflowPosition stage={stageLabels[effectiveCaseStage]||effectiveCaseStage} step={currentCaseSubstage} viewedStage={detailTab==='Stage'?(stageLabels[viewedStage]||viewedStage):undefined} viewedStep={detailTab==='Stage'?activeSubstage:undefined}/>
-        <nav className="case-data-tabs" aria-label="Application data tabs">{['Stage','Borrower','Co-applicants and guarantors','Financial','Product details','Documents','Bureau','Bank summary','Bank accounts','Nominee and communication','PSR','Query'].map(tab=><button key={tab} type="button" aria-pressed={detailTab===tab} className={detailTab===tab?'accent':'secondary'} onClick={()=>{setSectionDraft({});setFieldErrors({});setDetailTab(tab);}}>{tab==='Stage'?'Current step':tab}</button>)}</nav>
+        <nav className="case-data-tabs" aria-label="Application data tabs">{['Stage','Borrower','Co-applicants and guarantors','Financial','Product details','Documents','Bureau','Bank summary','Bank accounts','Nominee and communication','PSR','Query'].map(tab=><button key={tab} type="button" aria-pressed={detailTab===tab} className={detailTab===tab?'accent':'secondary'} onClick={()=>{setSectionDraft({});setFieldErrors({});setDetailTab(tab);}}>{(()=>{const Icon=({Stage:ClipboardCheck,Borrower:UserRound,'Co-applicants and guarantors':Users,Financial:Wallet,'Product details':Tag,Documents:FileText,Bureau:ShieldCheck,'Bank summary':Landmark,'Bank accounts':Landmark,'Nominee and communication':Users,PSR:ScrollText,Query:MessageSquare})[tab];return <><Icon size={16} aria-hidden="true"/><span>{tab==='Stage'?'Current step':tab}</span></>;})()}</button>)}</nav>
         {detail.data_rework?.outdated?.length>0&&<section className="panel case-return-banner" role="status"><strong>Outdated · redo before continuing</strong><ul>{detail.data_rework.outdated.map(label=><li key={label}>{label}</li>)}</ul><span>Last correction: {detail.data_rework.changes?.[0]?.reason}</span></section>}
         {detail.return_to_step&&<section className="panel case-return-banner" role="status"><strong>This case was returned for rework.</strong><span>Redo {detail.return_to_step.from_stage}{detail.return_to_step.from_step?` · ${detail.return_to_step.from_step}`:''} before continuing. Later steps are marked “Needs Redo”.</span><span>Reason: {detail.return_to_step.reason}</span></section>}
         {detail.fee_breakup && !(detailTab==='Stage'&&['Sanction','Post-Ops','QC','Disbursal'].includes(viewedStage)) && (detail.fee_breakup_locked || detailTab==='Financial' || detailTab==='Agreement' || detailTab==='Disbursal' || (detailTab==='Stage' && ['Sanction','Disbursal'].includes(viewedStage))) && <details className="panel fee-breakup-panel" open={detailTab==='Financial' || (detailTab==='Stage' && ['Sanction','Disbursal'].includes(viewedStage))}>
@@ -1546,8 +1524,9 @@ function App() {
           const [code, fields] = sectionDefinitions[detailTabSection];
           const saved = sections[code]?.payload || {};
           const sectionAccess = applicationSectionEditAccess(code, detail, session?.role_codes || [], session?.employee_id);
-          return <section className="panel entry">
-            <div className="section-title"><div><span className="eyebrow">APPLICATION DETAILS</span><h2>{detailTabSection}</h2></div><span className="status-pill">{sections[code]?.completion_status || 'Not entered'}</span></div>
+          const showReadiness=code==='borrower'&&effectiveCaseStage==='Application';
+          return <div className={showReadiness?'enterprise-reference-body':'enterprise-section-body'}><div className="enterprise-reference-main"><section className={"panel entry"+(code==='borrower'?' enterprise-customer-card':'')}>
+            <div className="section-title"><div><span className="eyebrow">APPLICATION DETAILS</span><h2>{code==='borrower'?<><UserRound size={19} aria-hidden="true"/> {detailTabSection}</>:detailTabSection}</h2></div><span className="status-pill">{sections[code]?.completion_status || 'Not entered'}</span></div>
             {(detailTab === 'Bureau' || detailTab === 'Bank summary') && <p className="integration-note">{detailTab === 'Bureau' ? 'CIBIL provider API is not connected yet. Values below are manual underwriting notes and are not a bureau response.' : 'Bank statement analysis API is not connected yet. Values below are manual underwriting notes and are not an automated account summary.'}</p>}
             {detailTab==='Borrower' && <p className="muted-copy">{detail.customer_name} · {detail.customer_mobile || 'Mobile not recorded'} · {detail.customer_email || 'Email not recorded'}</p>}
             {!sectionAccess.editable && <p className="integration-note" role="status">{sectionAccess.reason}</p>}
@@ -1562,7 +1541,9 @@ function App() {
               })}
               {correctionControls(code,sectionAccess)}<div className="form-actions"><button type="submit" value="DRAFT" disabled={busy||!sectionAccess.editable}>Save draft</button><button className="accent" type="submit" value="COMPLETE" disabled={busy||!sectionAccess.editable}>Complete {detailTabSection}</button></div>
             </form>{requestCorrection(code,sectionAccess)}
-          </section>;
+          </section>{code==='borrower'&&<section className="panel enterprise-supporting-documents"><div className="section-title"><h2><FileText size={19} aria-hidden="true"/> Supporting Documents</h2><button type="button" className="secondary" onClick={()=>{setSectionDraft({});setFieldErrors({});setDetailTab('Documents');}}>View documents</button></div>
+            <div className="table-scroll"><table><thead><tr><th>Document</th><th>Status</th><th>Uploaded on</th></tr></thead><tbody>{documents.slice(0,4).map(file=><tr key={file.id}><td>{file.file_name}</td><td><span className={`enterprise-document-status ${file.review_status==='VERIFIED'?'complete':file.review_status==='REJECTED'?'rejected':'pending'}`}>{displayName(file.review_status||'Pending')}</span></td><td>{formatDate(file.uploaded_at)}</td></tr>)}{!documents.length&&<tr><td colSpan="3">No documents uploaded.</td></tr>}</tbody></table></div>
+          </section>}</div>{showReadiness&&<aside className="enterprise-reference-readiness"><ReadinessPanel result={readinessResult} error={readinessError} onNavigate={goToReadinessItem}/></aside>}</div>;
         })()}
         {detailTab === 'Custom' && selectedDetailMenu && activeCustomSubmenu && (()=>{
           const code=`custom_${selectedDetailMenu.code.slice(7)}_${activeCustomSubmenu.code}`;
@@ -1644,33 +1625,19 @@ function App() {
         <div className="page-heading"><div><span className="eyebrow">BRANCH {branch} · LOS WORKSPACE</span><h1>{creditAnalystOnly&&page==='dashboard'?'My Credit cases':page === 'register' ? 'Application register' : 'Loan origination'}</h1></div>{!creditAnalystOnly&&(session?.entry_branches?.includes(branch) ?? true) && <button className="accent" onClick={openEntry}><span aria-hidden="true">＋</span> Create application</button>}</div>
         {page === 'dashboard' && (creditAnalystOnly
           ? <div className="reference-dashboard"><CreditMyCases request={request} branch={branch} /></div>
-          : <div className="reference-dashboard">
-          <section className="dashboard-toolbar" aria-label="Dashboard filters">
+          : <DashboardWorkspace key={branch} scopeRows={dashboardMatchingCases} period={period} inPeriod={inPeriod} stages={stages}
+              branchName={session?.branch_options?.find(item=>item.id===branch)?.name||`Branch ${branch}`} onOpen={openDashboardMetric}
+              linkFor={row=>row.is_application_stage_lead?leadCaseLink(row):caseLink(row)}
+              loading={listState.branch!==branch||listState.status==='loading'} error={listState.status==='error'} onRefresh={load}>
             <div className="dashboard-filters">
-              <label className="period-filter"><span className="sr-only">Date period</span><select aria-label="Date period" value={period} onChange={event=>{setPeriod(event.target.value);setStage('');}}>{periods.map(value=><option key={value}>{value}</option>)}</select></label>
-              <label>Branch<select aria-label="Branch" value={branch} onChange={event=>{const next=Number(event.target.value);if(next===Number(branch)||!canLeaveDraft())return;replaceBranchRoute(next);setBranch(next);setRibbonContext(null);}}>{session?.branches.map(id=><option key={id} value={id}>{session?.branch_options?.find(item=>item.id===id)?.name||`Branch ${id}`}</option>)}</select></label>
-              <label>Product<select aria-label="Product" value={productFilter} onChange={event=>{setProductFilter(event.target.value);setStage('');}}><option value="">All Products</option>{[...new Set(dashboardMatchingCases.map(row=>row.product_code))].sort().map(value=><option key={value}>{value}</option>)}</select></label>
-              <label>Sub product<select aria-label="Sub product" value={subProductFilter} onChange={event=>{setSubProductFilter(event.target.value);setStage('');}}><option value="">Select Sub Product</option>{[...new Set(dashboardMatchingCases.filter(row=>!productFilter||row.product_code===productFilter).map(row=>row.sub_product_code))].sort().map(value=><option key={value}>{value}</option>)}</select></label>
-              <button className="accent" type="button" onClick={()=>setSearch('')}>Go</button>
+              <label>Date period<select aria-label="Date period" value={period==='Select Period'?'All dates':period} onChange={event=>{setPeriod(event.target.value);setStage('');}}>{['All dates',...periods.filter(value=>value!=='Select Period')].map(value=><option key={value}>{value}</option>)}</select></label>
+              <label>Branch<select aria-label="Branch" value={branch} onChange={event=>{const next=Number(event.target.value);if(next===Number(branch)||!canLeaveDraft())return;replaceBranchRoute(next);setBranch(next);setRibbonContext(null);setProductFilter('');setSubProductFilter('');}}>{session?.branches.map(id=><option key={id} value={id}>{session?.branch_options?.find(item=>item.id===id)?.name||`Branch ${id}`}</option>)}</select></label>
+              <label>Product<select aria-label="Product" value={productFilter} onChange={event=>{setProductFilter(event.target.value);setSubProductFilter('');setStage('');}}><option value="">All products</option>{[...new Set(allDashboardRows.map(row=>row.product_code).filter(Boolean))].sort().map(value=><option key={value}>{value}</option>)}</select></label>
+              <label>Sub product<select aria-label="Sub product" value={subProductFilter} onChange={event=>{setSubProductFilter(event.target.value);setStage('');}}><option value="">All sub products</option>{[...new Set(allDashboardRows.filter(row=>!productFilter||row.product_code===productFilter).map(row=>row.sub_product_code).filter(Boolean))].sort().map(value=><option key={value}>{value}</option>)}</select></label>
+              <button className="secondary" type="button" onClick={()=>{setPeriod('All dates');setProductFilter('');setSubProductFilter('');setStage('');setSearch('');}}>Reset filters</button>
+              <button className="accent" type="button" onClick={load} disabled={listState.status==='loading'}>Refresh</button>
             </div>
-          </section>
-          <section className="dashboard-stat-grid" aria-label="Application status metrics">
-            {dashboardGroups.map((group,index)=><div className={'dashboard-stat-row row-'+group.length} key={index}>{group.map((card,cardIndex)=><article className="dashboard-stat" key={card.label}>
-              <span className="dashboard-stat-icon" aria-hidden="true">{['◉','◌','▣','₹','⌂','▤','✓','↗','⌕','▧','♧','◷','×','◉'][index===0?cardIndex:index===1?4+cardIndex:9+cardIndex]}</span><span className="dashboard-stat-title">{card.label}</span>
-              {['Today','This month','Last month'].map(choice=><button type="button" className="dashboard-stat-count" key={choice} onClick={()=>openDashboardMetric(card.label,choice)}><span>{choice==='This month'?'Current Month':choice==='Last month'?'Last Month':'Today'}</span><strong>{dashboardMetric(card.label,choice)}</strong></button>)}
-            </article>)}</div>)}
-          </section>
-          <section className="dashboard-chart-grid" aria-label="Portfolio analytics">
-            <article className="dashboard-widget"><h2>♧&nbsp; Current Performance</h2><div className="chart-switch"><button>Graph</button><button>Data</button></div><div className="bar-chart">{stages.slice(0,5).map((label,index)=><div key={label}><span style={{height:(stageCount(label)?Math.max(8,stageCount(label)*24):4)+'px'}}/><small>{label}</small></div>)}</div></article>
-            <article className="dashboard-widget"><h2>♧&nbsp; Bureau Cleared</h2><div className="chart-switch"><button>Graph</button><button>Data</button></div><div className="empty-chart"><span>No bureau data available</span></div></article>
-            <article className="dashboard-widget"><h2>♧&nbsp; Lending Partners</h2><div className="chart-switch"><button>Graph</button><button>Data</button></div><div className="empty-chart"><span>No partner data available</span></div></article>
-          </section>
-          <section className="dashboard-wide-widget"><h2>▤&nbsp; Cluster Performance</h2><div className="cluster-toolbar"><span>Branch {branch}</span><span>Current month</span><span>Last month</span></div><div className="cluster-summary"><strong>Branch total</strong><span>{dashboardRows.length} applications</span><span>—</span><span>—</span></div></section>
-          <section className="dashboard-lower-grid">
-            <article className="dashboard-table-widget"><h2>▤&nbsp; Approval Requests</h2><div className="table-scroll"><table><thead><tr><th>App ID</th><th>Loan Amount</th><th>Requested By</th><th>Requested Date</th><th>Requested To</th><th>Status</th></tr></thead><tbody>{dashboardRows.filter(row=>row.status!=='Draft'&&!row.is_application_stage_lead).slice(0,6).map(row=><tr key={row.id}><td><a href={caseLink(row)} target="_blank" rel="noopener">{row.application_number}</a></td><td>{formatIndianAmount(row.requested_amount)}</td><td>Employee {row.user_id}</td><td>{lastUpdated(row)}</td><td>{row.stage}</td><td>{row.status}</td></tr>)}</tbody></table></div>{!dashboardRows.some(row=>row.status!=='Draft'&&!row.is_application_stage_lead)&&<p className="empty">No approval requests</p>}</article>
-            <article className="dashboard-table-widget"><h2>▤&nbsp; Queries</h2><div className="table-scroll"><table><thead><tr><th>Query ID</th><th>Application</th><th>Raised By</th><th>Query</th><th>Raised At</th></tr></thead><tbody><tr><td colSpan="5" className="no-query">No query records available</td></tr></tbody></table></div></article>
-          </section>
-        </div>)}
+          </DashboardWorkspace>)}
         {options && <form className="panel entry" onSubmit={createCase}><div className="register-head"><div><h2>New LOS application</h2><small>Borrower, sourcing and loan request are captured together in this application.</small></div><button type="button" onClick={() => setOptions(null)}>Cancel</button></div>
           <h3>Borrower details</h3><div className="form-grid">
             <label>Full name<input name="borrower_name" minLength="2" maxLength="200" required /></label>

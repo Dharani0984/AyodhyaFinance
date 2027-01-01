@@ -2,7 +2,7 @@ import {test,expect} from '@playwright/test';
 
 const demoSession={employee_id:9,employee_code:'TEST09',full_name:'Synthetic Test User',role_codes:['CREDIT_ANALYST'],branches:[1],permissions:[]};
 
-test('employee login fits five viewports, respects reduced motion and offers keyboard controls',async({page})=>{
+test('employee login fits six viewports, respects reduced motion and offers keyboard controls',async({page})=>{
   await page.route('**/api/**',route=>route.fulfill({status:200,json:{}}));
   await page.goto('/');
   const id=page.getByLabel('Mobile number, email or employee code');
@@ -10,19 +10,22 @@ test('employee login fits five viewports, respects reduced motion and offers key
   const submit=page.getByRole('button',{name:'Sign in',exact:true});
   await expect(page.getByRole('heading',{name:'Employee sign in'})).toBeVisible();
   await expect(page.getByRole('img',{name:'Ayodhya Finance'})).toBeVisible();
-  for(const [width,height] of [[390,844],[680,900],[1366,768],[1536,864],[1920,1080]]){
+  await expect(page.locator('.af-auth-navbar')).toHaveCSS('background-color','rgb(7, 30, 59)');
+  await expect(page.locator('.af-auth-brand')).toHaveCSS('background-color','rgb(237, 244, 250)');
+  await expect(submit).toHaveCSS('background-color','rgb(196, 61, 0)');
+  for(const [width,height] of [[390,844],[680,900],[1366,768],[1536,864],[1920,1080],[2560,1440]]){
     await page.setViewportSize({width,height});
     await expect(submit).toBeVisible();
     expect(await page.evaluate(()=>{
       const shell=document.querySelector('.af-auth-shell').getBoundingClientRect();
-      return document.documentElement.scrollWidth<=window.innerWidth&&shell.left>=0&&shell.right<=window.innerWidth&&
+      return document.documentElement.scrollWidth<=window.innerWidth&&shell.left>=0&&shell.right<=window.innerWidth&&shell.top>=56&&shell.bottom<=window.innerHeight&&
         [...document.querySelectorAll('.af-auth input,.af-auth button')].every(el=>{const r=el.getBoundingClientRect();return r.left>=shell.left&&r.right<=shell.right;});
     })).toBe(true);
     await page.screenshot({path:test.info().outputPath('login-'+width+'.png'),fullPage:true,animations:'disabled'});
   }
   await page.setViewportSize({width:390,height:844});
   await page.emulateMedia({reducedMotion:'reduce'});
-  expect(await page.locator('.af-auth-orbit').evaluate(el=>getComputedStyle(el).animationName)).toBe('none');
+  expect(await page.locator('.af-auth-submit').evaluate(el=>getComputedStyle(el).transitionDuration)).toBe('0s');
   await page.keyboard.press('Tab');
   await expect(id).toBeFocused();
   await page.keyboard.press('Tab');

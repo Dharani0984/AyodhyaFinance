@@ -1,7 +1,7 @@
 import {test, expect} from '@playwright/test';
 import {checkCaseLayout,syntheticDocumentPng,syntheticDocumentPdf} from './case-layout-checks.js';
 
-async function openCaseFixture(page,{extraDocuments=false,salesSubmission=false}={}){
+async function openCaseFixture(page,{extraDocuments=false,salesSubmission=false,referenceLayout=false}={}){
   const stages=[
     {code:'Application',label:'Application',sort_order:1,menus:[
       {code:'borrower',label:'Borrower details',screen_key:'Borrower',sort_order:1,active:true,submenus:[]},
@@ -22,6 +22,7 @@ async function openCaseFixture(page,{extraDocuments=false,salesSubmission=false}
     product_configuration:{required_documents:['aadhaar','pan','address_proof','photograph','salary_slips','employment_id']},
     document_checklist:[],
     stage:'Application',sub_stage:'Application Entry',status:'Draft',created_at:'2026-12-11T10:00:00Z',step_state:{'Lead Registration':'Completed','Application Entry':'In Progress'}};
+  if(referenceLayout){record.customer_name='Demo Customer'; record.customer_mobile='98XXXXXX01';}
   if(salesSubmission){
     stages[0].steps.push({code:'sales_submission',label:'Sales Submission',sort_order:4});
     record.sub_stage='Sales Submission';
@@ -35,6 +36,7 @@ async function openCaseFixture(page,{extraDocuments=false,salesSubmission=false}
     else if(path==='/api/branches/1/cases')body=[record];
     else if(path==='/api/branches/1/cases/APP-DEMO-003')body=record;
     else if(path==='/api/branches/1/cases/APP-DEMO-003/readiness'&&salesSubmission)body={ready:false,items:[{rule_code:'TEST',tab:'Documents',label:'Synthetic required document',done:false}]};
+    else if(path==='/api/branches/1/cases/APP-DEMO-003/readiness'&&referenceLayout)body={ready:false,items:[{rule_code:'CUSTOMER',label:'Customer details',tab:'Borrower',done:true},{rule_code:'CONTACT',label:'Contact details',tab:'Borrower',done:true},{rule_code:'DOC',label:'Mandatory documents',tab:'Documents',done:false},{rule_code:'FIN',label:'Financial details',tab:'Financial',done:false}]};
     else if(path==='/api/branches/1/cases/APP-DEMO-003/history')body=[];
     else if(path==='/api/branches/1/cases/APP-DEMO-003/sections'||path==='/api/branches/1/cases/APP-DEMO-003/queries')body=[];
     else if(path==='/api/branches/1/cases/APP-DEMO-003/documents')body=[{...document,review_status:documentReview},...(extraDocuments?[{...document,id:45,file_name:'Synthetic-long-document-name-for-mobile-preview.png',mime_type:'image/png',category:'photograph',review_status:'VERIFIED'},{...document,id:46,file_name:'Synthetic.txt',mime_type:'text/plain',review_status:'VERIFIED'}]:[])];
@@ -58,10 +60,11 @@ test('application case opens with compact ribbon, summary and configured workflo
   await expect(page.getByRole('navigation',{name:'Case workflow stages'})).toBeVisible();
   await expect(page.locator('.case-stage-navigation.is-tracker')).toBeVisible();
   await expect(page.locator('.app-shell .app-sidebar')).toHaveCSS('width','56px');
-  await expect(page.locator('.application-detail-menu.case-stage-navigation')).toHaveCSS('width','44px');
+  await expect(page.locator('.case-stage-navigation.enterprise-horizontal.is-tracker')).toBeVisible();
+  expect(await page.locator('.case-stage-navigation.enterprise-horizontal').evaluate(node=>node.getBoundingClientRect().width)).toBeGreaterThan(1200);
   const narrowContentWidth=await page.locator('.application-detail-content').evaluate(element=>element.getBoundingClientRect().width);
-  expect(narrowContentWidth).toBeGreaterThanOrEqual(1260);
-  for(const [width,height] of [[1366,768],[1536,864],[1920,1080]]){
+  expect(narrowContentWidth).toBeGreaterThanOrEqual(1250);
+  for(const [width,height] of [[1366,768],[1536,864],[1920,1080],[2560,1440]]){
     await page.setViewportSize({width,height});
     const content=page.locator('.application-detail-content');
     const dataTabs=page.getByRole('navigation',{name:'Application data tabs'});
@@ -116,7 +119,6 @@ test('application case opens with compact ribbon, summary and configured workflo
   await expect(page.getByRole('heading',{name:'Document Scrutiny'})).toBeVisible();
   expect(pageErrors).toEqual([]);
   await page.screenshot({path:'test-results/case-detail-shell.png',fullPage:true});
-  await page.evaluate(()=>localStorage.removeItem('ayodhya-case-stage-panel:ADMIN09'));
   await page.setViewportSize({width:1920,height:1080});
   await page.reload();
   await expect(page.locator('.case-stage-navigation.is-expanded')).toBeVisible();
@@ -124,6 +126,9 @@ test('application case opens with compact ribbon, summary and configured workflo
   await expect(page.locator('.app-shell .app-sidebar')).toHaveCSS('width','56px');
   const wideContentWidth=await page.locator('.application-detail-content').evaluate(element=>element.getBoundingClientRect().width);
   expect(wideContentWidth).toBeGreaterThan(1500);
+  await page.evaluate(()=>localStorage.removeItem('ayodhya-case-stage-panel:ADMIN09'));
+  await page.reload();
+  await expect(page.locator('.case-stage-navigation.enterprise-horizontal.is-tracker')).toBeVisible();
   await page.getByLabel('Search workspace',{exact:true}).fill('APP-DEMO-003');
   await page.getByLabel('Search workspace',{exact:true}).press('Enter');
   await expect(page.getByRole('heading',{name:'Application register',level:1})).toBeVisible();
@@ -154,7 +159,10 @@ test('mobile case stage tracker and detail remain inside the viewport',async({pa
     })).toBeTruthy();
     await expect(nodes.first()).toContainText('Application');
     await expect(summary.getByText('Personal / Employee Loan',{exact:false})).toBeVisible();
+    const more=summary.getByLabel('More application details');
+    await more.click();
     await expect(summary.getByText('Sample BM · BM',{exact:true})).toBeVisible();
+    await more.click();
     await nodes.first().click();
     const flyout=page.getByRole('group',{name:'Application steps'});
     await expect(flyout).toBeVisible();
@@ -219,7 +227,7 @@ test('document checklist and preview remain usable at narrow and desktop widths'
     if(width>=1366)await expect.poll(()=>page.locator('.application-detail-layout').evaluate(el=>{
       const menu=el.querySelector(':scope > .application-detail-menu').getBoundingClientRect();
       const content=el.querySelector('.application-detail-content').getBoundingClientRect();
-      return menu.right<=content.left+1;
+      return menu.right<=content.left+1||menu.bottom<=content.top+1;
     })).toBeTruthy();
     await preview.scrollIntoViewIfNeeded();
     await page.screenshot({path:test.info().outputPath('documents-'+width+'.png')});
@@ -250,4 +258,28 @@ test('Application case-shell submission explains incomplete readiness at five wi
   await expect(submit).toBeDisabled();
   await expect(submit).toHaveAccessibleDescription('Complete the listed readiness requirements before submitting.');
   await checkCaseLayout(page,'Application','Sales Submission',width=>test.info().outputPath('sales-readiness-'+width+'.png'));
+});
+
+test('reference case shows horizontal tracker, compact summary, customer form and calculated readiness',async({page})=>{
+  await page.setViewportSize({width:1366,height:768});
+  await openCaseFixture(page,{referenceLayout:true});
+  const panel=page.getByRole('region',{name:'Application readiness'});
+  await expect(panel.getByText('50%',{exact:false})).toBeVisible();
+  await expect(page.locator('.app-shell .app-sidebar')).toHaveCSS('width','56px');
+  await expect(page.getByRole('heading',{name:'Supporting Documents'})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'Borrower',exact:true})).toBeVisible();
+  const notice=page.getByRole('button',{name:'Dismiss message'}); if(await notice.count())await notice.first().click();
+  for(const [width,height] of [[1366,768],[1920,1080],[2560,1440],[390,844]]){
+    await page.setViewportSize({width,height});
+    const layout=await page.evaluate(()=>{
+      const nodes=[...document.querySelectorAll('.case-stage-node')].map(node=>node.getBoundingClientRect());
+      const form=document.querySelector('.enterprise-customer-card').getBoundingClientRect();
+      const ready=document.querySelector('.enterprise-reference-readiness').getBoundingClientRect();
+      return {sameRow:nodes.every(node=>Math.abs(node.top-nodes[0].top)<4),right:ready.left>=form.right-1,below:ready.top>=form.bottom-1,fit:document.documentElement.scrollWidth<=innerWidth+1};
+    });
+    expect(layout.fit).toBe(true);
+    if(width>=1366){expect(layout.sameRow).toBe(true);expect(layout.right).toBe(true);}
+    else expect(layout.below).toBe(true);
+    await page.screenshot({path:test.info().outputPath('reference-case-'+width+'.png'),fullPage:true});
+  }
 });

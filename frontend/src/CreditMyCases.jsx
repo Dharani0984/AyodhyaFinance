@@ -23,7 +23,7 @@ export default function CreditMyCases({request, branch}) {
   useEffect(() => { load(); }, [load]);
 
   return <section className="dashboard-wide-widget my-credit-cases" aria-label="My Credit cases">
-    <div className="register-head"><h2>My Credit cases</h2><span>{items.length} assigned</span></div>
+    <div className="register-head"><h2>My Credit cases</h2><span>{loading||error?'—':`${items.length} assigned`}</span></div>
     {error ? <div className="error-banner" role="alert">{error} <button type="button" className="secondary" disabled={loading} onClick={load}>{loading ? 'Retrying…' : 'Retry'}</button></div>
       : loading ? <p>Loading your assigned cases…</p>
         : items.length ? <div className="my-credit-case-list">{items.map(item => <a key={item.id}

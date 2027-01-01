@@ -1,4 +1,5 @@
 import React, {useRef, useState} from 'react';
+import {ArrowRight, ShieldCheck, UserRound, LockKeyhole} from 'lucide-react';
 import logo from './assets/ayodhya-finance.webp';
 import {safeMessage} from './apiError';
 import './login.css';
@@ -22,16 +23,20 @@ export default function LoginScreen({restoringSession=false, busy=false, notice=
     finally { inFlight.current=false; }
   }
 
-  return <main className="af-auth">
+  return <div className="af-auth">
+    <header className="af-auth-navbar">
+      <div className="af-auth-wordmark"><img className="af-auth-logo" src={logo} alt="Ayodhya Finance" width="594" height="335"/><span>Ayodhya Finance</span></div>
+      <span className="af-auth-access"><ShieldCheck size={18} aria-hidden="true"/> Employee access</span>
+    </header>
+    <main className="af-auth-workspace">
     <div className="af-auth-shell">
       <section className="af-auth-brand" aria-label="Ayodhya Finance">
-        <img className="af-auth-logo" src={logo} alt="Ayodhya Finance" width="594" height="335"/>
         <div className="af-auth-brand-copy">
-          <h1>Loan origination<br className="af-auth-title-break"/> workspace<span>.</span></h1>
-          <p>Application, credit and disbursement operations, connected in one place.</p>
+          <ShieldCheck className="af-auth-brand-icon" size={32} aria-hidden="true"/>
+          <h1>Employee workspace</h1>
+          <p>Access your assigned Ayodhya Finance applications and operations.</p>
         </div>
-        <div className="af-auth-brand-footer">Authorized employee access</div>
-        <div className="af-auth-orbit" aria-hidden="true"><i/><i/><i/></div>
+        <div className="af-auth-brand-footer"><LockKeyhole size={16} aria-hidden="true"/> Authorized employees only</div>
       </section>
       <section className="af-auth-content" aria-labelledby="af-auth-heading">
         {restoringSession?<div className="af-auth-restore" role="status">
@@ -46,9 +51,9 @@ export default function LoginScreen({restoringSession=false, busy=false, notice=
           {notice&&<div className="af-auth-alert" role="alert">{safeMessage(notice,'Unable to sign in. Please retry.')}</div>}
           <div className="af-auth-fields">
             <label htmlFor="af-auth-identifier">Mobile number, email or employee code</label>
-            <input id="af-auth-identifier" name="identifier" required autoComplete="username" autoCapitalize="none" spellCheck={false} readOnly={busy} placeholder="Enter your sign-in ID"/>
+            <div className="af-auth-input-wrap"><UserRound size={17} aria-hidden="true"/><input id="af-auth-identifier" name="identifier" required autoComplete="username" autoCapitalize="none" spellCheck={false} readOnly={busy} placeholder="Enter your sign-in ID"/></div>
             <label htmlFor="af-auth-password">Password</label>
-            <div className="af-auth-password">
+            <div className="af-auth-password af-auth-input-wrap"><LockKeyhole size={17} aria-hidden="true"/>
               <input id="af-auth-password" name="password" type={revealed&&!busy?'text':'password'} required autoComplete="current-password" autoCapitalize="none" spellCheck={false} readOnly={busy}
                 aria-describedby="af-auth-caps" placeholder="Enter your password" onKeyDown={checkCapsLock} onKeyUp={checkCapsLock} onBlur={()=>setCapsLock(false)}/>
               <button className="af-auth-password-toggle" type="button" disabled={busy} aria-label={revealed?'Hide password':'Show password'} aria-controls="af-auth-password" onClick={()=>setRevealed(value=>!value)}>{revealed?'Hide':'Show'}</button>
@@ -58,10 +63,12 @@ export default function LoginScreen({restoringSession=false, busy=false, notice=
           <button type="submit" className="af-auth-submit" disabled={busy}>
             {busy&&<span className="af-auth-inline-loader" aria-hidden="true"/>}
             {busy?'Signing in…':'Sign in'}
+            {!busy&&<ArrowRight size={17} aria-hidden="true"/>}
           </button>
           <p className="af-auth-help">Need help accessing your account? Contact your administrator.</p>
         </form>}
       </section>
     </div>
-  </main>;
+    </main>
+  </div>;
 }

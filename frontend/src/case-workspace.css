@@ -151,12 +151,7 @@
 @media (prefers-reduced-motion: reduce) {
   .app-shell .application-detail-content :is(button,a,input,select,textarea) { transition: none; scroll-behavior: auto; }
 }
-@media (prefers-color-scheme: dark) {
-  .app-shell .application-detail-content { --case-ink: #edf3ff; --case-muted: #c0cbdd; --case-border: #3b4960; --case-surface: #1b2432; --case-highlight: #283a56; }
-  .app-shell .workflow-position { border-color: #55729e; }
-  .workflow-position-label, .app-shell .case-summary-strip :is(.case-summary-item,.case-id-chip)>span { color: #b8c9df; }
-  .workflow-position-inspected { border-color: #55729e; }
-}
+
 
 /* Explicit action explanations remain readable beside a disabled control,
    including when multiple maker/checker actions share one row. */

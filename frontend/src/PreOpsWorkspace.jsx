@@ -2,6 +2,7 @@ import {GuardedAction} from './WorkflowUI.jsx';
 import {useToast} from './WorkflowUI.jsx';
 import React, {useCallback, useEffect, useMemo, useState} from 'react';
 import VerificationChecklist from './VerificationChecklist';
+import ReadinessPanel from './ReadinessPanel.jsx';
 import DocumentFieldCapture from './DocumentFieldCapture';
 import {buildRequiredDocumentGroups, canonicalDocumentCode, matchesRequiredDocumentUpload} from './documentCategories';
 import './PreOpsWorkspace.css';
@@ -89,7 +90,7 @@ export default function PreOpsWorkspace({ request, base, number, branch, detail,
   };
   const raiseQuery=async event=>{event.preventDefault();const form=event.currentTarget;const values=Object.fromEntries(new FormData(form));values.due_at=new Date(values.due_at).toISOString();const result=await action(`${base}/cases/${encodeURIComponent(number)}/queries`,values);if(result&&form.isConnected)form.reset();};
 
-  return <div className="preops-workspace">
+  return <div className="preops-workspace enterprise-reference-body"><div className="enterprise-reference-main">
     <ApplicationReview detail={sourceDetail} screening={state?.screening}/>
     {ops&&<DocumentFieldCapture request={request} applicationId={detail?.id} source="preops"
       active={isCurrent&&!state?.completed_steps?.includes(step)}/>}
@@ -101,7 +102,7 @@ export default function PreOpsWorkspace({ request, base, number, branch, detail,
     {step==='KYC Verification'&&<VerificationChecklist anchorId="preops-kyc-run" title="KYC Verification" checks={kycChecks} readiness={readiness} consent={{required:true,recorded:Boolean(consent.consented_at),date:consent.consented_at?new Date(consent.consented_at).toLocaleString():null,by:consent.consented_by_name||null,message:'Verification is blocked until customer consent is recorded.',action:!consent.consented_at?consentForm:null}} readOnly={!canEditStep} readOnlyReason={readOnlyReason} onSave={saveKyc} onComplete={complete} completionReady={Boolean(readiness?.ready)&&!readiness?.error} completionReason={missing.length?`${missing.length} check${missing.length===1?'':'s'} pending. Open the first pending check.`:''} renderContent={(check,{readOnly,choice})=> <KycDetails key={check.id} readOnly={readOnly} choice={choice} check={check} detail={sourceDetail} documents={documents} endpoint={endpoint} state={state} action={action} busy={busy} ops={ops} methods={{kycMethod,setKycMethod,kycDisposition,setKycDisposition,overrideCode,setOverrideCode,overrideReasons}}/>}/>}
     {step==='Screening (dedupe, bureau, CERSAI)'&&<VerificationChecklist anchorId="preops-screening-run" title="Screening" checks={screenChecks} readiness={readiness} readOnly={!canEditStep} readOnlyReason={readOnlyReason} choices={['Verified','Mismatch','Cannot verify']} onSave={runScreening} onComplete={complete} completionReady={Boolean(readiness?.ready)&&!readiness?.error} completionReason={missing.length?`${missing.length} check${missing.length===1?'':'s'} pending. Open the first pending check.`:''} renderContent={(check,{readOnly})=><ScreenDetails readOnly={readOnly} check={check} state={state} dedupe={screeningDedupe} setDedupe={setScreeningDedupe} reasons={duplicateReasons} outcome={screenOutcome} setOutcome={setScreenOutcome} action={action} endpoint={endpoint} ops={ops} busy={busy}/>}/>}
     {step==='Query Clearance'&&<VerificationChecklist title="Query Clearance" checks={[{id:'queries',label:'Queries',status:openQueries.length?'MISMATCH':'VERIFIED'}]} readiness={readiness} readOnly={!canEditStep} readOnlyReason={readOnlyReason} choices={['Verified','Mismatch','Cannot verify']} onSave={async(_check,choice,remarks)=>{if(choice!=='Verified'||openQueries.length){setError('Clear all open queries before saving this check.');return false;}await refresh();return true;}} onComplete={complete} completionReady={Boolean(readiness?.ready)&&!readiness?.error} completionReason={openQueries.length?`${openQueries.length} query${openQueries.length===1?'':'ies'} pending. Respond to or clear each query below.`:missing.length?`${missing.length} requirement pending.`:''} renderContent={(_check,{readOnly})=> <QueryDetails readOnly={readOnly} ops={ops} queries={queries} documents={documents} base={base} number={number} request={request} action={action} raiseQuery={raiseQuery} busy={busy}/>}/>}
-  </div>;
+  </div><aside className="enterprise-reference-readiness"><ReadinessPanel result={readiness} title="Case Readiness" context={step} pending={!readiness}/></aside></div>;
 }
 
 const REVIEW_TABS = [
