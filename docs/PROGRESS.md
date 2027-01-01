@@ -2470,3 +2470,22 @@ passed, 136 warnings. No UAT or production deployment.
   status strip verified at 1366, 1536 and 1920px; employee dialog verified
   at desktop and mobile widths. Windows/MySQL and actual approved document
   generation still pending. No production deployment.
+
+### 2027-01-01 — compact fee and Credit / Pre-Sanction information (UI-14)
+
+- Generic fee breakdown is an icon action in the existing workflow bar,
+  not another full-width card. Popup preserves actual gross/net, charge
+  details, total, GST and APR with locked/estimate distinction. Existing
+  fee-change approval controls stay unchanged.
+- Credit / Conditions Review headers show owner, TAT, priority and applicable
+  state in a compact row. Step details uses a shared read-only native dialog
+  for case, assignment and due-date details.
+- Browser fixture verified both dialogs, Escape/close, focus restoration,
+  fee amounts, existing form drafts and viewport bounds at 1366, 1920,
+  1015 and 390px. Reviewed desktop and narrow screenshots. Case-switch
+  unit regression now checks popup identity and draft isolation.
+- Build and text/UI checks passed; Vitest 333 passed / 52 files.
+  Full fixture Playwright 55 passed, 4 live MySQL skips; final focused
+  Credit/Pre-Sanction browser regression repeated after preserving case
+  deadline detail. Actual Windows/MySQL acceptance and live document
+  generation remain pending. No backend changes or production deployment.

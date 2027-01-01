@@ -154,7 +154,7 @@ export function GuardedAction({disabled,reason,children,...props}) {
 
 // A presentation-only reminder of the server-reported workflow position.
 // Inspecting another step never changes the current workflow or its access rules.
-export function CurrentWorkflowPosition({stage,step,viewedStage,viewedStep}) {
+export function CurrentWorkflowPosition({stage,step,viewedStage,viewedStep,actions}) {
   if(!stage && !step)return null;
   const different=(a,b)=>Boolean(a&&b&&String(a).toLowerCase()!==String(b).toLowerCase());
   const inspecting=different(stage,viewedStage)||different(step,viewedStep);
@@ -167,5 +167,6 @@ export function CurrentWorkflowPosition({stage,step,viewedStage,viewedStep}) {
       <span className="workflow-position-label">Viewing</span>
       <strong>{[viewedStage||stage,viewedStep].filter(Boolean).join(' · ')}</strong>
     </div>}
+    {actions&&<div className="workflow-position-actions">{actions}</div>}
   </section>;
 }

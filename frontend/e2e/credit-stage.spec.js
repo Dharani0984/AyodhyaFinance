@@ -10,8 +10,8 @@ for(const scenario of ['credit','presanction','analyst'])test(scenario==='credit
   const credit={application_id:3,application_number:record.application_number,branch_id:1,stage:'Credit',step:'Credit Allocation',status:'Pending Review',requested_amount:'300000',tenure_months:17,product_code:'PERSONAL_EMPLOYEE',product_name:'Personal / Employee Loan',product_configuration:{credit_workspace:{enabled:true}},roles:['CREDIT','CREDIT_MANAGER'],analyst_candidates:[{id:9,employee_code:'CREDIT09',full_name:'Credit Analyst',role_code:'CREDIT',role_name:'Credit'}],bureau_summary:{score:710,active_loans:[],dpd:[],enquiries:[],written_off:false,settled:false},appraisals:[],deviations:[],conditions:[],assignments:[],condition_templates:[],step_state:{}};
   if(scenario==='presanction'){
     Object.assign(session,{role_codes:['PRESANCTION'],review_roles:[[1,'PRESANCTION']]});
-    Object.assign(record,{stage:'Pre-Sanction',sub_stage:'Conditions Review'});
-    Object.assign(credit,{stage:'Pre-Sanction',step:'Conditions Review',roles:['PRESANCTION']});
+    Object.assign(record,{stage:'Pre-Sanction',sub_stage:'Conditions Review',fee_breakup_locked:true,fee_breakup:{gross_sanctioned_amount:'300000',net_disbursal:'297500',total_fees:'2500',apr_pct:'27.4',charges:[{charge_code:'DOCUMENT',name:'Documentation charge',base:'2000',gst:'500',total:'2500'}]}});
+    Object.assign(credit,{stage:'Pre-Sanction',step:'Conditions Review',roles:['PRESANCTION'],assigned_analyst_name:'Demo Officer',priority:'HIGH',tat_due_at:'2099-01-02T10:00:00Z',loan_number:{loan_number:'AF-DEMO-01'}});
   }
   if(scenario==='analyst'){
     Object.assign(session,{role_codes:['CREDIT_ANALYST'],review_roles:[[1,'CREDIT_ANALYST']]});
@@ -71,6 +71,41 @@ for(const scenario of ['credit','presanction','analyst'])test(scenario==='credit
     await page.getByLabel('Owner role').fill('POSTOPS');
     await page.getByLabel('Due stage').fill('Post-Ops');
     await expect(page.getByRole('button',{name:'Complete conditions review'})).toBeEnabled();
+    const header=page.getByRole('region',{name:'Step status',exact:true});
+    const feeButton=page.getByRole('button',{name:'Fee breakup',exact:true});
+    const stepButton=header.getByRole('button',{name:'Step details'});
+    for(const width of [1366,1920,1015,390]){
+      await page.setViewportSize({width,height:width===390?720:900});
+      await expect(header).toContainText('With: Demo Officer');
+      await expect(header).toContainText('HIGH');
+      if(width>=1015)expect((await header.boundingBox()).height).toBeLessThanOrEqual(65);
+      await expect(page.locator('.fee-breakup-panel')).toHaveCount(0);
+      await feeButton.click();
+      const feeDialog=page.getByRole('dialog',{name:'Fee breakup · Accepted at sanction'});
+      await expect(feeDialog).toBeVisible();
+      await expect(feeDialog).toContainText('₹ 3,00,000');
+      await expect(feeDialog).toContainText('₹ 2,97,500');
+      await expect(feeDialog).toContainText('Documentation charge');
+      await expect(feeDialog).toContainText('27.4%');
+      const feeBounds=await feeDialog.boundingBox();
+      expect(feeBounds.x).toBeGreaterThanOrEqual(0);
+      expect(feeBounds.x+feeBounds.width).toBeLessThanOrEqual(width+1);
+      await page.keyboard.press('Escape');
+      await expect(feeDialog).toHaveCount(0);
+      await expect(feeButton).toBeFocused();
+      await stepButton.click();
+      const info=page.getByRole('dialog',{name:'Conditions Review · Details'});
+      await expect(info).toContainText('AF-DEMO-01');
+      await expect(info).toContainText('Demo Officer');
+      await expect(info).toContainText('HIGH');
+      await expect(info).toContainText('Due');
+      await info.getByRole('button',{name:'Close details'}).click();
+      await expect(stepButton).toBeFocused();
+      await expect(page.getByLabel('Review remarks')).toHaveValue('Reviewed synthetic condition');
+      await expect(page.getByLabel('Description')).toHaveValue('Synthetic evidence');
+      expect(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth)).toBe(true);
+      await page.screenshot({path:test.info().outputPath('compact-conditions-'+width+'.png')});
+    }
     await checkCaseLayout(page,'Pre-Sanction','Conditions Review',width=>test.info().outputPath('presanction-'+width+'.png'));
     await page.getByRole('button',{name:'Remove condition 1'}).click();
     await expect(page.getByRole('button',{name:'Complete conditions review'})).toBeDisabled();

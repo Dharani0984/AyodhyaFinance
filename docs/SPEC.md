@@ -1695,3 +1695,15 @@ Prioritize the actual document table and working controls with compact
 headings, aligned inputs and status indicators. Preserve missing source
 warnings, outstanding query blockers, signing guards, and all actual
 workflow permissions and status values. Do not invent completion percentages.
+
+#### On-demand case information
+Where the generic case fee breakdown was previously shown, put a compact
+Fee breakup action in the existing workflow-position bar. Its read-only
+dialog preserves current estimate versus locked acceptance, gross and net,
+all charge rows, base/GST/total, total fees and APR. Preserve the original
+visibility rules and separate maker-checker fee-change action.
+Credit and Conditions Review headers show owner, TAT, priority and applicable
+step state compactly. Step details opens the remaining case identity,
+assignment date and due-date information. Native detail dialogs support
+Escape, focus restoration, responsive bounds and internal table scrolling;
+opening/closing does not reset working forms or alter approval guards.

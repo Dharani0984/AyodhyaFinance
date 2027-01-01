@@ -397,3 +397,28 @@ body,.app-shell,.app-shell .workspace,.af-auth{background:var(--af-bg);color:var
 .app-shell .fixed-sanction .fixed-sanction-toolbar :is(select,button){min-height:34px;padding-block:5px}
 .app-shell .fixed-sanction-table :is(th,td){padding-block:6px}
 @media(max-width:680px){.post-sanction-next-copy{flex-basis:100%}.app-shell .fixed-sanction .fixed-sanction-toolbar label{flex:1 1 150px}}
+
+/* Compact case actions and read-only detail popups; no duplicate full-width
+   fee card or oversized credit status panel. */
+.app-shell .workflow-position-actions{display:flex;align-items:center;margin-inline-start:auto;min-width:0}
+.app-shell .case-info-trigger{display:inline-flex;align-items:center;justify-content:center;gap:5px;width:auto;min-height:28px;padding:4px 9px;font-size:12px;white-space:nowrap;color:var(--af-action);background:var(--af-card);border:1px solid var(--af-border);border-radius:5px}
+.app-shell .application-detail-content .credit-workspace>.credit-compact-status{display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px;padding:7px 10px;min-width:0;border-radius:6px}
+.app-shell .credit-compact-status h2{font-size:16px;margin:0;font-weight:600}
+.credit-compact-owner,.credit-compact-tat,.credit-compact-priority,.credit-compact-overdue{font-size:12px;overflow-wrap:anywhere;color:var(--af-muted)}
+.credit-compact-owner{font-weight:600;color:var(--af-text)}
+.credit-compact-overdue{font-weight:600;color:var(--af-error,#dc2626)}
+.app-shell .credit-compact-status .case-info-trigger{margin-inline-start:auto}
+.app-shell .case-info-dialog{box-sizing:border-box;width:min(680px,calc(100vw - 28px));max-width:calc(100vw - 28px);max-height:calc(100dvh - 28px);padding:0;margin:auto;border:1px solid var(--af-border);border-radius:9px;background:var(--af-card);color:var(--af-text);overflow:auto;box-shadow:0 12px 34px #071e3b35}
+.case-info-dialog-header{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:12px 16px;background:var(--af-section);border-bottom:1px solid var(--af-border)}
+.app-shell .case-info-dialog-header h2{font-size:18px;margin:0;overflow-wrap:anywhere}
+.app-shell .case-info-close{display:grid;place-items:center;width:30px;height:30px;padding:0;flex:none}
+.case-info-dialog-body{padding:14px 16px;display:grid;gap:12px;min-width:0}
+.case-info-dialog-body p{margin:0}
+.case-info-metrics,.case-info-details{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:0}
+.case-info-metrics>div,.case-info-details>div{display:grid;gap:4px;min-width:0;padding:8px 10px;background:var(--af-section);border-radius:6px;overflow-wrap:anywhere}
+.case-info-metrics small,.case-info-details dt{font-size:12px;color:var(--af-muted)}
+.case-info-metrics strong,.case-info-details dd{font-size:14px;font-weight:600;margin:0}
+.app-shell .case-info-dialog .table-scroll{max-width:100%;overflow:auto}
+.app-shell .case-info-dialog table{width:100%;min-width:340px}
+.app-shell .case-info-dialog :is(th,td){padding:6px 8px}
+@media(max-width:680px){.app-shell .workflow-position-actions{margin-inline-start:0}.app-shell .credit-compact-status .case-info-trigger{margin-inline-start:0}.case-info-dialog-body{padding:10px}.case-info-details{grid-template-columns:minmax(0,1fr)}}

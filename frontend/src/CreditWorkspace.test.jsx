@@ -246,11 +246,16 @@ it('does not display or submit a previous case draft when switching applications
   const props={request,stage:'Credit',step:'Recommendation',session:{employee_id:7,role_codes:['CREDIT_ANALYST']}};
   const {rerender}=render(<CreditWorkspace {...props} applicationId={1}/>);
   fireEvent.change(await screen.findByLabelText('Remarks'),{target:{value:'First case only'}});
+  fireEvent.click(screen.getByRole('button',{name:'Step details'}));
+  expect(screen.getByRole('dialog',{name:'Recommendation · Details'})).toBeTruthy();
   rerender(<CreditWorkspace {...props} applicationId={2}/>);
+  expect(screen.queryByRole('dialog')).toBeNull();
   expect(screen.queryByText(/APP-CREDIT-001/)).toBeNull();
   expect(screen.queryByRole('button',{name:'Send to Credit Approval'})).toBeNull();
   resolveNext(second);
+  fireEvent.click(await screen.findByRole('button',{name:'Step details'}));
   await screen.findByText(/APP-CREDIT-002/);
+  fireEvent.click(screen.getByRole('button',{name:'Close details'}));
   expect(screen.getByLabelText('Remarks').value).toBe('');
   expect(screen.getByRole('button',{name:'Send to Credit Approval'}).disabled).toBe(true);
 });
