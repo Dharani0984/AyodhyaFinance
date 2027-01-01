@@ -2505,3 +2505,12 @@ passed, 136 warnings. No UAT or production deployment.
   / 53 files; full fixture Playwright 56 passed, 4 live MySQL tests skipped.
   Actual Windows/MySQL acceptance remains pending. No backend changes or
   production deployment.
+
+### Insurance HTML source review
+
+Added a private, inert insurance layout alongside the existing field inventory.
+Focused review and consolidated-document tests: 29 passed. Local mirror regression:
+541 pytest passed (8 subtests), 333 frontend tests passed, frontend build passed.
+Changed Python files pass Ruff. Browser execution was blocked by the missing
+Chromium binary; no browser success is claimed. No customer source files were
+included in the changes.

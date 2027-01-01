@@ -120,3 +120,34 @@ def test_pl_review_prefills_only_case_values_and_leaves_future_data_blank(tmp_pa
     assert "borrower.current_address" in summary["missing_case_keys"]
     assert "borrower.full_name" not in summary["missing_case_keys"]
     assert "Sample Person" not in (out / "insurance-field-review.html").read_text(encoding="utf-8")
+
+
+def test_insurance_layout_review_preserves_layout_and_removes_sample_defaults(tmp_path):
+    from scripts.review_lap_prefill import insurance_layout_review
+
+    form = tmp_path / "insurance.html"
+    form.write_text("""<html><head><style>.sheet { width: 100%; }</style></head>
+        <body><form class="sheet" action="https://example.invalid">
+        <p>Sample Person</p><input name="member_name" value="Sample Person" onchange="evil()">
+        <input name="data_consent" type="checkbox" checked>
+        <input name="product" type="checkbox" value="sample" checked>
+        <input name="member_gender" type="radio" value="male" checked>
+        <input name="member_gender" type="radio" value="female"><label>Female</label>
+        <input name="nominee_gender" value="Female">
+        <textarea name="member_address">Sample Address</textarea>
+        <img src="https://example.invalid/logo"/>
+        <script>evil()</script><a href="https://example.invalid">Link</a>
+        </form></body></html>""", encoding="utf-8")
+    rows = insurance_review(form, {"borrower": {"full_name": "Case & Person", "gender": "female"}})
+    rendered = insurance_layout_review(form, rows)
+    assert 'class="sheet"' in rendered
+    assert ".sheet { width: 100%; }" in rendered
+    assert "Case &amp; Person" in rendered
+    assert "<label>Female</label>" in rendered
+    assert "Sample Person" not in rendered
+    assert "Sample Address" not in rendered
+    assert rendered.count(" checked") == 1
+    assert "evil()" not in rendered
+    assert "https://" not in rendered
+    assert "data-source-review-only" in rendered
+    assert "NOT FOR SIGNING" in rendered

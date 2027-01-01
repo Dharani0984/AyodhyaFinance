@@ -1719,3 +1719,12 @@ entered draft on failed save, prevent duplicate submissions while saving, and
 close on confirmed save or explicit cancellation. Restore focus on close;
 support Escape and responsive two-column/one-column form layouts. Existing
 clear/reopen actions and backend authorization remain unchanged.
+
+### Private insurance layout review
+
+The source-review utility can now preserve the supplied HTML form's visual
+structure in a non-issuable private preview. Existing case mappings fill only
+available values; supplied sample input values, checked defaults, scripts,
+external images and links are not retained as active content. An unavailable
+logo is identified. No insurer approval or document-release authorization is
+inferred. The issue gate, signed evidence and product/stage workflow stay intact.

@@ -847,3 +847,11 @@ Windows local review procedure: docs/LAP_DOCUMENT_FIELD_MAPPING.md.
 | UI-14 | Medium | Generic Fee breakup occupied a full-width row and Conditions Review/Credit headers repeated application details in oversized cards. | Fee breakup action in workflow-position bar, reusable read-only native detail popup, compact status row and on-demand case details. Existing calculations, visibility, assignment, TAT and workflow controls preserved; Windows acceptance pending. |
 
 | UI-15 | Medium | Internal query creation occupied a full-width inline form; the case response used a browser prompt. | List-first Query tab with compact count/status and accessible Raise/Respond dialogs; shared raise dialog in Application and Pre-Ops. Preserved existing request payloads and permission checks. Fixture tests passed; Windows/MySQL acceptance pending. |
+
+### Consolidated issue remains blocked by release content
+
+The supplied filled reference provides a layout but is not an approved reusable
+source. Main-agreement clauses and dynamic schedule still need final blank
+content and field review; insurance policy data, missing mappings, logo asset
+and insurer format approval remain open. The review artifact is not issuable.
+Do not install the review files as approved sources or weaken acceptance checks.

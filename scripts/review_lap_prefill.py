@@ -109,17 +109,36 @@ def scalar(values, key):
 
 
 class InsuranceFields(HTMLParser):
-    """Read control names only; never retain or execute values, checked or scripts."""
+    """Inventory control names and privately identify sample literals for redaction."""
     def __init__(self):
         super().__init__()
         self.names = {}
+        self.sample_values = set()
+        self.in_sample_textarea = False
 
     def handle_starttag(self, tag, attrs):
         if tag not in {"input", "select", "textarea"}:
             return
-        name = dict(attrs).get("name")
+        data = dict(attrs)
+        name = data.get("name")
+        if tag == "textarea":
+            self.in_sample_textarea = True
+        if (tag == "input" and data.get("type") not in {"radio", "checkbox"}
+                and re.search(r"name|address|contact|mobile|email|account_no|customer_id|policy_number|ifsc", name or "")):
+            val = data.get("value") or ""
+            if len(val.strip()) > 5:
+                self.sample_values.add(val.strip())
         if name and re.fullmatch(r"[a-zA-Z0-9_]{1,100}", name):
             self.names[name] = None
+
+
+    def handle_endtag(self, tag):
+        if tag == "textarea":
+            self.in_sample_textarea = False
+
+    def handle_data(self, data):
+        if self.in_sample_textarea and len(data.strip()) > 5:
+            self.sample_values.add(data.strip())
 
 
 def insurance_review(path, values):
@@ -134,6 +153,116 @@ def insurance_review(path, values):
                   "SOURCE_NOT_MAPPED" if not key else "AVAILABLE" if value is not None else "MISSING_CASE_VALUE")
         rows.append({"field": name, "data_key": key, "status": status, "value": value})
     return rows
+
+
+class InsuranceLayout(HTMLParser):
+    """Preserve the supplied form layout in an inert, private review copy."""
+
+    TAGS = frozenset({"div", "span", "p", "h1", "h2", "h3", "ol", "ul", "li", "b", "strong",
+            "small", "footer", "sup", "br", "label", "table", "tr", "td", "th", "section"})
+    ATTRS = frozenset({"class", "id", "for", "style", "colspan", "rowspan"})
+    UNSAFE_CSS = re.compile(r"url\s*\(|@import|expression\s*\(|javascript:|<|\\", re.IGNORECASE)
+
+    def __init__(self, rows, sample_values):
+        super().__init__()
+        self.rows = {r["field"]: r for r in rows}
+        self.sample_values = sorted(sample_values, key=len, reverse=True)
+        self.parts = []
+        self.styles = []
+        self.hidden = 0
+        self.in_style = False
+        self.in_body = False
+        self.in_textarea = False
+
+    def handle_starttag(self, tag, attrs):
+        data = dict(attrs)
+        if tag in {"script", "iframe", "object", "embed"}:
+            self.hidden += 1
+            return
+        if self.hidden:
+            return
+        if tag == "style":
+            self.in_style = True
+            return
+        if tag == "body":
+            self.in_body = True
+            return
+        if not self.in_body:
+            return
+        if tag == "img":
+            self.parts.append('<span class="review-logo">[Insurer logo asset pending]</span>')
+            return
+        tag = {"a": "span", "form": "section"}.get(tag, tag)
+        if tag in {"input", "textarea"}:
+            row = self.rows.get(data.get("name"), {})
+            value = row.get("value") if row.get("status") == "AVAILABLE" else None
+            attrs_out = self.safe_attrs(data)
+            if tag == "textarea":
+                self.parts.append(f'<textarea disabled{attrs_out}>{escape(str(value or ""))}</textarea>')
+                self.in_textarea = True
+                return
+            kind = data.get("type", "text")
+            if kind in {"radio", "checkbox"}:
+                checked = (data.get("name") == "member_gender" and kind == "radio"
+                           and value is not None and str(value).casefold() == str(data.get("value")).casefold())
+                self.parts.append(f'<input disabled type="{kind}"{attrs_out}{" checked" if checked else ""}>')
+            else:
+                self.parts.append(f'<input disabled type="text"{attrs_out} value="{escape(str(value or ""), quote=True)}">')
+            return
+        if tag in self.TAGS:
+            self.parts.append(f"<{tag}{self.safe_attrs(data)}>")
+
+    def safe_attrs(self, data):
+        return "".join(f' {key}="{escape(str(value), quote=True)}"' for key, value in data.items()
+                       if key in self.ATTRS and value is not None and
+                       (key != "style" or not self.UNSAFE_CSS.search(value)))
+
+    def handle_endtag(self, tag):
+        if tag in {"script", "iframe", "object", "embed"} and self.hidden:
+            self.hidden -= 1
+            return
+        if self.hidden:
+            return
+        if tag == "style":
+            self.in_style = False
+            return
+        if tag == "body":
+            self.in_body = False
+        if tag == "textarea":
+            self.in_textarea = False
+            return
+        if not self.in_body:
+            return
+        tag = {"form": "section", "a": "span"}.get(tag, tag)
+        if tag in self.TAGS and tag != "br":
+            self.parts.append(f"</{tag}>")
+
+    def handle_data(self, data):
+        if self.hidden or self.in_textarea:
+            return
+        if self.in_style:
+            if not self.UNSAFE_CSS.search(data):
+                self.styles.append(data)
+        elif self.in_body:
+            for value in self.sample_values:
+                data = data.replace(value, "[Review field]")
+            self.parts.append(escape(data))
+
+
+def insurance_layout_review(path, rows):
+    source = path.read_text(encoding="utf-8")
+    fields = InsuranceFields()
+    fields.feed(source)
+    parser = InsuranceLayout(rows, fields.sample_values)
+    parser.feed(source)
+    css = ('@page { size: A4; margin: 12mm; } '
+           '.review-banner { color: #a32; font: bold 14px Arial; padding: 10px; border: 1px solid #a32; } '
+           '.review-logo { font: 12px Arial; }')
+    return ('<!doctype html><html lang="en"><head><meta charset="utf-8"><style>'
+            + "".join(parser.styles) + css + '</style></head><body>'
+            '<div class="review-banner" data-source-review-only="true">REVIEW ONLY - NOT FOR SIGNING. '
+            'Missing fields and insurer approval must be resolved.</div>'
+            + "".join(parser.parts) + "</body></html>")
 
 
 def review_document(path, code, values, *, product, row_candidates):
@@ -234,6 +363,7 @@ def write_review(src, ins, out, values, *, product="LAP", reference_page_count=N
         '<section data-source-review-only="true"><div class="review">REVIEW ONLY - NOT AN INSURANCE FORM</div>'
         '<table><tr><th>Field</th><th>Source</th><th>Status</th><th>Case value</th></tr>' + rows + "</table></section>"),
         encoding="utf-8")
+    (out / "insurance-layout.review.html").write_text(insurance_layout_review(ins, insurance), encoding="utf-8")
     summary = {"status": "REVIEW_ONLY", "sections": sections,
                "insurance": [{k: v for k, v in row.items() if k != "value"} for row in insurance],
                "unclassified_files": [p.name for p in src.glob("*.docx") if p not in paths],
