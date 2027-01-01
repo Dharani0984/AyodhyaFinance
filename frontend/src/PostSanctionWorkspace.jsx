@@ -21,6 +21,7 @@ export default function PostSanctionWorkspace({request,applicationId,stage,step,
   const [data,setData]=useState(null); const [agreementReadiness,setAgreementReadiness]=useState(null); const [readinessRevision,setReadinessRevision]=useState(0); const [options,setOptions]=useState({});
   const [busy,setBusy]=useState(false); const [error,setError]=useState(''); const [notice,setNotice]=useState('');
   const [packReadiness,setPackReadiness]=useState(null);
+  const [fixedReadiness,setFixedReadiness]=useState(null);
   const [packPreview,setPackPreview]=useState(null);
   const previewEpoch=useRef(0);
   const acceptanceReasonId=useId();
@@ -135,6 +136,20 @@ export default function PostSanctionWorkspace({request,applicationId,stage,step,
     }catch(failure){if(epoch===previewEpoch.current)setError(failure.message||'Could not render the review PDF.');}finally{setBusy(false);}
   }
   const sanctionExpired=Boolean(state.sanction?.valid_until&&new Date(`${state.sanction.valid_until}T23:59:59`)<new Date());
+  // The simple two-document screen uses the same server readiness gate as issuance.
+  // Bind readiness to the current case response and language; never reuse stale results.
+  const fixedReadinessCurrent=fixedReadiness?.forData===data&&fixedReadiness?.language===packLanguage&&fixedReadiness?.revision===readinessRevision?fixedReadiness.result:null;
+  useEffect(()=>{
+    if(!fixedScreen||!canReview||sanctionExpired)return;
+    let active=true;
+    request(`${API}/cases/${applicationId}/sanction/documents/consolidated-readiness?document_language=${encodeURIComponent(packLanguage)}&separate_kfs=false`)
+      .then(result=>{if(active)setFixedReadiness({forData:data,language:packLanguage,revision:readinessRevision,result});})
+      .catch(failure=>{if(active)setFixedReadiness({forData:data,language:packLanguage,revision:readinessRevision,result:{ready:false,execution_enabled:false,message:failure.message||'Could not check document readiness. Refresh and retry.'}});});
+    return()=>{active=false;};
+  },[fixedScreen,canReview,sanctionExpired,applicationId,data,packLanguage,readinessRevision,request]);
+  const fixedIssueReady=fixedReadinessCurrent?.ready===true&&fixedReadinessCurrent?.execution_enabled===true;
+  const fixedBlocker=!fixedReadinessCurrent?'Checking document readiness…':fixedIssueReady?'':(fixedReadinessCurrent.execution_blockers||[]).join(' · ')||fixedReadinessCurrent.message||'Document readiness could not be confirmed. Refresh and retry.';
+
 
   // Explanations follow the existing gates; neither changes approval or upload permissions.
   const acceptanceBaseReason=busy?'An action is in progress.':sanctionExpired?'Sanction has expired. Send it for re-approval.':needsRegeneration?'Case data changed. Generate Sanction Order again.':!reviewed?'Review the issued documents first.':'';
@@ -252,7 +267,7 @@ export default function PostSanctionWorkspace({request,applicationId,stage,step,
     await post('sanction/documents/'+doc.id+'/signed-copy?document_language='+encodeURIComponent(executionLanguage),upload);
   }
   async function generateSanctionOrder(){
-    if(busy||!canReview||sanctionExpired||liveExecution)return;
+    if(busy||!canReview||sanctionExpired||liveExecution||!fixedIssueReady)return;
     if(Object.keys(manualCopies).length&&!window.confirm('Regeneration supersedes current signed uploads. Keep them in history and generate fresh originals?'))return;
     const result=await post('sanction/documents/consolidated-issue',{document_language:packLanguage,separate_kfs:false,
       ...(issuedDocs.length?{reissue_reason:'Sanction officer requested regeneration of current approved loan documents'}:{})});
@@ -340,7 +355,7 @@ export default function PostSanctionWorkspace({request,applicationId,stage,step,
       {canReview&&!sanctionExpired?<div className="fixed-sanction-toolbar">
         <label>Document language<select value={packLanguage} onChange={e=>val('issue_language',e.target.value)}><option>English</option><option>Telugu</option></select></label>
         <label>Signing method<select aria-label="Signing method" value="SIGNED_COPY" onChange={()=>{}}><option value="SIGNED_COPY">Manual</option><option value="ESIGN" disabled>eSign – provider support pending</option></select><small>Consolidated eSign is not yet enabled.</small></label>
-        <GuardedAction className="accent" disabled={busy} reason={busyReason} onClick={generateSanctionOrder}>Generate Sanction Order</GuardedAction>
+        <GuardedAction className="accent" disabled={busy||!fixedIssueReady} reason={busyReason||fixedBlocker} onClick={generateSanctionOrder}>Generate Sanction Order</GuardedAction><GuardedAction type="button" disabled={busy} reason={busyReason} onClick={()=>setReadinessRevision(value=>value+1)}>Refresh readiness</GuardedAction>
       </div>:<p>{sanctionExpired?'Sanction expired. Re-approval is required.':'Only the authorized Sanction officer can issue or sign these documents.'}</p>}
       {needsRegeneration&&<p role="alert">Case data changed. Generate Sanction Order again before signing. Previous documents are retained.</p>}
       {!consolidated&&issuedDocs.length>0&&<details><summary>Previously issued PDFs ({issuedDocs.length})</summary>{issuedDocs.map(doc=><p key={doc.id}><a href={docUrl(doc)}>{doc.title||doc.file_name}</a></p>)}</details>}

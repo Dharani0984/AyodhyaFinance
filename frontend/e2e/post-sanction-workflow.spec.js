@@ -49,6 +49,7 @@ for (const scenario of ['decision','postops','acceptance','fixed','mandate','cle
     else if(path==='/api/workflow-master')body={configuration:{stages,products:{PERSONAL_EMPLOYEE:{...flow,tabs:['Summary','Borrower','Financial','Bureau','Bank Summary','Deviation','Query','Fees','TAT','Timeline']}}},menu_catalog:[],revision:3};
     else if(path==='/api/branches/1/cases/APP-DEMO-003')body=record;
     else if(path==='/api/branches/1/cases/APP-DEMO-003/history'||path==='/api/branches/1/cases/APP-DEMO-003/sections'||path==='/api/branches/1/cases/APP-DEMO-003/documents'||path==='/api/branches/1/cases/APP-DEMO-003/queries')body=[];
+    else if(fixed&&path.endsWith('/consolidated-readiness'))body={ready:false,execution_enabled:false,message:'Company-approved legal source is unavailable.'};
     else if(fixed&&path.endsWith('/consolidated-issue'))return route.fulfill({status:422,contentType:'application/json',body:JSON.stringify({detail:'Company-approved legal source is unavailable.'})});
     else if(path.endsWith('/consolidated-readiness'))body=packReady?{ready:true,execution_enabled:false,message:'Approved sections ready for review',execution_blockers:['Confirm insured co-applicant selection'],slots:[{name:'agreement',sections:[{template_id:1,name:'Loan Agreement'}],signers:[{key:'borrower',role:'Borrower',name:'Test Borrower'},{key:'guarantors:G1',role:'Guarantor',name:'Test Guarantor'}],stamp_rule:{state_code:'TS',required:true,amount:'50.00'}}]}:{ready:false,execution_enabled:false,message:'Approve reusable legal section content: ABFPL/PL/LD-14'};
     else if(path.endsWith('/consolidated-preview'))body={review_only:true,pdf_base64:Buffer.from('%PDF-test').toString('base64'),file_name:'REVIEW-ONLY-agreement-English.pdf',page_count:1,sha256:'a'.repeat(64)};
@@ -280,11 +281,12 @@ for (const scenario of ['decision','postops','acceptance','fixed','mandate','cle
       await page.setViewportSize({width,height:900});
       await expect(page.getByText('Loan Agreement',{exact:true})).toBeVisible();
       await expect(page.getByText('Insurance',{exact:true})).toBeVisible();
-      await expect(page.getByRole('button',{name:'Generate Sanction Order'})).toBeEnabled();
+      await expect(page.getByRole('button',{name:'Generate Sanction Order'})).toBeDisabled();
+      await expect(page.getByRole('button',{name:'Generate Sanction Order'})).toHaveAccessibleDescription(/Company-approved legal source is unavailable/);
       expect(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth)).toBe(true);
     }
-    await page.getByRole('button',{name:'Generate Sanction Order'}).click();
-    await expect(page.getByText('Company-approved legal source is unavailable.').first()).toBeVisible();
+    await page.getByRole('button',{name:'Refresh readiness'}).click();
+    await expect(page.getByRole('button',{name:'Generate Sanction Order'})).toBeDisabled();
     return;
   }
   if(manual){

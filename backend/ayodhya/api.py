@@ -1501,7 +1501,7 @@ def save_application_section(branch: int, number: str, section_code: str,
                 sections.c.section_code == section_code).with_for_update()).scalar_one_or_none() or {}
             if stored != previous_payload:
                 raise HTTPException(409, "This section changed. Refresh before saving.")
-            if rework.credit_terms_locked(connection, record["id"]) and (section_code == "loan_details" or set(rework.changed_fields(stored, payload)).intersection(rework.TERM_FIELDS)):
+            if rework.credit_terms_locked(connection, record["id"]) and (locked["stage"] == "Credit" or section_code == "loan_details" or set(rework.changed_fields(stored, payload)).intersection(rework.TERM_FIELDS)):
                 raise HTTPException(409, "Loan terms are locked after Credit approval. Request a Credit reappraisal.")
             routed = rework.record_change(connection, record["id"], locked, section_code, stored, payload, data.change_reason, user)
         if loan_update:
@@ -1616,7 +1616,8 @@ def list_application_documents(branch: int, number: str, user: Actor):
 async def upload_application_document(branch: int, number: str, user: Actor,
                                       category: str = Form(...), stage: str = Form(...),
                                       sub_stage: str = Form(...),
-                                      file: UploadFile = File(...), party_reference: str | None = Form(None)):
+                                      file: UploadFile = File(...), party_reference: str | None = Form(None),
+                                      change_reason: str | None = Form(None)):
     record = case_detail(branch, number, user)
     payload = (record.get("sections") or {}).get("co_applicants_guarantors")
     reference = validate_document_party(party_reference, payload) if isinstance(party_reference, str) else None
@@ -1629,10 +1630,22 @@ async def upload_application_document(branch: int, number: str, user: Actor,
         raise HTTPException(422, "Sub-stage does not belong to the selected stage")
     if stage not in DOCUMENT_SUBSTAGES and sub_stage not in workflow_stage_config(stage)["sub_stages"]:
         raise HTTPException(422, "Sub-stage does not belong to the selected stage")
-    require_section_role(user, branch, "psr_business" if stage == "PSR" else "guarantor" if stage == "Guarantor" else {
-        "Application": "borrower", "Pre-Ops": "guarantor", "Credit": "deviation", "Pre-Sanction": "deviation",
-        "Sanction": "deviation", "Post-Ops": "agreement", "Disbursal": "disbursement", "QC": "qc"
-    }.get(stage, "borrower"))
+    credit_evidence = record.get("stage") == "Credit"
+    if credit_evidence:
+        allowed, reason = rework.edit_access("borrower", record, role_codes(user, branch), user)
+        if not allowed:
+            raise HTTPException(403, reason)
+        branch_access(user, branch, rework.CREDIT_ROLES)
+        if stage not in {"Credit", "PSR", "Guarantor"}:
+            raise HTTPException(422, "Choose Credit, PSR or Guarantor for new Credit evidence.")
+        if not 3 <= len(str(change_reason or "").strip()) <= 500:
+            raise HTTPException(422, {"message": "Enter the reason for adding Credit evidence.",
+                "field_errors": [{"field": "change_reason", "message": "Enter 3 to 500 characters."}]})
+    else:
+        require_section_role(user, branch, "psr_business" if stage == "PSR" else "guarantor" if stage == "Guarantor" else {
+            "Application": "borrower", "Pre-Ops": "guarantor", "Credit": "deviation", "Pre-Sanction": "deviation",
+            "Sanction": "deviation", "Post-Ops": "agreement", "Disbursal": "disbursement", "QC": "qc"
+        }.get(stage, "borrower"))
     category = category.strip().lower()
     from app.shared.rule_registry import normalize_document_code
     specification = next((item for item in record.get("document_checklist", [])
@@ -1654,6 +1667,7 @@ async def upload_application_document(branch: int, number: str, user: Actor,
     target.parent.mkdir(parents=True, exist_ok=True)
     digest = hashlib.sha256()
     size = 0
+    routed = None
     try:
         with target.open("wb") as output:
             while chunk := await file.read(1024 * 1024):
@@ -1676,6 +1690,10 @@ async def upload_application_document(branch: int, number: str, user: Actor,
             raise HTTPException(415, "File content does not match the selected document type")
         now = datetime.now(timezone.utc).replace(tzinfo=None)
         with database("los").begin() as connection:
+            if credit_evidence:
+                locked = rework.lock_case(connection, record["id"], "Credit")
+                if locked["sub_stage"] != record["sub_stage"] or rework.credit_terms_locked(connection, record["id"]):
+                    raise HTTPException(409, "Credit workflow changed. Refresh before uploading evidence.")
             inserted = connection.execute(documents.insert().values(
                 application_id=record["id"], stage=stage, sub_stage=sub_stage, category=category, file_name=safe_name,
                 storage_key=storage_key, mime_type=mime_type, size_bytes=size, sha256=digest.hexdigest(),
@@ -1683,11 +1701,15 @@ async def upload_application_document(branch: int, number: str, user: Actor,
                 **({"party_reference": reference} if reference else {}),
             ))
             doc_id = inserted.inserted_primary_key[0]
+            if credit_evidence:
+                routed = rework.record_change(connection, record["id"], locked, "customer_documents",
+                    {}, {"document_id": doc_id}, change_reason, user)
     except Exception:
         target.unlink(missing_ok=True)
         raise
     finally:
         await file.close()
+    rework.allocate_return(record["id"], branch, routed)
     with database("los").connect() as connection:
         return connection.execute(select(documents).where(documents.c.id == doc_id)).mappings().one()
 
@@ -1729,6 +1751,8 @@ class DocumentReviewInput(BaseModel):
 def review_application_document(branch: int, number: str, document_id: int,
                                data: DocumentReviewInput, user: Actor):
     record = case_detail(branch, number, user)
+    if record["stage"] == "Credit":
+        raise HTTPException(409, "Document review belongs to Pre-Ops. Add corrected evidence to return for review.")
     if record["stage"] == "Pre-Ops":
         branch_access(user, branch, {"PREOPS", "ADMIN", "SUPER_ADMIN"})
     documents = table("los", "application_documents")

@@ -18,7 +18,8 @@ DATA_SECTIONS = {
     "psr": "Field visit", "psr_business": "Business visit", "psr_residence": "Residence visit",
     "psr_address": "Address visit",
 }
-STAGE_ROLES = {"Application": {"SM", "BM"}, "Pre-Ops": {"PREOPS", "OPS"},
+CREDIT_ROLES = {"CREDIT", "CREDIT_ANALYST", "CREDIT_MANAGER", "REGIONAL_CREDIT", "CHIEF_CREDIT_OFFICER"}
+STAGE_ROLES = {"Credit": CREDIT_ROLES, "Application": {"SM", "BM"}, "Pre-Ops": {"PREOPS", "OPS"},
                "Post-Ops": {"POSTOPS"}}
 CLOSED = {"Completed", "Disbursed", "Paid", "Rejected", "Cancelled", "Declined", "Lapsed", "Expired"}
 ORDER = ("Application", "Pre-Ops", "Credit", "Pre-Sanction", "Sanction", "Post-Ops", "QC", "Disbursal")
@@ -40,7 +41,7 @@ def edit_stages(configuration):
     configured = (configuration or {}).get("application_data_edit_stages", list(STAGE_ROLES))
     if not isinstance(configured, list):
         return set()
-    # Configuration can restrict the approved stages, never add decision-stage writes.
+    # Configuration can restrict editable stages, never add writes after final approval.
     return set(configured).intersection(STAGE_ROLES)
 
 
@@ -54,7 +55,9 @@ def edit_access(code, record, roles, actor):
         return False, "Application data is read-only at this stage. Request a change."
     if not set(roles).intersection(STAGE_ROLES[stage]):
         return False, "Only the authorized officer for the current stage may edit application data."
-    if record.get("assignee_user_id") and int(record["assignee_user_id"]) != int(actor):
+    if stage == "Credit" and record.get("credit_terms_locked"):
+        return False, "Application data is locked after Credit approval. Request a change."
+    if stage != "Credit" and record.get("assignee_user_id") and int(record["assignee_user_id"]) != int(actor):
         # Branch Managers may edit their sourcing officer's Application draft, as before.
         if stage != "Application" or "BM" not in roles:
             return False, "The current assigned officer must edit this case."
@@ -77,7 +80,7 @@ def changed_fields(before, after):
 def dependencies(code, fields):
     if not fields:
         return []
-    if code in IDENTITY:
+    if code in IDENTITY or code == "customer_documents":
         out = CREDIT_DEPS | {"kyc"}
     elif code in BANK:
         out = CREDIT_DEPS
@@ -148,16 +151,19 @@ def _reset_credit(connection, app_id, actor, reason, stamp):
     return prior
 
 
-def _reset_preops(connection, app_id, actor, stamp):
+def _reset_preops(connection, app_id, actor, stamp, *, new_evidence=False):
     target, prior = _row(connection, "preops_case_state", app_id)
     if prior:
         steps = dict(prior.get("step_state") or {})
-        for label in ("KYC Verification", "Screening (dedupe, bureau, CERSAI)", "Query Clearance"):
+        labels = ["KYC Verification", "Screening (dedupe, bureau, CERSAI)", "Query Clearance"]
+        if new_evidence:
+            labels.append("Document Scrutiny")
+        for label in labels:
             if label in steps:
                 steps[label] = "Needs Redo"
         connection.execute(target.update().where(target.c.application_id == app_id).values(
             kyc_results={}, kyc_consent={}, screening={},
-            completed_steps=[label for label in prior.get("completed_steps") or [] if label == "Document Scrutiny"],
+            completed_steps=[label for label in prior.get("completed_steps") or [] if label == "Document Scrutiny" and not new_evidence],
             step_state=steps, updated_by=actor, updated_at=stamp))
     return prior
 
@@ -227,7 +233,7 @@ def route_for(code, stage, deps, request_only=False):
         return "Pre-Ops", "Document Scrutiny"
     if stage == "Pre-Ops":
         return None
-    if "credit" in deps:
+    if stage == "Credit" or "credit" in deps:
         return "Credit", "CAM (Credit Appraisal Memo)"
     if "fee" in deps:
         return "Sanction", "Sanction Decision"
@@ -273,7 +279,7 @@ def record_change(connection, app_id, current, code, before, after, reason, acto
     archived = {}
     if current["stage"] != "Application" or credit_terms_locked(connection, app_id):
         if "kyc" in deps:
-            archived["preops"] = _reset_preops(connection, app_id, actor, stamp)
+            archived["preops"] = _reset_preops(connection, app_id, actor, stamp, new_evidence=code == "customer_documents")
         if "credit" in deps:
             archived["credit"] = _reset_credit(connection, app_id, actor, reason, stamp)
         archived["post_sanction"] = _reset_postops(connection, app_id, deps, actor, stamp)

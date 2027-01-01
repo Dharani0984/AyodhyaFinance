@@ -2426,3 +2426,30 @@ passed, 136 warnings. No UAT or production deployment.
 - User authorized publication and standing approval to push verified
   AyodhyaFinance code changes to development without repeated confirmation.
   Production deployment still requires explicit approval.
+### Credit data tabs and pre-approval corrections (2027-01-01)
+
+- Common case tabs now remain in one horizontally scrollable row; authorized Credit roles
+  can open them directly, without switching to a previous workflow stage.
+- Credit corrections before first final approval require a reason and invalidate dependent
+  CAM, approvals, fees, mandate and document evidence as appropriate. Where identity or
+  customer evidence changes, return to Pre-Ops. Credit branch permissions and maker-checker
+  remain in force; individual allocation is not required for Credit data correction.
+- The same case section endpoint is reused; Credit evidence uploads are audited, pending
+  review, and reopen document scrutiny. Previous files and decision rows are preserved.
+- Verification: full backend 539 passed, 8 subtests (before the additional combined HTTP
+  regression was appended); focused correction suite 35 passed including the additional
+  API regression; final frontend 333 passed (52 files), build passed after integrating
+  development 2348594, 12c8835 and the readiness fix. Targeted Playwright 22 failed before
+  navigation (Chromium executable unavailable); viewport checks unverified.
+  Targeted Ruff F401/F821 passed; full Ruff scan reported 637 findings.
+- Consolidated agreement workflow remains tested with synthetic data and mock providers.
+  Approved blank main Agreement and corrected Kotak form remain unavailable; actual
+  legal PDF release, real provider flows, Windows/MySQL and visual verification remain
+  open. No deployment or LMS change.
+
+
+- Follow-up from the user's HTTP 422 screenshot: automatically check fixed Sanction
+  readiness, disable Generate when the current language/release or other requirements
+  are not ready, and offer Refresh readiness. The existing two-document signing flow
+  and final server validation remain intact. The 90 focused Sanction frontend tests
+  passed, including no issuance POST while the legal source is missing.

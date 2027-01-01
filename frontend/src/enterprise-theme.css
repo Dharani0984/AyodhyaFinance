@@ -284,7 +284,7 @@ body,.app-shell,.app-shell .workspace,.af-auth{background:var(--af-bg);color:var
 .app-shell .case-step-tabs>button:disabled{color:#64748B;cursor:not-allowed}
 .app-shell .case-step-tabs .step-done{color:#16803D}
 .app-shell .case-step-tabs .case-query-tab{margin-left:auto}
-.app-shell .case-common-data-tabs button:last-child{margin-left:0}
+.app-shell .enterprise-case-layout .case-common-data-tabs button:last-child{margin-left:0}
 .app-shell .application-detail-content .case-step-tabs,.app-shell .application-detail-content .case-common-data-tabs{position:static}
 
 /* Approved reference refinement: remove legacy cascade conflicts and keep
@@ -346,3 +346,7 @@ body,.app-shell,.app-shell .workspace,.af-auth{background:var(--af-bg);color:var
 .app-shell .enterprise-horizontal.is-tracker .case-return-action>button{height:auto;gap:5px;white-space:normal;color:var(--af-action);font-size:12px}
 .app-shell .enterprise-horizontal.is-tracker .case-return-action{max-height:none}
 @media(max-width:680px){.app-shell .enterprise-horizontal.is-tracker .case-return-action>button>span{display:none}}
+/* Keep applicant data in one scrolling row at every viewport. */
+.app-shell .enterprise-case-layout .case-common-data-tabs{flex-wrap:nowrap;overflow-x:auto;overflow-y:hidden;max-width:100%;min-width:0;scrollbar-width:thin;margin-bottom:4px}
+.app-shell .enterprise-case-layout .case-common-data-tabs>button{flex:0 0 auto;white-space:nowrap;min-height:32px;padding-block:5px}
+.app-shell .enterprise-case-layout .case-common-data-tabs>button:focus-visible{outline-offset:-3px}

@@ -551,8 +551,15 @@ replacement, or vendor transport change is authorized in Step 3.
 
 Case detail retains the Application data navigation at every stage. The existing stage
 ownership and branch checks apply. The product configuration key
-`application_data_edit_stages` may restrict the defaults Application, Pre-Ops and Post-Ops;
-it cannot enable edits at a decision stage. The officer must also have the assigned stage role.
+`application_data_edit_stages` may restrict the defaults Application, Pre-Ops, Credit
+(before final approval), and Post-Ops. The officer must have an active role authorized for
+the case branch. Credit data correction does not require individual allocation; approval
+routing and independent checker requirements do not change. Existing assignment checks at
+other editable stages remain in place. Credit identity/evidence corrections return to
+Pre-Ops; other Credit edits return to CAM, including communication-only changes. New Credit
+evidence requires a reason and is pending Pre-Ops scrutiny; generic document review in
+Credit is blocked. Previously uploaded and signed evidence is retained.
+The common applicant tabs use one horizontally scrolling row rather than wrapping.
 Closed cases remain read-only. In a read-only stage the assigned officer can request correction
 with a reason; the case returns to the appropriate authorized workflow. Credit-approved loan
 terms are not directly editable from application data tabs.
@@ -1631,6 +1638,15 @@ Retain all actual customer/product/branch data, actions, and stage-level
 authorization. Do not display unavailable modules or substitute a fabricated
 logo. The supplied reference indicates a transparent brand mark not present
 in the repository; retain the existing approved company asset pending supply.
+
+### Fixed Sanction issue readiness
+The Personal/Employee Loan signing screen checks consolidated issuance readiness for the
+current case and language automatically. Generate Sanction Order is enabled only when
+the server reports both readiness and execution enabled. If the reviewed legal release is
+absent, the server's plain-language reason is shown beside the disabled action. Refresh
+readiness checks again after release installation or data correction. The actual issuance
+endpoint still revalidates the approved fee snapshot, schedule, release, signing requirements,
+and evidence. No template-master setup, draft fallback or approval bypass is introduced.
 
 ### Sanction-to-Disbursal guided handoff
 

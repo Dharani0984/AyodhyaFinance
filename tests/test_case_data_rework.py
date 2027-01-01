@@ -198,3 +198,91 @@ def test_request_change_endpoint_sends_locked_terms_to_credit(scenario, monkeypa
     audit = connection.execute(sa.select(tables["case_data_changes"])).mappings().one()
     assert audit["action"] == "REQUEST_CHANGE"
     assert "credit" in audit["dependencies"]
+
+@pytest.mark.parametrize("code", list(service.DATA_SECTIONS))
+def test_credit_data_access_before_final_approval(code):
+    record = {"stage": "Credit", "status": "Pending Review", "assignee_user_id": 5}
+    for role in service.CREDIT_ROLES:
+        assert service.edit_access(code, record, {role}, 6)[0]
+        assert not service.edit_access(code, {**record, "credit_terms_locked": True}, {role}, 6)[0]
+    assert not service.edit_access(code, record, {"POSTOPS"}, 5)[0]
+    assert not service.edit_access(code, record, {"SUPER_ADMIN"}, 5)[0]
+
+
+def test_credit_correction_restarts_appraisal_even_for_communication(scenario):
+    connection, tables = scenario
+    connection.execute(tables["credit_decisions"].update().values(decision_type="RECOMMENDATION", status="PENDING"))
+    connection.execute(tables["los_summary"].update().values(stage="Credit", sub_stage="Credit Approval", status="Pending Review"))
+    current = service.lock_case(connection, 900, "Credit")
+    assert not service.credit_terms_locked(connection, 900)
+    routed = service.record_change(connection, 900, current, "communication",
+        {"nominee_name":"Old"}, {"nominee_name":"New"}, "Correct nominee", 6)
+    assert (routed["stage"], routed["step"]) == ("Credit", "CAM (Credit Appraisal Memo)")
+    assert connection.scalar(sa.select(tables["credit_decisions"].c.status)) == "SUPERSEDED"
+    assert connection.scalar(sa.select(tables["credit_appraisal_draft_heads"].c.current_version)) == 3
+
+
+def test_credit_new_evidence_reopens_scrutiny_and_preserves_files(scenario):
+    connection, tables = scenario
+    connection.execute(tables["credit_decisions"].update().values(decision_type="RECOMMENDATION", status="PENDING"))
+    connection.execute(tables["los_summary"].update().values(stage="Credit", sub_stage="Credit Approval", status="Pending Review"))
+    routed = service.record_change(connection, 900, service.lock_case(connection, 900, "Credit"),
+        "customer_documents", {}, {"document_id": 4}, "New income evidence", 6)
+    assert routed["stage"] == "Pre-Ops"
+    assert connection.scalar(sa.select(tables["preops_case_state"].c.completed_steps)) == []
+    assert connection.scalar(sa.select(tables["application_documents"].c.sha256).where(tables["application_documents"].c.id == 2)) == "2"*64
+    assert connection.scalar(sa.select(tables["credit_decisions"].c.status)) == "SUPERSEDED"
+
+def test_credit_edit_and_upload_http(scenario, monkeypatch, tmp_path):
+    from contextlib import nullcontext
+    from fastapi.testclient import TestClient
+    from app.modules.los.tests.test_legacy_case_product_availability import isolated_case_api
+
+    connection, tables = scenario
+    connection.execute(tables["credit_decisions"].update().values(decision_type="RECOMMENDATION", status="PENDING"))
+    connection.execute(tables["los_summary"].update().values(stage="Credit", sub_stage="Credit Approval", status="Pending Review"))
+    api = isolated_case_api(monkeypatch)
+    class FixtureDatabase:
+        def begin(self):
+            return nullcontext(connection)
+        def connect(self):
+            return nullcontext(connection)
+    roles = [{"CREDIT_MANAGER"}]
+    api.app.dependency_overrides[api.actor] = lambda: 6
+    monkeypatch.setattr(api, "table", lambda _, name: tables[name])
+    monkeypatch.setattr(api, "database", lambda _: FixtureDatabase())
+    monkeypatch.setattr(api, "role_codes", lambda *_: roles[0])
+    monkeypatch.setattr(api, "branch_access", lambda *_: {"code": "CREDIT_MANAGER"})
+    monkeypatch.setattr(service, "allocate_return", lambda *_: None)
+    monkeypatch.setattr(api, "document_storage_root", lambda: tmp_path)
+    monkeypatch.setattr(api, "workflow_stage_config", lambda _: {"sub_stages":["Credit Approval", "CAM (Credit Appraisal Memo)"]})
+    def detail(*_):
+        current = dict(connection.execute(sa.select(tables["los_summary"])).mappings().one())
+        current.update(id=900, configuration={}, credit_terms_locked=False, sections={})
+        return current
+    monkeypatch.setattr(api, "case_detail", detail)
+    client = TestClient(api.app)
+    base = "/api/branches/1/cases/CORRECTION-900"
+    change = {"payload":{"net_salary":"45000"}, "change_reason":"Correct salary"}
+    roles[0] = {"SM"}
+    assert client.put(base+"/sections/employment_income", json=change).status_code == 403
+    roles[0] = {"CREDIT_MANAGER"}
+    assert client.put(base+"/sections/employment_income", json={**change, "change_reason":""}).status_code == 422
+    # Simulate stale browser approval flag; transaction must still reject edits.
+    connection.execute(tables["credit_decisions"].update().values(decision_type="FINAL_CREDIT_APPROVAL",status="APPROVED"))
+    assert client.put(base+"/sections/employment_income", json=change).status_code == 409
+    connection.execute(tables["credit_decisions"].update().values(decision_type="RECOMMENDATION",status="PENDING"))
+    response=client.put(base+"/sections/employment_income", json=change)
+    assert response.status_code == 200, response.text
+    assert detail()["sub_stage"] == "CAM (Credit Appraisal Memo)"
+    fields={"stage":"Credit","sub_stage":"CAM (Credit Appraisal Memo)","category":"salary_slips"}
+    def upload(data):
+        return client.post(base+"/documents", data=data, files={"file":("salary.pdf",b"%PDF-1.4 test", "application/pdf")})
+    assert upload(fields).status_code == 422
+    assert not list(tmp_path.rglob("*.pdf"))
+    result=upload({**fields,"change_reason":"Updated salary slip"})
+    assert result.status_code == 201, result.text
+    assert detail()["stage"] == "Pre-Ops"
+    assert result.json()["review_status"] == "PENDING"
+    assert len(list(tmp_path.rglob("*.pdf"))) == 1
+    assert connection.scalar(sa.select(sa.func.count()).select_from(tables["case_data_changes"])) == 2

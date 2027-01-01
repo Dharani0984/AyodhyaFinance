@@ -10,7 +10,8 @@ describe('stage-specific case navigation',()=>{
   it('allows Credit and Post-Ops to inspect only the common data stages',()=>{
     for(const role of ['CREDIT_ANALYST','CREDIT_MANAGER','POSTOPS']){
       for(const stage of ['Application','Pre-Ops','Pre-Sanction'])expect(caseStageAccess(stage,[role]).data).toBe(true);
-      for(const stage of ['Credit','Sanction','Post-Ops','QC','Disbursal'])expect(caseStageAccess(stage,[role]).data).toBe(false);
+      expect(caseStageAccess('Credit',[role]).data).toBe(role!=='POSTOPS');
+      for(const stage of ['Sanction','Post-Ops','QC','Disbursal'])expect(caseStageAccess(stage,[role]).data).toBe(false);
       expect(resolveStageTab('Stage',caseStageAccess('Pre-Ops',[role]))).toBe('Borrower');
     }
   });

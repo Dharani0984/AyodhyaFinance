@@ -821,3 +821,23 @@ Windows local review procedure: docs/LAP_DOCUMENT_FIELD_MAPPING.md.
   available yet); actual local MySQL and live end-to-end browser/provider tests.
 
 | UI-11 | High | User's screenshot showed a left-clipped return-to-earlier-step form over the case content; the right edge of the captured case was also incomplete. | Removed legacy fixed form and used native viewport-centered, scrollable return dialog with a labeled action, keyboard cancellation, focus restoration and preserved authorization. Added long synthetic Sanction case / historical Pre-Sanction viewport regression; actual Windows screenshot acceptance pending. |
+
+### Credit data correction and tab overflow
+
+- Fixed in code: common tabs wrapped to a second row and were not available directly in
+  Credit. One scrolling row; Credit roles can edit common application data before final
+  approval subject to branch authorization and product configuration.
+- Fixed in code and migration-backed tests: Credit communication-only correction could
+  otherwise route forward to Sanction. It now reopens CAM; new evidence reopens Pre-Ops
+  scrutiny and retains existing documents. A stale credit-approval view cannot save
+  changes after the database records final approval.
+- Open verification: Playwright browser binary unavailable; 1366/1536/1920px layout and
+  actual Windows/MySQL workflow remain unverified. Final agreement/insurance originals
+  and live vendor validation remain outstanding.
+
+
+- Fixed in the simple Sanction screen: Generate Sanction Order was enabled even if the
+  fixed approved PDF release was missing, producing a predictable HTTP 422. It now
+  checks the existing issuance readiness endpoint first, shows the actual blocker,
+  and permits a refresh without attempting issuance. The missing final legal release
+  itself remains open; neither approval nor signed evidence is bypassed.

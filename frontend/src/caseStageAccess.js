@@ -17,7 +17,7 @@ const operationRoles = {
 export const commonCaseTabs = ['Borrower','Co-applicants and guarantors','Financial','Product details','Documents','Bureau','Bank summary','Bank accounts','Nominee and communication','PSR'];
 export function caseStageAccess(stage, roles = []) {
   const has = allowed => allowed.some(role => roles.includes(role));
-  const data = dataStages.has(stage) && has(dataRoles);
+  const data = (dataStages.has(stage) && has(dataRoles)) || (stage==='Credit' && has([...credit,...admin]));
   const operations = has([...admin,...(operationRoles[stage]||[])]);
   return {data,operations,navigate:data||operations};
 }

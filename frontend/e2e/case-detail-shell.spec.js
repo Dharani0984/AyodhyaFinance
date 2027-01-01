@@ -72,7 +72,12 @@ test('application case opens with compact ribbon, summary and configured workflo
     const dataTabs=page.getByRole('navigation',{name:'Application data tabs'});
     await expect(dataTabs.getByRole('button',{name:'Co-applicants and guarantors'})).toBeVisible();
     await expect(dataTabs.getByRole('button',{name:'Financial'})).toBeVisible();
-    const fits=await dataTabs.evaluate(node=>node.scrollWidth<=node.clientWidth);expect(fits).toBe(true);
+    const layout=await dataTabs.evaluate(node=>({wrap:getComputedStyle(node).flexWrap, overflow:getComputedStyle(node).overflowX, tops:[...node.children].map(button=>button.getBoundingClientRect().top)}));
+    expect(layout.wrap).toBe('nowrap');expect(layout.overflow).toBe('auto');
+    expect(new Set(layout.tops).size).toBe(1);
+    await dataTabs.getByRole('button',{name:'PSR',exact:true}).scrollIntoViewIfNeeded();
+    await expect(dataTabs.getByRole('button',{name:'PSR',exact:true})).toBeInViewport();
+    await dataTabs.evaluate(node=>node.scrollLeft=0);
     await content.evaluate(node=>node.scrollTop=200);
     const dimensions=await page.evaluate(()=>({
       summary:document.querySelector('.case-summary-strip').getBoundingClientRect().bottom,
