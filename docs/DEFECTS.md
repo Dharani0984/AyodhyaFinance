@@ -802,6 +802,8 @@ Windows local review procedure: docs/LAP_DOCUMENT_FIELD_MAPPING.md.
 
 | UI-09 | High | Stage dropdown overlapped common applicant tabs; Sanction employee could open Credit workspace and receive access-denied errors; common data menu persisted in unrelated operational stages. | Inline configured steps, branch/role-scoped navigation and render guard, independent Query, future-stage lock and handoff notice. Verified fixture browser and unit tests; actual Windows/MySQL acceptance remains pending. |
 
+| UI-10 | High | Latest customer screenshot showed excessive case chrome height, clipped/white historical stage label, wrapped applicant tabs and dark text on the orange LOS module. | Applied compact breadcrumb, read-only notice, identity/metrics, workflow position and tabs; explicit stage contrast, white active module lettering and shorter visual data labels. Original transparent logo and actual Windows/MySQL visual signoff remain open. |
+
 ### Consolidated Sanction-to-Disbursal coverage and payout evidence
 
 - Fixed: a previously cleared consolidated issue could reach a new payout

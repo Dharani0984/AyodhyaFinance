@@ -247,7 +247,12 @@ test('reference case shows horizontal tracker, compact summary, customer form an
   await expect(page.getByRole('heading',{name:'Supporting Documents'})).toBeVisible();
   await expect(page.getByRole('heading',{name:'Borrower',exact:true})).toBeVisible();
   const notice=page.getByRole('button',{name:'Dismiss message'}); if(await notice.count())await notice.first().click();
-  for(const [width,height] of [[1366,768],[1920,1080],[2560,1440],[390,844]]){
+  await expect(page.locator('.app-ribbon')).toHaveCSS('background-color','rgb(7, 30, 59)');
+  await expect(page.locator('.enterprise-module-nav button.is-active')).toHaveCSS('background-color','rgb(255, 81, 0)');
+  await expect(page.locator('.enterprise-module-nav button.is-active')).toHaveCSS('color','rgb(255, 255, 255)');
+  await expect(page.locator('.case-stage-node.is-current .case-stage-narrow-label')).toHaveCSS('color','rgb(196, 61, 0)');
+  await expect(page.locator('.case-stage-node.is-locked .case-stage-narrow-label').first()).toHaveCSS('color','rgb(20, 36, 60)');
+  for(const [width,height] of [[1270,555],[1366,768],[1920,1080],[2560,1440],[390,844]]){
     await page.setViewportSize({width,height});
     const layout=await page.evaluate(()=>{
       const nodes=[...document.querySelectorAll('.case-stage-node')].map(node=>node.getBoundingClientRect());
@@ -256,7 +261,7 @@ test('reference case shows horizontal tracker, compact summary, customer form an
       return {sameRow:nodes.every(node=>Math.abs(node.top-nodes[0].top)<4),right:ready.left>=form.right-1,below:ready.top>=form.bottom-1,fit:document.documentElement.scrollWidth<=innerWidth+1};
     });
     expect(layout.fit).toBe(true);
-    if(width>=1366){expect(layout.sameRow).toBe(true);expect(layout.right).toBe(true);}
+    if(width>=1270){expect(layout.sameRow).toBe(true);expect(layout.right).toBe(true);}
     else expect(layout.below).toBe(true);
     await page.screenshot({path:test.info().outputPath('reference-case-'+width+'.png'),fullPage:true});
   }

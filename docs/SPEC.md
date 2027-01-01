@@ -1617,6 +1617,21 @@ assignment, authorization, stage transition, edit, maker-checker and document
 generation rules remain authoritative; no API or schema change. Historical
 step evidence retains its original verification semantics.
 
+### Approved reference refinement — compact LOS case chrome
+The case breadcrumb uses LOS / Loan Applications / actual application ID.
+Keep the actual workflow position and historical inspection context visible in
+a compact line and the administrative read-only notice compact; do not
+suppress permissions or recalculate stage status for appearance. Use the
+approved navy, orange, gold, light workspace, section and border tokens;
+active module text is white at a large bold size, active tab text uses an
+accessible darker orange with the brand-orange underline. Stage labels have
+explicit text contrast even on selected and blocked nodes. Shorter visual
+common-data tab labels retain the full accessible name and existing tab keys.
+Retain all actual customer/product/branch data, actions, and stage-level
+authorization. Do not display unavailable modules or substitute a fabricated
+logo. The supplied reference indicates a transparent brand mark not present
+in the repository; retain the existing approved company asset pending supply.
+
 ### Sanction-to-Disbursal guided handoff
 
 For Personal/Employee consolidated cases, the accepted Agreement and optional

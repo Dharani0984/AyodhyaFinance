@@ -2348,6 +2348,24 @@ passed, 136 warnings. No UAT or production deployment.
   map and 583 tracked text files passed. No backend or actual provider
   execution rerun during this frontend integration.
 
+### 2027-01-01 — reference alignment follow-up (UI-10)
+- Compared the user's current Super Admin LOS screenshot against the approved
+  reference. Reduced chrome density; compacted breadcrumbs, permission notice,
+  actual case summary, workflow history/return controls, position and both
+  stage-specific and common-data tabs. Fixed legacy white stage-label contrast.
+  Navbar active LOS uses brand-orange and large white text; retained dark
+  accessible orange for smaller action text. No backend or schema edits.
+- Browser regression extends the reference fixture to 1270 × 555 (approximate
+  zoomed desktop logical viewport) and verifies exact navbar/active-module
+  colors, stage-label visibility, responsive tracker, form and readiness layout.
+- Production build and UI contract/source-integrity checks passed; existing
+  bundle-size warning. Full Vitest: 329 passed (52 files). Full fixture
+  Playwright: 53 passed, 4 real-MySQL skips. Reviewed case screenshots;
+  actual company transparent reference logo, Windows/MySQL manual review,
+  full live workflow and remaining screen-by-screen acceptance are pending.
+- No UAT/production deployment. Local development change awaits publication
+  approval.
+
 ### Sanction-to-Disbursal workflow completion increment (2027-01-01)
 
 | Audit | Existing implementation | Change |
@@ -2373,3 +2391,16 @@ passed, 136 warnings. No UAT or production deployment.
   issuance using unapproved sample formats. Actual Windows/MySQL,
   final real-case document prefill, SignDesk, Easebuzz, bank and payout
   integrations remain unverified.
+
+#### Reference UI publication integration (2027-01-01)
+
+- User approved publication of the reference UI refinement (663261e).
+- Preserved intervening development commit 14da08b (guided Sanction-to-
+  Disbursal handoff and payout evidence revalidation); merged both sets of
+  documentation without replacing either implementation.
+- Combined tree verified: production build, workflow UI contracts and 583
+  tracked text files passed; Vitest 332 passed (52 files), Playwright 53
+  passed / 4 live-MySQL skips, focused consolidated Sanction acceptance API
+  tests 15 passed (SQLite, one deprecation warning). Browser fixtures can
+  log unmocked API proxy warnings; actual Windows/MySQL and live vendor
+  execution remain unverified. No production deployment or UAT.

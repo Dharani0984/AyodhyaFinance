@@ -287,3 +287,57 @@ body,.app-shell,.app-shell .workspace,.af-auth{background:var(--af-bg);color:var
 .app-shell .case-step-tabs .case-query-tab{margin-left:auto}
 .app-shell .case-common-data-tabs button:last-child{margin-left:0}
 .app-shell .application-detail-content .case-step-tabs,.app-shell .application-detail-content .case-common-data-tabs{position:static}
+
+/* Approved reference refinement: remove legacy cascade conflicts and keep
+   the summary, workflow and role-filtered tabs above the case form. */
+.app-ribbon.topbar{background:var(--af-navy);gap:12px}
+.app-ribbon .wordmark{padding-right:14px;border-right:1px solid #ffffff55}
+.app-ribbon .enterprise-module-nav button.is-active{background:var(--af-orange);color:#fff;font-size:19px;font-weight:700;padding:7px 15px}
+.app-ribbon .enterprise-module-nav button:not(.is-active){color:#fff}
+.app-ribbon .enterprise-module-nav button.is-active:hover{background:var(--af-action)}
+.app-ribbon .profile-menu{border-left:1px solid #ffffff55;padding-left:10px}
+.app-shell .workspace:has(>.enterprise-case-layout){padding-block-start:8px!important}
+.app-shell .workspace:has(>.enterprise-case-layout)>.ribbon-breadcrumb{min-height:20px;padding:0;margin:0 0 5px;color:var(--af-text)}
+.case-breadcrumb-path{display:flex;align-items:center;gap:7px;flex-wrap:wrap;min-width:0;font-weight:400}
+.case-breadcrumb-path strong{overflow-wrap:anywhere;font-weight:600}
+.app-shell .case-readonly-banner{position:static;min-height:0;padding:3px 9px;margin:0 0 6px;border-radius:4px;font-size:11px;font-weight:500;line-height:1.4;justify-content:flex-start;background:#FFF7E5;border-color:#F2D291;color:#79500B}
+.app-shell .case-summary-strip.enterprise-reference-summary{gap:6px 12px;margin-bottom:3px;grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto}
+.app-shell .enterprise-reference-summary .enterprise-case-identity{gap:4px 8px}
+.app-shell .enterprise-reference-summary .enterprise-case-title{font-size:26px;line-height:1.15}
+.app-shell .enterprise-reference-summary .case-id-chip{background:#E3EFFA;border:0;padding:4px 7px;min-width:0;max-width:100%;border-radius:5px;line-height:1.25}
+.app-shell .enterprise-reference-summary .case-id-chip>span{font-size:10px;color:var(--af-muted)}
+.app-shell .enterprise-reference-summary .case-id-chip>strong{overflow-wrap:anywhere}
+.app-shell .enterprise-reference-summary .case-status-chip{background:#FFF1DA;color:#925000;padding:4px 8px;font-size:12px}
+.app-shell .enterprise-reference-summary .case-status-chip:is(.status-credit-approved,.status-approved,.status-disbursed,.status-completed){background:#EAF7ED;color:var(--af-success)}
+.app-shell .enterprise-reference-summary .case-status-chip:is(.status-rejected,.status-cancelled){background:#FDECEC;color:var(--af-error)}
+.enterprise-reference-summary .enterprise-case-identifiers{gap:2px 9px;line-height:1.3}
+.enterprise-reference-summary .enterprise-case-metrics{padding:5px 0;background:var(--af-section)}
+.app-shell .enterprise-reference-summary .enterprise-case-metrics .case-summary-item{gap:1px 6px;padding:1px 9px;border-left:1px solid var(--af-border)}
+.app-shell .enterprise-reference-summary .enterprise-case-metrics .case-summary-item:first-child{border-left:0}
+.app-shell .enterprise-reference-summary .enterprise-case-metrics .case-summary-item>span{font-size:11px;line-height:1.25}
+.app-shell .enterprise-reference-summary .enterprise-case-metrics .case-summary-item>strong{font-size:15px;line-height:1.2;overflow-wrap:anywhere}
+.app-shell .enterprise-case-layout:has(.enterprise-horizontal.is-tracker)>.application-detail-menu{overflow:visible;max-height:none}
+.app-shell .enterprise-horizontal.is-tracker{padding:0!important;row-gap:0;overflow:visible}
+.app-shell .enterprise-horizontal.is-tracker .case-stage-tracker{padding:4px 0;gap:6px;min-height:36px}
+.app-shell .enterprise-horizontal.is-tracker .case-stage-node{background:transparent!important;color:var(--af-text)!important;border:0;min-height:34px;padding:2px 0;font-weight:500;box-shadow:none;animation:none}
+.app-shell .enterprise-horizontal.is-tracker .case-stage-node.is-current{color:var(--af-action)!important;font-weight:700}
+.app-shell .enterprise-horizontal.is-tracker .case-stage-node.is-blocked:not(.is-current){color:var(--af-text)!important}
+.app-shell .enterprise-horizontal.is-tracker .case-stage-node .case-stage-marker{width:27px;height:27px;font-size:12px}
+.app-shell .enterprise-horizontal.is-tracker .case-stage-node-wrap:not(:last-child):after{background:var(--af-border)}
+.app-shell .enterprise-horizontal.is-tracker .case-stage-node[aria-pressed=true] .case-stage-narrow-label{color:inherit;text-decoration:underline;text-underline-offset:4px}
+.app-shell .enterprise-horizontal.is-tracker .case-stage-node:not([aria-pressed=true]) .case-stage-narrow-label{color:inherit}
+.app-shell .enterprise-horizontal.is-tracker .case-stage-history{min-height:24px;padding:1px 6px;color:var(--af-action)}
+.app-shell .enterprise-horizontal.is-tracker .case-return-action{overflow:visible;min-width:30px;align-self:center}
+.app-shell .enterprise-horizontal.is-tracker .case-return-action>button{min-height:24px;min-width:30px;padding:2px 6px;justify-content:center}
+.app-shell .enterprise-case-layout .workflow-position,.app-shell .enterprise-intake-layout .workflow-position{margin:0 0 3px;padding:4px 8px;border-inline-start-width:2px;border-radius:5px;gap:4px 10px}
+.app-shell .workflow-position .workflow-position-inspected{display:flex;align-items:center;gap:6px;padding-inline-start:10px}
+.app-shell .enterprise-case-layout .workflow-position strong,.app-shell .enterprise-intake-layout .workflow-position strong{font-size:12px}
+.app-shell .case-step-tabs,.app-shell .case-common-data-tabs{gap:0 7px;margin-bottom:4px}
+.app-shell .case-step-tabs>button,.app-shell .enterprise-case-layout .case-common-data-tabs>button{min-height:33px;padding:5px 6px;font-size:12px;font-weight:500;line-height:1.25;white-space:nowrap}
+.app-shell .case-step-tabs>button[aria-pressed=true],.app-shell .enterprise-case-layout .case-common-data-tabs>button[aria-pressed=true]{color:var(--af-action);border-bottom-color:var(--af-orange);font-weight:600}
+.app-shell .enterprise-case-layout .case-step-tabs .case-query-tab,.app-shell .enterprise-intake-layout .case-step-tabs .case-query-tab,.app-shell .enterprise-case-layout .case-common-data-tabs button:last-child{margin-left:0}
+.app-shell .enterprise-reference-body{gap:12px}
+.app-shell :is(.enterprise-customer-card,.enterprise-supporting-documents)>.section-title{padding:7px 12px;background:var(--af-section)}
+@media (min-width:1200px){.app-shell .enterprise-case-layout:has(.enterprise-horizontal.is-tracker){gap:4px!important}.app-shell .enterprise-case-layout .case-common-data-tabs>button{font-size:12px;padding-inline:4px}}
+@media (max-width:1199px){.app-shell .case-summary-strip.enterprise-reference-summary{grid-template-columns:minmax(0,1fr) auto}.app-shell .enterprise-reference-summary .enterprise-case-metrics{grid-column:1/-1}}
+@media (max-width:680px){.app-ribbon .wordmark{padding-right:4px}.app-ribbon .enterprise-module-nav button.is-active{padding:6px;font-size:13px}.app-ribbon .profile-menu{padding-left:3px}.app-shell .enterprise-reference-summary .enterprise-case-title{font-size:22px}.app-shell .workflow-position .workflow-position-inspected{padding-inline-start:0}.app-shell .enterprise-reference-summary .enterprise-case-metrics .case-summary-item:last-child{border-left:0}.app-shell .case-step-tabs>button,.app-shell .enterprise-case-layout .case-common-data-tabs>button{min-height:36px;white-space:normal}}
