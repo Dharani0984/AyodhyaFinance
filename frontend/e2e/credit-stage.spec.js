@@ -42,7 +42,6 @@ for(const scenario of ['credit','presanction','analyst'])test(scenario==='credit
   await page.goto('/?branch=1&case=APP-DEMO-003');
   await expect(page.getByText('CUS-ABCDEF123456',{exact:true})).toBeVisible();
   await expect(page.getByText('Not assigned',{exact:true})).toBeVisible();
-  await page.getByRole('button',{name:'Expand stage panel'}).click();
   if(scenario==='analyst'){
     await expect(page.getByRole('heading',{name:'Required approval levels'})).toBeVisible();
     await expect(page.getByRole('heading',{name:'Waiting for my approval'})).toHaveCount(0);
@@ -72,13 +71,11 @@ for(const scenario of ['credit','presanction','analyst'])test(scenario==='credit
     return;
   }
 
-  const stageToggle=page.getByRole('button',{name:'Credit',exact:true});
-  if(await stageToggle.getAttribute('aria-expanded')!=='true') await stageToggle.click();
   await page.getByRole('button',{name:'Credit Allocation',exact:true}).click();
   await expect(page.getByRole('heading',{name:'Cases to assign · Branch 1'})).toBeVisible();
   await checkCaseLayout(page,'Credit','Credit Allocation',width=>test.info().outputPath('credit-'+width+'.png'));
   await expect(page.getByText('TAT not started',{exact:true})).toBeVisible();
-  await expect(page.getByRole('navigation',{name:'Case workflow stages'}).getByRole('button',{name:'Credit Allocation'})).toBeVisible();
+  await expect(page.getByRole('navigation',{name:'Workflow step tabs'}).getByRole('button',{name:'Credit Allocation'})).toBeVisible();
   await expect(page.getByText('Choose an analyst to enable manual assignment.')).toBeVisible();
   await page.getByLabel('Credit Analyst for APP-DEMO-003').selectOption('9');
   await page.getByRole('button',{name:'Assign',exact:true}).click();

@@ -61,10 +61,7 @@ test('submitted Personal/Employee case completes Pre-Ops through real screens an
     await route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(body)});
   });
   await page.goto('/?branch=1&case=APP-PREOPS-073');
-  await page.getByRole('button',{name:'Expand stage panel'}).click();
-  const stageToggle=page.getByRole('button',{name:'Pre-Ops',exact:true});
-  if(await stageToggle.getAttribute('aria-expanded')!=='true') await stageToggle.click();
-  await page.getByRole('button',{name:'Document Scrutiny'}).click();
+  await page.getByRole('navigation',{name:'Workflow step tabs'}).getByRole('button',{name:'Document Scrutiny',exact:true}).click();
   await expect(page.getByRole('heading',{name:'Document Scrutiny'})).toBeVisible();
   await expect(page.getByRole('region',{name:'Document Scrutiny verification checklist'})).toHaveCSS('clip-path','none');
   await checkCaseLayout(page,'Pre-Ops','Document Scrutiny',width=>test.info().outputPath('preops-'+width+'.png'));
@@ -105,7 +102,7 @@ test('submitted Personal/Employee case completes Pre-Ops through real screens an
   await expect(page.getByRole('status').filter({hasText:'Saved successfully.'})).toBeVisible();
   await expect(page.getByRole('button',{name:'Complete step'})).toBeEnabled();
   await page.getByRole('button',{name:'Complete step'}).click();
-  await page.getByRole('button',{name:'KYC Verification'}).click();
+  await page.getByRole('navigation',{name:'Workflow step tabs'}).getByRole('button',{name:'KYC Verification',exact:true}).click();
   await page.getByLabel('Customer consent captured').check();
   await page.getByRole('button',{name:'Record consent'}).click();
   await expect(page.getByText(/Consent taken on/)).toBeVisible();
@@ -118,12 +115,12 @@ test('submitted Personal/Employee case completes Pre-Ops through real screens an
   }
   await expect(page.getByRole('button',{name:'Complete step'})).toBeEnabled();
   await page.getByRole('button',{name:'Complete step'}).click();
-  await page.getByRole('button',{name:'Screening (dedupe, bureau, CERSAI)'}).click();
+  await page.getByRole('navigation',{name:'Workflow step tabs'}).getByRole('button',{name:'Screening (dedupe, bureau, CERSAI)',exact:true}).click();
   await page.getByRole('button',{name:'Verified',exact:true}).click();
   await page.getByRole('button',{name:'Save and go to next check'}).click();
   await expect(page.getByRole('button',{name:'Complete step'})).toBeEnabled();
   await page.getByRole('button',{name:'Complete step'}).click();
-  await page.getByRole('button',{name:'Query Clearance'}).click();
+  await page.getByRole('navigation',{name:'Workflow step tabs'}).getByRole('button',{name:'Query Clearance',exact:true}).click();
   await page.getByRole('button',{name:'View details'}).click();
   await page.getByLabel('Subject').fill('Update employer name'); await page.getByLabel('Assigned role').selectOption('SM');
   await page.getByLabel('Linked field').fill('field-employer_name'); await page.getByLabel('Due date').fill('2026-12-15T16:00'); await page.getByLabel('Details',{exact:true}).fill('Please confirm employer name'); await page.getByRole('button',{name:'Raise query'}).click();
@@ -134,9 +131,12 @@ test('submitted Personal/Employee case completes Pre-Ops through real screens an
   await page.getByRole('button',{name:'Respond'}).click();
   await page.getByRole('button',{name:'Clear',exact:true}).click();
   await expect(page.getByRole('cell',{name:'CLEARED',exact:true})).toBeVisible();
-  await page.getByRole('button',{name:'Query Clearance'}).click();
+  await page.getByRole('navigation',{name:'Workflow step tabs'}).getByRole('button',{name:'Query Clearance',exact:true}).click();
   await expect(page.getByRole('button',{name:'Complete step'})).toBeEnabled();
   await page.getByRole('button',{name:'Complete step'}).click();
-  await expect(page.getByRole('heading',{name:'Credit review'})).toBeVisible();
+  await expect(page.getByRole('region',{name:'Current workflow position'})).toContainText('Credit · Credit review');
+  await expect(page.getByText('This workflow stage is assigned to another role.',{exact:false})).toBeVisible();
+  await expect(page.getByRole('navigation',{name:'Workflow step tabs'}).getByRole('button',{name:'Credit review',exact:true})).toHaveCount(0);
+  await expect(page.getByRole('navigation',{name:'Case workflow stages'}).getByRole('button',{name:/^Credit\./})).toHaveAttribute('aria-disabled','true');
   expect(pageErrors).toEqual([]);
 });

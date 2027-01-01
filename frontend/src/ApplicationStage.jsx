@@ -1,3 +1,5 @@
+import {caseStageAccess,caseRolesForBranch} from './caseStageAccess.js';
+import CaseStepTabs from './CaseStepTabs.jsx';
 import {GuardedAction} from './WorkflowUI.jsx';
 import ApplicationCaseQueries from './ApplicationCaseQueries';
 import {DocumentPartyFilter,DocumentPartySelect,documentPartyOptions,evidenceForParty,evidencePartyLabel} from './DocumentPartyControls';
@@ -65,7 +67,9 @@ export default function ApplicationStage({request, branch, session, onBranchChan
   const [lead,setLead]=useState({branch_id:branch||'',product_code:'',sub_product_code:'STANDARD',source:''});
   const [activeCase,setActiveCase]=useState(null);
   const [detail,setDetail]=useState(null);
-  const [tab,changeTab]=useState('Summary');
+  const [requestedTab,changeTab]=useState('Summary');
+  const intakeAccess=caseStageAccess(detail?.stage||'Application',caseRolesForBranch(session,detail?.branch_id??selectedBranch));
+  const tab=detail&&!intakeAccess.data&&requestedTab!=='Query'?'Unavailable':requestedTab;
   function setTab(name){
     if(name!==tab){drafts.flush();setFieldErrors({});}
     changeTab(name);
@@ -352,7 +356,7 @@ export default function ApplicationStage({request, branch, session, onBranchChan
   const currentStageIndex=workflowStages.findIndex(item=>item.label===detail?.stage);
   const currentStage=workflowStages[currentStageIndex];
   const configuredTabs=detail?.product_configuration?.application_stage?.tabs;
-  const baseTabs=Array.isArray(configuredTabs)?configuredTabs:EMPTY_TABS;
+  const baseTabs=intakeAccess.data&&Array.isArray(configuredTabs)?configuredTabs:EMPTY_TABS;
   const visibleTabs=detail?.application_number&&!baseTabs.some(x=>(typeof x==='string'?x:x.label)==='Query')
     ?[...baseTabs,{code:'query',label:'Query',required:false,screen_key:'Query'}]:baseTabs;
   const tabStatuses=applicationTabStatuses(visibleTabs,detail?.application_readiness,detail?.sections,detail?.step_state);
@@ -376,7 +380,7 @@ export default function ApplicationStage({request, branch, session, onBranchChan
   const stageMenuItems=workflowStages.map((stage,index)=>{
     const state=index<currentStageIndex?'completed':index===currentStageIndex?'current':'locked';
     const steps=(stage.steps||[]).slice().sort((a,b)=>(a.sort_order||0)-(b.sort_order||0));
-    return {id:`stage-${stage.code||stage.label}`,label:stage.label||stage.code,number:stage.sort_order||index+1,status:state,icon:'stage',
+    return {id:`stage-${stage.code||stage.label}`,label:stage.label||stage.code,number:stage.sort_order||index+1,status:state,icon:'stage',selected:index===currentStageIndex,navigationDisabled:index!==currentStageIndex||!intakeAccess.navigate,onToggle:()=>{if(index===currentStageIndex)setSelectedWorkflowStage(stage.code||stage.label);},
 
       children:steps.map((step,stepIndex)=>{
         let status=workflowStepStatus({stageState:state,stepState:detail?.step_state,stepLabel:step.label,currentStep:detail?.step});
@@ -392,7 +396,7 @@ export default function ApplicationStage({request, branch, session, onBranchChan
         }
         const tabName=({'Lead Registration':'Summary','Application Entry':'Borrower','Documents Upload':'Documents','PSR Upload':'PSR','Sales Submission':'Summary'})[step.label]||'Summary';
         const leadNotConverted=!detail?.application_number&&!detail?.legacy_application_id;
-        const unavailable=state==='locked'||(leadNotConverted&&step.label!=='Lead Registration');
+        const unavailable=state==='locked'||!intakeAccess.operations||(leadNotConverted&&step.label!=='Lead Registration');
         return {id:`step-${stage.code||stage.label}-${step.code||stepIndex}`,label:step.label,status,meta,locked:unavailable,disabled:unavailable,active:selectedWorkflowStage===(stage.code||stage.label)&&selectedWorkflowStep===step.label,onSelect:()=>{if(unavailable)return;setSelectedWorkflowStage(stage.code||stage.label);setSelectedWorkflowStep(step.label);setTab(tabName);}};
       })};
   });
@@ -461,10 +465,11 @@ export default function ApplicationStage({request, branch, session, onBranchChan
       </aside><main className="application-detail-content">
       <CurrentWorkflowPosition stage={detail.stage} step={detail.step} viewedStage={selectedWorkflowStage?(workflowStages.find(item=>(item.code||item.label)===selectedWorkflowStage)?.label||selectedWorkflowStage):undefined} viewedStep={selectedWorkflowStep}/>
       {!detail.application_number&&!detail.legacy_application_id&&tab==='Summary'&&<section className="panel application-lead-preview"><h2>Lead details</h2><dl><div><dt>Customer</dt><dd>{detail.customer_name||'—'}</dd></div><div><dt>Mobile</dt><dd>{maskMobile(detail.mobile)}</dd></div><div><dt>PAN</dt><dd>{detail.pan||'Not provided'}</dd></div><div><dt>Email</dt><dd>{detail.email||'—'}</dd></div><div><dt>Purpose</dt><dd>{detail.loan_purpose||'—'}</dd></div><div><dt>Source</dt><dd>{detail.source||'—'}</dd></div></dl></section>}
-      {!detail.application_number&&!detail.legacy_application_id&&<CustomerOnboarding key={detail.id} detail={detail} request={request} onComplete={completeCustomer} onError={setError} onNotice={setNotice}/>}
+      {intakeAccess.operations&&!detail.application_number&&!detail.legacy_application_id&&<CustomerOnboarding key={detail.id} detail={detail} request={request} onComplete={completeCustomer} onError={setError} onNotice={setNotice}/>}
       {detail.application_number&&<>
       {detail.customer_code&&<section className="panel customer-registered" role="status"><strong>Customer ID: {detail.customer_code}</strong><span>Registered · KYC verification remains a separate check.</span></section>}
-      {sectionItems.length>0&&<div className="application-stage-tabs application-section-strip" role="navigation" aria-label="Application sections">{sectionItems.map(item=><button key={item.id} type="button" className={item.active?'selected':''} aria-current={item.active?'page':undefined} onClick={()=>{setSelectedWorkflowStage(currentStage?.code||currentStage?.label||'Application');setSelectedWorkflowStep(({Summary:'Sales Submission',Documents:'Documents Upload',PSR:'PSR Upload'})[item.label]||'Application Entry');item.onSelect();}}><span className={item.status==='Completed'?'tab-complete':item.status==='In Progress'?'tab-pending':''}>{item.status==='Completed'?'✓ ':item.status==='In Progress'?'○ ':''}{item.label}</span><small>{item.meta}</small></button>)}</div>}
+      <CaseStepTabs steps={intakeAccess.operations?(stageMenuItems[currentStageIndex]?.children||[]):[]} activeLabel={tab==='Query'?undefined:selectedWorkflowStep||detail?.step} onQuery={detail?.application_number?()=>setTab('Query'):undefined} queryActive={tab==='Query'}/>
+      {intakeAccess.data&&sectionItems.length>0&&<div className="application-stage-tabs application-section-strip" role="navigation" aria-label="Application sections">{sectionItems.filter(item=>item.label!=='Query').map(item=><button key={item.id} type="button" className={item.active?'selected':''} aria-current={item.active?'page':undefined} onClick={()=>{setSelectedWorkflowStage(currentStage?.code||currentStage?.label||'Application');setSelectedWorkflowStep(({Summary:'Sales Submission',Documents:'Documents Upload',PSR:'PSR Upload'})[item.label]||'Application Entry');item.onSelect();}}><span className={item.status==='Completed'?'tab-complete':item.status==='In Progress'?'tab-pending':''}>{item.status==='Completed'?'✓ ':item.status==='In Progress'?'○ ':''}{item.label}</span><small>{item.meta}</small></button>)}</div>}
         <div className="entry-clocks">
           <Clock label="Application" clock={detail.application_clocks?.stage}/>
           <Clock label={detail.step} clock={detail.application_clocks?.step}/>
@@ -474,7 +479,8 @@ export default function ApplicationStage({request, branch, session, onBranchChan
           parties={partyDraft} refresh={async()=>{await drafts.flush();await loadCase(activeCase,true);}}/>
         {pendingQueries.length>0&&<p>Resolve {pendingQueries.length} pending queries in Query inbox before submission.</p>}
         {Boolean(detail.sales_locked)&&<p>Sales Submission is complete. Application details are read-only.</p>}
-        <fieldset className="entry-fields" disabled={detail.sales_locked}>
+        <fieldset className="entry-fields" disabled={detail.sales_locked||!intakeAccess.operations}>
+        {tab==='Unavailable'&&<section className="panel" role="status"><h2>Application details</h2><p>This workspace is not available to your role.</p></section>}
         {tab==='Borrower'&&<><RegisteredCustomerProfile profile={detail.customer_profile}/>{renderFields(borrowerFields,'borrower','Borrower')}</>}
         {tab==='Financial'&&renderFields(financialFields,'employment_income','Employment and Income')}
         {tab==='Fees'&&<section className="panel entry application-stage-form"><div className="section-title"><div><span className="eyebrow">POLICY ENGINE · CURRENT QUOTE</span><h2>Fee breakup</h2></div></div><p className="muted-copy">This estimate uses the requested amount. The accepted sanctioned amount and fee snapshot are locked at sanction.</p>{detail.fee_breakup?<><div className="table-scroll"><table><thead><tr><th>Charge</th><th>Base</th><th>GST</th><th>Total</th></tr></thead><tbody>{(detail.fee_breakup.charges||[]).map((fee,index)=><tr key={`${fee.charge_code}-${index}`}><td>{displayName(fee.name||fee.charge_code)}</td><td>{formatIndianAmount(fee.base)}</td><td>{formatIndianAmount(fee.gst)}</td><td>{formatIndianAmount(fee.total)}</td></tr>)}</tbody><tfoot><tr><th>Total fees</th><td></td><td></td><th>{formatIndianAmount(detail.fee_breakup.total_fees||detail.fee_breakup.total_charges)}</th></tr></tfoot></table></div><p><strong>Net disbursal estimate: {formatIndianAmount(detail.fee_breakup.net_disbursal)}</strong></p></>:<p className="empty">No approved charge mapping is available for this product.</p>}</section>}
@@ -505,6 +511,6 @@ export default function ApplicationStage({request, branch, session, onBranchChan
         {tab==='TAT'&&<section className="panel entry"><h2>Turnaround time</h2><dl className="application-tat"><div><dt>Application submitted</dt><dd>{detail.submitted_at?formatDate(detail.submitted_at):'Not submitted'}</dd></div><div><dt>Pre-Ops due</dt><dd>{detail.pre_ops_due_at?formatDate(detail.pre_ops_due_at):'Set by approved step policy at Sales Submission'}</dd></div><div><dt>Policy key</dt><dd>{detail.pre_ops_tat_policy_key||'—'}</dd></div><div><dt>Configured hours</dt><dd>{detail.pre_ops_tat_hours??'—'}</dd></div></dl></section>}
         {tab==='Timeline'&&<section className="panel entry"><h2>Timeline</h2><div className="table-scroll"><table><thead><tr><th>When</th><th>Action</th><th>Step</th><th>Status</th><th>Details</th><th>Actor</th></tr></thead><tbody>{(detail.timeline||[]).map(x=><tr key={x.id}><td>{formatDate(x.created_at)}</td><td>{x.action||'Workflow update'}</td><td>{x.from_sub_stage||x.from_step||'—'} → {x.to_sub_stage||x.to_step||'—'}</td><td>{x.from_status||'—'} → {x.to_status||'—'}</td><td>{x.remarks||'—'}</td><td>{x.actor_id||'System'}</td></tr>)}</tbody></table></div></section>}
         </fieldset>
-      </>}</main>{detail.application_number&&<aside className="enterprise-intake-readiness"><ReadinessPanel result={detail.application_readiness}/></aside>}</div></>}
+      </>}</main>{intakeAccess.data&&detail.application_number&&<aside className="enterprise-intake-readiness"><ReadinessPanel result={detail.application_readiness}/></aside>}</div></>}
   </div>;
 }

@@ -1,0 +1,36 @@
+// Presentation-only access. The API remains authoritative for branch scope,
+// case assignment, approval routing and all writes.
+const admin = ['ADMIN','SUPER_ADMIN'];
+const credit = ['CREDIT','CREDIT_ANALYST','CREDIT_MANAGER','REGIONAL_CREDIT','CHIEF_CREDIT_OFFICER'];
+const dataRoles = ['SM','BM','PREOPS','OPS',...credit,'PRESANCTION','POSTOPS','POST_OPS',...admin];
+const dataStages = new Set(['Application','Pre-Ops','Pre-Sanction']);
+const operationRoles = {
+  Application:['SM','BM'],
+  'Pre-Ops':['PREOPS','OPS'],
+  Credit:credit,
+  'Pre-Sanction':['PRESANCTION'],
+  Sanction:['SANCTION'],
+  'Post-Ops':['POSTOPS','POST_OPS'],
+  QC:['QC'],
+  Disbursal:['DISBURSEMENT'],
+};
+export const commonCaseTabs = ['Borrower','Co-applicants and guarantors','Financial','Product details','Documents','Bureau','Bank summary','Bank accounts','Nominee and communication','PSR'];
+export function caseStageAccess(stage, roles = []) {
+  const has = allowed => allowed.some(role => roles.includes(role));
+  const data = dataStages.has(stage) && has(dataRoles);
+  const operations = has([...admin,...(operationRoles[stage]||[])]);
+  return {data,operations,navigate:data||operations};
+}
+export function resolveStageTab(tab, access) {
+  if (['Query','Evidence','History','TAT'].includes(tab)) return tab;
+  if (tab==='Stage' && access.operations) return tab;
+  if (access.data && (commonCaseTabs.includes(tab)||['Custom','Guarantor','Rejected Docs'].includes(tab))) return tab;
+  return access.operations?'Stage':access.data?'Borrower':'Unavailable';
+}
+
+// Respect branch-specific assignments when the session supplies them.
+export function caseRolesForBranch(session, branch) {
+  const roles=session?.role_codes||[];
+  if (!Array.isArray(session?.stage_roles)) return roles;
+  return [...new Set([...roles.filter(role=>admin.includes(role)),...session.stage_roles.filter(([id])=>Number(id)===Number(branch)).map(([,role])=>role)])];
+}

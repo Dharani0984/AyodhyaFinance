@@ -156,15 +156,15 @@ test('isolated MySQL seed permits Hyderabad BM login and shows the assigned lead
   const stageLabels=['Application','Pre-Ops','Credit','Pre-Sanction','Sanction','Post-Ops','QC','Disbursal'];
   for(const [width,height] of [[1366,768],[1536,864],[1920,1080]]){
     await page.setViewportSize({width,height});
-    let previousBottom=0;
+    let previousRight=0;
     for(const label of stageLabels) {
-      const stage=workflow.getByRole('button',{name:label,exact:true});
+      const stage=workflow.getByRole('button',{name:new RegExp('^'+label+'\\.')});
       await expect(stage).toBeInViewport({ratio:0.95});
       const rect=await stage.boundingBox();
-      expect(rect.y).toBeGreaterThanOrEqual(previousBottom-1);
-      previousBottom=rect.y+rect.height;
-      expect(await stage.evaluate(el=>getComputedStyle(el).backgroundColor)).not.toBe('rgba(0, 0, 0, 0)');
+      expect(rect.x).toBeGreaterThanOrEqual(previousRight-1);
+      previousRight=rect.x+rect.width;
     }
+    await expect(page.locator('.case-stage-flyout')).toHaveCount(0);
     for(const label of await nav.locator('button > span').all()){
       expect(await label.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBeTruthy();
     }

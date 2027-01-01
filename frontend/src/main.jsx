@@ -1,3 +1,5 @@
+import {caseStageAccess, caseRolesForBranch, commonCaseTabs, resolveStageTab} from './caseStageAccess.js';
+import CaseStepTabs from './CaseStepTabs.jsx';
 import CaseDocumentPolicy from './CaseDocumentPolicy';
 import {CurrentWorkflowPosition, FeedbackProvider, GuardedAction, LoadState, useToast} from './WorkflowUI.jsx';
 import {DraftNavigationProvider,useWorkspaceNavigation} from './DraftNavigation';
@@ -571,7 +573,7 @@ function App() {
   const [adminScreen,setAdminScreen]=useState('Branches');
   const [workflowData,setWorkflowData]=useState({configuration:null,menu_catalog:[],revision:0,can_edit:false});
   const [testingToolsAvailable,setTestingToolsAvailable]=useState(false);
-  const [detailTab, setDetailTab] = useState('');
+  const [requestedDetailTab, setDetailTab] = useState('');
   const [documentFilter, setDocumentFilter] = useState('ALL');
   const [documentPartyFilter,setDocumentPartyFilter]=useState('ALL');
   const [selectedDocumentId, setSelectedDocumentId] = useState(null);
@@ -924,7 +926,10 @@ function App() {
   const openWorkflowStage = stageName => {
     inspectStage(stageName);
     setViewedSubstage(stageName === effectiveCaseStage ? currentCaseSubstage : stageDefinitions.find(item=>item.code===stageName)?.entry_substage || stageDefinitions.find(item=>item.code===stageName)?.steps?.[0]?.label || stageSubstages[stageName]?.[0] || '');
-    setDetailTab('Stage');
+    setSectionDraft({});setFieldErrors({});
+    const entry=stageName===effectiveCaseStage?currentCaseSubstage:stageSubstages[stageName]?.[0];
+    const preferred=stageName==='Application'?({'Application Entry':'Borrower','Documents Upload':'Documents','PSR Upload':'PSR'})[entry]||'Stage':'Stage';
+    setDetailTab(resolveStageTab(preferred,caseStageAccess(stageName,caseRolesForBranch(session,detail?.branch_id??branch))));
   };
   const review = {
     Credit: ['CREDIT', 'credit-recommendation', 'Recommend for Pre-Sanction'],
@@ -959,15 +964,19 @@ function App() {
     ? rawCaseStage
     : matchingCaseStage?.code||caseWorkflowStages.find(item=>item.code?.toLowerCase()==='application')?.code
       ||caseWorkflowStages[0]?.code||rawCaseStage||'Application';
-  const viewedStage = inspectedStage || effectiveCaseStage;
+  const inspectedIndex=caseWorkflowStages.findIndex(item=>item.code===inspectedStage);
+  const viewedStage = inspectedIndex>=0 && inspectedIndex<=caseWorkflowStages.findIndex(item=>item.code===effectiveCaseStage) ? inspectedStage : effectiveCaseStage;
+  const caseNavigationRoles=caseRolesForBranch(session,detail?.branch_id??branch);
+  const viewedStageAccess=caseStageAccess(viewedStage,caseNavigationRoles);
+  const detailTab=resolveStageTab(requestedDetailTab|| (viewedStage==='Application'?'Borrower':'Stage'),viewedStageAccess);
   const stageHistory=history.filter(item=>item.from_stage===viewedStage||item.to_stage===viewedStage);
   const currentStageConfig=(productWorkflow.stages||[]).find(item=>item.code===viewedStage)
     || stageDefinitions.find(item=>item.code===viewedStage) || null;
   const configuredStageMenus=getConfiguredStageMenus(currentStageConfig);
   const stageMasterMenus=getConfiguredStageMenus(stageDefinitions.find(item=>item.code===viewedStage));
   const employmentRequired=(detail?.configuration?.fields||[]).some(field=>field?.key==='employer_name'&&field.required);
-  const visibleStageMenus=[...configuredStageMenus];
-  if(!visibleStageMenus.some(menu=>menu.screen_key==='Financial')&&viewedStage==='Application'&&employmentRequired){
+  const visibleStageMenus=viewedStageAccess.data?[...configuredStageMenus]:[];
+  if(viewedStageAccess.data&&!visibleStageMenus.some(menu=>menu.screen_key==='Financial')&&viewedStage==='Application'&&employmentRequired){
     const financialMenu=stageMasterMenus.find(menu=>menu.screen_key==='Financial');
     if(financialMenu)visibleStageMenus.push(financialMenu);
   }
@@ -1004,15 +1013,15 @@ function App() {
     }));
     return [{id:`case-menu-${menu.code}`,label:screen==='Query'?menu.label+' ('+queries.filter(q=>q.status!=='CLEARED').length+')':menu.label,icon,onSelect:selectMenu(null)}];
   });
-  if(!visibleStageMenus.some(menu=>menu.screen_key==='Documents')){
+  if(viewedStageAccess.data&&!visibleStageMenus.some(menu=>menu.screen_key==='Documents')){
     caseSectionChildren.push({id:'case-documents',label:'Documents',icon:'documents',onSelect:()=>setDetailTab('Documents')});
   }
   if(!visibleStageMenus.some(menu=>menu.screen_key==='Query')){
     caseSectionChildren.push({id:'case-query',label:'Query ('+queries.filter(q=>q.status!=='CLEARED').length+')',icon:'query',onSelect:()=>setDetailTab(resolveCaseScreen('Query'))});
   }
   useEffect(()=>{
-    if(!number||!detail)return;
-    if(['Documents','Evidence','History','Query','Stage','PSR'].includes(detailTab))return;
+    if(!number||!detail||!viewedStageAccess.data)return;
+    if([...commonCaseTabs,'Evidence','History','Query','Stage'].includes(detailTab))return;
     if(!detailTab && defaultCaseDetailScreen(viewedStage)==='Stage'){setDetailTab('Stage');return;}
     if(!visibleStageMenus.length){
       if(viewedStage!=='Application' && (!detailTab||detailTab==='Borrower'))setDetailTab('Stage');
@@ -1144,22 +1153,24 @@ function App() {
   const caseWorkflowItems=caseWorkflowStages.map((stageItem,index)=>{
     const current=index===caseStageIndex;
     const locked=index>caseStageIndex;
+    const access=caseStageAccess(stageItem.code,caseNavigationRoles);
     const stepRows=(stageItem.steps||[]).filter(step=>!Array.isArray(step.applicable_products)||step.applicable_products.includes(detail?.product_code)).slice().sort((a,b)=>a.sort_order-b.sort_order);
     const stepStatus=(step)=>stageItem.code==='Pre-Ops'
       ? detail?.preops_step_state?.[step.label]
       : detail?.step_state?.[step.label];
     const completed=stepRows.length>0&&stepRows.every(step=>stepStatus(step)==='Completed');
     return {id:`stage-${stageItem.code}`,label:stageItem.label||stageItem.code,icon:'stage',number:stageItem.sort_order||index+1,
-      status:completed?'completed':current?'current':locked?'locked':'rework',
+      status:current?'current':locked?'locked':completed?'completed':'rework',
+      selected:viewedStage===stageItem.code,navigationDisabled:!access.navigate,disabledReason:locked?'Complete the earlier workflow stages first.':!access.navigate?'This stage is not available to your role.':undefined,
       onToggle:()=>openWorkflowStage(stageItem.code),
-      children:stepRows.map(step=>{
+      children:stepRows.map((step,stepIndex)=>{
         const storedStatus=stepStatus(step);
         const status=storedStatus==='Needs Redo'?'Needs Redo':storedStatus==='Completed'?'Completed':storedStatus==='Pending Review'?'Pending Review':locked?'Pending':
           (current&&step.label===currentCaseSubstage?'In Progress':index<caseStageIndex?'Not verified':'Pending');
         const targetTab=stageItem.code==='Credit'?'Stage':({'Application Entry':'Borrower','Documents Upload':'Documents','PSR Upload':'PSR','Sales Submission':'Stage'})[step.label]||'Stage';
-        return {id:`step-${stageItem.code}-${step.code||stepIndex}`,label:step.label,status,locked,
+        return {id:`step-${stageItem.code}-${step.code||stepIndex}`,label:step.label,status,locked:locked||!access.operations,disabledReason:locked?'Complete earlier stages first.':!access.operations?'This step is not available to your role.':undefined,
           active:current&&step.label===currentCaseSubstage,
-          onSelect:()=>{if(locked)return;setViewedSubstage(step.label);inspectStage(stageItem.code);setDetailTab(targetTab);setDocumentStage(stageItem.code);setDocumentSubstage(step.label);}};
+          onSelect:()=>{if(locked||!access.operations)return;setSectionDraft({});setFieldErrors({});setViewedSubstage(step.label);inspectStage(stageItem.code);setDetailTab(targetTab);setDocumentStage(stageItem.code);setDocumentSubstage(step.label);}};
       })};
   });
   caseWorkflowItems.push({id:'application-history',label:'Application history',icon:'history',active:detailTab==='History',onSelect:()=>setDetailTab('History')});
@@ -1422,7 +1433,9 @@ function App() {
           <div className="application-detail-content">
           <div className="application-content">
         <CurrentWorkflowPosition stage={stageLabels[effectiveCaseStage]||effectiveCaseStage} step={currentCaseSubstage} viewedStage={detailTab==='Stage'?(stageLabels[viewedStage]||viewedStage):undefined} viewedStep={detailTab==='Stage'?activeSubstage:undefined}/>
-        <nav className="case-data-tabs" aria-label="Application data tabs">{['Stage','Borrower','Co-applicants and guarantors','Financial','Product details','Documents','Bureau','Bank summary','Bank accounts','Nominee and communication','PSR','Query'].map(tab=><button key={tab} type="button" aria-pressed={detailTab===tab} className={detailTab===tab?'accent':'secondary'} onClick={()=>{setSectionDraft({});setFieldErrors({});setDetailTab(tab);}}>{(()=>{const Icon=({Stage:ClipboardCheck,Borrower:UserRound,'Co-applicants and guarantors':Users,Financial:Wallet,'Product details':Tag,Documents:FileText,Bureau:ShieldCheck,'Bank summary':Landmark,'Bank accounts':Landmark,'Nominee and communication':Users,PSR:ScrollText,Query:MessageSquare})[tab];return <><Icon size={16} aria-hidden="true"/><span>{tab==='Stage'?'Current step':tab}</span></>;})()}</button>)}</nav>
+        <CaseStepTabs steps={viewedStageAccess.operations?(caseWorkflowItems.find(item=>item.id===`stage-${viewedStage}`)?.children||[]):[]} activeLabel={detailTab==='Stage'?activeSubstage:detailTab==='Borrower'&&viewedStage==='Application'?'Application Entry':detailTab==='Documents'&&viewedStage==='Application'?'Documents Upload':detailTab==='PSR'&&viewedStage==='Application'?'PSR Upload':undefined} onQuery={()=>setDetailTab('Query')} queryActive={detailTab==='Query'}/>
+        {viewedStageAccess.data&&<nav className="case-data-tabs case-common-data-tabs" aria-label="Application data tabs">{commonCaseTabs.map(tab=><button key={tab} type="button" aria-pressed={detailTab===tab} className={detailTab===tab?'accent':'secondary'} onClick={()=>{setSectionDraft({});setFieldErrors({});setDetailTab(tab);}}>{(()=>{const Icon=({Borrower:UserRound,'Co-applicants and guarantors':Users,Financial:Wallet,'Product details':Tag,Documents:FileText,Bureau:ShieldCheck,'Bank summary':Landmark,'Bank accounts':Landmark,'Nominee and communication':Users,PSR:ScrollText})[tab];return <><Icon size={16} aria-hidden="true"/><span>{tab}</span></>;})()}</button>)}</nav>}
+        {detailTab==='Unavailable'&&<section className="panel" role="status"><h2>{stageLabels[viewedStage]||viewedStage}</h2><p>This workflow stage is assigned to another role. Select an available earlier stage or open Query.</p></section>}
         {detail.data_rework?.outdated?.length>0&&<section className="panel case-return-banner" role="status"><strong>Outdated · redo before continuing</strong><ul>{detail.data_rework.outdated.map(label=><li key={label}>{label}</li>)}</ul><span>Last correction: {detail.data_rework.changes?.[0]?.reason}</span></section>}
         {detail.return_to_step&&<section className="panel case-return-banner" role="status"><strong>This case was returned for rework.</strong><span>Redo {detail.return_to_step.from_stage}{detail.return_to_step.from_step?` · ${detail.return_to_step.from_step}`:''} before continuing. Later steps are marked “Needs Redo”.</span><span>Reason: {detail.return_to_step.reason}</span></section>}
         {detail.fee_breakup && !(detailTab==='Stage'&&['Sanction','Post-Ops','QC','Disbursal'].includes(viewedStage)) && (detail.fee_breakup_locked || detailTab==='Financial' || detailTab==='Agreement' || detailTab==='Disbursal' || (detailTab==='Stage' && ['Sanction','Disbursal'].includes(viewedStage))) && <details className="panel fee-breakup-panel" open={detailTab==='Financial' || (detailTab==='Stage' && ['Sanction','Disbursal'].includes(viewedStage))}>

@@ -152,6 +152,6 @@ test('SM completes Personal Loan Application stage from lead to Sales Submission
   await expect(page.getByText('Fee breakup')).toBeVisible();
   await expect(page.getByText(/Net disbursal/)).toBeVisible();
   await applicationsNav.getByRole('button',{name:/^[^a-zA-Z]*Summary/}).click();
-  await page.locator('.application-detail-content').getByRole('button',{name:'Sales Submission',exact:true}).click();
+  await page.locator('.application-detail-content .entry-fields').getByRole('button',{name:'Sales Submission',exact:true}).click();
   await expect(page.getByText(/Submitted to Pre-Ops/)).toBeVisible();
 });

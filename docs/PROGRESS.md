@@ -2213,3 +2213,137 @@ passed, 136 warnings. No UAT or production deployment.
   prefill and final signing remain unverified.
 - No filled customer sample or unapproved legal format is included.
   Pending final blank agreement, corrected insurer form and vendor contract.
+
+### UI modernization — initial shared design-system increment (2027-01-01)
+
+- Approved reference is the user-supplied Ayodhya navy-header loan case
+  design. Development baseline a6a52fc0d4264f5b8c480ffd0e18432e6fe9cb74.
+- Audit: 44 existing non-test JSX source files and 15 registered dynamic
+  case-screen keys (not an exhaustive screen count); no TypeScript source
+  or compiler setup. LOS and administrative workspaces exist; LMS is on
+  separate branch. Existing Reports shortcut opens the application register.
+- Added centralized theme and locally bundled OFL Inter, role-filtered
+  module navbar, horizontal case tracker with saved expanded preference,
+  compact light workspace and existing form/table/dashboard presentation
+  updates. Added server-item-based intake readiness component. Changed no
+  backend, integration, database or permission code.
+- Individual module acceptance, dashboard count reconciliation, complete
+  lead-to-disbursement live journey and Windows/MySQL verification remain
+  open. No claim of complete UI migration or approved production readiness.
+- Scope remaining: finish route/role/screen inventory and consistent
+  component migration; align every sub-stage and readiness view with
+  reference; confirm LMS/Collections/Accounts/MIS scope and integration;
+  verify all dashboards/reports, keyboard accessibility and all viewports.
+- Verification: backend pytest 511 passed / 24 warnings / 8 subtests
+  (no backend changes); Vitest 314 passed across 49 files; Vite build
+  passed with existing chunk-size warning. Full final fixture Playwright:
+  49 passed, 4 live-MySQL skips, 0 failed (1.4 minutes). Checked 1366,
+  1536, 1920, 2560 desktop case widths plus narrow/mobile fixture widths;
+  captured 120 final fixture screenshots. Earlier browser launch failure
+  recovered with isolated Chromium; earlier layout test expectations
+  updated to check horizontal position, no overlap and saved preference.
+  Restricted Ruff F821/F401/compileall pass, full Ruff retains 597
+  existing findings. No TypeScript validation (not configured), no live
+  MySQL suite, provider calls or production deployment.
+
+#### Reference refinement — second increment
+
+- Refined header layout for both intake and existing case shells, preserved
+  secondary case metadata within More application details, reused horizontal
+  stage navigation in intake and compacted workflow/history controls.
+- Application Borrower now displays supporting document summary and
+  existing Sales readiness in two-column desktop composition; Pre-Ops
+  current-step readiness is shown alongside existing verification controls,
+  with correct loading/error and scope context. Readiness falls below the
+  content on smaller screens. No changes to workflow/data APIs or backend.
+- Added explicit responsive fixture regression for a horizontal desktop
+  stage row, right-aligned readiness, mobile stacking and real-rule-based
+  completion. Mock fixture values are test-only. No LMS branch integration,
+  production deployment or all-screen visual acceptance claimed.
+- Final stable fixture browser run: 50 passed, 4 real-MySQL skips, zero
+  failures. Earlier Credit tests caught hidden customer/loan identifiers;
+  restored both to the visible identity row, and reran the full suite.
+  Reference case screenshot assertions passed at 1366, 1920, 2560 and
+  390 widths. Vitest 314 passed /49 files; final Vite build passed with
+  existing chunk-size warning. Backend unchanged; prior 511-test run not
+  repeated in this presentation-only increment. Windows/MySQL and full
+  screen acceptance remain pending.
+
+#### Login reference alignment — third increment
+
+- Adapted Employee sign in and session restoration to the same navy header,
+  existing original logo asset, gold wordmark, shared Inter and light
+  section/card surfaces as the authenticated workspace. Compact inputs
+  and contrast-safe orange submit action; narrow screens stack the panels.
+  No fake module links or data in the unauthenticated view.
+- Changed presentation only; authentication, form names and API contracts,
+  existing sessions and role enforcement remain unchanged. The supplied
+  approved image is a loan-detail reference, not a separate login mockup.
+- Focused unit tests 6/6 and browser tests 3/3 passed. Browser captures at
+  390, 680, 1366, 1536, 1920 and 2560 widths with no horizontal overflow
+  or vertically clipped sign-in card at tested heights. Checked keyboard
+  focus, reduced motion, password masking and reveal, failure and retry,
+  duplicate-submit prevention and session restoration. Before/after login
+  screenshots provided separately using synthetic fixture environment.
+- Full Vitest: 314 passed / 49 files; Vite build and UI contract checks
+  passed with existing chunk-size warning. Backend unchanged; no new live
+  provider calls or actual Windows/MySQL verification. Complete screen-by-
+  screen visual acceptance and cross-module branch scope remain open.
+- Final full fixture Playwright run: 50 passed, 4 real-MySQL skips, no
+  failed tests (1.3 minutes). Fixture-only Vite proxy warnings occurred
+  for unmocked endpoints with no running backend; not a live integration run.
+
+#### LOS dashboard refinement — fourth increment
+
+- Reusable dashboard workspace and metric cards with shared navy/light/
+  orange design tokens, compact controls, functional drill-down, graph/data
+  switching, proportional stage chart, branch totals and recent applications.
+  Improved mobile filter layout and contrast of hamburger and search tools.
+- Existing authorized list/lead API only; show unavailable values instead
+  of fabricated zeroes, direct count/drill-down reconciliation, exclude
+  pending payout from Disbursed, deduplicate leads before product filtering.
+  Loading/error/retry state and request sequence prevent old list responses
+  overwriting a newer list. Credit Analyst remains scoped to assigned work.
+- Verified 1366, 1536, 1920, 2560, 768 and 390 widths using synthetic
+  fixture data; before/after dashboard screenshots and analytics capture.
+  No live customer data, API/database changes or new permissions.
+- Final full Vitest 319 passed / 50 files; production build and contract
+  checks passed with existing bundle-size warning. Full fixture Playwright
+  run 52 passed, 4 live-MySQL skips, 0 failures (1.5 minutes);
+  final focused browser rerun 3 passed on final source, including assigned
+  Credit case navigation, count/filter reconciliation and loading/retry.
+  Unmocked calls emitted fixture-only local proxy warnings in full run.
+  Backend not rerun (unchanged). Historical stage-event counts, real
+  bureau/RTD/insurance/partner/approval/query rollups, region/cluster
+  filters, Excel export and actual-DB reporting remain pending.
+  No production or UAT deployment; all-module visual acceptance pending.
+
+### 2027-01-01 — LOS stage-specific navigation refinement
+
+- User confirmed replacing overlapping stage dropdowns with inline configured
+  substep tabs and limiting common case data navigation to authorized
+  Application/Pre-Ops/Pre-Sanction views, including Credit and Post-Ops.
+- Added shared CaseStepTabs and branch-aware presentation access helpers.
+  Horizontal tracker no longer expands or opens flyouts. Future and
+  unauthorized stage buttons cannot mount restricted workspaces; preserve
+  Query, history, authorized return action and existing server gates.
+  Both canonical intake and legacy case detail routes use the new navigation.
+- Verified browser screenshots for Credit and Sanction at 1366, 1536 and
+  1920 and narrow viewports; Application readiness/form navigation retained.
+  Tests assert Sanction keyboard navigation cannot trigger a Credit request,
+  Post-Ops can inspect earlier data-only pages, and Pre-Ops handoff shows
+  Credit position rather than mounting its inaccessible workspace.
+- Build and UI contract checks passed (existing bundle-size warning).
+  Full Vitest: 325 passed / 52 files. Full fixture Playwright on Chromium
+  141: 52 passed, 4 real-MySQL skips, zero failures. Initial ambiguous
+  legacy test selectors and changed Pre-Ops role expectation corrected;
+  re-ran the full suite. Fixture-only unmocked API proxy warnings remain.
+- Backend, Windows/MySQL, real role assignment and full live loan journey
+  not rerun (frontend-only scope). No UAT or production deployment.
+- Publication integration: preserved the newer development commit
+  `b40b910` (Sanction fixed-document workflow and prefill) and combined
+  its documentation and test coverage with this navigation increment.
+  Revalidated the combined tree: 329 frontend unit tests, 53 fixture
+  Playwright tests passed, 4 live-MySQL tests skipped; build, UI workflow
+  map and 583 tracked text files passed. No backend or actual provider
+  execution rerun during this frontend integration.

@@ -1,0 +1,12 @@
+import React from 'react';
+import {Check, LockKeyhole, AlertCircle, MessageSquare} from 'lucide-react';
+
+export default function CaseStepTabs({steps=[], activeLabel, onQuery, queryActive=false}) {
+  return <nav className="case-data-tabs case-step-tabs" aria-label="Workflow step tabs">
+    {steps.map(step=><button key={step.id} type="button" disabled={step.locked} title={step.disabledReason} aria-pressed={activeLabel===step.label} onClick={step.onSelect}>
+      {step.locked?<LockKeyhole size={15} aria-hidden="true"/>:step.status==='Completed'?<Check size={15} className="step-done" aria-hidden="true"/>: ['Rework','Needs Redo','Query Raised'].includes(step.status)?<AlertCircle size={15} aria-hidden="true"/>:null}
+      <span>{step.label}</span>
+    </button>)}
+    {onQuery&&<button type="button" className="case-query-tab" aria-pressed={queryActive} onClick={onQuery}><MessageSquare size={16} aria-hidden="true"/>Query</button>}
+  </nav>;
+}

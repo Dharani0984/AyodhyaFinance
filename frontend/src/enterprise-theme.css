@@ -274,3 +274,16 @@ body,.app-shell,.app-shell .workspace,.af-auth{background:var(--af-bg);color:var
   .app-shell .enterprise-dashboard .dashboard-filters label{min-width:0;max-width:none}
   .app-shell .enterprise-dashboard .dashboard-filters>button{min-width:0;width:100%;white-space:normal}
 }
+
+/* Stage tracker is status/navigation only; operational steps live inline. */
+.app-shell .enterprise-horizontal.is-tracker{padding-right:0}
+.enterprise-horizontal .case-stage-node[aria-disabled="true"]{cursor:not-allowed}
+.enterprise-horizontal .case-stage-node[aria-pressed="true"] .case-stage-narrow-label{text-decoration:underline;text-underline-offset:5px}
+.app-shell .case-step-tabs{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;margin-bottom:6px;border-bottom:1px solid #D8E2EC;padding:0}
+.app-shell .case-step-tabs>button{display:inline-flex;align-items:center;gap:6px;background:transparent;border:0;border-bottom:3px solid transparent;border-radius:0;min-height:40px;padding:7px 10px;color:#14243C;font-weight:600;font-size:13px}
+.app-shell .case-step-tabs>button[aria-pressed="true"]{border-bottom-color:#FF5100;color:#B83B00;background:transparent}
+.app-shell .case-step-tabs>button:disabled{color:#64748B;cursor:not-allowed}
+.app-shell .case-step-tabs .step-done{color:#16803D}
+.app-shell .case-step-tabs .case-query-tab{margin-left:auto}
+.app-shell .case-common-data-tabs button:last-child{margin-left:0}
+.app-shell .application-detail-content .case-step-tabs,.app-shell .application-detail-content .case-common-data-tabs{position:static}

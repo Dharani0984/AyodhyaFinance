@@ -33,7 +33,7 @@ export default function CaseStageNavigation({items = [], activeId, permissions =
     return eligibleSteps.map(step => ({stage: stage.label, step: step.label,
       value: JSON.stringify([stage.label, step.label])}));
   });
-  const trackerMode = collapsed || narrowViewport;
+  const trackerMode = horizontal || collapsed || narrowViewport;
   const historyItem=items.find(item=>item.id==='application-history');
   const modeToggle = () => {setFlyoutId(null);setCollapsed(current => { const next = !current; try { localStorage.setItem(storageKey, String(next)); } catch {} return next; });};
 
@@ -58,7 +58,7 @@ export default function CaseStageNavigation({items = [], activeId, permissions =
     const next = (index + delta + visible.length) % visible.length;
     nodeRefs.current[next]?.focus();
   };
-  const openStage = item => { item.onToggle?.(); setFlyoutId(current => current === item.id ? null : item.id); };
+  const openStage = item => { if(horizontal && (item.navigationDisabled || item.status==='locked'))return; item.onToggle?.(); if(!horizontal)setFlyoutId(current => current === item.id ? null : item.id); };
   const submitReturn = async event => {
     event.preventDefault();
     if (returnReason.trim().length < 3 || !returnTarget || !onReturn) return;
@@ -73,7 +73,7 @@ export default function CaseStageNavigation({items = [], activeId, permissions =
   };
 
   return <aside ref={rootRef} className={`application-detail-menu case-stage-navigation ${horizontal ? 'enterprise-horizontal' : ''} ${trackerMode ? 'is-tracker' : 'is-expanded'}`} aria-label="Case workflow">
-    <div className="case-stage-panel-head"><button type="button" className="case-stage-mode-toggle" onClick={modeToggle} aria-label={trackerMode ? 'Expand stage panel' : 'Collapse stage panel'} aria-expanded={!trackerMode} title={trackerMode ? 'Expand stages' : 'Collapse stages'}>{trackerMode ? <ChevronRight size={16}/> : <ChevronLeft size={16}/>}</button></div>
+    {!horizontal&&<div className="case-stage-panel-head"><button type="button" className="case-stage-mode-toggle" onClick={modeToggle} aria-label={trackerMode ? 'Expand stage panel' : 'Collapse stage panel'} aria-expanded={!trackerMode} title={trackerMode ? 'Expand stages' : 'Collapse stages'}>{trackerMode ? <ChevronRight size={16}/> : <ChevronLeft size={16}/>}</button></div>}
     {trackerMode ? <nav className="case-stage-tracker" aria-label="Case workflow stages">
       <span className="case-stage-tracker-line" aria-hidden="true" style={{'--progress': `${visible.length ? (currentIndex + 0.5) / visible.length * 100 : 0}%`}}/>
       {visible.map((item, index) => {
@@ -86,12 +86,12 @@ export default function CaseStageNavigation({items = [], activeId, permissions =
         const rework = item.children?.some(step=>step.status==='Rework');
         const Icon = item.status === 'completed' ? Check : item.status === 'locked' ? LockKeyhole : current ? Circle : Circle;
         return <div className={`case-stage-node-wrap stage-tone-${index % 8}`} key={item.id}>
-          <button ref={node => { nodeRefs.current[index] = node; }} type="button" className={`case-stage-node ${queryRaised||rework||['query','rework'].includes(item.status)?'is-blocked':''} ${current ? 'is-current' : ''} ${item.status === 'completed' ? 'is-complete' : ''} ${item.status === 'locked' ? 'is-locked' : ''}`} aria-label={`${item.label}. ${status}${current && activeName ? `. Step ${Math.max(1, stepIndex + 1)} of ${item.children.filter(step => !step.id.startsWith('query-')).length} (${activeName})` : ''}`} aria-describedby={tooltipId} aria-current={current ? 'step' : undefined} aria-expanded={flyoutId === item.id} onClick={() => openStage(item)} onKeyDown={event => { if (event.key === 'ArrowDown' || event.key === 'ArrowRight') { event.preventDefault(); moveFocus(index, 1); } else if (event.key === 'ArrowUp' || event.key === 'ArrowLeft') { event.preventDefault(); moveFocus(index, -1); } else if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); openStage(item); } }}>
+          <button ref={node => { nodeRefs.current[index] = node; }} type="button" className={`case-stage-node ${queryRaised||rework||['query','rework'].includes(item.status)?'is-blocked':''} ${current ? 'is-current' : ''} ${item.status === 'completed' ? 'is-complete' : ''} ${item.status === 'locked' ? 'is-locked' : ''}`} aria-label={`${item.label}. ${status}${current && activeName ? `. Step ${Math.max(1, stepIndex + 1)} of ${item.children.filter(step => !step.id.startsWith('query-')).length} (${activeName})` : ''}`} aria-describedby={tooltipId} aria-current={current ? 'step' : undefined} aria-expanded={horizontal?undefined:flyoutId === item.id} aria-disabled={horizontal&&(item.navigationDisabled||item.status==='locked')?true:undefined} aria-pressed={horizontal?Boolean(item.selected):undefined} title={item.disabledReason} onClick={() => openStage(item)} onKeyDown={event => { if (event.key === 'ArrowDown' || event.key === 'ArrowRight') { event.preventDefault(); moveFocus(index, 1); } else if (event.key === 'ArrowUp' || event.key === 'ArrowLeft') { event.preventDefault(); moveFocus(index, -1); } else if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); openStage(item); } }}>
             <span className="case-stage-marker">{queryRaised || item.status === 'query' ? <AlertCircle size={15}/> : rework || item.status === 'rework' ? <RotateCcw size={15}/> : horizontal && item.status !== 'completed' ? (index+1) : <Icon size={14} fill={current ? 'currentColor' : 'none'}/>}</span>
             <span className="case-stage-narrow-label">{item.label}</span>
           </button>
-          <span className="case-stage-tooltip" id={tooltipId} role="tooltip">{item.label} · {status}{current && activeName ? ` · Step ${stepIndex + 1} of ${item.children.filter(step => !step.id.startsWith('query-')).length} (${activeName})` : ''}</span>
-          {flyoutId === item.id && <div className="case-stage-flyout" role="group" aria-label={`${item.label} steps`}>
+          <span className="case-stage-tooltip" id={tooltipId} role="tooltip">{item.label} · {status}{item.disabledReason?' · '+item.disabledReason:''}{current && activeName ? ` · Step ${stepIndex + 1} of ${item.children.filter(step => !step.id.startsWith('query-')).length} (${activeName})` : ''}</span>
+          {!horizontal && flyoutId === item.id && <div className="case-stage-flyout" role="group" aria-label={`${item.label} steps`}>
             <strong>{item.label} <small>· {status}</small></strong>
             {(item.children || []).map(step => <button type="button" key={step.id} className={`case-stage-flyout-step ${step.active ? 'active' : ''} ${step.locked ? 'locked' : ''}`} aria-current={step.active ? 'step' : undefined} aria-label={step.locked?`${step.label}. ${step.disabledReason||'Complete the required earlier steps before opening this step.'}`:undefined} title={step.locked?step.disabledReason||'Complete the required earlier steps before opening this step.':undefined} disabled={step.locked} onClick={() => { if(step.onSelect?.()===false)return; setFlyoutId(null);nodeRefs.current[index]?.focus(); }}><span>{step.status === 'Completed' ? <Check size={13}/> : step.locked ? <LockKeyhole size={13}/> : step.status === 'Rework' ? <RotateCcw size={13}/> : step.status === 'Query Raised' ? <AlertCircle size={13}/> : <Circle size={13}/>}</span>{step.label}<small>{step.locked?step.disabledReason||'Complete the required earlier steps before opening this step.':step.status||''}</small></button>)}
           </div>}

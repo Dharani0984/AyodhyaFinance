@@ -83,10 +83,9 @@ test('application case opens with compact ribbon, summary and configured workflo
     await content.evaluate(node=>node.scrollTop=0);
   }
   await page.setViewportSize({width:1366,height:900});
-  await page.getByRole('button',{name:'Expand stage panel'}).click();
   await expect(page.getByRole('navigation',{name:'Case workflow stages'})).toBeVisible();
-  await expect(page.getByRole('button',{name:'Application Entry'})).toBeVisible();
-  await expect(page.getByRole('button',{name:'Pre-Ops'})).toHaveAttribute('aria-expanded','false');
+  await expect(page.getByRole('navigation',{name:'Workflow step tabs'}).getByRole('button',{name:'Application Entry',exact:true})).toBeVisible();
+  await expect(page.getByRole('button',{name:/^Pre-Ops\./})).toHaveAttribute('aria-disabled','true');
   await expect(page.locator('.application-tabs')).toHaveCount(0);
   const appNav=page.getByRole('navigation',{name:'Main navigation'});
   await expect(appNav.getByRole('button',{name:'Applications'})).toBeVisible();
@@ -98,7 +97,7 @@ test('application case opens with compact ribbon, summary and configured workflo
   await appNav.getByRole('button',{name:'Financial'}).click();
   await expect(page.getByRole('heading',{name:'Employment & Income'})).toBeVisible();
   await expect(page.getByLabel('Employer name')).toBeVisible();
-  await page.getByRole('button',{name:'Documents Upload'}).click();
+  await page.getByRole('navigation',{name:'Workflow step tabs'}).getByRole('button',{name:'Documents Upload',exact:true}).click();
   await expect(page.getByRole('heading',{name:'Application · Documents'})).toBeVisible();
   await expect(page.getByRole('heading',{name:'Borrower'})).toHaveCount(0);
   await expect(page.locator('.pack-management')).toHaveCount(0);
@@ -112,17 +111,14 @@ test('application case opens with compact ribbon, summary and configured workflo
   await expect(page.getByRole('button',{name:'Verify'})).toBeVisible();
   await page.getByRole('button',{name:'Verify'}).click();
   await expect(page.getByText('VERIFIED')).toBeVisible();
-  await page.getByRole('button',{name:'Sanction',exact:true}).click();
-  await expect(page.getByRole('button',{name:/Sanction review/})).toBeDisabled();
-  await expect(page.locator('.pack-management')).toHaveCount(0);
-  await page.getByRole('button',{name:'Pre-Ops',exact:true}).click();
-  await expect(page.getByRole('heading',{name:'Document Scrutiny'})).toBeVisible();
+  await expect(page.getByRole('button',{name:/^Sanction\./})).toHaveAttribute('aria-disabled','true');
+  await expect(page.getByRole('button',{name:/Sanction review/})).toHaveCount(0);
+  await expect(page.locator('.case-stage-flyout')).toHaveCount(0);
   expect(pageErrors).toEqual([]);
   await page.screenshot({path:'test-results/case-detail-shell.png',fullPage:true});
   await page.setViewportSize({width:1920,height:1080});
   await page.reload();
-  await expect(page.locator('.case-stage-navigation.is-expanded')).toBeVisible();
-  await expect(page.locator('.application-detail-menu.case-stage-navigation')).toHaveCSS('width','232px');
+  await expect(page.locator('.case-stage-navigation.is-tracker')).toBeVisible();
   await expect(page.locator('.app-shell .app-sidebar')).toHaveCSS('width','56px');
   const wideContentWidth=await page.locator('.application-detail-content').evaluate(element=>element.getBoundingClientRect().width);
   expect(wideContentWidth).toBeGreaterThan(1500);
@@ -164,37 +160,20 @@ test('mobile case stage tracker and detail remain inside the viewport',async({pa
     await expect(summary.getByText('Sample BM · BM',{exact:true})).toBeVisible();
     await more.click();
     await nodes.first().click();
-    const flyout=page.getByRole('group',{name:'Application steps'});
-    await expect(flyout).toBeVisible();
-    const bounds=await flyout.boundingBox();
-    expect(bounds.x).toBeGreaterThanOrEqual(0);
-    expect(bounds.x+bounds.width).toBeLessThanOrEqual(width);
-    await expect(flyout.getByRole('button',{name:'Application Entry'})).toBeVisible();
-    await flyout.getByRole('button',{name:'Application Entry'}).focus();
-    await page.keyboard.press('Escape');
-    await expect(flyout).toHaveCount(0);
-    await expect(nodes.first()).toBeFocused();
-    await nodes.last().click();
-    const last=page.getByRole('group',{name:'Disbursal steps'});
-    await expect(last).toBeVisible();
-    await expect(last.getByRole('button',{name:/Disbursal review/})).toBeDisabled();
-    const lastBounds=await last.boundingBox();
-    expect(lastBounds.x).toBeGreaterThanOrEqual(0);
-    expect(lastBounds.x+lastBounds.width).toBeLessThanOrEqual(width);
-    if(width===390)await page.screenshot({path:test.info().outputPath('mobile-stage-390.png')});
-    await page.keyboard.press('Escape');
-    await nodes.first().click();
-    await flyout.getByRole('button',{name:'Application Entry'}).click();
+    const stepTabs=page.getByRole('navigation',{name:'Workflow step tabs'});
+    await expect(stepTabs.getByRole('button',{name:'Application Entry'})).toBeVisible();
+    await expect(nodes.last()).toHaveAttribute('aria-disabled','true');
+    await expect(page.locator('.case-stage-flyout')).toHaveCount(0);
+    await stepTabs.getByRole('button',{name:'Application Entry'}).click();
     await expect(page.getByRole('heading',{name:'Borrower',exact:true})).toBeVisible();
-    await expect(flyout).toHaveCount(0);
+    if(width===390)await page.screenshot({path:test.info().outputPath('mobile-stage-390.png')});
     await page.getByRole('button',{name:'Application history',exact:true}).click();
     await expect(page.getByRole('heading',{name:'Application history',exact:true})).toBeVisible();
     expect(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth+1)).toBeTruthy();
   }
   await page.setViewportSize({width:1920,height:1080});
-  await expect(page.getByRole('button',{name:'Expand stage panel'})).toBeVisible();
-  await page.getByRole('button',{name:'Expand stage panel'}).click();
-  await expect(page.locator('.case-stage-navigation.is-expanded')).toBeVisible();
+  await expect(page.getByRole('button',{name:'Expand stage panel'})).toHaveCount(0);
+  await expect(page.locator('.case-stage-navigation.is-tracker')).toBeVisible();
   expect(pageErrors).toEqual([]);
 });
 
@@ -204,7 +183,7 @@ test('document checklist and preview remain usable at narrow and desktop widths'
   const {pageErrors}=await openCaseFixture(page,{extraDocuments:true});
   const tracker=page.getByRole('navigation',{name:'Case workflow stages'});
   await tracker.getByRole('button',{name:/Application\. In progress/}).click();
-  await page.getByRole('group',{name:'Application steps'}).getByRole('button',{name:/Documents Upload/}).click();
+  await page.getByRole('navigation',{name:'Workflow step tabs'}).getByRole('button',{name:/Documents Upload/}).click();
   const workspace=page.locator('.document-workspace');
   await expect(workspace).toBeVisible();
   const imageButton=workspace.getByRole('button',{name:'Preview Synthetic-long-document-name-for-mobile-preview.png'});
@@ -252,8 +231,7 @@ test('document checklist and preview remain usable at narrow and desktop widths'
 
 test('Application case-shell submission explains incomplete readiness at five widths',async({page})=>{
   await openCaseFixture(page,{salesSubmission:true});
-  await page.getByRole('button',{name:'Expand stage panel'}).click();
-  await page.getByRole('navigation',{name:'Case workflow stages'}).getByRole('button',{name:'Sales Submission',exact:true}).click();
+  await page.getByRole('navigation',{name:'Workflow step tabs'}).getByRole('button',{name:'Sales Submission',exact:true}).click();
   const submit=page.getByRole('button',{name:'Submit to Pre-Ops'});
   await expect(submit).toBeDisabled();
   await expect(submit).toHaveAccessibleDescription('Complete the listed readiness requirements before submitting.');

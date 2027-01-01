@@ -1525,3 +1525,94 @@ work belongs on lms; the entire LMS branch is not merged to apply a LOS fix.
 Existing development eNACH owner, QC and disbursement maker-checker controls
 remain in force. No branch history is rewritten and no UAT/production deployment
 is implied.
+
+### UI modernization — approved Ayodhya enterprise reference (2027-01-01)
+
+Design scope is presentation across all existing modules, not a rewrite. Use
+navy #071E3B only for the global navbar, orange #FF5100 and gold #FFC247
+branding, light #F8FAFC workspace, white cards, #EDF4FA section headers,
+#14243C primary text, #64748B secondary text and #D8E2EC borders. Status
+colors: #16803D, #D97706 and #DC2626. Centralized Inter typography,
+tabular financial figures, visible focus and reduced-motion support.
+Darker orange #C43D00 is used for white-text actions and accent text
+to improve contrast.
+
+First increment: shared theme, role-filtered module shortcuts, compact
+case summary and horizontal case-stage tracker with expandable detailed
+workflow, and dynamic intake readiness using existing server validation
+items. Retain the existing draft, stage, query, document, approval and
+navigation guards. No invented counts, permissions or routes. The current
+development branch contains JSX (not a configured TypeScript project).
+Keep existing libraries and stack. LMS branch integration is not part of
+this increment; Collections/Accounts/MIS availability and route inventory
+must be confirmed before claiming full cross-module acceptance. Existing
+Agreement/Insurance logic stays deferred.
+
+#### Reference layout refinement
+
+The primary loan header places case title, application identity/status and
+customer name adjacent to amount, product and branch metrics; secondary
+metadata (sourcing, tenure, stage and origin)
+remains in the existing More application details disclosure with sourcing
+actions unchanged. Customer and loan identifiers stay visible as concise identity metadata. Horizontal stage nodes and history/return utilities
+occupy compact rows; existing detailed accordion is retained. Intake and
+legacy case shells use the same presentation. Application Borrower view
+shows a read-only supporting-document summary linking to the existing
+Documents screen and existing server-driven Application readiness. Pre-Ops
+uses its existing per-step readiness response (not Sales readiness);
+each step's current readiness context is labeled. No percentages are
+invented during missing/loading/error states; no new eligibility or
+document approval rules are introduced.
+
+#### Employee sign-in alignment
+
+Sign-in and session restoration share the authenticated application's navy
+top header, existing company logo, gold wordmark, light workspace, Inter
+typography, compact bordered card and pale-blue section surface. Use the
+same contrast-safe orange primary action and visible keyboard focus.
+The supplied visual reference depicts a loan detail screen, not sign-in;
+the two-column desktop sign-in composition adapts that design language,
+with stacked panels on narrow screens. No unauthenticated module links
+are exposed. Preserve the existing identifier/password form contract,
+password visibility, duplicate submission guard, error handling, Caps
+Lock hint and server session restoration; no authentication or RBAC
+contract changes.
+
+#### LOS dashboard reference refinement
+
+Use a shared enterprise dashboard card, compact date/branch/product/sub-product
+controls, explicit refresh/reset, accessible graph/data toggle, proportional
+stage bars and a recent-application table. Figures are derived from the
+existing authorized case list plus accessible unconverted leads, deduplicated
+before product filtering. Current record state is grouped by creation date
+in IST; these are not historical stage-event statistics. Card counts and
+register drill-downs share the same predicates. Disbursed means explicit
+Disbursed status or Disbursal / Completed (the payout-success transition),
+not the pending Disbursal queue. Unknown/unavailable bureau, RTD, insurance,
+partner and query counts are displayed as unavailable, not zero; do not
+invent approval requests from non-draft cases. The existing approval inbox
+and query workflows are unchanged. Branch performance is scoped to the
+selected branch, not an unsupported cluster aggregation. Credit Analysts
+retain their assigned-only workspace. No API, database or authorization
+contract changes. Historical event metrics, aggregation across authorized
+regions/clusters, actual approval/query reporting and Excel export remain
+separate reporting requirements.
+
+#### Stage-specific loan detail navigation (01 January 2027)
+
+The eight-stage horizontal tracker is a status and stage selector, not a
+flyout or duplicate accordion. Display configured substeps inline beneath
+the current workflow position (for example CAM/Deviations/Recommendation/
+Credit Approval for Credit and Sanction Decision/Sanction Order + KFS/
+Customer Acceptance for Sanction). Query remains an independent action.
+Show common applicant data tabs only when inspecting Application, Pre-Ops
+or Pre-Sanction with an eligible intake/Pre-Ops/Credit/Pre-Sanction/Post-Ops
+or administrative role. Credit and Post-Ops may inspect eligible earlier
+data stages without mounting other roles' operational workspaces. Restrict
+operational navigation by role and case branch assignments from session
+stage_roles; preserve existing admin visibility. Future stages remain locked.
+After handoff, an employee without the new stage's role sees its position and
+an explanatory notice, not its workspace or API request. Existing server
+assignment, authorization, stage transition, edit, maker-checker and document
+generation rules remain authoritative; no API or schema change. Historical
+step evidence retains its original verification semantics.

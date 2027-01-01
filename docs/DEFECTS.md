@@ -783,3 +783,21 @@ Windows local review procedure: docs/LAP_DOCUMENT_FIELD_MAPPING.md.
   required to enable new consolidated issuance.
 - Broad Ruff check reports 640 findings; changed-file F821/F401 passes.
   Existing signed files and maker-checker validation are preserved.
+
+### UI modernization — initial shared design system
+
+| ID | Severity | Observation | Status |
+| --- | --- | --- | --- |
+| UI-01 | Medium | Legacy theme has inconsistent colors, dark-mode overrides and vertical case tracker. | Shared light theme and horizontal tracker introduced. Full screen-by-screen comparison remains pending. |
+| UI-02 | Medium | Development has JSX, no TypeScript compiler, and separate LMS branch. | Do not invent unavailable modules or claim TypeScript validation. Resolve cross-branch scope before complete UI acceptance. |
+| UI-03 | Medium | Readiness presentation varies across stages. | Intake panel uses existing server readiness items; remaining stage-specific readiness and reference alignment pending. |
+| UI-04 | High | Full live loan journey, dashboard reconciliation and complete role/screen screenshot matrix not yet demonstrated under new UI. | Pending; no production deployment or all-module completion claim. |
+
+| UI-05 | Medium | First shared-theme screenshot did not match the reference's compact case header/body; history/actions used excessive height and readiness was not present beside legacy Borrower and Pre-Ops screens. | Compact summary, horizontal navigation refinements and right-side server-backed readiness provided. Secondary fields remain available under More application details. Screen-by-screen and actual Windows/MySQL acceptance remain open. |
+
+| UI-06 | Medium | Login retained a large legacy brand panel with a separate layout/styling from the authenticated application. | Replaced with matching navy header, existing logo/gold wordmark, light workspace, compact form and shared tokens. Six viewport and authentication interaction fixture checks pass; actual Windows screenshot and separate login-reference acceptance remain pending. |
+
+| UI-07 | Medium | Dashboard had hardcoded zero Bureau/RTD/Insurance counts, inactive Graph/Data buttons, clipped compact typography, a placeholder cluster total, and non-draft cases mislabeled as approvals. | Shared themed cards and working graph/data, honest unavailable states, actual selected-branch totals, and recent applications. Missing aggregate APIs remain pending. |
+| UI-08 | High | Dashboard Disbursed metric included cases still in Disbursal queue; card/register predicates duplicated; filter choices narrowed themselves and stale product/sub-product combinations could remain. | Shared metric predicate, successful payout status evidence, deduplicate before filtering, independent product choices with sub-product reset, loading/error and retry guard. Fixture reconciliation verified; actual MySQL/reporting acceptance pending. |
+
+| UI-09 | High | Stage dropdown overlapped common applicant tabs; Sanction employee could open Credit workspace and receive access-denied errors; common data menu persisted in unrelated operational stages. | Inline configured steps, branch/role-scoped navigation and render guard, independent Query, future-stage lock and handoff notice. Verified fixture browser and unit tests; actual Windows/MySQL acceptance remains pending. |

@@ -63,7 +63,33 @@ for (const scenario of ['decision','postops','acceptance','fixed','mandate','cle
   });
   await page.goto('/?branch=1&case=APP-DEMO-003');
   await expect(page.getByLabel('Page breadcrumb')).toContainText('APP-DEMO-003');
-  await page.getByRole('button',{name:'Expand stage panel'}).click();
+  const workflowTabs=page.getByRole('navigation',{name:'Workflow step tabs'});
+  await expect(workflowTabs.getByRole('button',{name:record.sub_stage,exact:true})).toBeVisible();
+  await expect(workflowTabs.getByRole('button',{name:'Query',exact:true})).toBeVisible();
+  await expect(page.getByRole('navigation',{name:'Application data tabs'})).toHaveCount(0);
+  await expect(page.locator('.case-stage-flyout')).toHaveCount(0);
+  if(scenario==='decision'){
+    const creditStage=page.getByRole('button',{name:/^Credit\./});
+    await expect(creditStage).toHaveAttribute('aria-disabled','true');
+    await expect(workflowTabs.getByRole('button',{name:'CAM (Credit Appraisal Memo)'})).toHaveCount(0);
+    const creditRequests=[];
+    page.on('request',req=>{if(new URL(req.url()).pathname.startsWith('/api/los/credit/'))creditRequests.push(req.url());});
+    await creditStage.focus();
+    await page.keyboard.press('Enter');
+    await expect(workflowTabs.getByRole('button',{name:'Sanction Decision',exact:true})).toHaveAttribute('aria-pressed','true');
+    expect(creditRequests).toEqual([]);
+  }
+  if(scenario==='postops'){
+    const tracker=page.getByRole('navigation',{name:'Case workflow stages'});
+    await tracker.getByRole('button',{name:/^Pre-Sanction\./}).click();
+    const dataTabs=page.getByRole('navigation',{name:'Application data tabs'});
+    await expect(dataTabs.getByRole('button',{name:'Borrower'})).toHaveAttribute('aria-pressed','true');
+    await expect(workflowTabs.getByRole('button',{name:'Conditions Review'})).toHaveCount(0);
+    await tracker.getByRole('button',{name:/^Post-Ops\./}).click();
+    await expect(dataTabs).toHaveCount(0);
+    await expect(workflowTabs.getByRole('button',{name:'Agreement Generation'})).toHaveAttribute('aria-pressed','true');
+  }
+
   await checkCaseLayout(page,record.stage,record.sub_stage,width=>test.info().outputPath(scenario+'-'+width+'.png'));
   if(qcScenario&&scenario!=='qc'){
     if(scenario==='qc-active'){
@@ -220,7 +246,7 @@ for (const scenario of ['decision','postops','acceptance','fixed','mandate','cle
       await page.setViewportSize({width,height});
       await expect(page.getByRole('heading',{name:'Agreement verification checklist'})).toBeVisible();
       expect(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth)).toBe(true);
-      await expect(page.getByRole('navigation',{name:'Case workflow stages'}).locator(width<=1024?'[aria-current="step"]':'[aria-current="page"]')).toHaveCount(1);
+      await expect(page.getByRole('navigation',{name:'Case workflow stages'}).locator('[aria-current="step"]')).toHaveCount(1);
     }
     await expect(page.getByRole('button',{name:'Verify agreement'})).toBeDisabled();
     for(const checkbox of await page.locator('.agreement-verification-panel input[type=checkbox]').all())await checkbox.check();
@@ -248,8 +274,6 @@ for (const scenario of ['decision','postops','acceptance','fixed','mandate','cle
     await expect(verify).toHaveAccessibleDescription(/Select the signed PDF/);
     return;
   }
-  const stageToggle=page.getByRole('button',{name:'Sanction',exact:true});
-  if(await stageToggle.getAttribute('aria-expanded')!=='true') await stageToggle.click();
   if(fixed){
     await expect(page.getByRole('heading',{name:'Loan documents & signing'})).toBeVisible();
     for(const width of [1366,1536,1920]){
