@@ -1,8 +1,10 @@
 import {describe,it,expect} from 'vitest';
 import {caseStageAccess,caseRolesForBranch,resolveStageTab,caseViewOnly} from './caseStageAccess';
 describe('stage-specific case navigation',()=>{
-  it('keeps Sanction away from the Credit workspace and common data tabs',()=>{
+  it('allows Sanction to inspect application data without granting Credit or Application operations',()=>{
     expect(caseStageAccess('Credit',['SANCTION']).navigate).toBe(false);
+    expect(caseStageAccess('Application',['SANCTION'])).toEqual({data:true,operations:false,navigate:true});
+    expect(resolveStageTab('Bank accounts',caseStageAccess('Application',['SANCTION']))).toBe('Bank accounts');
     expect(caseStageAccess('Sanction',['SANCTION'])).toEqual({data:false,operations:true,navigate:true});
     expect(resolveStageTab('Borrower',caseStageAccess('Sanction',['SANCTION']))).toBe('Stage');
     expect(resolveStageTab('Stage',caseStageAccess('Credit',['SANCTION']))).toBe('Unavailable');

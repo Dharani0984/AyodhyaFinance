@@ -1,4 +1,5 @@
 import React,{useEffect,useState} from 'react';
+import {queryRoles,queryRoleLabel} from './queryRoles.js';
 
 const stageCode=stage=>String(stage||'').toUpperCase().replaceAll('-','_').replaceAll(' ','_');
 export default function CaseDocumentPolicy({request,applicationId,stage,onQuery,onRequest,partyOptions,compact=false}){
@@ -23,7 +24,7 @@ export default function CaseDocumentPolicy({request,applicationId,stage,onQuery,
     }}>
       <label>Document needed<input name="document_name" required maxLength="120"/></label>
       <label>Party<select name="party">{partyOptions?<><option value="">Case-level document</option>{partyOptions.map(party=><option key={party.value} value={party.value}>{party.label}</option>)}</>:<option>Borrower</option>}</select></label>
-      <label>Assign to role<select name="assigned_role">{["SM","BM","PREOPS","CREDIT","PRESANCTION","SANCTION","POSTOPS","QC","DISBURSEMENT"].map(role=><option key={role}>{role}</option>)}</select></label>
+      <label>Assign to role<select name="assigned_role">{queryRoles.map(role=><option key={role} value={role}>{queryRoleLabel(role)}</option>)}</select></label>
       <label>Due date<input name="due_at" type="datetime-local" required/></label>
       <label>Reason<textarea name="reason" required minLength="2" maxLength="2000"/></label>
       <button type="submit" disabled={requestBusy} title={requestBusy?'Sending request':''}>Raise document query</button>

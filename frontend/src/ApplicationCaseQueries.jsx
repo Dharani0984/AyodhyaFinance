@@ -2,7 +2,7 @@ import React,{useEffect,useState} from 'react';
 import QueryFormDialog from './QueryFormDialog.jsx';
 import {formatDate} from './formatters';
 
-const queryRoles=['SM','BM','PREOPS','CREDIT','PRESANCTION','SANCTION','POSTOPS','QC','DISBURSEMENT'];
+import {queryRoles,queryRoleLabel} from './queryRoles.js';
 
 export default function ApplicationCaseQueries({request,branch,number,documents=[],onChanged,embedded=false,readOnly=false,raiseOnly=false}) {
   const path=branch&&number?`/branches/${branch}/cases/${encodeURIComponent(number)}/queries`:'';
@@ -45,7 +45,7 @@ export default function ApplicationCaseQueries({request,branch,number,documents=
       'Query raised.');
     }}>
       <label>Subject<input name="subject" minLength="2" maxLength="160" required/></label>
-      <label>Assign to role<select name="assigned_role">{queryRoles.map(role=><option key={role}>{role}</option>)}</select></label>
+      <label>Assign to role<select name="assigned_role">{queryRoles.map(role=><option key={role} value={role}>{queryRoleLabel(role)}</option>)}</select></label>
       <label>Linked document<select name="linked_document_id"><option value="">None</option>{documents.filter(doc=>doc.canonical_id).map(doc=><option key={doc.canonical_id} value={doc.canonical_id}>{doc.file_name}</option>)}</select></label>
       <label>Due date<input name="due_at" type="datetime-local" required/></label>
       <label className="field-wide">Query<textarea name="query_text" required minLength="2" maxLength="2000"/></label>

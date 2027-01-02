@@ -34,7 +34,7 @@ from app.shared.events.contracts import (
     CREDIT_APPROVED, CREDIT_APPROVED_VERSION, CreditApprovedV1,
     NOTIFICATION_REQUESTED, NOTIFICATION_REQUESTED_VERSION, NotificationRequestedV1,
 )
-from app.modules.los.services.application_queries import lock_query_case, require_no_blocking_queries
+from app.modules.los.services.application_queries import lock_query_case, require_no_blocking_queries, query_target_roles
 from app.modules.los.services.credit_rules import (
     authority_for_amount, calculate_foir, can_access_assigned_credit_case, can_access_credit_queue, choose_analyst,
     approval_action_result, credit_approval_chain, credit_approver_is_independent,
@@ -1779,7 +1779,7 @@ def create_credit_workflow_router(actor_dependency):
                 queries.c.application_id == application_id).with_for_update()).mappings().one_or_none()
             if not query or query["status"] != "OPEN":
                 raise HTTPException(404, "Open Credit query not found")
-            if not roles.intersection({query["assigned_role"], "ADMIN", "SUPER_ADMIN"}):
+            if not roles.intersection(query_target_roles(query["assigned_role"]) | {"ADMIN", "SUPER_ADMIN"}):
                 raise HTTPException(403, "Query is assigned to another role")
             stamp = now()
             connection.execute(queries.update().where(queries.c.id == query_id).values(

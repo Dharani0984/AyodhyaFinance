@@ -7,7 +7,8 @@ from fastapi.testclient import TestClient
 from sqlalchemy import Column, DateTime, Integer, JSON, MetaData, String, Table, create_engine, select
 from sqlalchemy.pool import StaticPool
 
-from app.modules.los.services.application_queries import query_adjusted_tat, query_permissions
+from app.modules.los.services.application_queries import query_adjusted_tat, query_permissions, query_target_roles
+from app.modules.los.services.case_data_rework import dependencies, route_for
 from app.modules.los.tests.test_legacy_case_product_availability import isolated_case_api
 
 
@@ -65,7 +66,22 @@ def test_permissions_keep_legacy_preops_and_hide_closed_actions():
     query = {"assigned_role": "SM", "raised_by": 5, "status": "OPEN"}
     assert query_permissions(query, 7, {"BM"}, "Pre-Ops", "Submitted")["respond"]
     assert not query_permissions(query, 7, {"BM"}, "Post-Ops", "In Progress")["respond"]
+    assert query_target_roles("CREDIT_MANAGER") == {"CREDIT_MANAGER"}
+    assert "CREDIT_MANAGER" in query_target_roles("CREDIT")
+    generic_credit = {"assigned_role": "CREDIT", "raised_by": 5, "status": "OPEN"}
+    specific_manager = {**generic_credit, "assigned_role": "CREDIT_MANAGER"}
+    assert query_permissions(generic_credit, 7, {"CREDIT_MANAGER"}, "Sanction", "In Progress")["respond"]
+    assert query_permissions(generic_credit, 7, {"CREDIT_ANALYST"}, "Sanction", "In Progress")["respond"]
+    assert query_permissions(specific_manager, 7, {"CREDIT_MANAGER"}, "Sanction", "In Progress")["respond"]
+    assert not query_permissions(specific_manager, 7, {"CREDIT_ANALYST"}, "Sanction", "In Progress")["respond"]
+    assert not query_permissions(generic_credit, 7, {"SANCTION"}, "Sanction", "In Progress")["respond"]
     assert not any(query_permissions(query, 5, {"SUPER_ADMIN"}, "Post-Ops", "Completed").values())
+
+
+def test_bank_account_correction_from_sanction_routes_for_reappraisal():
+    deps = dependencies("bank_accounts", ["bank_accounts"])
+    assert {"cam", "credit", "fee", "documents", "mandate", "qc"} <= set(deps)
+    assert route_for("bank_accounts", "Sanction", deps, request_only=True) == ("Pre-Ops", "Document Scrutiny")
 
 
 def test_query_api_routes_to_branch_role_and_records_each_pause_after_0049(monkeypatch):
@@ -96,7 +112,7 @@ def test_query_api_routes_to_branch_role_and_records_each_pause_after_0049(monke
     monkeypatch.setattr(api, "table", lambda module, name: md.tables[name])
     monkeypatch.setattr(api, "case_detail", lambda branch, number, user: {"id": 9, "stage": "Post-Ops", "status": "In Progress"})
     monkeypatch.setattr(api, "audit_case_action", lambda *args, **kwargs: None)
-    branch_roles = {5: {"POSTOPS"}, 6: {"CREDIT"}, 7: {"SM"}, 8: {"PREOPS"}}
+    branch_roles = {5: {"POSTOPS"}, 6: {"CREDIT_MANAGER"}, 7: {"SM"}, 8: {"PREOPS"}}
     monkeypatch.setattr(api, "role_codes", lambda user, branch=None: branch_roles.get(int(user), set()) if branch == 1 else set())
     api.app.dependency_overrides[api.actor] = lambda: 7
     try:

@@ -72,6 +72,22 @@ describe('CaseStageNavigation',()=>{
       target_stage:'Application',target_sub_stage:'Application Entry'}));
   });
 
+  it('guides locked-credit returns to application data without retrying or bypassing the guard',async()=>{
+    const onReturn=vi.fn().mockRejectedValue(new Error('Use Request change on the relevant application data tab so existing approvals and signatures are safely retired.'));
+    const onOpenCorrection=vi.fn();
+    render(<CaseStageNavigation items={items} employeeKey="TEST" canReturn onReturn={onReturn} onOpenCorrection={onOpenCorrection}/>);
+    fireEvent.click(screen.getByRole('button',{name:'Return to an earlier step'}));
+    fireEvent.change(screen.getByLabelText('Return case to'),{target:{value:JSON.stringify(['Application','Application Entry'])}});
+    fireEvent.change(screen.getByLabelText('Reason for return'),{target:{value:'Add bank account'}});
+    fireEvent.click(screen.getByRole('button',{name:'Return case'}));
+    const open=await screen.findByRole('button',{name:'Open application data'});
+    expect(screen.getByText(/Only the current assigned officer can submit/)).toBeTruthy();
+    fireEvent.click(open);
+    expect(onOpenCorrection).toHaveBeenCalledTimes(1);
+    expect(onReturn).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
   it('keeps narrow stage history accessible and restores the saved desktop mode',()=>{
     window.innerWidth=390;
     localStorage.setItem('ayodhya-case-stage-panel:TEST','false');

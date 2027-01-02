@@ -26,7 +26,7 @@ from app.modules.los.services import case_data_rework as rework
 from app.modules.los.services import customer_edit_otp
 from app.modules.los.services.document_parties import validate_document_party, case_checklist_evidence, validate_master_party, borrower_requirement, append_master_party_readiness, master_party_requirements, is_case_checklist_evidence
 from app.modules.los.services.application_queries import (
-    count_blocking_queries, lock_query_case, query_permissions,
+    count_blocking_queries, lock_query_case, query_permissions, query_target_roles,
 )
 from app.shared.events.bus import event_bus
 from app.shared.events.contracts import (
@@ -1804,7 +1804,7 @@ def review_application_document(branch: int, number: str, document_id: int,
 class ApplicationQueryInput(BaseModel):
     subject: str = Field(min_length=2, max_length=160)
     query_text: str = Field(min_length=2, max_length=2000)
-    assigned_role: str = Field(pattern="^(SM|BM|PREOPS|CREDIT|PRESANCTION|SANCTION|POSTOPS|DISBURSEMENT|QC)$")
+    assigned_role: str = Field(pattern="^(SM|BM|PREOPS|CREDIT|CREDIT_ANALYST|CREDIT_MANAGER|PRESANCTION|SANCTION|POSTOPS|DISBURSEMENT|QC)$")
     linked_field: str | None = Field(default=None, max_length=120)
     linked_document_id: int | None = Field(default=None, gt=0)
     due_at: datetime | None = None
@@ -1845,7 +1845,7 @@ def raise_application_query(branch: int, number: str, data: ApplicationQueryInpu
     if data.linked_field and data.linked_field.startswith("document-party-ref:"):
         if not reference or not validate_document_party(reference, (record.get("sections") or {}).get("co_applicants_guarantors")):
             raise HTTPException(422, "Select a saved party on this application.")
-    available = branch_employees_by_roles(user, branch, [data.assigned_role])
+    available = branch_employees_by_roles(user, branch, sorted(query_target_roles(data.assigned_role)))
     if not available:
         raise HTTPException(422, "Assigned role is unavailable")
     queries = table("los", "application_queries")

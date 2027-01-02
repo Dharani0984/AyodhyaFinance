@@ -40,6 +40,15 @@ def require_no_blocking_queries(connection, queries, application_id):
         raise HTTPException(409, "Clear all outstanding case queries in the Query tab before continuing.")
 
 
+# Older generic CREDIT queries are routed to the Credit operations team.
+# Explicit role targets remain exact, so analyst-only queries cannot be answered by a manager.
+CREDIT_QUERY_ROLES = {"CREDIT", "CREDIT_ANALYST", "CREDIT_MANAGER"}
+
+
+def query_target_roles(assigned_role):
+    return CREDIT_QUERY_ROLES if assigned_role == "CREDIT" else {assigned_role}
+
+
 DOWNSTREAM_QUERY_STAGES = {"Credit", "Pre-Sanction", "Sanction", "Post-Ops", "QC", "Disbursal"}
 
 
@@ -49,7 +58,7 @@ def query_permissions(query, user_id, roles, stage, case_status):
     if case_status in {"Completed", "Rejected", "Cancelled", "Declined", "Disbursed"}:
         return dict(respond=False, clear=False, reopen=False)
     admin = bool({"ADMIN", "SUPER_ADMIN"} & roles)
-    may_respond = query.get("assigned_role") in roles or "SUPER_ADMIN" in roles
+    may_respond = bool(query_target_roles(query.get("assigned_role")) & set(roles)) or "SUPER_ADMIN" in roles
     owns_query = query.get("raised_by") == user_id
     if stage not in DOWNSTREAM_QUERY_STAGES:
         may_respond = may_respond or bool({"SM", "BM"} & roles)
