@@ -299,7 +299,6 @@ body,.app-shell,.app-shell .workspace,.af-auth{background:var(--af-bg);color:var
 .app-shell .workspace:has(>.enterprise-case-layout)>.ribbon-breadcrumb{min-height:20px;padding:0;margin:0 0 5px;color:var(--af-text)}
 .case-breadcrumb-path{display:flex;align-items:center;gap:7px;flex-wrap:wrap;min-width:0;font-weight:400}
 .case-breadcrumb-path strong{overflow-wrap:anywhere;font-weight:600}
-.app-shell .case-readonly-banner{position:static;min-height:0;padding:3px 9px;margin:0 0 6px;border-radius:4px;font-size:11px;font-weight:500;line-height:1.4;justify-content:flex-start;background:#FFF7E5;border-color:#F2D291;color:#79500B}
 .app-shell .case-summary-strip.enterprise-reference-summary{gap:6px 12px;margin-bottom:3px;grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto}
 .app-shell .enterprise-reference-summary .enterprise-case-identity{gap:4px 8px}
 .app-shell .enterprise-reference-summary .enterprise-case-title{font-size:26px;line-height:1.15}
@@ -486,3 +485,24 @@ body,.app-shell,.app-shell .workspace,.af-auth{background:var(--af-bg);color:var
 .case-history-popup th{position:sticky;top:0;z-index:1}
 .app-shell .case-history-popup :is(th,td){white-space:normal;overflow-wrap:anywhere;max-width:260px}
 .case-history-popup .query-empty{padding:14px 10px;text-align:center;color:var(--af-muted)}
+
+/* View-only hint floats below the navbar without reserving a workspace row. */
+.app-shell .case-info-trigger.case-view-only-status{position:fixed;z-index:66;top:calc(var(--af-header-height,56px) + 9px);right:max(12px,env(safe-area-inset-right));display:flex;align-items:center;justify-content:center;gap:7px;width:34px;height:34px;min-height:34px;padding:0;color:#79500B;background:#FFF7E5;border-color:#F2D291;border-radius:50%;box-shadow:0 2px 8px #071e3b18}
+body:has(.case-view-only-status) .feedback-stack{top:108px}
+.case-view-only-preview{position:absolute;width:1px;height:1px;overflow:hidden;visibility:hidden;white-space:nowrap}
+.app-shell .case-view-only-status:focus-visible{width:auto;padding:0 12px;border-radius:8px}
+.app-shell .case-view-only-status:focus-visible .case-view-only-preview{position:static;width:auto;height:auto;visibility:visible}
+@media(hover:hover){
+ .app-shell .case-view-only-status:hover{width:auto;padding:0 12px;border-radius:8px;background:#FFF7E5;border-color:#F2D291;color:#79500B}
+ .app-shell .case-view-only-status:hover .case-view-only-preview{position:static;width:auto;height:auto;visibility:visible}
+ .app-shell .case-step-tabs .case-query-actions button.query-dialog-trigger:not(:disabled):hover{background:var(--af-card);color:var(--af-action);border-color:var(--af-action);transform:scale(1.035)}
+ .app-shell .case-step-tabs .case-query-actions button.case-query-tab:not(:disabled):hover{background:var(--af-card);color:var(--af-action);border-color:var(--af-border);transform:scale(1.035)}
+}
+.app-shell .case-info-dialog.case-view-only-dialog{width:min(370px,calc(100vw - 28px))}
+.app-shell .case-step-tabs .case-query-actions button.query-dialog-trigger{background:var(--af-card);color:var(--af-action);border:1px solid var(--af-action);border-radius:6px;transition:transform 150ms ease}
+@media(prefers-reduced-motion:reduce){.app-shell .case-step-tabs .case-query-actions button{transition:none!important;transform:none!important}}
+@media print{.app-shell .case-view-only-status{display:none!important}}
+.app-shell .case-info-dialog.customer-edit-otp-dialog{width:min(380px,calc(100vw - 28px))}
+.customer-edit-otp-form{display:grid;gap:10px}
+.customer-edit-otp-form label{display:grid;gap:4px}
+.customer-edit-otp-form .button-row{display:flex;justify-content:flex-end;gap:8px}

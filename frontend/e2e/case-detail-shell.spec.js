@@ -1,7 +1,7 @@
 import {test, expect} from '@playwright/test';
 import {checkCaseLayout,syntheticDocumentPng,syntheticDocumentPdf} from './case-layout-checks.js';
 
-async function openCaseFixture(page,{extraDocuments=false,salesSubmission=false,referenceLayout=false,longCase=false,historyRecords=[]}={}){
+async function openCaseFixture(page,{extraDocuments=false,salesSubmission=false,referenceLayout=false,longCase=false,historyRecords=[],editor=false,otpMode=false}={}){
   const stages=[
     {code:'Application',label:'Application',sort_order:1,menus:[
       {code:'borrower',label:'Borrower details',screen_key:'Borrower',sort_order:1,active:true,submenus:[]},
@@ -12,6 +12,9 @@ async function openCaseFixture(page,{extraDocuments=false,salesSubmission=false,
     ...['Credit','Pre-Sanction','Sanction','Post-Ops','QC','Disbursal'].map((label,index)=>({code:label,label,sort_order:index+3,steps:[{code:label.toLowerCase(),label:`${label} review`,sort_order:1}]})),
   ];
   const session={employee_id:9,employee_code:'ADMIN09',full_name:'Admin User',role_codes:['SUPER_ADMIN'],permissions:['*'],branches:[1],access_admin:true,policy_admin:true};
+  if(editor)Object.assign(session,{role_codes:['SM'],stage_roles:[[1,'SM']]});
+  const savedSections=otpMode?[{section_code:'borrower',payload:{full_name:'Synthetic customer',customer_type:'INDIVIDUAL'},completion_status:'DRAFT'}]:[];
+  const changes=[];
   const pageErrors=[];page.on('pageerror',error=>pageErrors.push(error.message));
   let documentReview='PENDING';
   const document={id:44,file_name:'PAN.pdf',stage:'Application',sub_stage:'Documents Upload',category:'pan',
@@ -23,6 +26,7 @@ async function openCaseFixture(page,{extraDocuments=false,salesSubmission=false,
     product_configuration:{required_documents:['aadhaar','pan','address_proof','photograph','salary_slips','employment_id']},
     document_checklist:[],
     stage:'Application',sub_stage:'Application Entry',status:'Draft',created_at:'2026-12-11T10:00:00Z',step_state:{'Lead Registration':'Completed','Application Entry':'In Progress'}};
+  if(otpMode)Object.assign(record,{customer_edit_otp_mode:'TEST',assignee_user_id:9,customer_name:'Synthetic customer'});
   if(longCase){record.customer_name='Synthetic Demo Customer';record.customer_code='CUS-DEMO-000001';record.loan_number='AF-DEMO-000001';record.status='Credit approved';record.stage='Sanction';record.sub_stage='Sanction review';}
   if(referenceLayout){record.customer_name='Demo Customer'; record.customer_mobile='98XXXXXX01';}
   if(salesSubmission){
@@ -40,7 +44,13 @@ async function openCaseFixture(page,{extraDocuments=false,salesSubmission=false,
     else if(path===`/api/branches/1/cases/${applicationNumber}/readiness`&&salesSubmission)body={ready:false,items:[{rule_code:'TEST',tab:'Documents',label:'Synthetic required document',done:false}]};
     else if(path===`/api/branches/1/cases/${applicationNumber}/readiness`&&referenceLayout)body={ready:false,items:[{rule_code:'CUSTOMER',label:'Customer details',tab:'Borrower',done:true},{rule_code:'CONTACT',label:'Contact details',tab:'Borrower',done:true},{rule_code:'DOC',label:'Mandatory documents',tab:'Documents',done:false},{rule_code:'FIN',label:'Financial details',tab:'Financial',done:false}]};
     else if(path===`/api/branches/1/cases/${applicationNumber}/history`)body=historyRecords;
-    else if(path===`/api/branches/1/cases/${applicationNumber}/sections`||path===`/api/branches/1/cases/${applicationNumber}/queries`)body=[];
+    else if(path===`/api/branches/1/cases/${applicationNumber}/sections`)body=savedSections;
+    else if(path===`/api/branches/1/cases/${applicationNumber}/sections/borrower`&&route.request().method()==='PUT'){
+      const payload=route.request().postDataJSON();changes.push(payload);
+      if(otpMode&&payload.customer_otp!=='123456')return route.fulfill({status:422,contentType:'application/json',body:JSON.stringify({detail:'Invalid test OTP'})});
+      savedSections[0]={section_code:'borrower',payload:payload.payload,completion_status:payload.completion_status};body={};
+    }
+    else if(path===`/api/branches/1/cases/${applicationNumber}/queries`)body=[];
     else if(path===`/api/branches/1/cases/${applicationNumber}/documents`)body=[{...document,review_status:documentReview},...(extraDocuments?[{...document,id:45,file_name:'Synthetic-long-document-name-for-mobile-preview.png',mime_type:'image/png',category:'photograph',review_status:'VERIFIED'},{...document,id:46,file_name:'Synthetic.txt',mime_type:'text/plain',review_status:'VERIFIED'}]:[])];
     else if(path.endsWith('/documents/45/download'))return route.fulfill({contentType:'image/png',body:syntheticDocumentPng});
     else if(path.endsWith('/documents/44/download'))return route.fulfill({contentType:'application/pdf',body:syntheticDocumentPdf()});
@@ -50,7 +60,7 @@ async function openCaseFixture(page,{extraDocuments=false,salesSubmission=false,
     await route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(body)});
   });
   await page.goto(`/?branch=1&case=${applicationNumber}`);
-  return {pageErrors};
+  return {pageErrors,changes};
 }
 
 test('application case opens with compact ribbon, summary and configured workflow accordion',async({page})=>{
@@ -429,5 +439,57 @@ test('Application history opens a searchable overlay without changing the curren
     await expect(borrower).toBeVisible();
     expect(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth+1)).toBeTruthy();
   }
+  expect(pageErrors).toEqual([]);
+});
+
+
+test('View-only eye opens compact details and retains query hover color',async({page})=>{
+  await openCaseFixture(page);
+  const eye=page.getByRole('button',{name:'View-only access'});
+  await expect(eye).toBeVisible();
+  await expect(page.locator('.case-readonly-banner')).toHaveCount(0);
+  for(const width of [390,1015,1366,1920]){
+    await page.setViewportSize({width,height:800});
+    const bounds=await eye.boundingBox();expect(bounds.x+bounds.width).toBeLessThanOrEqual(width);
+    await eye.click();
+    const popup=page.getByRole('dialog',{name:'View-only access'});
+    await expect(popup).toContainText('Decisions are made by the assigned authority role.');
+    await page.keyboard.press('Escape');
+    await expect(eye).toBeFocused();
+  }
+  const query=page.getByRole('button',{name:'Raise query',exact:true});
+  await page.mouse.move(80,80);
+  const before=await query.evaluate(el=>getComputedStyle(el).backgroundColor);
+  await query.hover();
+  expect(await query.evaluate(el=>getComputedStyle(el).backgroundColor)).toBe(before);
+  await page.screenshot({path:test.info().outputPath('view-only-hover.png')});
+});
+
+test('Saved customer edits prompt for the configured test OTP and send it only in the envelope',async({page})=>{
+  const {changes,pageErrors}=await openCaseFixture(page,{editor:true,otpMode:true});
+  await expect(page.getByRole('button',{name:'View-only access'})).toHaveCount(0);
+  const name=page.locator('input[name="full_name"]');
+  await name.fill('Synthetic corrected customer');
+  await page.locator('input[name="change_reason"]').fill('Synthetic correction');
+  const save=page.getByRole('button',{name:'Save draft',exact:true});
+  await save.click();
+  const modal=page.getByRole('dialog',{name:'Customer edit OTP'});
+  await expect(modal).toBeVisible();
+  await modal.getByRole('button',{name:'Cancel',exact:true}).click();
+  await expect(name).toHaveValue('Synthetic corrected customer');
+  expect(changes).toHaveLength(0);
+  await save.click();
+  await modal.getByLabel('Customer OTP',{exact:true}).fill('000000');
+  await modal.getByRole('button',{name:'Verify and save'}).click();
+  await expect(page.getByText('Invalid test OTP').first()).toBeVisible();
+  await page.getByRole('button',{name:'Close alert',exact:true}).click();
+  await expect(name).toHaveValue('Synthetic corrected customer');
+  await save.click();
+  await modal.getByLabel('Customer OTP',{exact:true}).fill('123456');
+  await modal.getByRole('button',{name:'Verify and save'}).click();
+  await expect.poll(()=>changes.length).toBe(2);
+  expect(changes[1]).toMatchObject({customer_otp:'123456',change_reason:'Synthetic correction',payload:{full_name:'Synthetic corrected customer'}});
+  expect(changes[1].payload).not.toHaveProperty('customer_otp');
+  await expect(modal).toHaveCount(0);
   expect(pageErrors).toEqual([]);
 });

@@ -17,7 +17,7 @@ const operationRoles = {
 export const commonCaseTabs = ['Borrower','Co-applicants and guarantors','Financial','Product details','Documents','Bureau','Bank summary','Bank accounts','Nominee and communication','PSR'];
 export function caseStageAccess(stage, roles = []) {
   const has = allowed => allowed.some(role => roles.includes(role));
-  const data = (dataStages.has(stage) && has(dataRoles)) || (stage==='Credit' && has([...credit,...admin]));
+  const data = dataStages.has(stage) && has(dataRoles);
   const operations = has([...admin,...(operationRoles[stage]||[])]);
   return {data,operations,navigate:data||operations};
 }
@@ -33,4 +33,13 @@ export function caseRolesForBranch(session, branch) {
   const roles=session?.role_codes||[];
   if (!Array.isArray(session?.stage_roles)) return roles;
   return [...new Set([...roles.filter(role=>admin.includes(role)),...session.stage_roles.filter(([id])=>Number(id)===Number(branch)).map(([,role])=>role)])];
+}
+
+// Administrative viewing access is not workflow decision authority.
+export function caseViewOnly(record, roles=[], employeeId) {
+  if(!record)return false;
+  if(['Completed','Disbursed','Paid','Rejected','Cancelled','Declined','Lapsed','Expired'].includes(record.status))return true;
+  const permitted=(operationRoles[record.stage]||[]).some(role=>roles.includes(role));
+  if(!permitted)return true;
+  return Boolean(record.stage!=='Credit'&&record.assignee_user_id&&employeeId&&Number(record.assignee_user_id)!==Number(employeeId)&&!(record.stage==='Application'&&roles.includes('BM')));
 }

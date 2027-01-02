@@ -1,5 +1,5 @@
 import {describe,it,expect} from 'vitest';
-import {caseStageAccess,caseRolesForBranch,resolveStageTab} from './caseStageAccess';
+import {caseStageAccess,caseRolesForBranch,resolveStageTab,caseViewOnly} from './caseStageAccess';
 describe('stage-specific case navigation',()=>{
   it('keeps Sanction away from the Credit workspace and common data tabs',()=>{
     expect(caseStageAccess('Credit',['SANCTION']).navigate).toBe(false);
@@ -10,7 +10,7 @@ describe('stage-specific case navigation',()=>{
   it('allows Credit and Post-Ops to inspect only the common data stages',()=>{
     for(const role of ['CREDIT_ANALYST','CREDIT_MANAGER','POSTOPS']){
       for(const stage of ['Application','Pre-Ops','Pre-Sanction'])expect(caseStageAccess(stage,[role]).data).toBe(true);
-      expect(caseStageAccess('Credit',[role]).data).toBe(role!=='POSTOPS');
+      expect(caseStageAccess('Credit',[role]).data).toBe(false);
       for(const stage of ['Sanction','Post-Ops','QC','Disbursal'])expect(caseStageAccess(stage,[role]).data).toBe(false);
       expect(resolveStageTab('Stage',caseStageAccess('Pre-Ops',[role]))).toBe('Borrower');
     }
@@ -19,6 +19,13 @@ describe('stage-specific case navigation',()=>{
     for(const [stage,role] of [['Application','SM'],['Pre-Ops','PREOPS'],['Pre-Sanction','PRESANCTION']])expect(caseStageAccess(stage,[role])).toEqual({data:true,operations:true,navigate:true});
     expect(caseStageAccess('Credit',['SUPER_ADMIN']).operations).toBe(true);
     expect(resolveStageTab('Query',caseStageAccess('Credit',['SANCTION']))).toBe('Query');
+  });
+  it('shows the view-only indicator only when the current authority is unavailable',()=>{
+    const record={stage:'Sanction',status:'In Progress',assignee_user_id:9};
+    expect(caseViewOnly(record,['SUPER_ADMIN'],9)).toBe(true);
+    expect(caseViewOnly(record,['SUPER_ADMIN','SANCTION'],9)).toBe(false);
+    expect(caseViewOnly(record,['SANCTION'],10)).toBe(true);
+    expect(caseViewOnly({...record,status:'Completed'},['SANCTION'],9)).toBe(true);
   });
   it('does not borrow a Credit role from another branch',()=>{
     const session={role_codes:['SANCTION','CREDIT'],stage_roles:[[1,'SANCTION'],[2,'CREDIT']]};

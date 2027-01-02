@@ -44,11 +44,15 @@ for(const scenario of ['credit','presanction','analyst'])test(scenario==='credit
   await expect(page.getByText('Not assigned',{exact:true})).toBeVisible();
   if(scenario==='analyst'){
     const tabs=page.getByRole('navigation',{name:'Application data tabs'});
+    await expect(tabs).toHaveCount(0);
+    await page.getByRole('navigation',{name:'Case workflow stages'}).getByRole('button',{name:/^Application\./}).click();
     await tabs.getByRole('button',{name:'Borrower',exact:true}).click();
     await expect(page.locator('input[name="full_name"]')).toBeEnabled();
     await expect(page.locator('input[name="change_reason"]')).toBeVisible();
     await tabs.getByRole('button',{name:'PSR',exact:true}).click();
     await expect(tabs.getByRole('button',{name:'PSR',exact:true})).toBeInViewport();
+    await page.getByRole('navigation',{name:'Case workflow stages'}).getByRole('button',{name:/^Credit\./}).click();
+    await expect(tabs).toHaveCount(0);
     await page.getByRole('navigation',{name:'Workflow step tabs'}).getByRole('button',{name:'Credit Approval',exact:true}).click();
     await expect(page.getByRole('heading',{name:'Required approval levels'})).toBeVisible();
     await expect(page.getByRole('heading',{name:'Waiting for my approval'})).toHaveCount(0);

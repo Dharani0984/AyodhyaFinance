@@ -23,6 +23,7 @@ from app.modules.los.services.rule_registry import (evaluate_application_rules,
     missing_required_fields, section_validation_rule)
 from app.modules.los.services.application_section_access import can_resume_application_entry
 from app.modules.los.services import case_data_rework as rework
+from app.modules.los.services import customer_edit_otp
 from app.modules.los.services.document_parties import validate_document_party, case_checklist_evidence, validate_master_party, borrower_requirement, append_master_party_readiness, master_party_requirements, is_case_checklist_evidence
 from app.modules.los.services.application_queries import (
     count_blocking_queries, lock_query_case, query_permissions,
@@ -975,6 +976,7 @@ def case_detail(branch: int, number: str, user: Actor, *, allow_unavailable=Fals
         if source in borrower:
             record[destination] = borrower[source]
     record["credit_terms_locked"] = bool(loan_number_row)
+    record["customer_edit_otp_mode"] = customer_edit_otp.mode()
     record["can_request_data_change"] = bool(record.get("assignee_user_id") == user and record["status"] not in rework.CLOSED)
 
     try:
@@ -1323,6 +1325,7 @@ def deviation_decision(application_id):
 
 
 class ApplicationSectionInput(BaseModel):
+    customer_otp: str | None = Field(default=None, max_length=6, repr=False)
     change_reason: str | None = None
     payload: dict[str, object]
     completion_status: str = Field(default="DRAFT", pattern="^(DRAFT|COMPLETE)$")
@@ -1366,8 +1369,12 @@ def save_application_section(branch: int, number: str, section_code: str,
         raise HTTPException(409, f"{section_code.replace('_', ' ').title()} cannot be edited at this workflow stage")
     if len(json.dumps(data.payload, ensure_ascii=False)) > 200_000:
         raise HTTPException(413, "Application section data exceeds 200 KB")
+    if "customer_otp" in data.payload:
+        raise HTTPException(422, "OTP must not be included in application data.")
     previous_payload = record["sections"].get(section_code, {})
     payload = {**previous_payload, **data.payload} if application_data else dict(data.payload)
+    if application_data:
+        customer_edit_otp.require_correction_otp(record["stage"], section_code, previous_payload, payload, data.customer_otp)
     if application_data and record["credit_terms_locked"] and set(rework.changed_fields(previous_payload, payload)).intersection(rework.TERM_FIELDS):
         raise HTTPException(409, "Loan terms are locked after Credit approval. Request a Credit reappraisal.")
     if data.completion_status == "COMPLETE":

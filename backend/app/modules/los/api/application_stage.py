@@ -30,6 +30,7 @@ from app.shared.events.bus import event_bus
 from app.shared.events.contracts import NOTIFICATION_REQUESTED, NOTIFICATION_REQUESTED_VERSION, NotificationRequestedV1
 from app.modules.los.schemas.application_stage import LeadInput
 from app.modules.los.services.application_clock import application_clocks
+from app.modules.los.services import customer_edit_otp
 from app.modules.los.services.application_rules import active_product_pan_matches, age_in_years, matches_step_owner, product_limit_failures, valid_mobile
 from app.modules.los.services.rule_registry import missing_required_fields, section_validation_rule
 from app.modules.los.services.customer_onboarding import clean_draft, validate_profile, borrower_projection
@@ -824,7 +825,7 @@ def create_application_stage_router(actor_dependency):
         application_readiness = evaluate_application_rules(configuration,
             product_fields=row.get("payload") or {}, sections=saved_sections, documents=readiness_documents, queries=queries, photos=psr_rows)
         append_master_party_readiness(application_readiness, product_master.get("document_checklist"), saved_sections, documents)
-        return {**row, **linked_customer(row, include_profile=True), "product_configuration": configuration, "queries": queries, "application_clocks": clocks,
+        return {**row, **linked_customer(row, include_profile=True), "customer_edit_otp_mode": customer_edit_otp.mode(), "product_configuration": configuration, "queries": queries, "application_clocks": clocks,
             "branch_name": branch_master.get("name") if branch_master else None,
             "product_name": product_master.get("product_name"),
             "fee_breakup": fee_breakup,
@@ -852,7 +853,8 @@ def create_application_stage_router(actor_dependency):
         rule = section_rules.get(code)
         if rule is None:
             raise HTTPException(422, "This section is not configured for the approved product")
-        payload = data.get("payload", data)
+        payload = dict(data.get("payload", {key: value for key, value in data.items() if key != "customer_otp"}))
+        payload.pop("customer_otp", None)
         if payload.get("mobile") and not valid_mobile(str(payload["mobile"])):
             raise HTTPException(422, {"field": "mobile", "message": "Enter a valid 10-digit mobile number"})
         for key in rule.get("pincode_fields", []):
@@ -909,6 +911,7 @@ def create_application_stage_router(actor_dependency):
             row = lock_case(connection, case_id)
             existing = connection.execute(select(sections).where(sections.c.case_id == case_id,
                 sections.c.section_code == code).with_for_update()).mappings().one_or_none()
+            customer_edit_otp.require_correction_otp("Application", code, dict(existing["payload"] or {}) if existing else {}, payload, data.get("customer_otp"))
             if code == "borrower" and existing and (row.get("payload") or {}).get("customer_onboarding_submitted"):
                 previous_payload = existing["payload"] or {}
                 identity_fields = ("full_name", "mobile", "email", "pan", "date_of_birth")

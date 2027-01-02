@@ -14,16 +14,19 @@ export function readSection(form, code) {
 export function useEntryDraft(detail, request, setDetail, onError, changeReason) {
   const pending = useRef(new Map());
   const queue = useRef(Promise.resolve());
+  const manual = useRef(new Map());
   const [message, setMessage] = useState('');
   const id = detail?.id;
   useEffect(() => {
     setMessage('');
+    manual.current.clear();
     const jobs = pending.current;
     return () => { for (const job of jobs.values()) job.run(); };
   }, [id]);
   function schedule(code, payload) {
     if (!id || detail.sales_locked) return;
     clearTimeout(pending.current.get(code)?.timer);
+    if(detail.customer_edit_otp_mode&&detail.customer_edit_otp_mode!=='OFF'){pending.current.delete(code);manual.current.set(id+':'+code,payload);setMessage('Save changes manually in customer OTP test mode.');return;}
     if (detail.sections?.some(s=>s.section_code===code&&Object.keys(s.payload||{}).length) && !changeReason?.trim()) {pending.current.delete(code);setMessage("Enter a reason and save your changes.");return;}
     setMessage('Saving…');
     const run = () => {
@@ -52,5 +55,5 @@ export function useEntryDraft(detail, request, setDetail, onError, changeReason)
     for (const job of pending.current.values()) job.run();
     return queue.current;
   }
-  return {schedule,flush,message,setMessage};
+  return {schedule,flush,message,setMessage,manualSection:code=>manual.current.get(id+':'+code),clearManual:code=>manual.current.delete(id+':'+code),hasManual:()=>[...manual.current.keys()].some(key=>key.startsWith(id+':'))};
 }

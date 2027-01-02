@@ -2633,3 +2633,25 @@ code-base blobs were verified against the development branch before publishing.
   history at 390, 680, 1015, 1366 and 1920px. Production build passed
   (existing bundle-size warning). Windows/live MySQL acceptance pending.
   No production deployment.
+
+### 2027-01-02 — Compact case access and optional correction test OTP (UI-20)
+
+- Removed the read-only banner in favor of a top-right floating eye
+  button with hover/focus detail and a popup; notification toast has
+  clearance. Removed common application tabs from Credit and retained
+  authorized inspection in Application, Pre-Ops and Pre-Sanction.
+  Raise query now has a stable outlined background and small hover scale.
+- Confirmed with user: OTP only for edits to saved customer data, not first
+  entry. Added opt-in `CUSTOMER_EDIT_TEST_OTP` for explicit synthetic-data
+  development/test environments; backend gate runs before writes, not
+  instead of RBAC/assignment/term locks. Intake manual drafts stay in
+  memory while switching tabs in test mode. No real SMS integration;
+  production verification remains pending, unset configuration preserves
+  existing authorization and saves.
+- Final frontend verification: 342 Vitest tests / 55 files, build passed
+  (existing bundle-size warning), 59 Playwright fixture tests passed,
+  4 live MySQL tests skipped. Backend: 561 tests and 8 subtests passed
+  with repository-root PYTHONPATH. Verified cancel/wrong/correct OTP,
+  absence of OTP from saved section payload, eye indicator and query hover.
+  Windows/live MySQL and real customer OTP provider acceptance pending.
+  No production deployment.

@@ -1,5 +1,6 @@
 import CaseQueryPopup from './CaseQueryPopup.jsx';
 import CaseHistoryPopup from './CaseHistoryPopup.jsx';
+import {requiresCustomerEditOtp,useCustomerEditOtp} from './CustomerEditOtp.jsx';
 import {caseStageAccess,caseRolesForBranch} from './caseStageAccess.js';
 import CaseStepTabs from './CaseStepTabs.jsx';
 import {GuardedAction} from './WorkflowUI.jsx';
@@ -72,6 +73,7 @@ export default function ApplicationStage({request, branch, session, onBranchChan
   const [requestedTab,changeTab]=useState('Summary');
   const [queryPopup,setQueryPopup]=useState(false);
   const [historyPopup,setHistoryPopup]=useState(false);
+  const customerEditOtp=useCustomerEditOtp(activeCase);
   useEffect(()=>{setQueryPopup(false);setHistoryPopup(false);},[activeCase]);
   const intakeAccess=caseStageAccess(detail?.stage||'Application',caseRolesForBranch(session,detail?.branch_id??selectedBranch));
   const tab=detail&&!intakeAccess.data&&requestedTab!=='Query'?'Unavailable':requestedTab;
@@ -197,6 +199,13 @@ export default function ApplicationStage({request, branch, session, onBranchChan
   async function completeCustomer() {
     setSelectedWorkflowStep('Application Entry');setTab('Borrower');await loadCase(activeCase);await loadLeads();
   }
+  async function correctionOtp(code,payload){
+    const previous=detail?.sections?.find(item=>item.section_code===code)?.payload||{};
+    if(!requiresCustomerEditOtp(detail,code,previous,payload))return {};
+    if(detail.customer_edit_otp_mode!=='TEST')throw new Error('Customer OTP verification is not configured.');
+    const otp=await customerEditOtp.ask();
+    return otp===null?null:{customer_otp:otp};
+  }
   async function saveSection(event,code) {
     event.preventDefault();setBusy(true);setError('');setFieldErrors({});
     const form=event.currentTarget;
@@ -208,7 +217,7 @@ export default function ApplicationStage({request, branch, session, onBranchChan
       if(payload.communication_channels?.length===0)errors.communication_channels='Choose at least one communication channel.';
       if(Object.keys(errors).length){setBusy(false);setFieldErrors(errors);setError(applicationErrorToast(errors));const first=Object.keys(errors)[0];window.setTimeout(()=>form.querySelector(`[name="${CSS.escape(first)}"]`)?.focus(),0);return;}
     }
-    try {await drafts.flush(code);await request('/los/application/cases/'+activeCase+'/sections/'+code,{payload,completion_status,change_reason:changeReason},'PUT');setNotice(completion_status==='COMPLETE'?'Tab completed.':'Draft saved.');await loadCase(activeCase,true);drafts.setMessage('Saved '+new Date().toTimeString().slice(0,5));}
+    try {const otp=await correctionOtp(code,payload);if(otp===null)return;await drafts.flush(code);await request('/los/application/cases/'+activeCase+'/sections/'+code,{payload,completion_status,change_reason:changeReason,...otp},'PUT');drafts.clearManual(code);setNotice(completion_status==='COMPLETE'?'Tab completed.':'Draft saved.');await loadCase(activeCase,true);drafts.setMessage('Saved '+new Date().toTimeString().slice(0,5));}
     catch(e){const mapped=mapApplicationFieldErrors(e);setFieldErrors(mapped);setError(Object.keys(mapped).length?applicationErrorToast(mapped):e.message);const first=Object.keys(mapped)[0];if(first)window.setTimeout(()=>form.querySelector(`[name="${CSS.escape(first)}"]`)?.focus(),0);}finally{setBusy(false);}
   }
   async function saveParties(event){
@@ -223,7 +232,7 @@ export default function ApplicationStage({request, branch, session, onBranchChan
     if(Object.keys(invalid).length){setFieldErrors(invalid);setError(applicationErrorToast(invalid));return;}
     const parties=partyDraft.map(item=>({...item,full_name:item.full_name.trim()}));
     setBusy(true);setError('');setFieldErrors({});
-    try{await drafts.flush('co_applicants_guarantors');await request('/los/application/cases/'+activeCase+'/sections/co_applicants_guarantors',{payload:{parties},completion_status,change_reason:changeReason},'PUT');setNotice(completion_status==='COMPLETE'?'Party details saved.':'Party draft saved.');await loadCase(activeCase,true);drafts.setMessage('Saved '+new Date().toTimeString().slice(0,5));}
+    try{const otp=await correctionOtp('co_applicants_guarantors',{parties});if(otp===null)return;await drafts.flush('co_applicants_guarantors');await request('/los/application/cases/'+activeCase+'/sections/co_applicants_guarantors',{payload:{parties},completion_status,change_reason:changeReason,...otp},'PUT');setNotice(completion_status==='COMPLETE'?'Party details saved.':'Party draft saved.');await loadCase(activeCase,true);drafts.setMessage('Saved '+new Date().toTimeString().slice(0,5));}
     catch(e){const mapped=mapApplicationFieldErrors(e);setFieldErrors(mapped);setError(Object.keys(mapped).length?applicationErrorToast(mapped):e.message);const first=Object.keys(mapped)[0];if(first)window.setTimeout(()=>form.querySelector(`[name="${CSS.escape(first)}"]`)?.focus(),0);}finally{setBusy(false);}
   }
   function updateParty(index,key,value){setPartyDraft(current=>current.map((party,partyIndex)=>partyIndex===index?{...party,[key]:value}:party));}
@@ -263,12 +272,13 @@ export default function ApplicationStage({request, branch, session, onBranchChan
     } catch(e){const mapped=mapApplicationFieldErrors(e);setFieldErrors(mapped);const detail=e.responseData?.detail||{};const perPhoto=[...(detail.photo_errors||[]),...(detail.missing_photo_types||[]).map((type,index)=>({index,field:'photo_type',message:`Add a photo for ${String(type).replaceAll('_',' ')}.`}))];setPhotoErrors(perPhoto);setError(Object.keys(mapped).length?applicationErrorToast(mapped):e.message||'PSR photo upload failed. Please retry.');const first=Object.keys(mapped)[0];if(first)window.setTimeout(()=>form.querySelector(`[name="${CSS.escape(first)}"]`)?.focus(),0);}finally{setBusy(false);}
   }
   async function submitSales() {
+    if(drafts.hasManual()){setError('Save the pending customer data changes before Sales Submission.');return;}
     setBusy(true);setError('');
     try {await drafts.flush();const result=await request('/los/application/cases/'+activeCase+'/submit',{},'POST');setNotice('Submitted to '+result.stage+' · '+result.status+'.');await loadCase(activeCase);await loadLeads();}
     catch(e){reportFields(e);}finally{setBusy(false);}
   }
   function renderFields(fields,sectionCode,title) {
-    const saved=detail?.sections?.find(x=>x.section_code===sectionCode)?.payload||{};
+    const saved={...(detail?.sections?.find(x=>x.section_code===sectionCode)?.payload||{}),...(drafts.manualSection(sectionCode)||{})};
     const leadDefaults={full_name:detail?.customer_name,mobile:detail?.mobile,email:detail?.email,date_of_birth:detail?.date_of_birth,pan:detail?.pan};
     return <section className="panel entry application-stage-form"><div className="register-head"><div><h2>{title}</h2><small>Complete and save this tab to update the Application Entry step.</small>{sectionCode==='borrower'&&detail.payload?.customer_onboarding_submitted&&<small>Submitted customer identity is read-only. Request an authorised correction if needed.</small>}</div><span className="status-pill">{detail?.sections?.find(x=>x.section_code===sectionCode)?.completion_status||'Not started'}</span></div>
       <form key={activeCase+'-'+sectionCode} className="form-grid" noValidate onChange={event=>drafts.schedule(sectionCode,readSection(event.currentTarget,sectionCode))} onSubmit={event=>saveSection(event,sectionCode)}>{fields.map(([name,label,type])=>{const productField=(detail?.product_configuration?.fields||[]).find(field=>field.key==='employment_type');const productRequired=(detail?.product_configuration?.fields||[]).some(field=>field.required&&({employment_start_date:'employment_since',gross_monthly_salary:'gross_salary',net_monthly_salary:'net_salary'}[field.key]||field.key)===name);const options=name==='communication_language'?['English','Telugu']:name==='employment_type'?(productField?.options||[]):[];const required=(detail?.product_configuration?.application_stage?.sections?.[sectionCode]?.mandatory_fields||[]).includes(name)||productRequired;return <label key={name}>{label}{type==='select'?<select name={name} required={required} aria-invalid={Boolean(fieldErrors[name])} defaultValue={saved[name]??leadDefaults[name]??''}><option value="">Choose</option>{options.map(value=><option key={value} value={value}>{value}</option>)}</select>:type==='checkbox'?<input name={name} type="checkbox" value="true" required={required} aria-invalid={Boolean(fieldErrors[name])} defaultChecked={saved[name]===true||saved[name]==='true'}/>:type==='textarea'?<textarea name={name} required={required} aria-invalid={Boolean(fieldErrors[name])} defaultValue={saved[name]||'[]'} rows="3" placeholder='[{"bank_name":"...","account_last_four":"1234","salary_account":true}]'/>:<input name={name} type={type} required={required} readOnly={sectionCode==='borrower'&&detail.payload?.customer_onboarding_submitted&&['full_name','mobile','email','pan','date_of_birth'].includes(name)} min={type==='number'?'0':undefined} step={type==='number'?'any':undefined} aria-invalid={Boolean(fieldErrors[name])} defaultValue={saved[name]??leadDefaults[name]??''} onBlur={name.includes('pincode')?event=>lookupPincode(name,event.target.value):undefined} />}{fieldErrors[name]&&<small className="application-field-error">{fieldErrors[name]}</small>}{name.includes('pincode')&&draft[name+'_city']&&<small>{draft[name+'_city']}, {draft[name+'_state']}</small>}</label>})}<div className="form-actions"><button type="submit" value="DRAFT" disabled={busy}>Save draft</button><button className="accent" type="submit" value="COMPLETE" disabled={busy}>Complete tab</button></div></form>
@@ -488,6 +498,7 @@ export default function ApplicationStage({request, branch, session, onBranchChan
         {pendingQueries.length>0&&<p>Resolve {pendingQueries.length} pending queries in Query inbox before submission.</p>}
         {Boolean(detail.sales_locked)&&<p>Sales Submission is complete. Application details are read-only.</p>}
         {historyPopup&&<CaseHistoryPopup key={activeCase} timeline history={detail.timeline||[]} onClose={()=>setHistoryPopup(false)}/>}
+        {customerEditOtp.popup}
         {queryPopup&&<CaseQueryPopup key={activeCase} onClose={()=>setQueryPopup(false)}><ApplicationCaseQueries embedded readOnly={detail.sales_locked||!intakeAccess.operations} request={request} branch={detail.branch_id} number={detail.application_number} documents={detail.documents||[]} onChanged={async()=>{await drafts.flush();await loadCase(activeCase,true,true);}}/></CaseQueryPopup>}
         <fieldset className="entry-fields" disabled={detail.sales_locked||!intakeAccess.operations}>
         {tab==='Unavailable'&&<section className="panel" role="status"><h2>Application details</h2><p>This workspace is not available to your role.</p></section>}

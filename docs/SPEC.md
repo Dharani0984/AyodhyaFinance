@@ -1815,3 +1815,28 @@ the existing record values and matching counts, a bounded table scroll
 area, a compact empty state, and Escape/close with focus restoration.
 The configured intake Timeline permission remains unchanged, and the
 product-configuration read-only fallback retains its history access.
+
+#### Compact read-only access and customer correction test OTP (UI-20)
+The case-view-only notice uses a top-right floating eye action instead of a
+full-width banner. It does not replace existing section/step authorization
+or mandatory blockers. Hide it for the current authorized officer; expand
+the label on hover/focus and show the explanation on click. Credit is a
+workflow-step workspace; common application data tabs are visible only
+when inspecting Application, Pre-Ops or Pre-Sanction and the existing role
+permits inspection. Post-Ops and Credit staff can still inspect these
+earlier stages. The Raise query action uses a stable outlined style and
+gentle scale interaction instead of a filled hover background.
+
+Customer-data corrections on Application, Pre-Ops and Post-Ops section
+save routes support opt-in synthetic OTP testing. The backend validates
+the configured six-digit code before mutation, in addition to existing
+role, branch, assignment, change-reason, stage, and loan-term locks.
+First entry and unchanged saves do not require a test OTP. Set
+`CUSTOMER_EDIT_TEST_OTP` only in an explicit local/development/test
+environment with synthetic data. The value is never part of saved
+section payloads. If configured outside these environments, correction
+requests fail closed. When unset, the existing section permissions and
+save behavior remain unchanged. In mock mode, intake changes require an
+explicit save instead of background autosave; pending field drafts remain
+in memory while switching tabs. No SMS or genuine customer verification
+is implemented; a production OTP provider and policy are still required.

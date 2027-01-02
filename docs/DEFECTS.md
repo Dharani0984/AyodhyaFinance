@@ -911,3 +911,5 @@ published with this code update.
   Easebuzz/payout and Windows/MySQL are not verified. No UAT/prod deployment.
 
 | UI-19 | Medium | Application history navigated away from the current step; intake Timeline also replaced the active form. | Read-only history dialog from the tracker action, searchable existing records, compact empty state and preserved form/step/focus; no API or access changes. Windows/live MySQL acceptance pending. |
+
+| UI-20 | Medium | View-only access banner reserved workspace space, Credit displayed duplicate general application tabs, query hover filled the whole control. | Top-right eye overlay, stage-specific common tabs and stable outlined query hover. Separate explicit development/test-only customer edit OTP checks preserve existing role, assignment, and loan-term guards. Real customer OTP provider and live Windows/MySQL verification pending. |
