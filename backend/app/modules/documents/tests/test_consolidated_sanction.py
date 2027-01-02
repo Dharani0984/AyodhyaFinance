@@ -322,5 +322,95 @@ def test_fixed_generation_requires_release_without_template_master_fallback(monk
 
     monkeypatch.setattr(db, "database", unexpected)
     monkeypatch.setattr(db, "table", unexpected)
-    with pytest.raises(ValueError, match="final company-approved"):
+    context.update(insurance_election="OPT_IN", guarantor_required=True)
+    with pytest.raises(ValueError, match="final company-approved") as error:
         public.prepare_consolidated_sanction(context, "EN")
+    assert INSURANCE_CODE in str(error.value)
+    assert GUARANTEE_CODE in str(error.value)
+    assert AGREEMENT_CODES[-1] in str(error.value)
+
+
+def test_pack_reports_missing_data_across_sections():
+    context, rows = fixture()
+    rows[0]["html_body"] = "{{borrower.unknown_address}}"
+    rows[2]["html_body"] = "{{loan.unknown_term}}"
+    with pytest.raises(ValueError) as error:
+        fixed_pack_sections(context, rows, "EN")
+    message = str(error.value)
+    assert "borrower.unknown_address" in message
+    assert "loan.unknown_term" in message
+    assert AGREEMENT_CODES[0] in message and AGREEMENT_CODES[2] in message
+
+
+def test_release_preflight_reports_all_defects_without_issuing(tmp_path, capsys):
+    import json
+    from hashlib import sha256
+
+    from app.modules.documents.services.fixed_sanction_formats import (
+        load_release_formats,
+    )
+    from scripts.check_sanction_formats import main
+
+    root = tmp_path / "formats"
+    args = ["--root", str(root), "--insurance", "--guarantor"]
+    assert main(args) == 2
+    assert "LD-14: Missing approved source" in capsys.readouterr().out
+    directory = root / "EN"
+    directory.mkdir(parents=True)
+    content = b'<p data-source-review-only="">Review</p>'
+    (directory / "review.html").write_bytes(content)
+    entries = [
+        {"code": AGREEMENT_CODES[0], "file": "missing.html", "sha256": "no-file", "title": "Missing", "required_fields": []},
+        {"code": AGREEMENT_CODES[1], "file": "review.html", "sha256": sha256(content).hexdigest(),
+         "title": "Review only", "required_fields": []},
+    ]
+    manifest = directory / "manifest.json"
+    def write():
+        manifest.write_text(json.dumps({"version": 1, "approval_reference": "SYNTHETIC TEST", "sections": entries}),
+                            encoding="utf-8")
+    write()
+    with pytest.raises(ValueError) as error:
+        load_release_formats("EN", root)
+    message = str(error.value)
+    assert "listed source file is missing" in message
+    assert "review-only" in message
+    assert "LD-14: Approved section missing" in message
+    assert main(args) == 2
+    assert "review-only" in capsys.readouterr().out
+
+    # Successful source checks are distinct from applicable optional files.
+    content = b"<p>{{borrower.full_name}}</p>"
+    (directory / "approved.html").write_bytes(content)
+    entries[:] = [
+        {"code": code, "file": "approved.html", "sha256": sha256(content).hexdigest(),
+         "title": code, "required_fields": ["borrower.full_name"]}
+        for code in AGREEMENT_CODES
+    ]
+    write()
+    assert main(["--root", str(root)]) == 0
+    assert "Actual case data, legal approval" in capsys.readouterr().out
+    assert main(args) == 2
+    message = capsys.readouterr().out
+    assert f"{INSURANCE_CODE}: Missing approved source" in message
+    assert f"{GUARANTEE_CODE}: Missing approved source" in message
+
+
+@pytest.mark.parametrize("marker", ["[●]", "[ &#9679; ]", "[&bull;]"])
+def test_release_rejects_unmapped_word_placeholders(tmp_path, marker):
+    import json
+    from hashlib import sha256
+
+    from app.modules.documents.services.fixed_sanction_formats import (
+        load_release_formats,
+    )
+
+    directory = tmp_path / "EN"
+    directory.mkdir()
+    content = f"<p>Loan amount: {marker}</p>".encode()
+    (directory / "agreement.html").write_bytes(content)
+    entries = [{"code": code, "file": "agreement.html", "sha256": sha256(content).hexdigest(),
+                "title": code, "required_fields": []} for code in AGREEMENT_CODES]
+    (directory / "manifest.json").write_text(json.dumps(
+        {"version": 1, "approval_reference": "SYNTHETIC TEST", "sections": entries}), encoding="utf-8")
+    with pytest.raises(ValueError, match="Unmapped Word placeholders"):
+        load_release_formats("EN", tmp_path)

@@ -1789,3 +1789,18 @@ priority, next action and role information where applicable. Preserve
 authorized navigation and focus restoration. No full-width status row
 is reserved. Keep mandatory workflow prerequisites, read-only warnings,
 validation failures and actual action controls visible on the work screen.
+
+### Installed sanction format preflight (2027-01-02)
+
+The release-owned format loader reports all known missing/invalid legal
+sections in one blocked response, including missing source files, source hash
+mismatches, duplicate section codes, required metadata, review-only sources,
+unmapped Word bullet placeholders and insurer mapping/replica approval checks.
+It never returns partial approved content or falls back to template masters.
+Case readiness collects missing dynamic fields across applicable sections
+before final issuance. The read-only administrator command
+`python -m scripts.check_sanction_formats --language EN --insurance --guarantor`
+checks the installed English release including both conditional documents.
+Omit conditional flags for loans where they are not applicable; use TE for
+Telugu. This is a source integrity and coverage check, not legal approval,
+case readiness or vendor verification. No format files are synthesized.

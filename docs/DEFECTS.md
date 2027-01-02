@@ -893,3 +893,19 @@ published with this code update.
   The temporary synthetic test release is not an installed production format.
 
 | UI-18 | Medium | Compact status and guidance strips still occupied a full workspace row, duplicating step information and reducing room for forms/documents. | Shared floating circular status control expands on hover/focus and opens compact details on click. Credit through Disbursal status/TAT/guidance retained, active blockers remain visible; Windows/live MySQL acceptance pending. |
+
+### Sanction format preflight and unresolved source dependency (2027-01-02)
+
+- Fixed: release failures previously hid the particular missing/damaged
+  sections; case validation stopped on the first section. Diagnostics now
+  identify all known invalid sections and aggregate missing case field keys.
+- Fixed: approved-source loading now rejects local review-only HTML and
+  unmapped Word bullet placeholders (including HTML entity representations)
+  before it can be treated as a final source. The insurer PDF mapping and
+  replica approval are checked during release loading.
+- Blocked: the reviewed blank main Loan Agreement (LD-14, corresponding to
+  filled reference pages 38–72), company-approved mapped release files, and
+  corrected insurer-approved source remain unavailable. The local preflight
+  confirms no installed release; generation stays blocked rather than issuing
+  a customer sample or draft. Consolidated vendor signing completion, live
+  Easebuzz/payout and Windows/MySQL are not verified. No UAT/prod deployment.

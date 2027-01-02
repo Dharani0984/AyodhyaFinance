@@ -190,12 +190,24 @@ def prepare_consolidated_sanction(context, language, *, separate_kfs=False):
     """Use the same approved content and saved inputs for readiness and rendering."""
     from sqlalchemy import select
     from app.shared.db import database, table
-    from app.modules.documents.services.consolidated_sanction import fixed_pack_sections
+    from app.modules.documents.services.consolidated_sanction import (
+        AGREEMENT_CODES,
+        GUARANTEE_CODE,
+        INSURANCE_CODE,
+        fixed_pack_sections,
+    )
     from app.modules.documents.services.fixed_sanction_formats import load_release_formats
     from app.modules.documents.services.sanction_policy import merge_collected_values
     rows = load_release_formats(language)
     if rows is None:
-        raise ValueError("The final company-approved Personal / Employee Loan format is not installed. Ask the release administrator to install the reviewed blank Agreement and applicable Insurance formats; no template-master setup is required.")
+        required = list(AGREEMENT_CODES)
+        if context.get("guarantors") or context.get("guarantor") or context.get("guarantor_required"):
+            required.append(GUARANTEE_CODE)
+        if context.get("insurance_election") == "OPT_IN":
+            required.append(INSURANCE_CODE)
+        raise ValueError("The final company-approved Personal / Employee Loan format is not installed. "
+                         f"Missing {language} source sections: {', '.join(required)}. "
+                         "Ask the release administrator to install the reviewed blank formats; no template-master setup is required.")
     values = table("documents", "application_template_values")
     with database("documents").connect() as connection:
         collected = connection.execute(select(values.c.source, values.c.values_json).where(

@@ -5,7 +5,9 @@ customer sample, draft, or placeholder legal wording is shipped as a fallback.
 """
 import base64
 import json
+import re
 from hashlib import sha256
+from html import unescape
 from pathlib import Path
 
 from app.modules.documents.services.consolidated_sanction import (
@@ -14,68 +16,103 @@ from app.modules.documents.services.consolidated_sanction import (
     INSURANCE_CODE,
     PRODUCT,
 )
+from app.modules.documents.services.document_service import is_source_review
+from app.modules.documents.services.pdf_form import is_pdf_form, read_form
 
 FORMAT_ROOT = Path(__file__).resolve().parent.parent / "fixed_formats"
 CODES = {*AGREEMENT_CODES, GUARANTEE_CODE, INSURANCE_CODE}
+RELEASE_MESSAGE = "The company-approved loan format release is missing or invalid for this language."
+
+
+def _section_row(entry, language, version, approval, directory):
+    code = entry["code"]
+    filename, digest = entry["file"], entry["sha256"]
+    if (not isinstance(filename, str) or not filename or "/" in filename or "\\" in filename
+            or Path(filename).name != filename or filename in (".", "..")):
+        raise ValueError("Use a legal source file in the language release folder.")
+    path = directory / filename
+    if path.resolve().parent != directory.resolve():
+        raise ValueError("Use a legal source file in the language release folder.")
+    try:
+        content = path.read_bytes()
+    except OSError:
+        raise ValueError("The listed source file is missing or unreadable.") from None
+    if not content or len(content) > 3 * 1024 * 1024:
+        raise ValueError("The source must be nonempty and no larger than 3 MB.")
+    if sha256(content).hexdigest() != digest:
+        raise ValueError("The source file differs from its approved hash; restore or re-review it.")
+    fields, title = entry["required_fields"], entry["title"]
+    if (not isinstance(fields, list) or any(not isinstance(f, str) or not f.strip() for f in fields)
+            or not isinstance(title, str) or not title.strip()):
+        raise ValueError("Supply a title and a list of required data keys.")
+    config, html = {}, ""
+    if filename.endswith(".html"):
+        try:
+            html = content.decode("utf-8")
+        except UnicodeError:
+            raise ValueError("Save the approved HTML source in UTF-8.") from None
+        if code == INSURANCE_CODE:
+            config["insurer_replica_approved"] = entry.get("insurer_replica_approved") is True
+            if not config["insurer_replica_approved"]:
+                raise ValueError("Obtain insurer approval of the HTML replica or use the approved blank PDF form.")
+    elif code == INSURANCE_CODE and filename.endswith(".pdf"):
+        config = {"template_format": "PDF_FORM", "pdf_base64": base64.b64encode(content).decode("ascii"),
+                  "pdf_field_map": entry["pdf_field_map"]}
+    else:
+        raise ValueError("Use reviewed HTML for Agreement sections or an applicable insurer PDF form.")
+    identity = sha256(json.dumps({"entry": entry, "version": version, "approval": approval},
+                               sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
+    row = {"id": "fixed:" + identity, "version": version, "doc_code": code, "title": title,
+           "product_code": PRODUCT, "language": language, "stage": "PRE_DISBURSAL",
+           "approval_status": "APPROVED", "customer_facing": True, "include_in_pack": True,
+           "html_body": html, "condition_json": config, "required_fields": fields}
+    if is_source_review(row):
+        raise ValueError("This is a review-only source; the final approved legal format is required.")
+    if re.search(r"\[\s*[●•]\s*\]", unescape(html)):
+        raise ValueError("Unmapped Word placeholders remain. Replace each with its reviewed case data key before release.")
+    if is_pdf_form(row):
+        read_form(row)
+    return row
 
 
 def load_release_formats(language, root=None):
-    """Return approved release rows, or None only when no release has been installed.
-
-    Never fall back to DB rows for a partial, malformed or altered release.
-    The deployment/review process controls the release directory, not LOS users.
-    """
+    """Report every invalid section but never return a partial release."""
     if language not in {"EN", "TE"}:
         raise ValueError("Choose English or Telugu.")
     root = Path(root) if root is not None else FORMAT_ROOT
-    manifest_path = root / language / "manifest.json"
+    directory = root / language
+    manifest_path = directory / "manifest.json"
     if not root.exists():
         return None
     try:
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-        version = manifest["version"]
-        approval = manifest["approval_reference"]
-        entries = manifest["sections"]
-        if not isinstance(version, int) or version < 1 or not isinstance(approval, str) or not approval.strip():
+        version, approval, entries = manifest["version"], manifest["approval_reference"], manifest["sections"]
+        if type(version) is not int or version < 1 or not isinstance(approval, str) or not approval.strip():
             raise ValueError()
         if not isinstance(entries, list):
             raise TypeError()
-        rows, seen = [], set()
-        for entry in entries:
-            code, filename, digest = entry["code"], entry["file"], entry["sha256"]
-            if code not in CODES or code in seen or Path(filename).name != filename:
-                raise ValueError()
-            seen.add(code)
-            path = manifest_path.parent / filename
-            if path.resolve().parent != manifest_path.parent.resolve():
-                raise ValueError()
-            content = path.read_bytes()
-            if not content or len(content) > 3 * 1024 * 1024 or sha256(content).hexdigest() != digest:
-                raise ValueError()
-            fields = entry["required_fields"]
-            title = entry["title"]
-            if not isinstance(fields, list) or any(not isinstance(f, str) or not f.strip() for f in fields) or not isinstance(title, str) or not title.strip():
-                raise ValueError()
-            config = {}
-            html = ""
-            if filename.endswith(".html"):
-                html = content.decode("utf-8")
-                if code == INSURANCE_CODE:
-                    config["insurer_replica_approved"] = entry.get("insurer_replica_approved") is True
-            elif code == INSURANCE_CODE and filename.endswith(".pdf"):
-                config = {"template_format": "PDF_FORM", "pdf_base64": base64.b64encode(content).decode("ascii"),
-                          "pdf_field_map": entry["pdf_field_map"]}
-            else:
-                raise ValueError()
-            # Bind both source bytes and mapping/metadata to the issued section ID.
-            identity = sha256(json.dumps({"entry": entry, "version": version, "approval": approval},
-                                         sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
-            rows.append({"id": "fixed:" + identity, "version": version, "doc_code": code, "title": title,
-                         "product_code": PRODUCT, "language": language, "stage": "PRE_DISBURSAL",
-                         "approval_status": "APPROVED", "customer_facing": True, "include_in_pack": True,
-                         "html_body": html, "condition_json": config, "required_fields": fields})
-        if not set(AGREEMENT_CODES).issubset(seen):
-            raise ValueError()
-        return rows
     except (OSError, KeyError, TypeError, ValueError, AttributeError):
-        raise ValueError("The company-approved loan format release is missing or invalid for this language. Ask the release administrator to install the reviewed formats; do not configure product documents.") from None
+        raise ValueError(f"{RELEASE_MESSAGE} Install a valid manifest.json with a company approval reference, version and section list.") from None
+    rows, seen, issues = [], set(), []
+    for entry in entries:
+        code = entry.get("code") if isinstance(entry, dict) else None
+        if not isinstance(code, str) or code not in CODES:
+            issues.append("The manifest contains an unknown or missing section code.")
+            continue
+        if code in seen:
+            issues.append(f"{code}: Duplicate section.")
+            continue
+        seen.add(code)
+        try:
+            rows.append(_section_row(entry, language, version, approval, directory))
+        except ValueError as exc:
+            issues.append(f"{code}: {exc}")
+        except (OSError, KeyError, TypeError, AttributeError):
+            issues.append(f"{code}: Complete the required source and mapping metadata.")
+    for code in AGREEMENT_CODES:
+        if code not in seen:
+            issues.append(f"{code}: Approved section missing.")
+    if issues:
+        raise ValueError(f"{RELEASE_MESSAGE} " + " ".join(dict.fromkeys(issues)) +
+                         " Ask the release administrator to install the reviewed formats; do not configure product documents.")
+    return rows

@@ -2600,3 +2600,20 @@ code-base blobs were verified against the development branch before publishing.
   MySQL skips. Production build passed (existing bundle-size warning).
   Windows/live MySQL acceptance pending. Frontend-only change, no
   production deployment.
+
+### 2027-01-02 — Sanction format release diagnostics
+
+- Added read-only source preflight and grouped missing/invalid section and
+  case-data messages. Added guards for review-only and unmapped Word
+  placeholders; no legal source files or customer samples installed.
+- Actual preflight against this workspace: exit 2, every required English
+  agreement section plus conditional guarantor/insurance source absent.
+  The previously supplied filled reference has 72 pages, but the reviewed
+  blank LD-14 source corresponding to pages 38–72 remains outstanding.
+- Actual local regression: 553 backend tests and 8 subtests passed, including
+  28 focused consolidated format tests. Frontend snapshot incorporating
+  concurrent UI changes: 336 tests / 53 files passed, build passed (existing
+  bundle-size warning). Focused Ruff F401/F821 passed; full Ruff 619 findings.
+  Playwright: 1 stopped at browser launch, 13 not run. Windows/MySQL, actual
+  provider execution and real approved lending document generation remain
+  unverified. No UAT/prod deployment.

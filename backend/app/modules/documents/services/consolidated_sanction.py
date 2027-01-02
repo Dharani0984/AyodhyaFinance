@@ -57,6 +57,7 @@ def fixed_pack_sections(context, templates, language, *, separate_kfs=False):
     if guarantors:
         values["guarantor"] = guarantors[0]
     slots = {"agreement": []}
+    validation_messages = []
     for code in required:
         row = selected[code][1]
         if ((row.get("condition_json") or {}).get("active") is False
@@ -78,8 +79,10 @@ def fixed_pack_sections(context, templates, language, *, separate_kfs=False):
             template = dict(row, signers=[])
             failures = validate_document_pack(dict(context, template_values=section_values), [template])
             if failures:
-                raise ValueError("; ".join(failure["message"] for failure in failures))
+                validation_messages.extend(failure["message"] for failure in failures)
             slots.setdefault(slot, []).append((template, section_values))
+    if validation_messages:
+        raise ValueError("; ".join(dict.fromkeys(validation_messages)))
     return slots
 
 
