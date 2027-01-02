@@ -1856,3 +1856,15 @@ The correction request opens a dialog only when the server permits it.
 Supporting Documents shows all returned evidence, actual review status,
 upload date/time in IST and a direct action to select the existing authorized
 document preview. No new upload, review or download permissions are granted.
+
+#### Compact workflow position and read-only status (02 January 2027)
+
+Show the current workflow position once, in the stage tracker utility row
+beside Application history and Return to earlier step. A historical view
+still identifies the inspected step; fee details remain available through the
+existing compact popup. At narrow widths the utility controls may wrap.
+Do not duplicate the position as a full-width content strip. For a read-only
+Sanction/Post-Ops/QC/Disbursal step, retain the exact reason in the existing
+Step details indicator (hover, keyboard focus, or click/tap for a dialog),
+not a separate content panel. The case-level view-only eye, query blockers,
+terminal-case notice and all existing permissions remain unchanged.

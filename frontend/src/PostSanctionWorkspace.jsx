@@ -315,9 +315,10 @@ export default function PostSanctionWorkspace({request,applicationId,stage,step,
   const nextActionText=data?.open_query_count>0?'Clear outstanding queries before advancing.':nextActions[currentStep]||'Review the current workflow step.';
   const displayStepStatus=isOrder&&state.sanction&&!reviewed&&!state.sanction.customer_acceptance?'Pending Review':state.step_state?.[step]||(isCurrent?data?.status:'Not reached');
   const displayTat=state.tat_paused_by_query?'TAT paused: outstanding query':state.tat_configuration_required?'TAT unavailable: check branch working hours':state.tat_breached?'TAT breached':state.tat_due_at?`Due ${formatDate(state.tat_due_at)}`:'TAT tracked by policy';
+  const readOnlyReason=!closed&&!canAct&&!((isOrder||fixedScreen)&&canReview)&&data ? (requiresOwner&&!ownerMatches?'This case belongs to the assigned workflow owner. Resolve assignment or branch access with your allocation manager.':!isCurrent?'Complete the current step: '+data.sub_stage+'. This step is available for review only.':isSanction&&access&&!currentSanctionAllowed?'Your role does not have permission for this Sanction step.':'This action requires the configured branch role.') : '';
   if(!data)return <section className="panel post-sanction-workspace"><h2>{step}</h2>{error?<><p role="alert">{error}</p><button onClick={()=>{setError('');load();}}>Retry</button></>:'Loading workflow…'}</section>;
   return <div className="post-sanction-workspace">
-    <FloatingStepStatus key={applicationId+'-'+stage+'-'+step} step={step} status={displayStepStatus} tat={displayTat}
+    <FloatingStepStatus key={applicationId+'-'+stage+'-'+step} step={step} status={displayStepStatus} tat={displayTat} readOnlyReason={readOnlyReason}
       critical={Boolean(state.tat_breached||data.open_query_count>0)} attention={Boolean(state.tat_paused_by_query||state.tat_configuration_required)}>
       <dl className="case-info-details"><div><dt>Step status</dt><dd>{displayStepStatus}</dd></div><div><dt>TAT</dt><dd>{displayTat}</dd></div>
         {!closed&&activeRole&&<div><dt>Responsible role</dt><dd>{activeRole}</dd></div>}</dl>
@@ -335,7 +336,7 @@ export default function PostSanctionWorkspace({request,applicationId,stage,step,
     </section>}
     {(error||notice)&&<div className={error?'error-banner':'success-banner'} role="status">{error||notice}</div>}
     {closed&&<section className="panel"><strong>Case closed</strong><p className="muted-copy">This application is read-only after payout or a terminal decision.</p></section>}
-    {!closed&&!canAct&&!((isOrder||fixedScreen)&&canReview)&&<section className="panel"><strong>Read-only view</strong><p className="muted-copy">{requiresOwner&&!ownerMatches?'This case belongs to the assigned workflow owner. Resolve assignment or branch access with your allocation manager.':!isCurrent?'Complete the current step: '+data.sub_stage+'. This step is available for review only.':isSanction&&access&&!currentSanctionAllowed?'Your role does not have permission for this Sanction step.':'This action requires the configured branch role.'}</p></section>}
+
 
     {isSanction&&step!=='Customer Acceptance'&&<section className="panel entry"><h3>{state.sanction?'Issued sanction terms':'Final Credit-approved terms'}</h3>
       {terms?<><div className="form-grid"><label>Approved amount<input readOnly value={formatIndianAmount(terms.amount)}/></label><label>Annual interest rate (%)<input readOnly value={terms.annual_interest_rate??'—'}/></label><label>Tenure (months)<input readOnly value={terms.tenure_months??'—'}/></label>{state.sanction?.valid_until&&<label>Valid until<input readOnly value={state.sanction.valid_until}/></label>}</div><p className="muted-copy">Terms are read-only. Changes require an authorized return to Credit and fresh approval.</p></>:<p role="alert">{data.approved_credit_error||'Final Credit Approval is required before sanction.'}</p>}

@@ -548,3 +548,12 @@ body:has(.case-view-only-status) .feedback-stack{top:108px}
 .customer-extra-details{grid-column:1/-1;min-width:0;border-top:1px solid var(--af-border);margin-top:3px}
 .customer-extra-details>summary{font-size:12px;font-weight:600;color:var(--af-text);padding:5px 0;cursor:pointer}
 .customer-extra-details>.section-fields{padding-top:5px}
+
+/* Keep the workflow position beside history/return, not in a second content row. */
+.app-shell .enterprise-horizontal.is-tracker .case-stage-current-position{grid-column:1;justify-self:end;min-width:0;max-width:100%}
+.app-shell .enterprise-horizontal.is-tracker .case-stage-current-position .workflow-position{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:4px 8px;margin:0;padding:2px 7px;min-height:24px;background:var(--af-section);border:0;border-inline-start:2px solid var(--af-orange);border-radius:4px;overflow-wrap:anywhere}
+.app-shell .case-stage-current-position .workflow-position-actions{margin:0}
+.app-shell .case-stage-current-position .workflow-position-inspected{border-block-start:0;padding-block-start:0}
+.floating-step-access{padding:8px;background:var(--af-section);border-radius:5px;overflow-wrap:anywhere}
+.floating-step-access p{margin:4px 0 0}
+@media(max-width:680px){.app-shell .enterprise-horizontal.is-tracker .case-stage-current-position{grid-column:1/-1;justify-self:stretch}.app-shell .enterprise-horizontal.is-tracker .case-stage-current-position .workflow-position{justify-content:flex-start}}

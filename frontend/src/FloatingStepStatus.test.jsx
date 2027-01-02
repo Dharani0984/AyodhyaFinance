@@ -27,3 +27,17 @@ describe('FloatingStepStatus',()=>{
     expect(button.classList.contains('tone-neutral')).toBe(true);
   });
 });
+
+it('keeps read-only reasons in the compact indicator and its accessible details dialog',()=>{
+  const reason='Only the assigned workflow owner can act.';
+  render(<FloatingStepStatus step="Customer Acceptance" status="In Progress" readOnlyReason={reason}/>);
+  const trigger=screen.getByRole('button',{name:'Step details'});
+  expect(document.getElementById(trigger.getAttribute('aria-describedby')).textContent).toContain(reason);
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(screen.getByText('Read-only view').closest('.floating-step-preview')).toBeTruthy();
+  fireEvent.click(trigger);
+  const dialog=screen.getByRole('dialog',{name:'Customer Acceptance · Details'});
+  expect(dialog.textContent).toContain(reason);
+  fireEvent.click(screen.getByRole('button',{name:'Close details'}));
+  expect(screen.queryByRole('dialog')).toBeNull();
+});

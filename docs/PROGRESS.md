@@ -2677,3 +2677,21 @@ code-base blobs were verified against the development branch before publishing.
   1920 and 390 px, alongside the existing multi-viewport reference test.
   No backend/API/schema changes or production deployments. Existing Windows
   database and exact visual acceptance remain to be checked by the user.
+
+### 02 January 2027 — Compact case header and step access guidance
+
+- Moved the current/inspected workflow position into the stage tracker utility
+  row, preserving history, return and fee details. Removed the redundant
+  content strip and moved the exact read-only step reason into Step details.
+- No backend flow, role, assignment, maker-checker or document changes.
+- Frontend unit suite: 344 passed; production build passed. Focused Playwright
+  case detail and post-sanction suites: 25 passed (includes 1366, 1536, 1920 px
+  and smaller widths). Browser tests use synthetic API fixtures, not a live
+  MySQL database or provider credentials.
+- The LD-14 review extracted privately from the supplied filled agreement
+  is not an approved released format. No sample customer information or
+  review source is committed. Source-field mapping and reviewed release
+  installation remain separate work; readiness checks must not be bypassed.
+- Full regression: backend 561 passed (8 subtests); full Playwright 60 passed,
+  4 skipped (live MySQL fixtures). Ruff full baseline reports 614 findings;
+  undefined-name check passes. No new Python code in this UI-only change.

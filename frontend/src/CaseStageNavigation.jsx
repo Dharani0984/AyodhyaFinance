@@ -26,7 +26,7 @@ function ReturnCaseDialog({children, onCancel, busy, triggerRef}) {
   </dialog>;
 }
 
-export default function CaseStageNavigation({items = [], activeId, permissions = [], employeeKey = 'guest', horizontal = false, canReturn = false, onReturn}) {
+export default function CaseStageNavigation({items = [], activeId, permissions = [], employeeKey = 'guest', horizontal = false, position, canReturn = false, onReturn}) {
   const storageKey = `ayodhya-case-stage-panel:${employeeKey}`;
   const [collapsed, setCollapsed] = useState(() => safeRead(storageKey, horizontal || stageNavigationDefaultCollapsed()));
   const [narrowViewport, setNarrowViewport] = useState(() => typeof window !== 'undefined' && window.innerWidth <= 1024);
@@ -116,6 +116,7 @@ export default function CaseStageNavigation({items = [], activeId, permissions =
         </div>;
       })}
     </nav> : <AccordionSidebar items={items} ariaLabel="Case workflow stages" defaultOpenId={visible.find(item => item.status === 'current')?.id} activeId={activeId} permissions={permissions} className="case-workflow-accordion" onToggleCollapsed={modeToggle} collapsed={false}/>}
+    {horizontal&&position&&<div className="case-stage-current-position">{position}</div>}
     {(narrowViewport||horizontal&&trackerMode)&&historyItem&&<button type="button" className="case-stage-history text-button" aria-current={!historyItem.dialog&&historyItem.active?'page':undefined} aria-haspopup={historyItem.dialog?'dialog':undefined} aria-expanded={historyItem.dialog?Boolean(historyItem.active):undefined} onClick={()=>{if(historyItem.onSelect?.()!==false)setFlyoutId(null);}}><History size={15} aria-hidden="true"/>{historyItem.label}</button>}
     {canReturn&&<><div className="case-return-action" ref={returnTriggerRef}>
       <ExplainedAction type="button" className="text-button" reason={!returnTargets.length?'There is no earlier workflow step to return to.':undefined} aria-label="Return to an earlier step" aria-haspopup="dialog" title="Return to an earlier step" onClick={()=>{setReturnError('');setShowReturnForm(true);}}>{trackerMode?<><RotateCcw size={16}/>{horizontal&&<span>Return to earlier step</span>}</>:"Return to an earlier step"}</ExplainedAction>

@@ -915,3 +915,12 @@ published with this code update.
 | UI-20 | Medium | View-only access banner reserved workspace space, Credit displayed duplicate general application tabs, query hover filled the whole control. | Top-right eye overlay, stage-specific common tabs and stable outlined query hover. Separate explicit development/test-only customer edit OTP checks preserve existing role, assignment, and loan-term guards. Real customer OTP provider and live Windows/MySQL verification pending. |
 
 | UI-21 | Medium | Historical Pre-Ops customer view lacked the reference readiness column; disabled edit controls, duplicate identity text, oversized address fields and truncated evidence list consumed space. | Compact Customer Details, disclosed read-only address/identity fields, permission-gated correction dialog, existing application-readiness sidebar and complete compact document table with direct preview and IST timestamps. Live Windows/MySQL visual acceptance pending. |
+
+### Compact case workflow layout (02 January 2027)
+
+Fixed duplicate workflow-position row and oversized read-only explanation
+in the operational workspace. The existing step indicator now exposes the
+specific reason without consuming a separate section. No authorization,
+workflow state, fee snapshot or signed-document data is changed. Browser
+regression exercises compact navigation, history and return controls at
+mobile and desktop viewport sizes.

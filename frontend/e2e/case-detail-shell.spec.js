@@ -160,6 +160,14 @@ test('mobile case stage tracker and detail remain inside the viewport',async({pa
   for(const [width,height] of [[390,844],[680,900],[1024,768]]){
     await page.setViewportSize({width,height});
     await expect(tracker).toBeVisible();
+    const position=page.getByRole('region',{name:'Current workflow position'});
+    await expect(position).toHaveCount(1);
+    await expect(page.locator('.case-stage-current-position').getByRole('region',{name:'Current workflow position'})).toBeVisible();
+    await expect(page.locator('.application-detail-content .workflow-position')).toHaveCount(0);
+    if(width>=1366){
+      const historyAction=page.getByRole('button',{name:'Application history',exact:true});
+      await expect.poll(async()=>{const p=await position.boundingBox(),h=await historyAction.boundingBox();return !!p&&!!h&&p.x+p.width<=h.x+1&&p.y<h.y+h.height&&h.y<p.y+p.height;}).toBeTruthy();
+    }
     const nodes=tracker.locator('.case-stage-node');
     await expect(nodes).toHaveCount(8);
     await expect.poll(()=>tracker.evaluate(el=>{
