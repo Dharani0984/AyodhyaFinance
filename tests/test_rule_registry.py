@@ -208,3 +208,28 @@ def test_kyc_check_registry_rules_require_each_saved_result():
 def test_pan_and_pan_number_metadata_preserves_existing_field_targets():
     assert FIELD_METADATA["pan"] == ("Borrower", "field-pan")
     assert FIELD_METADATA["pan_number"] == ("Borrower", "field-pan_number")
+
+
+@pytest.mark.parametrize("value,expected", [
+    ("Yes", True), ("YES", True), (" yes ", True), (True, True), ("true", True), ("1", True), (1, True),
+    ("No", False), (False, False), ("false", False), (0, False), ("0", False),
+    ("", False), (" ", False), (None, False), ("unknown", False), (2, False), ([], False),
+])
+def test_salary_account_section_save_and_stage_gate_agree(value, expected):
+    from app.shared.rule_registry import missing_required_fields, section_validation_rule
+
+    config = {"application_stage": {
+        "mandatory_sections": ["employment_income"],
+        "sections": {"employment_income": {
+            "mandatory_fields": ["salary_account"], "must_be_true_fields": ["salary_account"]
+        }}
+    }}
+    payload = {"salary_account": value}
+    rule = section_validation_rule(config, "employment_income")
+    # Both section save endpoints and the application completion gate use
+    # these checks. A false or missing flag must never complete the stage.
+    assert missing_required_fields(rule, payload) == ([] if expected else ["salary_account"])
+    readiness = evaluate_application_rules(config, sections={
+        "employment_income": {"payload": payload, "completion_status": "COMPLETE"}
+    })
+    assert readiness["ready"] is expected

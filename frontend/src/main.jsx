@@ -1,3 +1,4 @@
+import {salaryAccountChoice, salaryAccountSaveValue} from './salaryAccount.js';
 import StageMovePanel from './StageMovePanel.jsx';
 import CaseQueryPopup from './CaseQueryPopup.jsx';
 import {queryRoles,queryRoleLabel} from './queryRoles.js';
@@ -1285,6 +1286,7 @@ function App() {
       }
     }
     if(code==='employment_income'){
+      payload.salary_account=salaryAccountSaveValue(payload.salary_account,sections[code]?.payload?.salary_account);
       setFieldErrors({});
       if(completion_status==='COMPLETE'){
         const missing=REQUIRED_EMPLOYMENT_FIELDS.filter(key=>!String(payload[key]??'').trim());
@@ -1292,6 +1294,11 @@ function App() {
           const errors=Object.fromEntries(missing.map(key=>[key,`${EMPLOYMENT_FIELD_LABELS[key].label} is required.`]));
           setFieldErrors(errors);
           window.setTimeout(()=>document.getElementById(`field-${missing[0]}`)?.focus(),100);
+          return;
+        }
+        if(salaryAccountChoice(payload.salary_account)!=='Yes'){
+          setFieldErrors({salary_account:'A salary bank account must be available to complete this section.'});
+          window.setTimeout(()=>document.getElementById('field-salary_account')?.focus(),100);
           return;
         }
       }
@@ -1636,7 +1643,7 @@ function App() {
               <form className="form-grid section-fields" noValidate onSubmit={event=>saveSection(event,employmentCode)}>
                 {employmentFields.map(([key,label,type,choices])=>{
                   const initial=employmentSaved[key]??product[productAlias[key]||key]??(key==='employment_type'&&product.employment_type?'Salaried':'');
-                  const value=sectionDraft[key]??initial??'';const fieldId='field-'+key;const fieldError=fieldErrors[key];
+                  const rawValue=sectionDraft[key]??initial??'';const value=key==='salary_account'?salaryAccountChoice(rawValue):rawValue;const fieldId='field-'+key;const fieldError=fieldErrors[key];
                   const mandatory=REQUIRED_EMPLOYMENT_FIELDS.includes(key);
                   const clearFieldError=()=>setFieldErrors(current=>{const next={...current};delete next[key];return next;});
                   return <label className={fieldError?'field-has-error':''} key={key} htmlFor={fieldId}>{label}{type==='select'?<select id={fieldId} name={key} required={mandatory} disabled={!employmentAccess.editable} aria-invalid={Boolean(fieldError)} aria-describedby={fieldError?`${fieldId}-error`:undefined} value={value} onChange={event=>{setSectionDraft({...sectionDraft,[key]:event.target.value});clearFieldError();}}><option value="">Choose</option>{(choices||[]).map(choice=><option key={choice} value={choice}>{choice}</option>)}</select>:<input id={fieldId} name={key} type={type} required={mandatory} disabled={!employmentAccess.editable} aria-invalid={Boolean(fieldError)} aria-describedby={fieldError?`${fieldId}-error`:undefined} min={type==='number'?'0':undefined} step={type==='number'?'any':undefined} value={value} onChange={event=>{setSectionDraft({...sectionDraft,[key]:event.target.value});clearFieldError();}}/>}{fieldError&&<small id={`${fieldId}-error`} className="field-error" role="alert">{fieldError}</small>}</label>;

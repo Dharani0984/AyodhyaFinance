@@ -292,3 +292,61 @@ def test_credit_edit_and_upload_http(scenario, monkeypatch, tmp_path):
     assert result.json()["review_status"] == "PENDING"
     assert len(list(tmp_path.rglob("*.pdf"))) == 1
     assert connection.scalar(sa.select(sa.func.count()).select_from(tables["case_data_changes"])) == 2
+
+
+def test_preops_employment_complete_accepts_yes_and_rejects_no(scenario, monkeypatch):
+    """Regression: Yes in the Financial dropdown must complete the returned case's section."""
+    from contextlib import nullcontext
+    from fastapi.testclient import TestClient
+    from app.modules.los.tests.test_legacy_case_product_availability import isolated_case_api
+
+    connection, tables = scenario
+    connection.execute(tables["los_summary"].update().values(
+        stage="Pre-Ops", sub_stage="Document Scrutiny", status="Submitted"))
+    config = {"application_stage": {"mandatory_sections": ["employment_income"],
+        "sections": {"employment_income": {
+            "mandatory_fields": ["salary_account"], "must_be_true_fields": ["salary_account"]
+        }}}}
+    payroll = {"employer_name": "Test employer", "employer_type": "Private", "designation": "Manager",
+        "employment_since": "2022-01-31", "employee_id": "TEST001", "employment_type": "Salaried",
+        "gross_salary": "50000", "net_salary": "48000", "salary_bank_name": "Test bank",
+        "salary_account": "Yes"}
+    sections = tables["application_sections"]
+    connection.execute(sections.insert().values(application_id=900, section_code="employment_income",
+        payload=payroll, completion_status="DRAFT", updated_by=5, updated_at=datetime(2026, 12, 1)))
+
+    class FixtureDatabase:
+        def begin(self):
+            return nullcontext(connection)
+
+    api = isolated_case_api(monkeypatch)
+    api.app.dependency_overrides[api.actor] = lambda: 5
+    monkeypatch.setattr(api, "table", lambda _, name: tables[name])
+    monkeypatch.setattr(api, "database", lambda _: FixtureDatabase())
+    monkeypatch.setattr(api, "los_role_codes", lambda *_: {"PREOPS"})
+    monkeypatch.setattr(api, "los_branch_access", lambda *_: {"code": "PREOPS"})
+    monkeypatch.setattr(service, "allocate_return", lambda *_: None)
+    monkeypatch.delenv("CUSTOMER_EDIT_TEST_OTP", raising=False)
+
+    def detail(*_):
+        current = dict(connection.execute(sa.select(tables["los_summary"])).mappings().one())
+        stored = connection.scalar(sa.select(sections.c.payload).where(sections.c.section_code == "employment_income"))
+        return current | {"id": 900, "configuration": config, "credit_terms_locked": True,
+                          "sections": {"employment_income": stored}}
+
+    monkeypatch.setattr(api, "case_detail", detail)
+    client = TestClient(api.app)
+    url = "/api/branches/1/cases/CORRECTION-900/sections/employment_income"
+    for invalid in ("No", "", False, None, "unknown"):
+        response = client.put(url, json={"payload": payroll | {"salary_account": invalid},
+                                         "completion_status": "COMPLETE", "change_reason": "Check account"})
+        assert response.status_code == 422, response.text
+        assert "Salary bank account available" in response.text
+        assert connection.scalar(sa.select(sections.c.completion_status)) == "DRAFT"
+    response = client.put(url, json={"payload": payroll, "completion_status": "COMPLETE",
+                                     "change_reason": "Complete verified data"})
+    assert response.status_code == 200, response.text
+    assert response.json()["completion_status"] == "COMPLETE"
+    assert response.json()["payload"]["salary_account"] == "Yes"
+    # Completing existing data is not a material change to approval evidence.
+    assert connection.scalar(sa.select(sa.func.count()).select_from(tables["case_data_changes"])) == 0

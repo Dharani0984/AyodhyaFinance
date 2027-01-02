@@ -20,7 +20,7 @@ from app.shared.api_errors import api_error_boundary
 from app.shared.security import password_hash
 from ayodhya.product_field_validation import validate_product_fields
 from app.modules.los.services.rule_registry import (evaluate_application_rules,
-    missing_required_fields, section_validation_rule)
+    missing_required_fields, section_validation_rule, is_affirmative)
 from app.modules.los.services.application_section_access import can_resume_application_entry
 from app.modules.los.services import case_data_rework as rework
 from app.modules.los.services import customer_edit_otp, stage_move
@@ -1476,7 +1476,7 @@ def save_application_section(branch: int, number: str, section_code: str,
                 raise HTTPException(422, f"Financial tab · {key.replace('_', ' ').title()} must be a number")
             if not amount.is_finite() or amount < 0:
                 raise HTTPException(422, f"Financial tab · {key.replace('_', ' ').title()} must be zero or greater")
-        if data.completion_status == "COMPLETE" and str(payload.get("salary_account", "")).lower() not in {"yes", "true", "1"}:
+        if data.completion_status == "COMPLETE" and not is_affirmative(payload.get("salary_account")):
             raise HTTPException(422, "Financial tab · Salary bank account is required")
         product_keys = {field.get("key") for field in (record.get("configuration") or {}).get("fields", [])
                         if isinstance(field, dict) and field.get("key")}

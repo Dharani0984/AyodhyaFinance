@@ -178,6 +178,11 @@ def build_application_rules(configuration):
     return rules
 
 
+def is_affirmative(value):
+    """Accept the affirmative values used by both LOS financial forms."""
+    return value in (True, 1) or (isinstance(value, str) and value.strip().casefold() in {"true", "1", "yes"})
+
+
 def _present(value):
     if isinstance(value, (list, tuple, set, dict)):
         return bool(value)
@@ -228,7 +233,7 @@ def evaluate_application_rules(configuration, product_fields=None, sections=None
             if done and rule.get("options"):
                 done = str(value) in {str(option) for option in rule["options"]}
             if done and rule.get("must_be_true"):
-                done = value in (True, 1, "1") or str(value).lower() == "true"
+                done = is_affirmative(value)
         elif kind == "section_complete":
             done = sections.get(rule["section_code"], {}).get("completion_status") == "COMPLETE"
         elif kind == "document_present":
@@ -308,8 +313,8 @@ def missing_required_fields(rule, payload):
     """Section save validator using the registry's required-value semantics."""
     missing = [key for key in rule.get("mandatory_fields", []) if not _present(payload.get(key))]
     missing.extend(key for key in rule.get("must_be_true_fields", [])
-                   if payload.get(key) not in (True, 1, "1") and str(payload.get(key)).lower() != "true")
-    return missing
+                   if not is_affirmative(payload.get(key)))
+    return list(dict.fromkeys(missing))
 
 
 def section_validation_rule(configuration, section_code, configured_rule=None):

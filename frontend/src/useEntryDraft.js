@@ -1,12 +1,14 @@
+import {salaryAccountSaveValue} from './salaryAccount.js';
 import {useEffect, useRef, useState} from 'react';
 
-export function readSection(form, code) {
+export function readSection(form, code, previous={}) {
   const data = new FormData(form);
   const payload = Object.fromEntries(data);
   if (code === 'communication') payload.communication_channels = data.getAll('communication_channels');
   for (const input of form.querySelectorAll('input[type=checkbox]')) {
     if (input.name !== 'communication_channels') payload[input.name] = input.checked;
   }
+  if(code==='employment_income'&&Object.hasOwn(payload,'salary_account'))payload.salary_account=salaryAccountSaveValue(payload.salary_account,previous?.salary_account);
   return payload;
 }
 
