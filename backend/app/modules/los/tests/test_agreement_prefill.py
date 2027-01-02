@@ -118,3 +118,46 @@ def test_generated_fields_resolve_but_unconfirmed_legal_terms_remain_blocked():
     assert rows["agreement.borrower_and_co_borrower_names"]["exists"]
     assert rows["agreement.borrower_and_co_borrower_names"]["table"] == "los.application_sections"
     assert not rows["agreement.execution_date"]["exists"]
+
+
+@pytest.mark.parametrize("amount,expected", [
+    ("200000", "Two Lakh"),
+    ("10000000.50", "One Crore and Fifty Paise"),
+    ("1234567.89", "Twelve Lakh Thirty Four Thousand Five Hundred Sixty Seven and Eighty Nine Paise"),
+    ("0.50", "Zero and Fifty Paise"),
+    ("0", None), ("-100", None), ("1.001", None), ("NaN", None), ("", None),
+])
+def test_amount_in_words_exact_indian_currency(amount, expected):
+    from app.modules.los.services.agreement_prefill import amount_in_words
+    assert amount_in_words(amount) == expected
+
+
+@pytest.mark.parametrize("value,expected", [
+    ("2027-01-02", "02-01-2027"),
+    ("2027-01-01T20:00:00", "02-01-2027"),
+    ("2027-01-01T20:00:00Z", "02-01-2027"),
+    ("2027-01-02T01:30:00+05:30", "02-01-2027"),
+    ("invalid", None), (None, None),
+])
+def test_saved_date_ist_only(value, expected):
+    from app.modules.los.services.agreement_prefill import document_date
+    assert document_date(value) == expected
+
+
+def test_schedule_interest_requires_reconciled_complete_rows():
+    from app.modules.los.services.agreement_prefill import scheduled_interest
+    rows = [{"payment": "110", "principal": "100", "interest": "10"},
+            {"payment": "105", "principal": "100", "interest": "5"}]
+    assert scheduled_interest({"schedule": rows, "total_repayment": "215"}, "200") == "15.00"
+    assert scheduled_interest({"schedule": rows, "total_repayment": "212"}, "200") is None
+    assert scheduled_interest({"schedule": rows, "total_repayment": "215"}, "201") is None
+    assert scheduled_interest({"schedule": [{"payment": "10", "principal": "10"}], "total_repayment": "10"}, "10") is None
+    assert scheduled_interest({"schedule": [{"payment": "10", "principal": "10", "interest": "9"}], "total_repayment": "10"}, "10") is None
+
+
+def test_fee_base_and_gst_share_the_validated_total():
+    fee = {"charges": [{"charge_code": "PROCESSING_FEE", "base": "100", "gst": "18", "total": "118"}]}
+    result = prefill(fee=fee, fee_locked=True)
+    assert result["processing_fee_base"] == "100.00"
+    assert result["processing_fee_gst"] == "18.00"
+    assert prefill(fee=fee, fee_locked=False)["processing_fee_base"] is None

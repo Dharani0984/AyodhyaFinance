@@ -936,3 +936,14 @@ mobile and desktop viewport sizes.
   data or legal source file is included here. Missing-source issuance and
   unresolved fields continue to block generation. Live Windows/MySQL and
   provider signing/payout remain unverified.
+
+### Sanction release mapping follow-up
+
+- Additional six case-backed document keys and private release-directory
+  support added. The previously missing fixed-format source is still a
+  release blocker; merely configuring a path does not approve a document.
+- Confirm consistent charging clauses across KFS, charges schedule and main
+  agreement; optional-party and future-use form wording, execution details,
+  repayment terms, insurance and final approval remain outside the verified
+  release. No source or customer data is committed. No data migration, signed
+  file change or maker-checker bypass.

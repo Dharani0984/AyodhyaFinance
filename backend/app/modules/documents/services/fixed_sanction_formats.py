@@ -5,6 +5,7 @@ customer sample, draft, or placeholder legal wording is shipped as a fallback.
 """
 import base64
 import json
+import os
 import re
 from hashlib import sha256
 from html import unescape
@@ -75,11 +76,25 @@ def _section_row(entry, language, version, approval, directory):
     return row
 
 
+def release_format_root():
+    """Allow a release administrator to keep approved legal assets outside Git.
+
+    No fallback to bundled content on a configured but missing private path.
+    """
+    configured = os.getenv("SANCTION_FORMATS_ROOT", "").strip()
+    if not configured:
+        return FORMAT_ROOT
+    root = Path(configured).expanduser()
+    if not root.is_absolute():
+        raise ValueError("Set SANCTION_FORMATS_ROOT to an absolute private release directory.")
+    return root
+
+
 def load_release_formats(language, root=None):
     """Report every invalid section but never return a partial release."""
     if language not in {"EN", "TE"}:
         raise ValueError("Choose English or Telugu.")
-    root = Path(root) if root is not None else FORMAT_ROOT
+    root = Path(root) if root is not None else release_format_root()
     directory = root / language
     manifest_path = directory / "manifest.json"
     if not root.exists():

@@ -126,7 +126,12 @@ def load_document_context(application_id, user_id):
         elected_plan_document_fields,
         get_application_election,
     )
-    from app.modules.los.services.agreement_prefill import agreement_prefill
+    from app.modules.los.services.agreement_prefill import (
+        agreement_prefill,
+        amount_in_words,
+        document_date,
+        scheduled_interest,
+    )
     from app.modules.los.services.post_sanction_rules import sanction_fee_is_locked
     from app.modules.product_policy.public import (
         calculate_schedule,
@@ -136,7 +141,7 @@ def load_document_context(application_id, user_id):
 
     apps, reqs, summary, products = (table("los", name) for name in (
         "application_details", "loan_requirement", "los_summary", "product_versions"))
-    stmt = select(apps, reqs, summary, products.c.product_code, products.c.sub_product_code,
+    stmt = select(apps, reqs, summary, apps.c.created_at.label("application_created_at"), products.c.product_code, products.c.sub_product_code,
         products.c.product_name, products.c.configuration.label("product_configuration")).select_from(
         apps.join(reqs, reqs.c.application_id == apps.c.id).join(summary, summary.c.application_id == apps.c.id)
         .join(products, products.c.id == reqs.c.product_version_id)).where(apps.c.id == application_id)
@@ -249,15 +254,18 @@ def load_document_context(application_id, user_id):
             validity_days = None
     values = {"application": {"application_number": record.get("application_number"), "id": application_id,
         "loan_account_number": loan_number, "customer_id": customer_number, "customer_number": customer_number,
-        "execution_state": execution_state, "purpose": record.get("purpose")}, "insurance": insurance_values,
+        "execution_state": execution_state, "purpose": record.get("purpose"),
+        "created_date": document_date(record.get("application_created_at"))}, "insurance": insurance_values,
         "company": _document_company_values(product),
         "nominee": application_nominee,
-        "borrower": borrower, "credit": {"sanction_validity_days": validity_days},
+        "borrower": borrower, "credit": {"sanction_validity_days": validity_days,
+          "sanction_approved_date": document_date(sanction.get("approved_at")) if sanction.get("approved_by") else None},
         "co_borrower": dict(co_borrower) if co_borrower else None,
         "guarantor": dict(guarantor) if guarantor else None, "approved_credit": {
             "amount": approved_amount, "tenure_months": approved_tenure,
+            "amount_in_words": amount_in_words(approved_amount),
             "annual_interest_rate": approved_rate, "emi": schedule.get("emi")},
-        "fee_breakup": fee, "schedule": schedule, "branch": {"name": record.get("branch_name")},
+        "fee_breakup": fee, "schedule": dict(schedule, total_interest=scheduled_interest(schedule, approved_amount)), "branch": {"name": record.get("branch_name")},
         "product": {"name": record.get("product_name")}}
     fee_locked = sanction_fee_is_locked(fee, sanction, product_fields)
     values["agreement"] = agreement_prefill(

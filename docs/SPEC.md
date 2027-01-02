@@ -1888,3 +1888,28 @@ basis, IRR and total repayable definitions, cooling-off and penal rates,
 grievance contact, jurisdiction, and opted-in insurance payment basis.
 These must not be inferred from a filled example. All release approval,
 readiness, snapshot, consent and signing checks are unchanged.
+
+### Sanction source mapping and private release installation
+
+The fixed format reader and source preflight now share the optional
+`SANCTION_FORMATS_ROOT` environment setting (absolute directory). With a
+configured private directory, no fallback to bundled files is allowed.
+The EN/TE manifest, approval reference, required section, source hash and
+review-marker checks are unchanged. The source remains an administrative
+release, not a product template configuration. Keep legal assets outside
+the public repository and do not install a draft.
+
+Additional reusable Word-section data keys: `application.created_date`
+(saved application timestamp), `credit.sanction_approved_date` (checker
+approval timestamp, not signing date), `approved_credit.amount_in_words`
+(exact Indian rupees/paise), `schedule.total_interest` (total scheduled
+payment minus approved principal with component reconciliation), and
+`agreement.processing_fee_base` / `agreement.processing_fee_gst` (same
+validated locked fee row). Recorded timestamps are displayed in IST.
+No legal execution date, policy rate, first EMI date or signature is
+inferred from an example.
+
+The source owner must reconcile inconsistent charging clauses between the
+Word and example agreement, decide which future-use forms from the Word
+set belong in the issuance pack, and approve conditional party clauses
+and the final insurer format. The review drafts must not be issued.

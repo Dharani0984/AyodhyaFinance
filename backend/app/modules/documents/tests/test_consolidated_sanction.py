@@ -414,3 +414,22 @@ def test_release_rejects_unmapped_word_placeholders(tmp_path, marker):
         {"version": 1, "approval_reference": "SYNTHETIC TEST", "sections": entries}), encoding="utf-8")
     with pytest.raises(ValueError, match="Unmapped Word placeholders"):
         load_release_formats("EN", tmp_path)
+
+
+def test_private_release_root_is_shared_without_fallback(monkeypatch, tmp_path):
+    from app.modules.documents.services import fixed_sanction_formats as formats
+
+    bundled = tmp_path / "bundled"
+    bundled.mkdir()
+    monkeypatch.setattr(formats, "FORMAT_ROOT", bundled)
+    private = tmp_path / "private_release"
+    monkeypatch.setenv("SANCTION_FORMATS_ROOT", str(private))
+    assert formats.release_format_root() == private
+    assert formats.load_release_formats("EN") is None
+    monkeypatch.setenv("SANCTION_FORMATS_ROOT", "relative/folder")
+    with pytest.raises(ValueError, match="absolute private"):
+        formats.load_release_formats("EN")
+    # An explicit CLI root still permits a source-only integrity check.
+    assert formats.load_release_formats("EN", private) is None
+    monkeypatch.delenv("SANCTION_FORMATS_ROOT")
+    assert formats.release_format_root() == bundled

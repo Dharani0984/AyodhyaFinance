@@ -11,6 +11,12 @@ def _present(value):
 
 
 _KNOWN_SOURCES = {
+    "application.created_date": ("los.application_details", "created_at displayed in IST"),
+    "credit.sanction_approved_date": ("los.post_sanction_workflow_state.sanction", "checker approved_at displayed in IST; not execution date"),
+    "approved_credit.amount_in_words": ("approved credit amount", "exact rupees and paise in Indian currency words"),
+    "schedule.total_interest": ("approved product-policy schedule", "scheduled payments minus approved principal, reconciled to rounded component rows"),
+    "agreement.processing_fee_base": ("locked sanction fee snapshot", "charges[PROCESSING_FEE].base"),
+    "agreement.processing_fee_gst": ("locked sanction fee snapshot", "charges[PROCESSING_FEE].gst"),
     "agreement.borrower_and_co_borrower_names": ("los.application_sections", "borrower and saved co-applicants; explicit absence checked"),
     "agreement.co_borrower_names": ("los.application_sections", "co_applicants_guarantors / legacy co_borrower"),
     "agreement.guarantor_names": ("los.application_sections", "co_applicants_guarantors / legacy guarantor"),

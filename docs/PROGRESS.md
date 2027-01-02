@@ -2737,3 +2737,30 @@ code-base blobs were verified against the development branch before publishing.
   could not launch in this executor because the installed Chromium launcher
   has no executable at /usr/lib/chromium/chromium. Visual acceptance on the
   Windows/local MySQL installation remains pending.
+
+### Sanction source mapping continuation
+
+- Six additional document keys from existing approved case/fee/schedule data
+  and an optional absolute private release directory. CLI and runtime use the
+  same setting, with no fallback to bundled files when configured. No SQL
+  migration and no generation/signature gate change.
+- Six blank Word sections mapped privately for 96 explicit placeholder
+  occurrences. Remaining marks include signature space, future-use forms,
+  conditional clauses and policy-dependent values. LD-14 and insurer release
+  are still not approved/installed. Private review artifacts are not committed.
+- Backend 604 passed (8 subtests, 28 warnings); focused mapping and release
+  tests 76 passed. Frontend 344 passed on rerun with 2 workers (first run had
+  one timeout); build passed with existing chunk warning. Playwright 60 passed,
+  4 skipped (live MySQL), covering the three desktop widths and smaller
+  viewports using synthetic fixtures. Ruff full 619 pre-existing findings;
+  changed/new helper checks and entire undefined-name check pass.
+- Actual company format generation, live MySQL, digital signing, real
+  disbursement and compliance/legal release remain unverified. Preflight
+  reports the missing required company release and exits 2 as expected.
+  No UAT/production or LMS deployment.
+- Concurrent development UI update was retained. Integrated frontend rerun:
+  348 unit tests passed, build passed. Focused browser regression on the
+  integrated checkout: 21 passed, 4 failed (document category selection,
+  preview close, supporting-document heading and fixed-signing visibility).
+  These failures need follow-up; the earlier 60/4 browser result is for
+  the previous UI baseline. No browser-complete claim on the new baseline.

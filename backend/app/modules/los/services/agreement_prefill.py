@@ -3,6 +3,7 @@
 This is only a value provider. Legal source release, signed document integrity,
 fee validation and approved terms remain enforced by the document service.
 """
+from datetime import UTC, date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 
 from app.modules.los.services.nominee import application_parties
@@ -70,7 +71,7 @@ def _party_names(payload, legacy, kind, required):
     return [] if explicit and not required else None
 
 
-def _processing_fee(fee, locked):
+def _processing_fee_parts(fee, locked):
     if not locked or not isinstance(fee, dict) or not isinstance(fee.get("charges"), list):
         return None
     charges = [row for row in fee["charges"] if isinstance(row, dict) and
@@ -82,7 +83,82 @@ def _processing_fee(fee, locked):
     base, gst, total = (_money(row.get(key)) for key in ("base", "gst", "total"))
     if None in (base, gst, total) or Decimal(base) + Decimal(gst) != Decimal(total):
         return None
-    return total
+    return {"base": base, "gst": gst, "total": total}
+
+
+def document_date(value):
+    """Format recorded dates in IST; naive timestamps are stored UTC. Never fabricate a date."""
+    if isinstance(value, date) and not isinstance(value, datetime):
+        return value.strftime("%d-%m-%Y")
+    try:
+        if isinstance(value, str) and len(value) == 10:
+            return date.fromisoformat(value).strftime("%d-%m-%Y")
+        stamp = value if isinstance(value, datetime) else datetime.fromisoformat(str(value))
+        if stamp.tzinfo is None:
+            stamp = stamp.replace(tzinfo=UTC)
+        return stamp.astimezone(timezone(timedelta(hours=5, minutes=30))).strftime("%d-%m-%Y")
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+_SMALL = ("Zero", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine",
+          "Ten", "Eleven", "Twelve", "Thirteen", "Fourteen", "Fifteen", "Sixteen", "Seventeen", "Eighteen", "Nineteen")
+_TENS = ("", "", "Twenty", "Thirty", "Forty", "Fifty", "Sixty", "Seventy", "Eighty", "Ninety")
+
+
+def _integer_words(number):
+    if number < 20:
+        return _SMALL[number]
+    if number < 100:
+        return _TENS[number // 10] + (" " + _SMALL[number % 10] if number % 10 else "")
+    for scale, label in ((10_000_000, "Crore"), (100_000, "Lakh"), (1000, "Thousand"), (100, "Hundred")):
+        if number >= scale:
+            quotient, remainder = divmod(number, scale)
+            return _integer_words(quotient) + " " + label + (" " + _integer_words(remainder) if remainder else "")
+    return None
+
+
+def amount_in_words(value):
+    """Indian currency words without the surrounding Rupees / only text of the source."""
+    amount = _money(value)
+    if amount is None or Decimal(amount) <= 0:
+        return None
+    whole, paise = (int(part) for part in amount.split("."))
+    return _integer_words(whole) + (" and " + _integer_words(paise) + " Paise" if paise else "")
+
+
+def scheduled_interest(schedule, approved_amount):
+    """Total paid minus approved principal; check rounded component totals."""
+    rows = schedule.get("schedule") if isinstance(schedule, dict) else None
+    if not isinstance(rows, list) or not rows or len(rows) > 1200:
+        return None
+    amount = _money(approved_amount)
+    if amount is None or Decimal(amount) <= 0:
+        return None
+    interest = Decimal(0)
+    principal_sum = Decimal(0)
+    payments = Decimal(0)
+    for row in rows:
+        if not isinstance(row, dict):
+            return None
+        parts = [_money(row.get(key)) for key in ("payment", "principal", "interest")]
+        if None in parts:
+            return None
+        payment, principal, row_interest = map(Decimal, parts)
+        # Individual rounded principal and interest can differ from payment by one paisa.
+        if abs(payment - principal - row_interest) > Decimal("0.01"):
+            return None
+        payments += payment
+        principal_sum += principal
+        interest += row_interest
+    total = _money(schedule.get("total_repayment"))
+    if total is None or payments != Decimal(total):
+        return None
+    expected_interest = payments - Decimal(amount)
+    tolerance = Decimal("0.005") * len(rows)
+    if abs(principal_sum - Decimal(amount)) > tolerance or abs(interest - expected_interest) > tolerance:
+        return None
+    return _money(expected_interest)
 
 
 def agreement_prefill(*, borrower, parties_payload, co_borrower, guarantor,
@@ -102,6 +178,7 @@ def agreement_prefill(*, borrower, parties_payload, co_borrower, guarantor,
     signer = config.get("company_authorized_signatory") or {}
     if not isinstance(signer, dict):
         signer = {}
+    fee_parts = _processing_fee_parts(fee, fee_locked) or {}
     values = {
         "borrower_and_co_borrower_names": (
             "; ".join([borrower_name, *co_names]) if borrower_name and co_names is not None else None
@@ -110,7 +187,9 @@ def agreement_prefill(*, borrower, parties_payload, co_borrower, guarantor,
         "guarantor_names": ("; ".join(guarantor_names) or "Not applicable") if guarantor_names is not None else None,
         "company_signatory_name": _text(signer.get("name")),
         "company_signatory_designation": _text(signer.get("designation")),
-        "processing_fee_including_gst": _processing_fee(fee, fee_locked),
+        "processing_fee_including_gst": fee_parts.get("total"),
+        "processing_fee_base": fee_parts.get("base"),
+        "processing_fee_gst": fee_parts.get("gst"),
     }
     insurance = insurance or {}
     election = insurance.get("election")

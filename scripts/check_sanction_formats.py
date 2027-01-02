@@ -18,13 +18,15 @@ def main(argv=None):
     backend = Path(__file__).resolve().parents[1] / "backend"
     if str(backend) not in sys.path:
         sys.path.insert(0, str(backend))
+    from dotenv import load_dotenv
+
+    load_dotenv(backend / ".env", override=False)
     from app.modules.documents.services.consolidated_sanction import (
         AGREEMENT_CODES,
         GUARANTEE_CODE,
         INSURANCE_CODE,
     )
     from app.modules.documents.services.fixed_sanction_formats import (
-        FORMAT_ROOT,
         load_release_formats,
     )
 
@@ -35,7 +37,7 @@ def main(argv=None):
         required.append(INSURANCE_CODE)
     print(f"Personal / Employee Loan | {args.language} | Source format preflight")
     try:
-        rows = load_release_formats(args.language, args.root or FORMAT_ROOT)
+        rows = load_release_formats(args.language, args.root)
     except ValueError as exc:
         print(str(exc))
         return 2
