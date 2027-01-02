@@ -1,7 +1,11 @@
 """Resolve Post-Ops requirements from the independently approved policy."""
-from app.modules.documents.services.workflow_configuration import validate_rules
+from app.modules.documents.services.document_service import (
+    has_guarantor,
+    merge_html_templates,
+    validate_document_pack,
+)
 from app.modules.documents.services.sanction_policy import merge_collected_values
-from app.modules.documents.services.document_service import validate_document_pack, merge_html_templates
+from app.modules.documents.services.workflow_configuration import validate_rules
 
 
 def resolve_postops_policy(config, templates, context, language):
@@ -46,6 +50,7 @@ def resolve_postops_policy(config, templates, context, language):
 
 def prepare_configured_postops(context, language, *, stage="POST_OPS"):
     from sqlalchemy import select
+
     from app.shared.db import database, table
     configs = table("documents", "workflow_configurations")
     templates = table("documents", "template_versions")
@@ -84,7 +89,7 @@ def resolve_post_disbursal_policy(config, templates, context, language):
     for rule in sorted(config["rules"], key=lambda item: item["order"]):
         if rule["generation_stage"] != "POST_DISBURSAL":
             continue
-        if rule["condition"] == "GUARANTOR_EXISTS" and not context.get("guarantor"):
+        if rule["condition"] == "GUARANTOR_EXISTS" and not has_guarantor(context):
             continue
         if rule["condition"] == "INSURANCE_OPTED" and context.get("insurance_election") != "OPT_IN":
             continue

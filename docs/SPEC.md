@@ -1762,3 +1762,17 @@ exist; preserve response, clear, reopen and blocker-driven history access.
 Keep the selected work screen, drafts, role restrictions, validation,
 request mappings and server readiness refresh unchanged. Both the intake
 and main LOS workspace use this pattern.
+
+### Consolidated Sanction-to-Disbursal regression contract
+
+Readiness and final issuance check the same checker-approved repayment
+schedule; an outstanding case query also disables final issuance. Review PDFs
+remain non-issuable and the release hash/approval gate is unchanged. After
+manual acceptance, the payout and downstream boarding events use the signed
+agreement's frozen schedule rather than recalculating accepted terms. The
+consolidated agreement party manifest supplies borrower, each co-applicant and
+each guarantor (including their distinct party keys), rather than collapsing
+parties to the legacy single-role data. Unsigned post-disbursement rendering
+recognizes identified guarantors in the current party list. The legacy single
+guarantor field and existing independent QC/disbursement approval gates are
+retained.

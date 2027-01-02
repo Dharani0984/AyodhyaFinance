@@ -154,3 +154,12 @@ def test_repayment_table_rejects_invalid_or_incomplete_calculator_rows():
     assert repayment_schedule_table({"schedule": {"schedule": [row | {"due_date": "2027-02-01"}, row | {"period": 2}]}}) is None
     assert "2027-02-01" in repayment_schedule_table({"schedule": {"schedule": [row | {"due_date": "2027-02-01"}]}})
     assert repayment_schedule_table({"schedule.repayment_table": "<table>untrusted</table>"}) is None
+
+
+def test_pack_validator_recognizes_identified_guarantors_from_current_party_list():
+    context = _context() | {"guarantor_required": True, "guarantors": [
+        {"party_id": "G1", "full_name": "Test Guarantor"}]}
+    template = {"doc_code": "TEST", "approval_status": "APPROVED", "html_body": "Test"}
+    assert validate_document_pack(context, [template]) == []
+    context["guarantors"] = [{"full_name": "Unidentified"}]
+    assert any(item["code"] == "GUARANTOR_REQUIRED" for item in validate_document_pack(context, [template]))

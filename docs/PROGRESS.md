@@ -2559,3 +2559,28 @@ code-base blobs were verified against the development branch before publishing.
   Post-Ops regressions passed. Vitest 336 passed / 53 files; fixture
   Playwright 56 passed, 4 live MySQL tests skipped. Actual Windows/MySQL
   acceptance remains pending. No production deployment.
+
+### Sanction-to-Disbursal regression (2027-01-02)
+
+- Replaced the consolidated issuance test's renderer stub with the actual
+  release loader and PDF renderer, using temporary synthetic approved test
+  formats (not deployable lending documents). Four API scenarios reached mock
+  payout: opted insurance and guarantor, no insurance and multiple
+  co-applicants, separate KFS, and fresh maker/checker Sanction Decision.
+  Exercised missing release/data blockers, changed schedule, unresolved query,
+  signed upload validation, preserved superseded evidence, mandate failure and
+  retry, QC rework, independent disbursement approval, payout idempotency and
+  retryable unsigned output generation. Actual Welcome Letter and Repayment
+  Schedule test PDFs were rendered, including UTR and repayment data.
+  Allocation outbox and case document context are test fixtures.
+- Actual verification on the local mirror: backend 548 passed and 8 subtests
+  passed; frontend snapshot with concurrent development UI changes 335 tests
+  passed in 52 files and build passed (bundle-size warning). Focused Ruff
+  F401/F821 passed; full Ruff still reported 617 findings. Playwright stopped
+  at browser launch (1 failed, 13 not run); Chromium installation was blocked
+  by HTTP 403. Viewport verification and Windows/MySQL remain unverified.
+- Release blockers remain: approved reusable final Agreement and applicable
+  Insurance source and mappings, approved unsigned post-disbursement formats,
+  consolidated digital signing and actual vendor mandate/payout verification.
+  Synthetic formats and provider mocks must never substitute for real approval.
+  No UAT or production deployment performed.

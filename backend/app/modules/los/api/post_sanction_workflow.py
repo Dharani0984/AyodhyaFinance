@@ -747,6 +747,18 @@ def create_post_sanction_router(actor_dependency):
             .values(sanction=updated, documents=[*(current.get("documents") or []), *issued],
                     step_state=steps, updated_by=user, updated_at=now()))
 
+    def require_approved_schedule(sanction, current_schedule):
+        frozen = sanction.get("schedule") or {}
+        try:
+            emi = Decimal(str(frozen.get("emi") or 0))
+            if not frozen.get("schedule") or not emi.is_finite() or emi <= 0:
+                raise ValueError()
+        except (ValueError, InvalidOperation):
+            raise ValueError("A checker-approved repayment schedule is required.") from None
+        if any(frozen.get(key) != (current_schedule or {}).get(key)
+               for key in ("emi", "apr_pct", "schedule", "repayment_type")):
+            raise ValueError("The repayment schedule changed since sanction approval. Request re-approval.")
+
     @router.get("/cases/{application_id}/sanction/documents/consolidated-readiness")
     def consolidated_readiness(application_id: int, document_language: str = "English",
                                separate_kfs: bool = False, user: int = Depends(actor_dependency)):
@@ -764,12 +776,21 @@ def create_post_sanction_router(actor_dependency):
         try:
             require_locked_fee_match(state.get("fee_breakup"), calculate_fee_breakup(
                 fee_input(record, sanction["amount"], sanction["tenure_months"], sanction["annual_interest_rate"])))
-            result = consolidated_sanction_readiness(load_document_context(application_id, user),
+            context = load_document_context(application_id, user)
+            result = consolidated_sanction_readiness(context,
                 "EN" if document_language == "English" else "TE", separate_kfs=separate_kfs)
-            enabled = bool(result.get("signing_requirements_complete") and (sanction.get("schedule") or {}).get("schedule"))
-            return result | {"execution_enabled": enabled,
+            blockers = list(result.get("execution_blockers") or [])
+            try:
+                require_approved_schedule(sanction, context.get("schedule"))
+            except ValueError as exc:
+                blockers.append(str(exc))
+            with database("los").connect() as connection:
+                if count_blocking_queries(connection, table("los", "application_queries"), application_id):
+                    blockers.append("Clear all outstanding case queries in the Query tab before continuing.")
+            enabled = bool(result.get("signing_requirements_complete") and not blockers)
+            return result | {"execution_enabled": enabled, "execution_blockers": blockers,
                 "message": "Approved sections and signing requirements are ready. Generate final originals for manual signing."
-                if enabled else "Approved sections are ready for review. Complete signing requirements and the approved schedule before issuing."}
+                if enabled else "Complete the listed readiness requirements before issuing final originals."}
         except ValueError as exc:
             return {"ready": False, "message": str(exc), "execution_enabled": False}
         except (NoSuchTableError, OperationalError, ProgrammingError, RuntimeError) as exc:
@@ -855,15 +876,11 @@ def create_post_sanction_router(actor_dependency):
         try:
             require_locked_fee_match(state.get("fee_breakup"), calculate_fee_breakup(
                 fee_input(record, sanction["amount"], sanction["tenure_months"], sanction["annual_interest_rate"])))
-            frozen = sanction.get("schedule") or {}
-            emi = Decimal(str(frozen.get("emi") or 0))
-            if not frozen.get("schedule") or not emi.is_finite() or emi <= 0:
-                raise ValueError("A checker-approved repayment schedule is required.")
-            plan = render_consolidated_sanction_for_issue(load_document_context(application_id, user),
+            context = load_document_context(application_id, user)
+            require_approved_schedule(sanction, context.get("schedule"))
+            plan = render_consolidated_sanction_for_issue(context,
                 "EN" if data.document_language == "English" else "TE", separate_kfs=data.separate_kfs)
-            current_schedule = plan.get("schedule") or {}
-            if any(frozen.get(key) != current_schedule.get(key) for key in ("emi", "apr_pct", "schedule", "repayment_type")):
-                raise ValueError("The repayment schedule changed since sanction approval. Request re-approval.")
+            require_approved_schedule(sanction, plan.get("schedule"))
             if not isinstance(plan.get("revision"), int) or plan["revision"] != current_revision(application_id):
                 raise ValueError("Case data changed during generation. Refresh and retry.")
             results = plan["documents"]
@@ -2772,8 +2789,16 @@ def create_post_sanction_router(actor_dependency):
         net = str(fee["net_disbursal"])
         gst = str(sum((Decimal(str(line.get("gst",0))) for line in fee.get("charges",[])),Decimal("0.00")))
         product = {"product_code": record["product_code"], "sub_product_code": record["sub_product_code"] or "STANDARD"}
-        parties = [{"role": item["role"], "name": item["name"]} for item in context.get("signers", [])
-                   if item.get("role") in {"borrower","co_borrower","guarantor"} and item.get("name")]
+        if (state.get("sanction") or {}).get("document_mode") == "CONSOLIDATED_PACK":
+            # The accepted agreement manifest contains every individual party;
+            # the older context signers list can contain only one legacy party.
+            role_names = {"Borrower": "borrower", "Co-applicant": "co_borrower", "Guarantor": "guarantor"}
+            agreement = next(doc for doc in issued_sanction_documents(state) if doc.get("slot") == "agreement")
+            parties = [{"role": role_names[person["role"]], "name": person["name"], "party_key": person["key"]}
+                       for person in agreement["signers"] if person.get("role") in role_names]
+        else:
+            parties = [{"role": item["role"], "name": item["name"]} for item in context.get("signers", [])
+                       if item.get("role") in {"borrower","co_borrower","guarantor"} and item.get("name")]
         mandate = state.get("enach") or {}
         fallback = state.get("fallback_payment") or {}
         mandate_summary = {"status": mandate.get("status"), "mode": mandate.get("mode"),
@@ -2922,7 +2947,10 @@ def create_post_sanction_router(actor_dependency):
         check_payout_terms(record,state,proposal)
         from app.modules.los.public import load_document_context
         context = load_document_context(application_id,user)
-        schedule = context.get("schedule") or {}
+        consolidated = (state.get("sanction") or {}).get("document_mode") == "CONSOLIDATED_PACK"
+        # Never board a recalculated schedule that differs from the signed pack.
+        # The acceptance/evidence guard below binds this snapshot to sanction.
+        schedule = ((state.get("agreement") or {}).get("schedule") if consolidated else context.get("schedule")) or {}
         if not schedule.get("schedule"):
             raise HTTPException(409,"A final repayment schedule is required before payout.")
         outcome=(record["product_configuration"].get("integration_mock") or {}).get("payout","success")

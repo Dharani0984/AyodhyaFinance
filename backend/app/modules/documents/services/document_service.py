@@ -114,6 +114,14 @@ def missing_template_data(template, values):
     return missing
 
 
+def has_guarantor(context):
+    """Accept identified parties from the current list or the legacy section."""
+    return bool(context.get("guarantor")) or any(
+        isinstance(person, dict) and person.get("party_id")
+        and str(person.get("full_name") or person.get("name") or "").strip()
+        for person in (context.get("guarantors") or []))
+
+
 def validate_document_pack(context: dict, templates: list[dict]) -> list[dict]:
     """Return every blocking validation issue; never silently fills a blank legal field."""
     failures = []
@@ -200,7 +208,7 @@ def validate_document_pack(context: dict, templates: list[dict]) -> list[dict]:
         elif str(application_value).strip().casefold() != str(kyc_value).strip().casefold():
             fail("KYC_FIELD_MISMATCH", f"Borrower {key.replace('_', ' ')} does not match the verified KYC record.", f"kyc.{key}")
 
-    if context.get("guarantor_required") and not context.get("guarantor"):
+    if context.get("guarantor_required") and not has_guarantor(context):
         fail("GUARANTOR_REQUIRED", "The approved product requires a guarantor, but no guarantor is present.", "guarantor")
     return failures
 

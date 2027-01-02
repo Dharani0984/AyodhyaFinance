@@ -874,3 +874,20 @@ unverified. No uploaded legal files, filled example data or signatures are
 published with this code update.
 
 | UI-17 | Medium | Empty query history modal required an unnecessary second click to raise a query. | Direct right-aligned Raise query toolbar action opens the form in one click; separate history appears only for existing queries. Intake and LOS fixture tests passed; Windows/live MySQL acceptance pending. |
+
+### Sanction-to-Disbursal readiness and output fixes (2027-01-02)
+
+- Fixed: readiness could show final issuance enabled with a changed approved
+  schedule or an outstanding query. Issue and readiness now share the schedule
+  guard; the authoritative transactional query guard still applies.
+- Fixed: mock payout previously used a freshly calculated schedule rather than
+  the accepted consolidated schedule; downstream events could omit multiple
+  parties. Both now use the accepted agreement evidence.
+- Fixed: post-disbursement PDF generation could reject an actual identified
+  guarantor when only the newer party list was populated. Unidentified parties
+  still do not satisfy the mandatory-guarantor check.
+- Remaining: approved reusable main Agreement content and unresolved field
+  mappings, reviewed insurer source and joint-life selection, approved unsigned
+  post-disbursement output formats, consolidated digital signing integration,
+  real Windows/MySQL, live vendor verification and browser viewport acceptance.
+  The temporary synthetic test release is not an installed production format.

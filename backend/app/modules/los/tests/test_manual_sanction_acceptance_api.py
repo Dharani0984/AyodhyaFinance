@@ -1,30 +1,45 @@
 """Exercise real multipart upload, approval guards and atomic acceptance transition."""
 import base64
+import json
 from datetime import date, datetime, timedelta
+from decimal import Decimal
 from hashlib import sha256
 from io import BytesIO
 
+import pytest
 from fastapi import FastAPI, Header
 from fastapi.testclient import TestClient
-from reportlab.pdfgen.canvas import Canvas
 from pypdf import PdfReader
-import pytest
-from sqlalchemy import Boolean, Column, DateTime, Integer, JSON, MetaData, String, Table, create_engine, select
+from reportlab.pdfgen.canvas import Canvas
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    Column,
+    DateTime,
+    Integer,
+    MetaData,
+    String,
+    Table,
+    create_engine,
+    select,
+)
 
 from app.modules.los.api import post_sanction_workflow as api
 
 
-def pdf(label):
+def pdf(label, pages=1):
     buffer = BytesIO()
     canvas = Canvas(buffer)
-    canvas.drawString(50, 700, label)
+    for i in range(pages):
+        canvas.drawString(50, 700, f"{label} - page {i + 1}")
+        canvas.showPage()
     canvas.save()
     return buffer.getvalue()
 
 
 @pytest.mark.parametrize("agreement_mode,scenario,payout_outcome", [
     ("MANUAL","CONSOLIDATED",None), ("MANUAL","CONSOLIDATED_NO_INSURANCE",None),
-    ("MANUAL","CONSOLIDATED_SEPARATE",None), ("MANUAL","AUTO_UPLOAD",None),
+    ("MANUAL","CONSOLIDATED_SEPARATE",None), ("MANUAL","CONSOLIDATED_FRESH",None), ("MANUAL","AUTO_UPLOAD",None),
     ("MANUAL","AUTO_UPLOAD_BLOCKED",None), ("MANUAL","RESTORE",None),
     ("MOCK","REISSUE",None), ("MANUAL","REISSUE",None),
     ("MANUAL","EXTERNAL","failure"), ("MANUAL","EXTERNAL","pending"),
@@ -135,10 +150,13 @@ def test_manual_signed_copies_and_stage_transition(monkeypatch, tmp_path, agreem
         if scenario == "EXTERNAL":
             qc_checks.update(PARTY_guarantor_DOCUMENTS=True,PARTY_guarantor_SIGNATURES=True)
         elif scenario == "CONSOLIDATED":
-            qc_checks.update(PARTY_guarantor_1_DOCUMENTS=True,PARTY_guarantor_1_SIGNATURES=True)
+            qc_checks.update({"PARTY_guarantors:G1_DOCUMENTS":True,"PARTY_guarantors:G1_SIGNATURES":True})
             # The consolidated documents must never be independently regenerated in Post-Ops.
             blocked=client.post(base+"/qc/checklist",headers={"X-User":"10"},json={"checks":{},"failed_step":"Agreement Generation","reason_code":"REWORK","remarks":"Document correction"})
             assert blocked.status_code==409 and "signed in Sanction" in blocked.json()["detail"]
+        if scenario == "CONSOLIDATED_NO_INSURANCE":
+            qc_checks.update({"PARTY_co_applicants:C1_DOCUMENTS":True,"PARTY_co_applicants:C1_SIGNATURES":True,
+                              "PARTY_co_applicants:C2_DOCUMENTS":True,"PARTY_co_applicants:C2_SIGNATURES":True})
         rework=client.post(base+"/qc/checklist",headers={"X-User":"10"},json={"checks":{},"failed_step":"Pre-disbursement Clearance","reason_code":"REWORK","remarks":"Review clearance"})
         assert rework.status_code==200,rework.text
         with engine.begin() as c:
@@ -191,7 +209,10 @@ def test_manual_signed_copies_and_stage_transition(monkeypatch, tmp_path, agreem
             approved=client.post(path,headers={"X-User":"12"},json=decision)
             assert approved.status_code==200,approved.text
             return out.json()["request"]["idempotency_key"]
-        monkeypatch.setattr(los_public,"load_document_context",lambda *args:{"schedule":{"schedule":[{"payment":"879.16"}],"emi":"879.16"},"signers":[{"role":"borrower","name":"Test Borrower"}]})
+        payout_context = dict(context) if scenario.startswith("CONSOLIDATED") else {}
+        payout_context.update(schedule={"schedule":[{"payment":"879.16"}],"emi":"879.16"},
+                              signers=[{"role":"borrower","name":"Test Borrower"}])
+        monkeypatch.setattr(los_public,"load_document_context",lambda *args:payout_context)
         event_calls=[]
         monkeypatch.setattr(api.event_bus,"publish",lambda name,version,payload:event_calls.append((name,payload.model_dump())))
         with engine.begin() as c:
@@ -273,25 +294,69 @@ def test_manual_signed_copies_and_stage_transition(monkeypatch, tmp_path, agreem
             c.execute(products.update().values(configuration={"integration_mock":{"payout":"success"}}))
         second_key=request_and_approve()
         assert first_key!=second_key
-        def no_template(*args):
-            raise ValueError("Approved welcome template is missing.")
-        monkeypatch.setattr(api,"render_post_disbursal",no_template)
+        if scenario.startswith("CONSOLIDATED"):
+            # Actual post-disbursal renderer must fail safely until approved
+            # unsigned output formats are installed, even after mock payout.
+            post_configs = define("workflow_configurations", id=Integer, version=Integer, product_code=String,
+                                  sub_product_code=String, language=String, approval_status=String, rules=JSON)
+            post_templates = define("template_versions", id=Integer, doc_code=String, title=String,
+                                    approval_status=String, product_code=String, language=String,
+                                    stage=String, html_body=String)
+            post_configs.create(engine)
+            post_templates.create(engine)
+        else:
+            def no_template(*args):
+                raise ValueError("Approved welcome template is missing.")
+            monkeypatch.setattr(api,"render_post_disbursal",no_template)
         success=client.post(base+"/payout",headers=headers,json={"remarks":"Test retry"})
         assert success.status_code==200,success.text
         paid=success.json()
         assert paid["status"]=="SUCCESS" and paid["document_status"]=="PENDING"
         assert len(event_calls)==2
         assert event_calls[1][1]["mandate"]["umrn"] is None and event_calls[1][1]["parties"][0]["role"]=="borrower"
+        if scenario.startswith("CONSOLIDATED"):
+            # The payout context above deliberately returns a different, partial schedule
+            # and legacy-only party list. The signed pack is the authoritative snapshot.
+            assert paid["final_schedule"] == schedule
+            assert event_calls[1][1]["repayment_schedule"] == schedule["schedule"]
+            expected = ["borrower"] + (["guarantors:G1"] if scenario == "CONSOLIDATED" else
+                        ["co_applicants:C1", "co_applicants:C2"] if scenario == "CONSOLIDATED_NO_INSURANCE" else [])
+            assert [party["party_key"] for party in event_calls[1][1]["parties"]] == expected
         replay=client.post(base+"/payout",headers=headers,json={"remarks":"Repeat"})
         assert replay.json()["utr"]==paid["utr"] and replay.json()["replayed"] is True
         monkeypatch.setattr(api,"submit_payout",lambda *args,**kw:pytest.fail("Output retry called payout adapter"))
-        monkeypatch.setattr(api,"render_post_disbursal",lambda *args:[
-            ({"id":21,"doc_code":"WELCOME","title":"Welcome","workflow_configuration_id":9,"workflow_configuration_version":1},pdf("Welcome")),
-            ({"id":22,"doc_code":"SCHEDULE","title":"Schedule","workflow_configuration_id":9,"workflow_configuration_version":1},pdf("Schedule"))])
+        if scenario.startswith("CONSOLIDATED"):
+            from app.modules.documents.services.workflow_configuration import (
+                DocumentRule,
+            )
+            rows = [{"id":21,"doc_code":"WELCOME","title":"Welcome","html_body":"<p>SYNTHETIC WELCOME {{disbursement.utr}}</p>"},
+                    {"id":22,"doc_code":"SCHEDULE","title":"Schedule","html_body":"<p>SYNTHETIC SCHEDULE</p>{{schedule.repayment_table}}"}]
+            with engine.begin() as c:
+                c.execute(post_templates.insert(), [dict(row,approval_status="APPROVED",product_code="PERSONAL_EMPLOYEE",
+                    language="EN",stage="POST_DISBURSAL") for row in rows])
+                c.execute(post_configs.insert().values(id=9,version=1,product_code="PERSONAL_EMPLOYEE",
+                    sub_product_code="STANDARD",language="EN",approval_status="APPROVED",rules=[
+                        DocumentRule(template_id=row["id"],name=row["title"],generation_stage="POST_DISBURSAL",
+                            verification_stage="POST_DISBURSAL",order=idx).model_dump()
+                        for idx,row in enumerate(rows,1)]))
+        else:
+            monkeypatch.setattr(api,"render_post_disbursal",lambda *args:[
+                ({"id":21,"doc_code":"WELCOME","title":"Welcome","workflow_configuration_id":9,"workflow_configuration_version":1},pdf("Welcome")),
+                ({"id":22,"doc_code":"SCHEDULE","title":"Schedule","workflow_configuration_id":9,"workflow_configuration_version":1},pdf("Schedule"))])
         output=client.post(base+"/payout/outputs",headers=headers,json={})
         assert output.status_code==200,output.text
-        assert len(output.json()["post_documents"])==2
+        assert len(output.json().get("post_documents", []))==2, output.text
         assert len(event_calls)==3
+        if scenario.startswith("CONSOLIDATED"):
+            assert event_calls[2][1]["parties"] == event_calls[1][1]["parties"]
+            for doc in output.json()["post_documents"]:
+                assert doc["signing_method"] == "NONE"
+                with engine.connect() as conn:
+                    key = conn.execute(select(docs.c.storage_key).where(docs.c.id==doc["id"])).scalar_one()
+                content = api.get_application_document(key)[0]
+                assert sha256(content).hexdigest() == doc["sha256"]
+                pdf_text = "\n".join(page.extract_text() for page in PdfReader(BytesIO(content)).pages)
+                assert (paid["utr"] if doc["doc_code"]=="WELCOME" else "Closing principal") in pdf_text
         again=client.post(base+"/payout/outputs",headers=headers,json={})
         assert again.json()["post_documents"]==output.json()["post_documents"]
         assert len(event_calls)==3
@@ -325,47 +390,152 @@ def test_manual_signed_copies_and_stage_transition(monkeypatch, tmp_path, agreem
 
         election = {"id": 9, "election": "OPT_OUT" if scenario == "CONSOLIDATED_NO_INSURANCE" else "OPT_IN"}
         monkeypatch.setattr(insurance_public, "get_application_election", lambda *_: election)
-        schedule = {"emi": "879.16", "schedule": [{"period": 1, "payment": "879.16"}],
-                    "apr_pct": 12, "repayment_type": "EMI"}
-        with engine.begin() as c:
-            sanction["schedule"] = schedule
-            c.execute(state.update().values(sanction=sanction))
+        from app.modules.documents.services import fixed_sanction_formats
+        from app.modules.documents.services.consolidated_sanction import GUARANTEE_CODE
+        from app.modules.product_policy.services.policy_engine import (
+            calculate_emi_schedule,
+        )
+        from app.shared import db as shared_db
+
+        schedule = calculate_emi_schedule("10000", "10", 12, apr_initial_amount="9900")
+        schedule["tenure_months"] = 12
+        schedule["total_repayment"] = str(sum(Decimal(row["payment"]) for row in schedule["schedule"]))
+        fresh_case = scenario == "CONSOLIDATED_FRESH"
+        if fresh_case:
+            # Reset only this isolated synthetic fixture to Credit-approved /
+            # Sanction Decision. Exercise the real maker/checker endpoints.
+            credit = define("credit_decisions", id=Integer, application_id=Integer, decision_type=String,
+                            decision=String, status=String, version=Integer, payload=JSON)
+            credit.create(engine)
+            flow["post_sanction_workflow"]["sanction_validity_policy_key"] = "validity_days"
+            with engine.begin() as c:
+                c.execute(credit.insert().values(id=1,application_id=13,decision_type="FINAL_CREDIT_APPROVAL",
+                    decision="APPROVE",status="APPROVED",version=1,payload={"approved_amount":"10000",
+                    "approved_tenure_months":12,"annual_rate_pct":"10","conditions":[]}))
+                c.execute(state.update().values(sanction=None,fee_breakup=None,documents=[],
+                    step_state={"Sanction Decision":"In Progress","Customer Acceptance":"Pending"}))
+                c.execute(summary.update().values(sub_stage="Sanction Decision"))
+                c.execute(master.update().values(configuration={"products":{"PERSONAL_EMPLOYEE":flow},
+                    "allowed_stage_transitions":[{"from":"Sanction","to":"Post-Ops"},{"from":"Post-Ops","to":"QC"},
+                    {"from":"QC","to":"Post-Ops"},{"from":"QC","to":"Disbursal"}]}))
+            monkeypatch.setattr(api,"get_application_product",lambda *args:{"policies":{"validity_days":30}})
+            monkeypatch.setattr(api,"calculate_schedule",lambda *args,**kwargs:schedule)
+            monkeypatch.setattr(api,"sanction_permissions",lambda user,*args:{
+                "los.sanction.submit":user==5,"los.sanction.approve":user in (5,7),
+                "los.sanction.acceptance":user==5})
+            submitted = client.post(base+"/sanction",json={"remarks":"Test maker"})
+            assert submitted.status_code==200 and submitted.json()["status"]=="PENDING_CHECKER",submitted.text
+            decision_path = base+f"/sanction/{submitted.json()['approval_id']}/decision"
+            decision_body = {"decision":"APPROVE","comment":"Test checker"}
+            assert client.post(decision_path,json=decision_body).status_code==403
+            approved = client.post(decision_path,json=decision_body,headers={"X-User":"7"})
+            assert approved.status_code==200,approved.text
+            assert approved.json()["sanction"]["schedule"]==schedule
+            with engine.connect() as c:
+                assert c.execute(select(summary.c.sub_stage)).scalar_one()=="Customer Acceptance"
+                assert c.execute(select(requirements.c.product_fields)).scalar_one()["sanction_fee_breakup"]==fee
+        else:
+            with engine.begin() as c:
+                sanction["schedule"] = schedule
+                c.execute(state.update().values(sanction=sanction))
         revision = [0]
         monkeypatch.setattr(los_public, "current_revision", lambda *_: revision[0])
-        monkeypatch.setattr(los_public, "load_document_context", lambda *_: {})
-        borrower = {"key": "borrower", "role": "Borrower", "name": "Test Borrower"}
-        company = {"key": "company", "role": "Company", "name": "Test Officer"}
-        guarantor = {"key": "guarantor_1", "role": "Guarantor", "name": "Test Guarantor"}
-        agreement_signers = [borrower, company] + ([guarantor] if scenario == "CONSOLIDATED" else [])
-        stamp = {"id": 1, "version": 1, "state_code": "TS", "amount": "50.00", "required": True,
-                 "document_type": "AGREEMENT"}
-        def rendered(slot, codes, signers, stamp_rule):
-            content = pdf("Synthetic " + slot)
-            return {"slot": slot, "pdf": content, "sha256": sha256(content).hexdigest(),
-                    "page_count": 1, "signers": signers, "stamp_rule": stamp_rule,
-                    "sections": [{"doc_code": code, "template_version_id": i+1} for i, code in enumerate(codes)]}
         separate = scenario == "CONSOLIDATED_SEPARATE"
         include_insurance = scenario != "CONSOLIDATED_NO_INSURANCE"
-        codes = [code for code in AGREEMENT_CODES if not (separate and code.endswith("LD-02"))]
-        if scenario == "CONSOLIDATED":
-            codes.append("ABFPL/PL/LD-06")
-        plan = {"revision": 0, "schedule": schedule, "insurance_election_id": 9, "documents": [
-            rendered("agreement", codes, agreement_signers, stamp)]}
-        if include_insurance:
-            plan["documents"].append(rendered("insurance", [INSURANCE_CODE], [borrower], None))
-        if separate:
-            plan["documents"].append(rendered("kfs", ["ABFPL/PL/LD-02"], [borrower], None))
-        monkeypatch.setattr(documents_public, "render_consolidated_sanction_for_issue", lambda *a, **kw: plan)
+        guarantors = [{"party_id":"G1","full_name":"Test Guarantor"}] if scenario == "CONSOLIDATED" else []
+        co_applicants = [{"party_id":"C1","full_name":"Test Co One"},
+                         {"party_id":"C2","full_name":"Test Co Two"}] if not include_insurance else []
+        identity = {"full_name":"Test Borrower","pan":"TESTP1234X","current_address":"Synthetic test address"}
+        context = {"application":{"id":13,"application_number":"TEST",**identity}, "kyc":identity,
+            "approved_credit":{"amount":"10000","annual_interest_rate":"10","tenure_months":12,"emi":schedule["emi"]},
+            "locked_fee_breakup":fee,"approved_fee_breakup":fee,"fee_breakup_locked":True,
+            "product_code":"PERSONAL_EMPLOYEE","product":{"rate_min_pa":"8","rate_max_pa":"24"},
+            "insurance_offered":True,"insurance_election":election["election"],"insurance_election_id":9,
+            "guarantors":guarantors,"co_applicants":co_applicants,"guarantor_required":bool(guarantors),
+            "signers":[{"role":"company","name":"Test Officer"}],"execution_state":"TS",
+            "schedule":schedule,"template_values":{"borrower":identity,"schedule":schedule}}
+        def load_context(*args):
+            return dict(context, source_hashes={"case_data_revision":revision[0]})
+        monkeypatch.setattr(los_public, "load_document_context", load_context)
+        # Only test-local temporary files are marked approved; no release assets
+        # are installed in the application or used against real cases.
+        format_root = tmp_path / "synthetic-test-release"
+        directory = format_root / "EN"
+        directory.mkdir(parents=True)
+        entries = []
+        for index, code in enumerate((*AGREEMENT_CODES, GUARANTEE_CODE, INSURANCE_CODE)):
+            filename = f"section-{index}.html"
+            body = f"<h2>SYNTHETIC TEST ONLY {code}</h2>"
+            body += "<p>{{guarantor.full_name}}</p>" if code == GUARANTEE_CODE else "<p>{{borrower.full_name}}</p>"
+            if code.endswith("LD-14"):
+                body += "{{schedule.repayment_table}}"
+            content = body.encode()
+            (directory / filename).write_bytes(content)
+            entries.append({"code":code,"file":filename,"sha256":sha256(content).hexdigest(),"title":code,
+                            "required_fields":[],"insurer_replica_approved":code == INSURANCE_CODE})
+        (directory / "manifest.json").write_text(json.dumps({"version":1,"approval_reference":"SYNTHETIC TEST ONLY",
+            "sections":entries}),encoding="utf-8")
+        monkeypatch.setattr(fixed_sanction_formats,"FORMAT_ROOT",format_root)
+        collected = define("application_template_values", application_id=Integer, source=String, values_json=JSON)
+        collected.create(engine)
+        monkeypatch.setattr(shared_db,"database",lambda service: engine)
+        monkeypatch.setattr(shared_db,"table",lambda service,name: meta.tables[name])
+        monkeypatch.setattr(documents_public,"_active_approved_stamp_rule",lambda *args:
+            {"id":1,"version":1,"rule_json":{"calculation":"FLAT","amount":"50"},"cap_amount":None})
         path = base + "/sanction/documents/consolidated-issue"
         request_data = {"document_language":"English", "separate_kfs":separate,
                         "reissue_reason":"Switch to approved consolidated originals"}
         assert client.post(path, json=request_data, headers={"X-User":"7"}).status_code == 403
-        assert client.post(path, json={"document_language":"English"}).status_code == 409
+        if not fresh_case:
+            assert client.post(path, json={"document_language":"English"}).status_code == 409
+        else:
+            request_data.pop("reissue_reason")
+        readiness_path = base + "/sanction/documents/consolidated-readiness"
+        params = {"document_language":"English","separate_kfs":separate}
+        if scenario == "CONSOLIDATED":
+            with monkeypatch.context() as patch:
+                patch.setattr(fixed_sanction_formats,"FORMAT_ROOT",tmp_path/"not-installed")
+                unavailable = client.get(readiness_path,params=params).json()
+                assert not unavailable["execution_enabled"] and "not installed" in unavailable["message"]
+                assert client.post(path,json=request_data).status_code == 422
+            good_values = context["template_values"]
+            context["template_values"] = dict(good_values, borrower={})
+            missing = client.get(readiness_path,params=params).json()
+            assert not missing["execution_enabled"] and "borrower.full_name" in missing["message"]
+            assert client.post(path,json=request_data).status_code == 422
+            context["template_values"] = good_values
+            with engine.connect() as c:
+                assert len(c.execute(select(docs)).all()) == 2
+        ready = client.get(readiness_path,params=params)
+        assert ready.status_code == 200 and ready.json()["execution_enabled"], ready.text
+        with engine.begin() as c:
+            c.execute(queries.insert().values(application_id=13,status="OPEN"))
+        blocked = client.get(readiness_path,params=params).json()
+        assert not blocked["execution_enabled"] and any("Query tab" in item for item in blocked["execution_blockers"])
+        with engine.begin() as c:
+            c.execute(queries.delete())
+        context["schedule"] = dict(schedule, apr_pct=30)
+        stale = client.get(readiness_path,params=params).json()
+        assert not stale["execution_enabled"] and any("re-approval" in item for item in stale["execution_blockers"])
+        assert client.post(path,json=request_data).status_code == 422
+        context["schedule"] = schedule
+        preview = client.get(base+"/sanction/documents/consolidated-preview",params=dict(params,slot="agreement"))
+        assert preview.status_code == 200 and preview.json()["review_only"], preview.text
+        preview_pdf = PdfReader(BytesIO(base64.b64decode(preview.json()["pdf_base64"])))
+        assert all("REVIEW ONLY" in page.extract_text() for page in preview_pdf.pages)
+        assert any("Closing principal" in page.extract_text() for page in preview_pdf.pages)
         result = client.post(path, json=request_data)
         assert result.status_code == 200, result.text
         generated = result.json()["documents"]
         assert len(generated) == 1 + include_insurance + separate
         assert all(item["signing_method"] == "MANUAL" for item in generated)
+        assert generated[0]["page_count"] >= 5
+        assert generated[0]["sha256"] != preview.json()["sha256"]
+        with engine.connect() as connection:
+            original_key = connection.execute(select(docs.c.storage_key).where(docs.c.id==generated[0]["id"])).scalar_one()
+        original_pdf = PdfReader(BytesIO(api.get_application_document(original_key)[0]))
+        assert all("REVIEW ONLY" not in page.extract_text() for page in original_pdf.pages)
+        assert any("Closing principal" in page.extract_text() for page in original_pdf.pages)
         assert client.post(path, json={"document_language":"English","separate_kfs":separate}).json()["status"] == "ALREADY_ISSUED"
         election["id"] = 10
         assert client.post(path, json={"document_language":"English","separate_kfs":separate}).status_code == 409
@@ -380,13 +550,14 @@ def test_manual_signed_copies_and_stage_transition(monkeypatch, tmp_path, agreem
             if reference:
                 form["stamp_reference"] = reference
             return client.post(base+f"/sanction/documents/{doc['id']}/signed-copy?document_language=English",
-                data=form, files={"file":("signed.pdf",content or pdf("Signed "+doc["slot"]),"application/pdf")})
+                data=form, files={"file":("signed.pdf",content or pdf("Signed "+doc["slot"], doc["page_count"]),"application/pdf")})
         assert confirmed_upload(generated[0]).status_code == 422
+        assert confirmed_upload(generated[0], "TEST-STAMP", pdf("Missing pages")).status_code == 422
         additional_rows = 0
         additional_issues = 0
         if scenario == "CONSOLIDATED":
             # A data correction makes the active issue outdated even before acceptance.
-            old_signed = pdf("Old physical agreement")
+            old_signed = pdf("Old physical agreement", generated[0]["page_count"])
             uploaded = confirmed_upload(generated[0], "TEST-STAMP", old_signed)
             assert uploaded.status_code == 200, uploaded.text
             old_signed_id = uploaded.json()["id"]
@@ -394,9 +565,6 @@ def test_manual_signed_copies_and_stage_transition(monkeypatch, tmp_path, agreem
             assert confirmed_upload(generated[1]).status_code == 409
             assert client.post(base+"/sanction/documents/review", json={"documents":
                 {str(doc["id"]):doc["sha256"] for doc in generated}, "remarks":"Reviewed stale issue"}).status_code == 409
-            plan["revision"] = 1
-            plan["documents"] = [rendered("agreement", codes, agreement_signers, stamp),
-                                 rendered("insurance", [INSURANCE_CODE], [borrower], None)]
             fresh = client.post(path, json={"document_language":"English","separate_kfs":False,
                                             "reissue_reason":"Regenerate after approved case data change"})
             assert fresh.status_code == 200, fresh.text
@@ -433,7 +601,7 @@ def test_manual_signed_copies_and_stage_transition(monkeypatch, tmp_path, agreem
             assert saved["esign"]["mode"] == "MANUAL"
             assert c.execute(select(summary.c.sub_stage)).scalar_one() == "eNACH Mandate"
             assert len(saved["sanction"]["customer_acceptance"]["signed_documents"]) == len(generated)
-            assert len(saved["sanction"]["document_issue_history"]) == 1+additional_issues
+            assert len(saved["sanction"].get("document_issue_history", [])) == (0 if fresh_case else 1)+additional_issues
             assert len(c.execute(select(docs)).all()) == 2+2*len(generated)+additional_rows
         # Simulate the separately tested allocation outbox restoring the same owner.
         monkeypatch.setattr(api, "role_codes", lambda user, *args: {"SANCTION", "POSTOPS"} if user == 5 else {"POSTOPS"})
@@ -469,8 +637,7 @@ def test_manual_signed_copies_and_stage_transition(monkeypatch, tmp_path, agreem
         cleared = client.post(base+"/pre-disbursement-clearance", json={"remarks":"Fixture clearance"})
         assert cleared.status_code == 200, cleared.text
         assert cleared.json()["stage"] == "QC"
-        if scenario != "CONSOLIDATED_SEPARATE":
-            complete_qc_and_payout(los_public)
+        complete_qc_and_payout(los_public)
         return
     if scenario in ("CONFIGURED_MOCK", "CONFIGURED_UAT"):
         from app.modules.los import public as los_public
@@ -559,8 +726,8 @@ def test_manual_signed_copies_and_stage_transition(monkeypatch, tmp_path, agreem
             assert c.execute(select(summary.c.stage)).scalar_one()=="Post-Ops"
         return
     if scenario in ("AUTO_UPLOAD", "AUTO_UPLOAD_BLOCKED"):
-        from app.modules.los import public as los_public
         from app.modules.documents import public as documents_public
+        from app.modules.los import public as los_public
         monkeypatch.setattr(los_public, "load_document_context", lambda *_: {"product_code": "PERSONAL_EMPLOYEE"})
         def unavailable(*args, **kwargs):
             raise ValueError("Approve reusable legal section content: LD-14")
@@ -1023,8 +1190,10 @@ def test_manual_signed_copies_and_stage_transition(monkeypatch, tmp_path, agreem
 
 def test_mock_payout_watermark_does_not_claim_legal_signature():
     from io import BytesIO
+
     from pypdf import PdfReader
     from reportlab.pdfgen import canvas
+
     from app.modules.los.services.sanction_execution import mock_payout_pdf
     buffer = BytesIO()
     doc = canvas.Canvas(buffer)
