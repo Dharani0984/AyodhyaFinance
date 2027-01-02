@@ -350,3 +350,88 @@ def test_preops_employment_complete_accepts_yes_and_rejects_no(scenario, monkeyp
     assert response.json()["payload"]["salary_account"] == "Yes"
     # Completing existing data is not a material change to approval evidence.
     assert connection.scalar(sa.select(sa.func.count()).select_from(tables["case_data_changes"])) == 0
+
+
+def test_returned_preops_can_advance_verified_document_scrutiny_and_record_consent(scenario, monkeypatch):
+    """A returned current step with valid completed evidence is not a dead end."""
+    from contextlib import contextmanager, nullcontext
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from app.modules.los.api import preops
+    from app.modules.identity_org import public as identity
+
+    connection, tables = scenario
+    summary, states, docs, queries = (tables[name] for name in (
+        "los_summary", "preops_case_state", "application_documents", "application_queries"))
+    connection.execute(summary.update().values(stage="Pre-Ops", sub_stage="Document Scrutiny", status="Submitted"))
+    connection.execute(states.update().values(completed_steps=["Document Scrutiny"],
+        step_state={"Document Scrutiny": "Completed", "KYC Verification": "Needs Redo"},
+        kyc_consent={}, kyc_results={}, screening={}))
+    steps = ["Document Scrutiny", "KYC Verification", "Screening (dedupe, bureau, CERSAI)", "Query Clearance"]
+    connection.execute(tables["workflow_master"].update().where(tables["workflow_master"].c.id == 1).values(
+        configuration={"stages": [{"label": "Pre-Ops", "steps": [{"label": step} for step in steps]}]}))
+
+    class FixtureDatabase:
+        def connect(self):
+            return nullcontext(connection)
+        @contextmanager
+        def begin(self):
+            with connection.begin_nested():
+                yield connection
+
+    actor_id = [5]
+    monkeypatch.setattr(preops, "database", lambda _: FixtureDatabase())
+    monkeypatch.setattr(preops, "table", lambda _, name: tables[name])
+    monkeypatch.setattr(preops, "los_role_codes", lambda *_: {"PREOPS"})
+    monkeypatch.setattr(preops, "publish_event", lambda *_: None)
+    monkeypatch.setattr(identity, "employee_brief", lambda *_: {"full_name": "Assigned officer"})
+
+    def record(*_):
+        current = dict(connection.execute(sa.select(summary)).mappings().one())
+        return current | {"id": 900, "branch_id": 1, "product_code": "LAP",
+                          "configuration": {"required_documents": ["PAN"]}}
+
+    app = FastAPI()
+    app.include_router(preops.create_preops_router(lambda: actor_id[0], lambda *_: [],
+        lambda *_: None, record, lambda *_: pytest.fail("This is an in-stage transition"), lambda _: ""))
+    client = TestClient(app)
+    url = "/api/branches/1/cases/CORRECTION-900/preops"
+    consent = {"consented": True, "purpose": "Identity verification", "consent_mode": "IN_PERSON", "source": "CUSTOMER"}
+    complete = {"remarks": "Rechecked prior document verification"}
+    assert client.post(url + "/kyc/consent", json=consent).status_code == 409
+    actor_id[0] = 6
+    assert client.post(url + "/document-scrutiny/complete", json=complete).status_code == 403
+    actor_id[0] = 5
+    connection.execute(docs.update().where(docs.c.category == "PAN").values(review_status="PENDING"))
+    assert client.post(url + "/document-scrutiny/complete", json=complete).status_code == 409
+    connection.execute(docs.update().where(docs.c.category == "PAN").values(review_status="VERIFIED"))
+
+    now = datetime(2026, 12, 1)
+    connection.execute(queries.insert().values(application_id=900, subject="Existing query",
+        query_text="Pending verification", raised_by=5, assigned_role="PREOPS", status="OPEN",
+        created_at=now, updated_at=now, due_at=now, tat_paused_at=now, tat_pause_seconds=0))
+    assert client.post(url + "/document-scrutiny/complete", json=complete).status_code == 409
+    connection.execute(queries.update().values(status="CLEARED"))
+    response = client.post(url + "/document-scrutiny/complete", json=complete)
+    assert response.status_code == 200, response.text
+    assert response.json()["step"] == "KYC Verification"
+    assert record()["sub_stage"] == "KYC Verification"
+    assert client.post(url + "/document-scrutiny/complete", json=complete).status_code == 409
+    persisted = connection.execute(sa.select(states)).mappings().one()
+    assert persisted["completed_steps"] == ["Document Scrutiny"]
+    assert persisted["kyc_consent"] == {}
+    assert connection.scalar(sa.select(sa.func.count()).select_from(tables["stage_history"])) == 1
+
+    # Stale KYC completion on a returned step must permit obtaining real missing consent.
+    connection.execute(states.update().values(
+        completed_steps=["Document Scrutiny", "KYC Verification"],
+        step_state={"Document Scrutiny": "Completed", "KYC Verification": "Completed"}))
+    actor_id[0] = 6
+    assert client.post(url + "/kyc/consent", json=consent).status_code == 403
+    actor_id[0] = 5
+    assert client.post(url + "/kyc/consent", json={**consent, "consented": False}).status_code == 422
+    response = client.post(url + "/kyc/consent", json=consent)
+    assert response.status_code == 200, response.text
+    assert response.json()["consented_by_user_id"] == 5
+    assert connection.scalar(sa.select(states.c.kyc_consent))["source"] == "CUSTOMER"
+    assert client.post(url + "/kyc-verification/complete", json=complete).status_code == 409

@@ -168,15 +168,25 @@ def create_preops_router(actor_dependency, identify, branch_access, case_loader,
         if not consent.get("consented_at") or consent.get("source") != "CUSTOMER":
             raise HTTPException(409, "KYC Verification tab · Capture customer consent before provider calls")
 
-    def require_current_preops_step(record, expected):
+    def require_current_preops_step(record, expected, user):
         if record.get("stage_move_open"):
             raise HTTPException(409, "Complete Stage Move before normal verification steps.")
         if record.get("stage") != "Pre-Ops" or record.get("sub_stage") != expected:
             raise HTTPException(409, f"{expected} is read-only because the case is currently at {record.get('stage')} · {record.get('sub_stage')}")
+        if record.get("assignee_user_id") != user:
+            raise HTTPException(403, "Only the assigned Pre-Ops officer can verify this step.")
+        if record.get("status") in stage_move.CLOSED:
+            raise HTTPException(423, "This case is closed and read-only.")
         state = get_state(record["id"])
         current_step_state = (state.get("step_state") or {}).get(expected)
-        if expected in (state.get("completed_steps") or []) and current_step_state not in {"In Progress", "Needs Redo", "Needs redo"}:
-            raise HTTPException(409, f"{expected} is already completed. Ask a team manager or Super Admin to return the case before editing.")
+        previously_completed = current_step_state == "Completed" or expected in (state.get("completed_steps") or [])
+        if previously_completed and current_step_state not in {"In Progress", "Needs Redo", "Needs redo"}:
+            # A returned case may keep the previous completion flag. Permit
+            # repairs only when current registered readiness proves it incomplete;
+            # otherwise the normal complete endpoint advances without modifying evidence.
+            check = readiness_for(record, expected)
+            if check.get("error") or check.get("ready") is not False:
+                raise HTTPException(409, f"{expected} is already completed or readiness is unavailable. Continue through the current step after readiness is verified.")
 
     def save_kyc_result(record, user, key, result, verified_values=None):
         state = get_state(record["id"])
@@ -286,7 +296,7 @@ def create_preops_router(actor_dependency, identify, branch_access, case_loader,
     def record_consent(branch: int, number: str, data: ConsentInput, user: int = Depends(actor_dependency)):
         ops_user(user, branch)
         record = case_loader(branch, number, user)
-        require_current_preops_step(record, "KYC Verification")
+        require_current_preops_step(record, "KYC Verification", user)
         if not data.consented:
             raise HTTPException(422, "Customer consent must be confirmed before starting KYC")
         previous = get_state(record["id"]).get("kyc_consent") or {}
@@ -303,7 +313,7 @@ def create_preops_router(actor_dependency, identify, branch_access, case_loader,
 
     @router.post("/kyc/pan")
     def pan_check(branch: int, number: str, data: PanInput, user: int = Depends(actor_dependency)):
-        ops_user(user, branch); record = case_loader(branch, number, user); require_current_preops_step(record, "KYC Verification"); require_consent(record); require_kyc_provider(record, "pan")
+        ops_user(user, branch); record = case_loader(branch, number, user); require_current_preops_step(record, "KYC Verification", user); require_consent(record); require_kyc_provider(record, "pan")
         outcome = data.outcome or selected_mock_outcome("pan", "success")
         result = verify_pan({"pan": data.pan.upper(), "name": data.name, "date_of_birth": data.date_of_birth,
                              "idempotency_key": f"{record['id']}:pan"}, outcome=outcome)
@@ -328,7 +338,7 @@ def create_preops_router(actor_dependency, identify, branch_access, case_loader,
 
     @router.post("/kyc/aadhaar")
     def aadhaar_check(branch: int, number: str, data: AadhaarInput, user: int = Depends(actor_dependency)):
-        ops_user(user, branch); record = case_loader(branch, number, user); require_current_preops_step(record, "KYC Verification"); require_consent(record); require_kyc_provider(record, "aadhaar")
+        ops_user(user, branch); record = case_loader(branch, number, user); require_current_preops_step(record, "KYC Verification", user); require_consent(record); require_kyc_provider(record, "aadhaar")
         if data.method == "OFFLINE":
             if data.offline_document_id is None:
                 raise HTTPException(422, "KYC Verification tab · Select a verified Aadhaar document for offline KYC")
@@ -349,7 +359,7 @@ def create_preops_router(actor_dependency, identify, branch_access, case_loader,
 
     @router.post("/kyc/address")
     def address_check(branch: int, number: str, data: AddressInput, user: int = Depends(actor_dependency)):
-        ops_user(user, branch); record = case_loader(branch, number, user); require_current_preops_step(record, "KYC Verification"); require_consent(record); require_kyc_provider(record, "address")
+        ops_user(user, branch); record = case_loader(branch, number, user); require_current_preops_step(record, "KYC Verification", user); require_consent(record); require_kyc_provider(record, "address")
         sections = table("los", "application_sections")
         requirements = table("los", "loan_requirement")
         with database("los").connect() as connection:
@@ -367,7 +377,7 @@ def create_preops_router(actor_dependency, identify, branch_access, case_loader,
 
     @router.post("/kyc/bank-account")
     def bank_check(branch: int, number: str, data: BankInput, user: int = Depends(actor_dependency)):
-        ops_user(user, branch); record = case_loader(branch, number, user); require_current_preops_step(record, "KYC Verification"); require_consent(record); require_kyc_provider(record, "bank_account")
+        ops_user(user, branch); record = case_loader(branch, number, user); require_current_preops_step(record, "KYC Verification", user); require_consent(record); require_kyc_provider(record, "bank_account")
         outcome = data.outcome or selected_mock_outcome("bank_account", "success")
         result = verify_bank_account({"beneficiary_name": data.beneficiary_name,
             "mock_account_name": "Mock Mismatch" if outcome == "mismatch" else data.beneficiary_name,
@@ -378,7 +388,7 @@ def create_preops_router(actor_dependency, identify, branch_access, case_loader,
 
     @router.post("/kyc/override")
     def override_kyc(branch: int, number: str, data: OverrideInput, user: int = Depends(actor_dependency)):
-        ops_user(user, branch); record = case_loader(branch, number, user); require_current_preops_step(record, "KYC Verification"); require_consent(record)
+        ops_user(user, branch); record = case_loader(branch, number, user); require_current_preops_step(record, "KYC Verification", user); require_consent(record)
         if not get_reason_code(data.reason_code.strip().upper(), "KYC_OVERRIDE", "Pre-Ops"):
             raise HTTPException(422, "Choose an active KYC override reason code from Masters")
         state_value = get_state(record["id"])
@@ -393,7 +403,7 @@ def create_preops_router(actor_dependency, identify, branch_access, case_loader,
     def manual_kyc(branch: int, number: str, data: ManualKycInput, user: int = Depends(actor_dependency)):
         ops_user(user, branch)
         record = case_loader(branch, number, user)
-        require_current_preops_step(record, "KYC Verification")
+        require_current_preops_step(record, "KYC Verification", user)
         require_consent(record)
         previous = get_state(record["id"]).get("kyc_results") or {}
         result = merge_manual_kyc_result(previous.get(data.check), data.status, data.remarks, user, now().isoformat())
@@ -432,7 +442,7 @@ def create_preops_router(actor_dependency, identify, branch_access, case_loader,
 
     @router.post("/screening/run")
     def run_screening(branch: int, number: str, data: ScreeningInput, user: int = Depends(actor_dependency)):
-        ops_user(user, branch); record = case_loader(branch, number, user); require_current_preops_step(record, "Screening (dedupe, bureau, CERSAI)"); require_consent(record)
+        ops_user(user, branch); record = case_loader(branch, number, user); require_current_preops_step(record, "Screening (dedupe, bureau, CERSAI)", user); require_consent(record)
         state_value = get_state(record["id"]); current = dict(state_value.get("screening") or {})
         if current.get("bureau", {}).get("pulled_at"):
             raise HTTPException(409, "Bureau tab · A bureau report already exists within the current case reuse window")
@@ -550,6 +560,10 @@ def create_preops_router(actor_dependency, identify, branch_access, case_loader,
         ops_user(user, branch); record = case_loader(branch, number, user)
         if record.get("assignee_user_id") != user:
             raise HTTPException(403, "Only the assigned Pre-Ops officer can complete the step.")
+        if record.get("stage_move_open"):
+            raise HTTPException(409, "Complete Stage Move before normal verification steps.")
+        if record.get("status") in stage_move.CLOSED:
+            raise HTTPException(423, "This case is closed and read-only.")
         expected = {"document-scrutiny": "Document Scrutiny", "kyc-verification": "KYC Verification",
                     "screening-dedupe-bureau-cersai": "Screening (dedupe, bureau, CERSAI)", "query-clearance": "Query Clearance"}.get(step)
         if not expected or record["stage"] != "Pre-Ops" or record["sub_stage"] != expected:

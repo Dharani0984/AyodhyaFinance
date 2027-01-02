@@ -15,7 +15,7 @@ test('submitted Personal/Employee case completes Pre-Ops through real screens an
     ...['Credit','Pre-Sanction','Sanction','Post-Ops','QC','Disbursal'].map((label,index)=>({code:label,label,sort_order:index+3,entry_substage:`${label} review`,steps:[{code:`${label}-review`,label:`${label} review`,sort_order:1}]})),
   ];
   const session={employee_id:7,employee_code:'OPS07',full_name:'Ops User',role_codes:['PREOPS','SM'],permissions:['*'],branches:[1],preops_branches:[1],entry_branches:[1],stage_roles:[[1,'PREOPS'],[1,'SM']]};
-  const record={id:73,application_number:'APP-PREOPS-073',branch_id:1,branch_name:'Branch 1',customer_name:'Test Borrower',customer_mobile:'9000000000',
+  const record={id:73,assignee_user_id:7,application_number:'APP-PREOPS-073',branch_id:1,branch_name:'Branch 1',customer_name:'Test Borrower',customer_mobile:'9000000000',
     product_code:'PERSONAL_EMPLOYEE',product_name:'Personal / Employee Loan',sub_product_code:'STANDARD',requested_amount:'300000',tenure_months:18,
     product_configuration:{required_documents:['pan'],cersai_enabled:false},configuration:{required_documents:['pan'],cersai_enabled:false},
     document_checklist:[{document_code:'pan',code:'pan',label:'PAN',mandatory:true}],stage:'Pre-Ops',sub_stage:preopsSteps[0],status:'Submitted',created_at:'2026-12-11T10:00:00Z'};
