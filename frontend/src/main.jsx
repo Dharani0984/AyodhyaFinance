@@ -592,12 +592,12 @@ function App() {
   const [queryPopup,setQueryPopup]=useState(false);
   const [correctionCase,setCorrectionCase]=useState(null);
   const [directEdit,setDirectEdit]=useState(null);
-  const correctionProof=useRef(null);
+  const correctionProof=useRef(null),stageMovePanelRef=useRef(null);
   const [historyPopup,setHistoryPopup]=useState(false);
   const [queryActionError,setQueryActionError]=useState('');
   const [queryRevision,setQueryRevision]=useState(0);
   async function refreshAfterQuery(){await load();setQueryRevision(value=>value+1);}
-  function openQueries(){if(!queries.some(item=>item.status!=='CLEARED')){document.getElementById('stage-move-panel')?.scrollIntoView({behavior:'smooth'});return;}setQueryActionError('');setQueryPopup(true);}
+  function openQueries(){if(!queries.some(item=>item.status!=='CLEARED')){stageMovePanelRef.current?.open('Stage');return;}setQueryActionError('');setQueryPopup(true);}
   const [documentFilter, setDocumentFilter] = useState('ALL');
   const [documentPartyFilter,setDocumentPartyFilter]=useState('ALL');
   const [psrSubTab, setPsrSubTab] = useState('business');
@@ -1410,7 +1410,7 @@ function App() {
   const caseAccessControl = isCaseDetailPage&&number&&detail&&caseViewOnly(detail,caseNavigationRoles,session?.employee_id)&&<CaseInfoPopup key={number} label="View-only access" title="View-only access" triggerClassName="case-view-only-status" dialogClassName="case-view-only-dialog" triggerContent={<><Eye size={17} aria-hidden="true"/><span className="case-view-only-preview">View-only access</span></>}><p>You can view this case. Decisions are made by the assigned authority role.</p></CaseInfoPopup>;
   const correctionAvailable=Boolean(number&&detail&&detail.stage_move_open&&directCorrectionStage&&['Pre-Ops','Credit','Pre-Sanction','Sanction','Post-Ops','QC','Disbursal'].includes(detail.stage)&&!['Completed','Disbursed','Paid','Rejected','Cancelled','Declined','Lapsed','Expired'].includes(detail.status));
   const openCorrectionRequest=(section='')=>{setCorrectionCase({number,section});};
-  const caseQueryControls = <div className="button-row"><button type="button" className="secondary" onClick={()=>document.getElementById('stage-move-panel')?.scrollIntoView({behavior:'smooth'})}>Stage Move</button>{queries.length>0&&<button type="button" className="secondary" onClick={()=>{setQueryActionError('');setQueryPopup(true);}}>Legacy queries ({queries.length})</button>}</div>;
+  const caseQueryControls = <div className="button-row">{detail&&number&&<StageMovePanel ref={stageMovePanelRef} key={detail.id} request={request} path={base+'/cases/'+encodeURIComponent(number)} record={detail} onUpdated={load} onNavigate={item=>{if(item.step){inspectStage(effectiveCaseStage);setViewedSubstage(item.step);setDetailTab('Stage');}else goToReadinessItem(item);}}/>}{queries.length>0&&<button type="button" className="secondary" onClick={()=>{setQueryActionError('');setQueryPopup(true);}}>Legacy queries ({queries.length})</button>}</div>;
 
   if (!session) return <LoginScreen restoringSession={restoringSession} busy={busy} notice={authNotice} onSignIn={signIn}/>;
 
@@ -1496,7 +1496,6 @@ function App() {
           </aside>
           <div className="application-detail-content">
           <div className="application-content">
-        <StageMovePanel key={detail.id} request={request} path={base+'/cases/'+encodeURIComponent(number)} record={detail} onUpdated={load} onNavigate={item=>{if(item.step){inspectStage(effectiveCaseStage);setViewedSubstage(item.step);setDetailTab('Stage');}else goToReadinessItem(item);}}/>
         <CaseStepTabs steps={viewedStageAccess.operations?(caseWorkflowItems.find(item=>item.id===`stage-${viewedStage}`)?.children||[]):[]} activeLabel={detailTab==='Stage'?activeSubstage:detailTab==='Borrower'&&viewedStage==='Application'?'Application Entry':detailTab==='Documents'&&viewedStage==='Application'?'Documents Upload':detailTab==='PSR'&&viewedStage==='Application'?'PSR Upload':undefined}/>
         {viewedStageAccess.data&&<nav className="case-data-tabs case-common-data-tabs" aria-label="Application data tabs">{commonCaseTabs.map(tab=><button key={tab} type="button" aria-pressed={detailTab===tab} aria-label={tab} title={tab} className={detailTab===tab?'accent':'secondary'} onClick={()=>{setSectionDraft({});setFieldErrors({});setDetailTab(tab);}}>{(()=>{const Icon=({Borrower:UserRound,'Co-applicants and guarantors':Users,Financial:Wallet,'Product details':Tag,Documents:FileText,Bureau:ShieldCheck,'Bank summary':Landmark,'Bank accounts':Landmark,'Nominee and communication':Users,PSR:ScrollText})[tab];return <><Icon size={16} aria-hidden="true"/><span>{({Borrower:'Customer','Co-applicants and guarantors':'Co-applicants','Product details':'Product','Nominee and communication':'Nominee'})[tab]||tab}</span></>;})()}</button>)}</nav>}
         {editingCurrent&&<section className="panel case-return-banner" role="status"><strong>Editing correction · {correctionSections.find(([code])=>code===directEdit.code)?.[1]}</strong><span>Reason: {directEdit.reason}. The case stays in its current stage until OTP-verified save succeeds. {directEdit.code==='loan_details'?'Open Loan details to edit requested terms.':''}</span><button type="button" className="secondary" onClick={()=>{correctionProof.current=null;setDirectEdit(null);setSectionDraft({});setFieldErrors({});}}>Cancel correction</button></section>}
@@ -1695,7 +1694,7 @@ function App() {
             <label>Choose image or PDF<input type="file" name="file" accept="application/pdf,image/jpeg,image/png,image/webp" required /></label>{creditEvidence&&<label>Reason for change<input name="change_reason" minLength={3} maxLength={500} required/>{fieldErrors.change_reason&&<small className="field-error" role="alert">{fieldErrors.change_reason}</small>}</label>}<button className="accent" disabled={busy} title={busy?'Upload in progress':undefined}>Upload evidence</button>
           </form>}
           {detailTab==='Documents'&&<details className="panel"><summary>Document requirements from Documents master</summary><ul>{[...(detail?.document_checklist||[]),...(!["Application","Pre-Ops","Credit","Pre-Sanction"].includes(viewedStage)?(detail?.post_sanction_documents||[]):[])].map(item=><li key={item.document_code||item.code}>{item.name} · {item.mandatory?'Mandatory':'Optional'} · {(item.master_config?.applies_to||item.applies_to||[item.applicant_type]).filter(Boolean).map(x=>({BORROWER:'Applicant',CO_BORROWER:'Co-applicant',GUARANTOR:'Guarantor'}[x]||x)).join(', ')}</li>)}</ul></details>}
-          {detailTab==='Documents'&&<CaseDocumentPolicy compact request={request} applicationId={detail.id} stage={viewedStage} partyOptions={evidenceParties} onQuery={openQueries} onRequest={async ()=>{document.getElementById('stage-move-panel')?.scrollIntoView({behavior:'smooth'});throw new Error('Use Stage Move to raise a new query.');}}/>}
+          {detailTab==='Documents'&&<CaseDocumentPolicy compact request={request} applicationId={detail.id} stage={viewedStage} partyOptions={evidenceParties} onQuery={openQueries} onRequest={async ()=>{stageMovePanelRef.current?.open('Stage');throw new Error('Use Stage Move to raise a new query.');}}/>}
           </CaseInfoPopup></div>
           <CaseDocumentList full files={visibleEvidence} urlFor={file=>'/api'+base+'/cases/'+encodeURIComponent(number)+'/documents/'+file.id+'/download'} partyLabel={file=>evidencePartyLabel(file.party_reference,evidenceParties)} onReview={!creditEvidence?reviewEvidence:undefined} busy={busy}/>
         </section>}

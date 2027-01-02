@@ -43,6 +43,13 @@ async function openCaseFixture(page,{extraDocuments=false,salesSubmission=false,
     else if(path===`/api/branches/1/cases/${applicationNumber}`)body=record;
     else if(path===`/api/branches/1/cases/${applicationNumber}/readiness`&&salesSubmission)body={ready:false,items:[{rule_code:'TEST',tab:'Documents',label:'Synthetic required document',done:false}]};
     else if(path===`/api/branches/1/cases/${applicationNumber}/readiness`&&referenceLayout)body={ready:false,items:[{rule_code:'CUSTOMER',label:'Customer details',tab:'Borrower',done:true},{rule_code:'CONTACT',label:'Contact details',tab:'Borrower',done:true},{rule_code:'DOC',label:'Mandatory documents',tab:'Documents',done:false},{rule_code:'FIN',label:'Financial details',tab:'Financial',done:false}]};
+    else if(path===`/api/branches/1/cases/${applicationNumber}/stage-move`)body={
+      stage:record.stage,step:record.sub_stage,status:record.status,
+      pending_action:'Complete application entry',eligible_roles:['SM'],assignee_name:'Sample BM',next_stage:'Pre-Ops',
+      pending_items:[{label:'Complete financial details',tab:'Financial',eligible_role:'SM'}],
+      permissions:{raise:true},history:[],events:[],moves:[],
+      tat:{total_seconds:3660,stage_totals:{Application:3660},visits:[{stage:'Application',entered_at:'2026-12-11T10:00:00Z',seconds:3660,open:true}]}
+    };
     else if(path===`/api/branches/1/cases/${applicationNumber}/history`)body=historyRecords;
     else if(path===`/api/branches/1/cases/${applicationNumber}/sections`)body=savedSections;
     else if(path===`/api/branches/1/cases/${applicationNumber}/sections/borrower`&&route.request().method()==='PUT'){
@@ -522,5 +529,51 @@ test('Historical Pre-Ops customer view keeps real readiness, compact read-only f
   await expect(page.getByRole('dialog',{name:'Supporting Documents'})).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(page.getByRole('heading',{name:'Customer Details'})).toBeVisible();
+  expect(pageErrors).toEqual([]);
+});
+
+test('Stage and TAT open a right-side overlay without shifting application content',async({page})=>{
+  await page.setViewportSize({width:1366,height:768});
+  const {pageErrors}=await openCaseFixture(page);
+  const launchers=page.getByRole('group',{name:'Stage and TAT'});
+  const stageButton=launchers.getByRole('button',{name:'Stage',exact:true});
+  const tatButton=launchers.getByRole('button',{name:'TAT',exact:true});
+  const drawer=page.getByRole('dialog',{name:'Stage & TAT'});
+  const tabs=page.getByRole('navigation',{name:'Application data tabs'});
+  await expect(stageButton).toBeVisible();
+  await expect(tabs).toBeVisible();
+  await expect(drawer).toHaveCount(0);
+  const original=await tabs.boundingBox();
+  expect(original.y).toBeLessThan(400);
+  for(const [width,height] of [[1366,768],[1920,1080],[390,844]]){
+    await page.setViewportSize({width,height});
+    const before=await tabs.boundingBox();
+    await stageButton.click();
+    await expect(drawer).toBeVisible();
+    await expect(drawer.getByText('Complete application entry')).toBeVisible();
+    await expect(drawer.getByRole('button',{name:'Stage Move',exact:true})).toBeVisible();
+    const bounds=await drawer.boundingBox();
+    expect(Math.abs(bounds.x+bounds.width-width)).toBeLessThan(2);
+    expect(bounds.width).toBeLessThanOrEqual(Math.min(width,480)+1);
+    expect(bounds.height).toBeLessThanOrEqual(height+1);
+    expect(await drawer.evaluate(element=>element.matches(':modal'))).toBe(true);
+    const after=await tabs.boundingBox();
+    expect(Math.abs(after.y-before.y)).toBeLessThan(2);
+    await drawer.getByRole('button',{name:'TAT',exact:true}).click();
+    await expect(drawer.getByText('Total elapsed:')).toBeVisible();
+    await expect(drawer.getByText('0d 1h 1m 0s').first()).toBeVisible();
+    await drawer.getByRole('button',{name:'Close Stage and TAT'}).click();
+    await expect(drawer).toHaveCount(0);
+    await expect(stageButton).toBeFocused();
+    await tatButton.click();
+    await expect(drawer.getByText('Total elapsed:')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(drawer).toHaveCount(0);
+  }
+  await stageButton.click();
+  await drawer.getByText('Mandatory pending items (1)',{exact:true}).click();
+  await drawer.getByRole('button',{name:'Complete financial details'}).click();
+  await expect(drawer).toHaveCount(0);
+  await expect(page.getByRole('heading',{name:'Employment & Income'})).toBeVisible();
   expect(pageErrors).toEqual([]);
 });

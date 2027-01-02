@@ -23,7 +23,7 @@ else {
   }
 }
 if(!main.includes("queryPopup && <CaseQueryPopup") || !main.includes("Legacy queries (")) errors.push('Query history action has no mounted query dialog.');
-if(!main.includes('<StageMovePanel') || !main.includes('stage-move-panel')) errors.push('Stage Move panel is not mounted as a direct workflow action.');
+if(!main.includes('<StageMovePanel') || !main.includes('ref={stageMovePanelRef}') || !main.includes('actions={caseQueryControls}') || !main.includes("stageMovePanelRef.current?.open('Stage')")) errors.push('Stage Move panel is not mounted as a direct workflow action.');
 if(main.includes('workflow-tab-placeholder')||main.includes('dedicated data screen will appear')) errors.push('A workflow tab still falls back to a placeholder.');
 if(main.includes("id:`query-${stageItem.code}`")) errors.push('Query is still injected as a workflow step instead of a case tab.');
 if(errors.length){console.error('Workflow screen mapping failed:\n- '+errors.join('\n- '));process.exit(1);}
