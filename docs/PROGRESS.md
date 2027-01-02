@@ -2584,3 +2584,19 @@ code-base blobs were verified against the development branch before publishing.
   consolidated digital signing and actual vendor mandate/payout verification.
   Synthetic formats and provider mocks must never substitute for real approval.
   No UAT or production deployment performed.
+
+### 2027-01-02 — Floating workflow status and guidance (UI-18)
+
+- Removed the status strips from Credit/Pre-Sanction and Sanction through
+  Disbursal. The shared 44px bottom-right control expands on hover or
+  keyboard focus, opens a small native details dialog on click, and
+  preserves server-reported status, assignment, priority, TAT, next action
+  and authorized navigation. Actual blockers and workflow forms remain.
+- Checked expanded, collapsed and dialog screenshots; browser tests cover
+  390, 680, 1015, 1366, 1536 and 1920px, focus restoration, accessible
+  descriptions, no extra status row and unchanged workflow guards. Added
+  bottom scroll clearance so final actions can move above the indicator.
+- Vitest: 337 passed / 54 files. Fixture Playwright: 56 passed, 4 live
+  MySQL skips. Production build passed (existing bundle-size warning).
+  Windows/live MySQL acceptance pending. Frontend-only change, no
+  production deployment.

@@ -138,7 +138,9 @@ describe('CreditWorkspace loading errors',()=>{
     const onNavigateStep=vi.fn();
     render(<CreditWorkspace request={request} applicationId={1} stage="Credit" step="Credit Approval"
       session={{role_codes:['CREDIT_MANAGER']}} onNavigateStep={onNavigateStep}/>);
-    expect(await screen.findByRole('heading',{name:'Credit Approval'})).toBeTruthy();
+    fireEvent.click(await screen.findByRole('button',{name:'Step details'}));
+    expect(screen.getByRole('dialog',{name:'Credit Approval · Details'})).toBeTruthy();
+    fireEvent.click(screen.getByRole('button',{name:'Close details'}));
     expect(screen.getByText('Complete Recommendation first.')).toBeTruthy();
     fireEvent.click(screen.getByRole('button',{name:'Open Recommendation'}));
     expect(onNavigateStep).toHaveBeenCalledWith('Recommendation');

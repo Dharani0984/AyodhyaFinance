@@ -891,3 +891,5 @@ published with this code update.
   post-disbursement output formats, consolidated digital signing integration,
   real Windows/MySQL, live vendor verification and browser viewport acceptance.
   The temporary synthetic test release is not an installed production format.
+
+| UI-18 | Medium | Compact status and guidance strips still occupied a full workspace row, duplicating step information and reducing room for forms/documents. | Shared floating circular status control expands on hover/focus and opens compact details on click. Credit through Disbursal status/TAT/guidance retained, active blockers remain visible; Windows/live MySQL acceptance pending. |

@@ -60,7 +60,7 @@ for(const scenario of ['credit','presanction','analyst'])test(scenario==='credit
     return;
   }
   if(scenario==='presanction'){
-    await expect(page.getByRole('heading',{name:'Conditions Review',exact:true,level:2})).toBeVisible();
+    await expect(page.getByRole('heading',{name:'Conditions review',exact:true,level:3})).toBeVisible();
     await expect(page.getByRole('button',{name:'Add condition'})).toBeVisible();
     await expect(page.getByRole('button',{name:'Complete conditions review'})).toBeDisabled();
     await expect(page.getByText('Add at least one condition before completing review.')).toBeVisible();
@@ -71,14 +71,15 @@ for(const scenario of ['credit','presanction','analyst'])test(scenario==='credit
     await page.getByLabel('Owner role').fill('POSTOPS');
     await page.getByLabel('Due stage').fill('Post-Ops');
     await expect(page.getByRole('button',{name:'Complete conditions review'})).toBeEnabled();
-    const header=page.getByRole('region',{name:'Step status',exact:true});
     const feeButton=page.getByRole('button',{name:'Fee breakup',exact:true});
-    const stepButton=header.getByRole('button',{name:'Step details'});
+    const stepButton=page.getByRole('button',{name:'Step details'});
     for(const width of [1366,1920,1015,390]){
       await page.setViewportSize({width,height:width===390?720:900});
-      await expect(header).toContainText('With: Demo Officer');
-      await expect(header).toContainText('HIGH');
-      if(width>=1015)expect((await header.boundingBox()).height).toBeLessThanOrEqual(65);
+      await expect(page.locator('.credit-compact-status')).toHaveCount(0);
+      await page.mouse.move(1,1);
+      await stepButton.evaluate(el=>el.blur());
+      await expect(stepButton).toBeVisible();
+      expect((await stepButton.boundingBox()).width).toBeLessThanOrEqual(45);
       await expect(page.locator('.fee-breakup-panel')).toHaveCount(0);
       await feeButton.click();
       const feeDialog=page.getByRole('dialog',{name:'Fee breakup · Accepted at sanction'});
@@ -116,7 +117,7 @@ for(const scenario of ['credit','presanction','analyst'])test(scenario==='credit
   await page.getByRole('button',{name:'Credit Allocation',exact:true}).click();
   await expect(page.getByRole('heading',{name:'Cases to assign · Branch 1'})).toBeVisible();
   await checkCaseLayout(page,'Credit','Credit Allocation',width=>test.info().outputPath('credit-'+width+'.png'));
-  await expect(page.getByText('TAT not started',{exact:true})).toBeVisible();
+  await expect(page.getByRole('button',{name:'Step details'})).toHaveAccessibleDescription(/TAT not started/);
   await expect(page.getByRole('navigation',{name:'Workflow step tabs'}).getByRole('button',{name:'Credit Allocation'})).toBeVisible();
   await expect(page.getByText('Choose an analyst to enable manual assignment.')).toBeVisible();
   await page.getByLabel('Credit Analyst for APP-DEMO-003').selectOption('9');
@@ -149,7 +150,10 @@ for(const scenario of ['credit','presanction','analyst'])test(scenario==='credit
   ]){
     currentStep=step;
     await page.getByRole('button',{name:step,exact:true}).click();
-    await expect(page.getByRole('heading',{name:heading,exact:true,...(['Recommendation','Deviations'].includes(step)?{level:2}:{})})).toBeVisible();
+    if(['Recommendation','Deviations'].includes(step)){
+      const status=page.getByRole('button',{name:'Step details'});
+      await expect(status).toHaveAccessibleDescription(new RegExp(heading));
+    }else await expect(page.getByRole('heading',{name:heading,exact:true})).toBeVisible();
     if(step!=='Credit Allocation'){
       await expect(page.getByLabel('CIBIL score')).toHaveCount(0);
       if(step==='Credit Approval'){

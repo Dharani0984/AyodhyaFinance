@@ -1,7 +1,7 @@
 import {test,expect} from '@playwright/test';
 import {checkCaseLayout} from './case-layout-checks.js';
 
-for (const scenario of ['decision','postops','acceptance','fixed','mandate','clearance','qc','qc-active','qc-approval','qc-rework','disbursal','disbursal-request','disbursal-approval','disbursal-payout']) test(scenario==='fixed'?'Active Sanction fixed document signing fits three desktop widths':scenario==='disbursal-request'?'Disbursement request locked bank evidence and amount-matched modes fit five widths':scenario==='disbursal-approval'?'Disbursement independent approval controls fit five widths':scenario==='disbursal-payout'?'Approved payout execution guards fit five widths':scenario==='qc-active'?'QC checklist pass and rework controls fit five widths':scenario==='qc-approval'?'Independent QC approval and recorded evidence fit five widths':scenario==='qc-rework'?'QC recorded rework view fits five widths':scenario==='clearance'?'Post-Ops clearance excludes superseded conditions and respects condition owner at five widths':scenario==='qc'?'QC checklist fits all desktop widths':scenario==='disbursal'?'Disbursal bank verification fits all desktop widths':scenario==='mandate'?'Post-Ops eNACH pending status and retry controls fit three widths':scenario==='postops'?'Post-Ops readiness, verification and signing evidence fit five widths':scenario==='acceptance'?'Sanction issuance, digital start and manual evidence fit five widths':'Sanction case opens its configured maker-checker workspace',async({page})=>{
+for (const scenario of ['decision','postops','acceptance','fixed','mandate','clearance','qc','qc-active','qc-approval','qc-rework','disbursal','disbursal-request','disbursal-approval','disbursal-payout']) test(scenario==='fixed'?'Active Sanction fixed document signing and floating status fit six widths':scenario==='disbursal-request'?'Disbursement request locked bank evidence and amount-matched modes fit five widths':scenario==='disbursal-approval'?'Disbursement independent approval controls fit five widths':scenario==='disbursal-payout'?'Approved payout execution guards fit five widths':scenario==='qc-active'?'QC checklist pass and rework controls fit five widths':scenario==='qc-approval'?'Independent QC approval and recorded evidence fit five widths':scenario==='qc-rework'?'QC recorded rework view fits five widths':scenario==='clearance'?'Post-Ops clearance excludes superseded conditions and respects condition owner at five widths':scenario==='qc'?'QC checklist fits all desktop widths':scenario==='disbursal'?'Disbursal bank verification fits all desktop widths':scenario==='mandate'?'Post-Ops eNACH pending status and retry controls fit three widths':scenario==='postops'?'Post-Ops readiness, verification and signing evidence fit five widths':scenario==='acceptance'?'Sanction issuance, digital start and manual evidence fit five widths':'Sanction case opens its configured maker-checker workspace',async({page})=>{
   const mandateScenario=scenario==='mandate', clearanceScenario=scenario==='clearance', postOps=scenario==='postops'||mandateScenario||clearanceScenario, manual=scenario==='acceptance',fixed=scenario==='fixed';
   const qcScenario=scenario.startsWith('qc'), disbursalScenario=scenario.startsWith('disbursal');
   let mandateState={};
@@ -179,7 +179,7 @@ for (const scenario of ['decision','postops','acceptance','fixed','mandate','cle
     return;
   }
   if(scenario==='qc'||scenario==='disbursal'){
-    await expect(page.getByRole('heading',{name:record.sub_stage,exact:true}).first()).toBeVisible();
+    await expect(page.getByRole('button',{name:'Step details'})).toHaveAccessibleDescription(new RegExp(record.sub_stage));
     await expect(page.locator('.post-sanction-workspace')).toBeVisible();
     if(scenario==='qc'){
       const submit=page.getByRole('button',{name:'Submit QC checklist'});
@@ -280,20 +280,47 @@ for (const scenario of ['decision','postops','acceptance','fixed','mandate','cle
   }
   if(fixed){
     await expect(page.getByRole('heading',{name:'Loan documents & signing'})).toBeVisible();
-    for(const width of [1366,1536,1920]){
+    for(const width of [390,680,1015,1366,1536,1920]){
       await page.setViewportSize({width,height:900});
       await expect(page.getByText('Loan Agreement',{exact:true})).toBeVisible();
       await expect(page.getByText('Insurance',{exact:true})).toBeVisible();
       await expect(page.getByRole('button',{name:'Generate Sanction Order'})).toBeDisabled();
       await expect(page.getByRole('button',{name:'Generate Sanction Order'})).toHaveAccessibleDescription(/Company-approved legal source is unavailable/);
-      const statusStrip=page.getByRole('region',{name:'Step status and guidance'});
-      await expect(statusStrip.getByText('In Progress',{exact:true})).toBeVisible();
-      await expect(statusStrip.getByRole('group',{name:'What to do next'})).toContainText('Generate Sanction Order');
-      const statusBox=await statusStrip.boundingBox();
+      const status=page.getByRole('button',{name:'Step details'});
+      await expect(page.locator('.post-sanction-status-strip')).toHaveCount(0);
+      await expect(status).toHaveAccessibleDescription(/Customer Acceptance.*In Progress/);
+      const circle=await status.boundingBox();
+      expect(circle.width).toBeLessThanOrEqual(45);
+      expect(circle.height).toBeLessThanOrEqual(45);
+      expect(circle.x+circle.width).toBeLessThanOrEqual(width);
+      expect(circle.x).toBeGreaterThan(width-70);
+      await page.keyboard.press('Tab');
+      await status.focus();
+      const preview=status.locator('.floating-step-preview');
+      await expect(preview).toBeVisible();
+      await status.evaluate(el=>el.blur());
+      await status.hover();
+      await expect(preview).toBeVisible();
+      const bounds=await preview.boundingBox();
+      expect(bounds.x).toBeGreaterThanOrEqual(0);
+      expect(bounds.x+bounds.width).toBeLessThanOrEqual(width);
+      await page.screenshot({path:test.info().outputPath('status-hover-'+width+'.png')});
+      await status.click();
+      const popup=page.getByRole('dialog',{name:'Customer Acceptance · Details'});
+      await expect(popup).toBeVisible();
+      await expect(popup.getByRole('group',{name:'What to do next'})).toContainText('Generate Sanction Order');
+      await expect(popup).toContainText('In Progress');
+      await expect(popup).toContainText('SANCTION');
+      const popupBox=await popup.boundingBox();
+      expect(popupBox.width).toBeLessThanOrEqual(Math.min(width-28,410)+1);
+      await page.screenshot({path:test.info().outputPath('status-popup-'+width+'.png')});
+      await page.keyboard.press('Escape');
+      await expect(popup).toHaveCount(0);
+      await expect(status).toBeFocused();
+      await page.mouse.move(1,1);
+      await page.getByRole('heading',{name:'Loan documents & signing'}).click();
       const tableBox=await page.locator('.fixed-sanction-table').boundingBox();
-      expect(statusBox.height).toBeLessThanOrEqual(100);
-      expect(tableBox.y-statusBox.y).toBeLessThanOrEqual(270);
-      expect(tableBox.y).toBeLessThan(750);
+      if(width>=1366)expect(tableBox.y).toBeLessThan(650);
       expect(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth)).toBe(true);
       await page.screenshot({path:test.info().outputPath('compact-sanction-'+width+'.png')});
     }

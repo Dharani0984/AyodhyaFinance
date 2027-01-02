@@ -6,8 +6,7 @@ import {creditStepState} from './creditStepState.js';
 import TechnicalErrorDetails from './TechnicalErrorDetails.jsx';
 import DocumentFieldCapture from './DocumentFieldCapture.jsx';
 import {GuardedAction} from './WorkflowUI.jsx';
-import CaseInfoPopup from './CaseInfoPopup.jsx';
-import {Info} from 'lucide-react';
+import FloatingStepStatus from './FloatingStepStatus.jsx';
 
 function tatRemaining(value){if(!value)return 'TAT not started';const minutes=Math.floor((new Date(value).getTime()-Date.now())/60000);if(minutes<=0)return 'TAT breached';return `TAT ${Math.floor(minutes/60)}h ${minutes%60}m left`;}
 
@@ -17,22 +16,17 @@ function CreditStepHeader({data,stage,step,status,cam=false}){
   const due=cam?data.tat_due_at:approval?approval.tat_due_at:data.tat_due_at;
   const tat=data.tat_breached?'TAT breached':due?tatRemaining(due):data.tat_setup_message||'TAT not started';
   const since=cam?data.stage_entered_at:approval?.since;
-  return <section className="panel credit-compact-status" aria-label="Step status">
-    {!cam&&<h2>{step}</h2>}
-    {status&&<span className={`checklist-status ${['Done','Skipped'].includes(status)?'completed':'in_progress'}`}>{status}</span>}
-    <span className="credit-compact-owner">With: {owner}</span><span className={data.tat_breached?'credit-compact-overdue':'credit-compact-tat'}>{tat}</span>
-    <span className="credit-compact-priority">Priority: <strong>{data.priority||'NORMAL'}</strong></span>
-    <CaseInfoPopup key={stage+'-'+step} label="Step details" icon={Info} title={step+' · Details'}>
+  const displayStatus=status||(data.stage===stage&&data.step===step?data.status:undefined);
+  return <FloatingStepStatus key={stage+'-'+step} step={step} status={displayStatus} tat={tat} critical={Boolean(data.tat_breached)}>
       <dl className="case-info-details">
         <div><dt>Stage</dt><dd>{stage}</dd></div><div><dt>Application number</dt><dd>{data.application_number}</dd></div>
         <div><dt>Product</dt><dd>{data.product_name}</dd></div><div><dt>Requested amount</dt><dd>{formatIndianAmount(data.requested_amount)}</dd></div>
         {data.loan_number?.loan_number&&<div><dt>Loan number</dt><dd>{data.loan_number.loan_number}</dd></div>}
         <div><dt>Assigned to</dt><dd>{owner}</dd></div>{since&&<div><dt>Assigned since</dt><dd>{formatDate(since)}</dd></div>}
         <div><dt>Priority</dt><dd>{data.priority||'NORMAL'}</dd></div><div><dt>TAT</dt><dd>{tat}</dd></div>
-        {due&&<div><dt>Due</dt><dd>{formatDate(due)}</dd></div>}{data.tat_due_at&&data.tat_due_at!==due&&<div><dt>Case TAT due</dt><dd>{formatDate(data.tat_due_at)}</dd></div>}{status&&<div><dt>Step status</dt><dd>{status}</dd></div>}
+        {due&&<div><dt>Due</dt><dd>{formatDate(due)}</dd></div>}{data.tat_due_at&&data.tat_due_at!==due&&<div><dt>Case TAT due</dt><dd>{formatDate(data.tat_due_at)}</dd></div>}{displayStatus&&<div><dt>Step status</dt><dd>{displayStatus}</dd></div>}
       </dl>
-    </CaseInfoPopup>
-  </section>;
+  </FloatingStepStatus>;
 }
 
 export default function CreditWorkspace(props) {

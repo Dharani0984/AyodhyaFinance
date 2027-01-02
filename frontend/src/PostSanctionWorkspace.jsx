@@ -2,6 +2,7 @@ import {GuardedAction} from './WorkflowUI.jsx';
 import React, {useEffect, useId, useMemo, useRef, useState} from 'react';
 import {formatDate, formatIndianAmount} from './formatters';
 import VerificationChecklist from './VerificationChecklist';
+import FloatingStepStatus from './FloatingStepStatus.jsx';
 
 const API='/los/post-sanction';
 const POSTOPS_CHECKS=[['sanction_terms','Sanction terms match'],['kfs','KFS verified'],['fee_breakup','Fee breakup matches'],['sanction_acceptance','Accepted Sanction evidence verified'],['parties','All parties match'],['schedule','Repayment schedule matches']];
@@ -312,18 +313,21 @@ export default function PostSanctionWorkspace({request,applicationId,stage,step,
   const activeStepConfig=data?.flow?.stages?.find(row=>row.label===data?.stage)?.steps?.find(row=>row.label===currentStep);
   const activeRole=(Array.isArray(activeStepConfig?.owner_role)?activeStepConfig.owner_role:[activeStepConfig?.owner_role]).filter(Boolean).map(role=>String(role).replaceAll('_',' ')).join(' / ');
   const nextActionText=data?.open_query_count>0?'Clear outstanding queries before advancing.':nextActions[currentStep]||'Review the current workflow step.';
+  const displayStepStatus=isOrder&&state.sanction&&!reviewed&&!state.sanction.customer_acceptance?'Pending Review':state.step_state?.[step]||(isCurrent?data?.status:'Not reached');
+  const displayTat=state.tat_paused_by_query?'TAT paused: outstanding query':state.tat_configuration_required?'TAT unavailable: check branch working hours':state.tat_breached?'TAT breached':state.tat_due_at?`Due ${formatDate(state.tat_due_at)}`:'TAT tracked by policy';
   if(!data)return <section className="panel post-sanction-workspace"><h2>{step}</h2>{error?<><p role="alert">{error}</p><button onClick={()=>{setError('');load();}}>Retry</button></>:'Loading workflow…'}</section>;
   return <div className="post-sanction-workspace">
-    <section className="panel post-sanction-status-strip" aria-label="Step status and guidance">
-      <div className="post-sanction-status-line"><h2>{step}</h2><span className="post-sanction-step-state"><span>Step status:</span> <strong>{isOrder&&state.sanction&&!reviewed&&!state.sanction.customer_acceptance?'Pending Review':state.step_state?.[step]||(isCurrent?data.status:'Not reached')}</strong></span><small className="post-sanction-tat">{state.tat_paused_by_query?'TAT paused: outstanding query':state.tat_configuration_required?'TAT unavailable: check branch working hours':state.tat_breached?'TAT breached':state.tat_due_at?`Due ${formatDate(state.tat_due_at)}`:'TAT tracked by policy'}</small></div>
-      {!closed&&<div className="post-sanction-next-line" role="group" aria-label="What to do next">
-        <span className="post-sanction-next-copy"><strong>Next:</strong> {!isCurrent&&<span>{data.stage} · {currentStep} — </span>}{nextActionText}</span>
-        {activeRole&&<small>Responsible role: {activeRole}</small>}
+    <FloatingStepStatus key={applicationId+'-'+stage+'-'+step} step={step} status={displayStepStatus} tat={displayTat}
+      critical={Boolean(state.tat_breached||data.open_query_count>0)} attention={Boolean(state.tat_paused_by_query||state.tat_configuration_required)}>
+      <dl className="case-info-details"><div><dt>Step status</dt><dd>{displayStepStatus}</dd></div><div><dt>TAT</dt><dd>{displayTat}</dd></div>
+        {!closed&&activeRole&&<div><dt>Responsible role</dt><dd>{activeRole}</dd></div>}</dl>
+      {!closed&&<div className="floating-step-guidance" role="group" aria-label="What to do next">
+        <p><strong>Next:</strong> {!isCurrent&&<span>{data.stage} · {currentStep} — </span>}{nextActionText}</p>
         {!isCurrent&&onNavigateStep&&canNavigateCurrent&&<button type="button" className="secondary" onClick={()=>onNavigateStep(currentStep,data.stage)}>Go to current step</button>}
         {!isCurrent&&!canNavigateCurrent&&<small>The current step is not available to your role.</small>}
         {isCurrent&&!canAct&&!(fixedScreen&&canReview)&&<small>Only the authorized officer can complete this step.</small>}
       </div>}
-    </section>
+    </FloatingStepStatus>
     {!closed&&isCurrent&&data.open_query_count>0&&<section className="panel entry" role="status">
       <strong>{data.open_query_count===1?'1 outstanding query':`${data.open_query_count} outstanding queries`}</strong>
       <p>Clear the case queries before advancing this step.</p>

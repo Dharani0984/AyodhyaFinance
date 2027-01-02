@@ -378,15 +378,6 @@ body,.app-shell,.app-shell .workspace,.af-auth{background:var(--af-bg);color:var
 /* Operational workspaces prioritize status and actual work, not repeated case
    summaries or separate guidance cards. All live status/TAT/blockers remain. */
 .app-shell .application-detail-content .post-sanction-workspace{gap:7px}
-.app-shell .application-detail-content .post-sanction-workspace>.post-sanction-status-strip{padding:7px 11px;border-radius:7px;background:var(--af-card);display:grid;gap:5px}
-.post-sanction-status-line,.post-sanction-next-line{display:flex;align-items:center;flex-wrap:wrap;gap:5px 12px;min-width:0}
-.app-shell .post-sanction-status-line h2{font-size:16px;margin:0;font-weight:600}
-.post-sanction-step-state{display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap;border-radius:5px;padding:3px 7px;background:var(--af-section);font-size:12px;color:var(--af-text)}
-.post-sanction-step-state>span,.post-sanction-tat,.post-sanction-next-line small{font-size:11px;color:var(--af-muted)}
-.post-sanction-next-line{border-top:1px solid var(--af-border);padding-top:5px;font-size:12px}
-.post-sanction-next-copy{min-width:0;overflow-wrap:anywhere;flex:1 1 360px}
-.post-sanction-next-copy strong{color:var(--af-action)}
-.app-shell .post-sanction-next-line button{min-height:28px;padding:3px 8px;font-size:12px}
 .app-shell .application-detail-content .post-sanction-workspace>.fixed-sanction{gap:8px;padding:10px 12px}
 .app-shell .fixed-sanction>.section-title{align-items:center;margin:0;gap:6px 12px}
 .app-shell .fixed-sanction>.section-title h3{margin:0;font-size:18px}
@@ -396,18 +387,12 @@ body,.app-shell,.app-shell .workspace,.af-auth{background:var(--af-bg);color:var
 .app-shell .fixed-sanction-actions>.workflow-reason{flex:1 1 100%;order:2;margin:0;overflow-wrap:anywhere}
 .app-shell .fixed-sanction .fixed-sanction-toolbar :is(select,button){min-height:34px;padding-block:5px}
 .app-shell .fixed-sanction-table :is(th,td){padding-block:6px}
-@media(max-width:680px){.post-sanction-next-copy{flex-basis:100%}.app-shell .fixed-sanction .fixed-sanction-toolbar label{flex:1 1 150px}}
+@media(max-width:680px){.app-shell .fixed-sanction .fixed-sanction-toolbar label{flex:1 1 150px}}
 
 /* Compact case actions and read-only detail popups; no duplicate full-width
    fee card or oversized credit status panel. */
 .app-shell .workflow-position-actions{display:flex;align-items:center;margin-inline-start:auto;min-width:0}
 .app-shell .case-info-trigger{display:inline-flex;align-items:center;justify-content:center;gap:5px;width:auto;min-height:28px;padding:4px 9px;font-size:12px;white-space:nowrap;color:var(--af-action);background:var(--af-card);border:1px solid var(--af-border);border-radius:5px}
-.app-shell .application-detail-content .credit-workspace>.credit-compact-status{display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px;padding:7px 10px;min-width:0;border-radius:6px}
-.app-shell .credit-compact-status h2{font-size:16px;margin:0;font-weight:600}
-.credit-compact-owner,.credit-compact-tat,.credit-compact-priority,.credit-compact-overdue{font-size:12px;overflow-wrap:anywhere;color:var(--af-muted)}
-.credit-compact-owner{font-weight:600;color:var(--af-text)}
-.credit-compact-overdue{font-weight:600;color:var(--af-error,#dc2626)}
-.app-shell .credit-compact-status .case-info-trigger{margin-inline-start:auto}
 .app-shell .case-info-dialog{box-sizing:border-box;width:min(680px,calc(100vw - 28px));max-width:calc(100vw - 28px);max-height:calc(100dvh - 28px);padding:0;margin:auto;border:1px solid var(--af-border);border-radius:9px;background:var(--af-card);color:var(--af-text);overflow:auto;box-shadow:0 12px 34px #071e3b35}
 .case-info-dialog-header{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:12px 16px;background:var(--af-section);border-bottom:1px solid var(--af-border)}
 .app-shell .case-info-dialog-header h2{font-size:18px;margin:0;overflow-wrap:anywhere}
@@ -421,7 +406,7 @@ body,.app-shell,.app-shell .workspace,.af-auth{background:var(--af-bg);color:var
 .app-shell .case-info-dialog .table-scroll{max-width:100%;overflow:auto}
 .app-shell .case-info-dialog table{width:100%;min-width:340px}
 .app-shell .case-info-dialog :is(th,td){padding:6px 8px}
-@media(max-width:680px){.app-shell .workflow-position-actions{margin-inline-start:0}.app-shell .credit-compact-status .case-info-trigger{margin-inline-start:0}.case-info-dialog-body{padding:10px}.case-info-details{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:680px){.app-shell .workflow-position-actions{margin-inline-start:0}.case-info-dialog-body{padding:10px}.case-info-details{grid-template-columns:minmax(0,1fr)}}
 
 /* Query inbox: content first, create/reply on demand. */
 .app-shell .internal-query-panel{padding:10px 12px;gap:8px}
@@ -461,3 +446,29 @@ body,.app-shell,.app-shell .workspace,.af-auth{background:var(--af-bg);color:var
 .app-shell .case-step-tabs .case-query-actions{display:flex;align-items:center;justify-content:flex-end;gap:6px;margin-inline-start:auto;max-width:100%;flex-wrap:wrap;padding:3px 0}
 .app-shell .case-query-actions .case-query-tab{display:inline-flex;align-items:center;gap:5px;margin:0;min-height:32px;padding:5px 9px;font-size:12px;font-weight:600;width:auto;white-space:nowrap}
 .case-query-count{border-radius:10px;background:var(--af-section);padding:1px 6px;font-variant-numeric:tabular-nums}
+
+
+/* Workflow status floats above the work canvas rather than reserving a row.
+   Bottom scroll clearance lets a final action move above the floating control. */
+.app-shell .application-detail-content :is(.credit-workspace,.post-sanction-workspace):has(>.floating-step-status){padding-bottom:56px}
+.app-shell .case-info-trigger.floating-step-status{position:fixed;z-index:65;right:max(12px,env(safe-area-inset-right));bottom:max(16px,env(safe-area-inset-bottom));display:flex;align-items:center;justify-content:center;gap:9px;width:44px;height:44px;min-height:44px;padding:0;border-radius:50%;border:1px solid currentColor;color:var(--af-muted);background:var(--af-card);box-shadow:0 3px 14px #071e3b24}
+.app-shell .floating-step-status.tone-pending{color:var(--af-action);background:var(--af-action-soft)}
+.app-shell .floating-step-status.tone-complete{color:var(--af-success);background:#EAF7ED}
+.app-shell .floating-step-status.tone-critical{color:var(--af-error);background:#FEF2F2}
+.app-shell .floating-step-status>svg{flex:none}
+.floating-step-preview{position:absolute;left:0;bottom:0;width:1px;height:1px;overflow:hidden;visibility:hidden;display:grid;gap:3px;text-align:left;white-space:normal;overflow-wrap:anywhere}
+.floating-step-preview>strong{color:var(--af-text);font-size:13px;font-weight:600}
+.floating-step-preview>span{font-size:12px;font-weight:600}
+.floating-step-preview>small{font-size:11px;color:var(--af-muted)}
+.app-shell .floating-step-status[aria-expanded=false]:focus-visible{width:min(250px,calc(100vw - 28px));height:auto;min-height:65px;border-radius:10px;padding:9px 12px;justify-content:flex-start}
+.app-shell .floating-step-status[aria-expanded=false]:focus-visible .floating-step-preview{position:static;width:auto;height:auto;overflow:visible;visibility:visible;min-width:0}
+@media(hover:hover){
+  .app-shell .floating-step-status[aria-expanded=false]:hover{width:min(250px,calc(100vw - 28px));height:auto;min-height:65px;border-radius:10px;padding:9px 12px;justify-content:flex-start}
+  .app-shell .floating-step-status[aria-expanded=false]:hover .floating-step-preview{position:static;width:auto;height:auto;overflow:visible;visibility:visible;min-width:0}
+}
+.app-shell .case-info-dialog.floating-step-dialog{width:min(410px,calc(100vw - 28px))}
+.floating-step-guidance{display:grid;gap:8px;font-size:13px}
+.floating-step-guidance small{color:var(--af-muted);font-size:12px}
+.floating-step-guidance button{justify-self:start}
+@media(prefers-reduced-motion:reduce){.app-shell .floating-step-status{transition:none}}
+@media print{.app-shell .floating-step-status,.app-shell .floating-step-dialog{display:none!important}}

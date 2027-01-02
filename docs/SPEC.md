@@ -1776,3 +1776,16 @@ parties to the legacy single-role data. Unsigned post-disbursement rendering
 recognizes identified guarantors in the current party list. The legacy single
 guarantor field and existing independent QC/disbursement approval gates are
 retained.
+
+#### Floating workflow status (UI-18)
+Supersedes the full-width status/guidance strips from UI-13 and UI-14.
+The ready-to-work Credit, Pre-Sanction, Sanction, Post-Ops, QC and
+Disbursal screens use one shared 44px floating step-status control at the
+bottom right. Its icon and colour communicate the existing step/TAT state,
+not a new approval or readiness rule. Hover or keyboard focus expands
+the control into a compact rounded rectangle; click/tap opens a bounded,
+accessible details dialog with the existing status, assignment, TAT,
+priority, next action and role information where applicable. Preserve
+authorized navigation and focus restoration. No full-width status row
+is reserved. Keep mandatory workflow prerequisites, read-only warnings,
+validation failures and actual action controls visible on the work screen.
