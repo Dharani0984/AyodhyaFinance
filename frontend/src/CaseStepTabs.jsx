@@ -11,9 +11,9 @@ export default function CaseStepTabs({steps=[], activeLabel, onQuery, queryActiv
   </nav>;
 }
 
-export function CaseQueryActions({onQuery,queryActive=false,queryCount,raiseQuery}){
-  return ((onQuery||raiseQuery)&&<div className="case-query-actions">
+export function CaseQueryActions({onQuery,queryActive=false,queryCount,raiseQuery,requestChange}){
+  return ((onQuery||raiseQuery||requestChange)&&<div className="case-query-actions">
       {onQuery&&<button type="button" className="secondary case-query-tab" aria-label="Query history" aria-haspopup="dialog" aria-expanded={queryActive} onClick={onQuery}><MessageSquare size={16} aria-hidden="true"/>Query history{queryCount>0&&<span className="case-query-count">{queryCount}</span>}</button>}
-      {raiseQuery}
+      {requestChange}{raiseQuery}
     </div>);
 }

@@ -133,8 +133,8 @@ export default function CaseStageNavigation({items = [], activeId, permissions =
           <FieldError message={returnReason.length>0&&returnReason.trim().length<3?'Enter at least 3 characters.':''}/>
           {returnError&&<p className="field-error" role="alert">{returnError}</p>}
           {returnError.includes('Use Request change')&&<div className="entry">
-            <small>Select the affected application data tab and use Request change. {canRequestCorrection?'The existing approvals and signatures will be retired through the correction workflow.':'Only the current assigned officer can submit the correction request.'}</small>
-            {onOpenCorrection&&<button type="button" className="secondary" onClick={()=>{setShowReturnForm(false);setReturnError('');onOpenCorrection();}}>Open application data</button>}
+            <small>Open the correction request and select the affected application data section. {canRequestCorrection?'The existing approvals and signatures will be retired through the correction workflow.':'Only the current assigned officer can submit the correction request.'}</small>
+            {onOpenCorrection&&<button type="button" className="secondary" onClick={()=>{setShowReturnForm(false);setReturnError('');onOpenCorrection();}}>Open correction request</button>}
           </div>}
           <footer><button type="button" className="secondary" disabled={returnBusy} onClick={()=>setShowReturnForm(false)}>Cancel</button>
           <ExplainedAction type="submit" className="accent" reason={returnBusy?'Returning case…':!returnTarget?'Choose an earlier step.':returnReason.trim().length<3?'A reason is required.':''}>Return case</ExplainedAction></footer>
