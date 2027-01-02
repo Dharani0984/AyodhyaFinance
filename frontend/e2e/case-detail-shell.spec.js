@@ -116,7 +116,7 @@ test('application case opens with compact ribbon, summary and configured workflo
   await expect(page.getByLabel('Employer name')).toBeVisible();
   await page.getByRole('navigation',{name:'Workflow step tabs'}).getByRole('button',{name:'Documents Upload',exact:true}).click();
   await expect(page.getByRole('heading',{name:'Application · Documents'})).toBeVisible();
-  await expect(page.getByRole('heading',{name:'Borrower'})).toHaveCount(0);
+  await expect(page.getByRole('heading',{name:'Customer Details'})).toHaveCount(0);
   await expect(page.locator('.pack-management')).toHaveCount(0);
   const documentCategory=page.getByLabel('Document category');
   for(const [code,label] of [['aadhaar','Aadhaar'],['pan','PAN'],['address_proof','Address Proof'],['photograph','Photograph'],['salary_slips','Salary Slips'],['employment_id','Employment ID']]){
@@ -182,7 +182,7 @@ test('mobile case stage tracker and detail remain inside the viewport',async({pa
     await expect(nodes.last()).toHaveAttribute('aria-disabled','true');
     await expect(page.locator('.case-stage-flyout')).toHaveCount(0);
     await stepTabs.getByRole('button',{name:'Application Entry'}).click();
-    await expect(page.getByRole('heading',{name:'Borrower',exact:true})).toBeVisible();
+    await expect(page.getByRole('heading',{name:'Customer Details',exact:true})).toBeVisible();
     if(width===390)await page.screenshot({path:test.info().outputPath('mobile-stage-390.png')});
     await page.getByRole('button',{name:'Application history',exact:true}).click();
     const history=page.getByRole('dialog',{name:'Application history'});
@@ -191,7 +191,7 @@ test('mobile case stage tracker and detail remain inside the viewport',async({pa
     await page.keyboard.press('Escape');
     await expect(history).toHaveCount(0);
     await expect(page.getByRole('button',{name:'Application history',exact:true})).toBeFocused();
-    await expect(page.getByRole('heading',{name:'Borrower',exact:true})).toBeVisible();
+    await expect(page.getByRole('heading',{name:'Customer Details',exact:true})).toBeVisible();
     expect(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth+1)).toBeTruthy();
   }
   await page.setViewportSize({width:1920,height:1080});
@@ -268,7 +268,7 @@ test('reference case shows horizontal tracker, compact summary, customer form an
   await expect(panel.getByText('50%',{exact:false})).toBeVisible();
   await expect(page.locator('.app-shell .app-sidebar')).toHaveCSS('width','56px');
   await expect(page.getByRole('heading',{name:'Supporting Documents'})).toBeVisible();
-  await expect(page.getByRole('heading',{name:'Borrower',exact:true})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'Customer Details',exact:true})).toBeVisible();
   const notice=page.getByRole('button',{name:'Dismiss message'}); if(await notice.count())await notice.first().click();
   await expect(page.locator('.app-ribbon')).toHaveCSS('background-color','rgb(7, 30, 59)');
   await expect(page.locator('.enterprise-module-nav button.is-active')).toHaveCSS('background-color','rgb(255, 81, 0)');
@@ -410,7 +410,7 @@ test('Application history opens a searchable overlay without changing the curren
     {id:2,from_stage:'Pre-Ops',to_stage:'Application',from_status:'Pending Review',to_status:'Draft',remarks:'Synthetic correction requested',actor_id:8,elapsed_seconds:123,created_at:'2026-12-11T11:00:00'}
   ]});
   const trigger=page.getByRole('button',{name:'Application history',exact:true});
-  const borrower=page.getByRole('heading',{name:'Borrower',exact:true});
+  const borrower=page.getByRole('heading',{name:'Customer Details',exact:true});
   await expect(borrower).toBeVisible();
   for(const width of [390,680,1015,1366,1920]){
     await page.setViewportSize({width,height:800});
@@ -491,5 +491,42 @@ test('Saved customer edits prompt for the configured test OTP and send it only i
   expect(changes[1]).toMatchObject({customer_otp:'123456',change_reason:'Synthetic correction',payload:{full_name:'Synthetic corrected customer'}});
   expect(changes[1].payload).not.toHaveProperty('customer_otp');
   await expect(modal).toHaveCount(0);
+  expect(pageErrors).toEqual([]);
+});
+
+test('Historical Pre-Ops customer view keeps real readiness, compact read-only fields and direct document preview',async({page})=>{
+  await page.setViewportSize({width:1920,height:1080});
+  const {pageErrors}=await openCaseFixture(page,{longCase:true,referenceLayout:true,extraDocuments:true});
+  await page.getByRole('button',{name:/^Pre-Ops\./}).click();
+  await page.getByRole('navigation',{name:'Application data tabs'}).getByRole('button',{name:'Borrower',exact:true}).click();
+  const panel=page.getByRole('region',{name:'Application readiness'});
+  await expect(panel).toContainText('50%');
+  await expect(panel).toContainText('Application requirements');
+  await expect(page.getByLabel('Borrower full name')).toBeDisabled();
+  await expect(page.getByRole('button',{name:'Save draft',exact:true})).toHaveCount(0);
+  await expect(page.getByRole('button',{name:'Request change',exact:true})).toHaveCount(0);
+  const additional=page.getByText('Address & identity details',{exact:true});
+  await expect(page.getByLabel('Current address',{exact:true})).not.toBeVisible();
+  await additional.click();
+  await expect(page.getByLabel('Current address',{exact:true})).toBeVisible();
+  await additional.click();
+  await page.getByRole('button',{name:'Read-only customer details'}).click();
+  await expect(page.getByRole('dialog',{name:'Customer details access'})).toBeVisible();
+  await page.keyboard.press('Escape');
+  const documents=page.getByRole('region',{name:'Supporting document records'});
+  await expect(documents.getByRole('row')).toHaveCount(4);
+  await expect(documents).toContainText('03:30');
+  for (const [width,height] of [[1366,768],[1920,1080],[390,844]]) {
+    await page.setViewportSize({width,height});
+    const form=await page.locator('.enterprise-customer-card').boundingBox();
+    const ready=await panel.boundingBox();
+    if(width>=1366)expect(ready.x).toBeGreaterThanOrEqual(form.x+form.width-1);
+    else expect(ready.y).toBeGreaterThan(form.y);
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
+    await page.screenshot({path:test.info().outputPath('historical-customer-'+width+'.png'),fullPage:true});
+  }
+  await documents.getByRole('button',{name:'View Synthetic-long-document-name-for-mobile-preview.png'}).click();
+  await expect(page.getByRole('region',{name:'Document preview'})).toBeVisible();
+  await expect(page.getByRole('button',{name:'Preview Synthetic-long-document-name-for-mobile-preview.png'})).toHaveAttribute('aria-pressed','true');
   expect(pageErrors).toEqual([]);
 });

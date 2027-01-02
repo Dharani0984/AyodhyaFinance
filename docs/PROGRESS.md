@@ -2655,3 +2655,25 @@ code-base blobs were verified against the development branch before publishing.
   absence of OTP from saved section payload, eye indicator and query hover.
   Windows/live MySQL and real customer OTP provider acceptance pending.
   No production deployment.
+
+### 2027-01-02 — Compact customer reference canvas (UI-21)
+
+- Corrected historical Pre-Ops customer inspection: the existing server
+  application readiness now appears in a right-side panel, explicitly
+  labeled as application requirements rather than the live stage decision.
+  Responsive layout stacks the panel on small screens without fabricated counts.
+- Primary read-only customer fields sit in a compact three-column form;
+  address and identity fields remain accessible through a disclosure.
+  Access reasons and authorized correction requests use dialogs rather than
+  disabled controls and full-width blocks. Editable fields and business
+  permissions, including customer-edit test OTP, are unchanged.
+- Supporting Documents shows every returned file, its recorded status, IST
+  upload date/time and a per-file action using the existing document preview.
+  Compact sticky table header and bounded scrolling avoid long page growth.
+  Brand-orange editable customer primary action uses navy text for contrast.
+- Verified 343 frontend unit tests (55 files), production build (existing
+  bundle-size warning), and 60 Playwright fixture tests; 4 live-MySQL tests
+  skipped. Historical customer view and screenshots verified at 1366,
+  1920 and 390 px, alongside the existing multi-viewport reference test.
+  No backend/API/schema changes or production deployments. Existing Windows
+  database and exact visual acceptance remain to be checked by the user.

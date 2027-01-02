@@ -35,7 +35,7 @@ import AllocationOverview from './AllocationOverview.jsx';
 import TechnicalErrorDetails from './TechnicalErrorDetails.jsx';
 import AccordionSidebar, {SidebarIcon} from './AccordionSidebar';
 import CaseStageNavigation from './CaseStageNavigation.jsx';
-import {displayName, formatDate, formatIndianAmount} from './formatters';
+import {displayName, formatDate, formatDateTime, formatIndianAmount} from './formatters';
 import {getConfiguredMenuSubmenus, getConfiguredStageMenus} from './workflowNavigation';
 import {applicationReadinessState, intakeWorkspaceSearch} from './applicationReadiness';
 import {filterApplicationNavigation} from './applicationRoleNavigation';
@@ -912,7 +912,7 @@ function App() {
       const key=item.field.slice(6);
       setFieldErrors(current=>({...current,[key]:item.error||`${item.label} is required`}));
     }
-    window.setTimeout(()=>{const target=item.field?document.getElementById(item.field):null;target?.focus();target?.scrollIntoView({behavior:'smooth',block:'center'});},80);
+    window.setTimeout(()=>{const target=item.field?document.getElementById(item.field):null;const disclosure=target?.closest('details.customer-extra-details');if(disclosure)disclosure.open=true;target?.focus();target?.scrollIntoView({behavior:'smooth',block:'center'});},80);
   }
   async function saveSourcingChange(event) {
     event.preventDefault();setBusy(true);setError('');setSourcingNotice('');
@@ -1233,11 +1233,11 @@ function App() {
     return access.editable && !["agreement","disbursement","qc","deviation"].includes(code) ? <label className="field-wide">Reason for change<input name="change_reason" minLength={3} maxLength={500} required={detail.stage!=="Application"||Boolean(Object.keys(sections[code]?.payload||{}).length)}/>{fieldErrors.change_reason&&<small className="field-error" role="alert">{fieldErrors.change_reason}</small>}</label> : null;
   }
   function requestCorrection(code, access) {
-    if(access.editable || detail.stage==='Application' || ['agreement','disbursement','qc','deviation'].includes(code)) return null;
-    return <form className="case-correction-request" onSubmit={async event=>{
+    if(access.editable || !detail.can_request_data_change || detail.stage==='Application' || ['agreement','disbursement','qc','deviation'].includes(code)) return null;
+    return <CaseInfoPopup label="Request change" title="Request application correction" dialogClassName="customer-correction-dialog"><form className="case-correction-request" onSubmit={async event=>{
       event.preventDefault();const reason=new FormData(event.currentTarget).get('reason');setBusy(true);
       try{await request(base+'/cases/'+encodeURIComponent(number)+'/data-change-request',{section_code:code,reason},'POST');await load();setDetailTab('Stage');}catch(failure){setError(failure.message);}finally{setBusy(false);}
-    }}><label>Reason for requesting change<input name="reason" minLength={3} maxLength={500} required disabled={!detail.can_request_data_change}/></label><button disabled={busy||!detail.can_request_data_change} title={!detail.can_request_data_change?'Only the assigned officer can request a correction.':undefined}>Request change</button>{!detail.can_request_data_change&&<small>Only the assigned officer can request a correction.</small>}</form>;
+    }}><label>Reason for requesting change<input name="reason" minLength={3} maxLength={500} required disabled={!detail.can_request_data_change}/></label><button disabled={busy||!detail.can_request_data_change} title={!detail.can_request_data_change?'Only the assigned officer can request a correction.':undefined}>Request change</button></form></CaseInfoPopup>;
   }
   async function correctionOtp(code,payload){
     if(!requiresCustomerEditOtp(detail,code,sections[code]?.payload||{},payload)) return {};
@@ -1558,26 +1558,30 @@ function App() {
           const [code, fields] = sectionDefinitions[detailTabSection];
           const saved = sections[code]?.payload || {};
           const sectionAccess = applicationSectionEditAccess(code, detail, caseNavigationRoles, session?.employee_id);
-          const showReadiness=code==='borrower'&&effectiveCaseStage==='Application';
-          return <div className={showReadiness?'enterprise-reference-body':'enterprise-section-body'}><div className="enterprise-reference-main"><section className={"panel entry"+(code==='borrower'?' enterprise-customer-card':'')}>
-            <div className="section-title"><div><span className="eyebrow">APPLICATION DETAILS</span><h2>{code==='borrower'?<><UserRound size={19} aria-hidden="true"/> {detailTabSection}</>:detailTabSection}</h2></div><span className="status-pill">{sections[code]?.completion_status || 'Not entered'}</span></div>
-            {(detailTab === 'Bureau' || detailTab === 'Bank summary') && <p className="integration-note">{detailTab === 'Bureau' ? 'CIBIL provider API is not connected yet. Values below are manual underwriting notes and are not a bureau response.' : 'Bank statement analysis API is not connected yet. Values below are manual underwriting notes and are not an automated account summary.'}</p>}
-            {detailTab==='Borrower' && <p className="muted-copy">{detail.customer_name} · {detail.customer_mobile || 'Mobile not recorded'} · {detail.customer_email || 'Email not recorded'}</p>}
-            {!sectionAccess.editable && <p className="integration-note" role="status">{sectionAccess.reason}</p>}
-            <form className={`form-grid section-fields ${detailTab==='PSR'?'psr-fields':''}`} noValidate={code==='bureau'} onSubmit={event=>saveSection(event,code)}>
-              {fields.map(([key,label,type,choices])=>{
+          const showReadiness=code==='borrower'&&viewedStageAccess.data;
+          const compactCustomer=code==='borrower'&&!sectionAccess.editable;
+          const primaryCustomerKeys=['full_name','date_of_birth','occupation','email','mobile','customer_type'];
+          const primaryCustomerFields=primaryCustomerKeys.map(key=>fields.find(field=>field[0]===key)).filter(Boolean);
+          const renderField=([key,label,type,choices])=>{
                 const initial = code==='product_details' ? detail.product_fields?.[key] : key==='full_name'&&code==='borrower' ? detail.customer_name : key==='mobile'&&code==='borrower' ? detail.customer_mobile : key==='email'&&code==='borrower' ? detail.customer_email : key==='customer_type'&&code==='borrower' ? detail.customer_type : key==='requested_amount' ? detail.requested_amount : key==='tenure_months' ? detail.tenure_months : '';
                 const value = sectionDraft[key] ?? saved[key] ?? initial ?? '';
                 const bureauBounds=code==='bureau'?({score:{min:300,max:900,step:1},active_loans:{min:0,max:50,step:1},overdue_amount:{min:0,step:'0.01'},report_date:{max:new Date(Date.now()-new Date().getTimezoneOffset()*60000).toISOString().slice(0,10)}}[key]||{}):{};
                 const clearError=()=>setFieldErrors(current=>{const next={...current};delete next[key];return next;});
                 const changeValue=next=>{setSectionDraft({...sectionDraft,[key]:next});clearError();};
-                return <label className={type==='textarea'?'field-wide':''} key={key}>{label}{type==='textarea' ? <textarea id={'field-'+key} name={key} value={value} disabled={!sectionAccess.editable} minLength={code==='bureau'&&key==='analyst_notes'?10:undefined} aria-invalid={Boolean(fieldErrors[key])} onChange={event=>changeValue(event.target.value)} /> : type==='select' ? <select id={'field-'+key} name={key} value={value} disabled={!sectionAccess.editable} aria-invalid={Boolean(fieldErrors[key])} onChange={event=>changeValue(event.target.value)}><option value="">Choose</option>{choices.map(choice=><option key={choice}>{choice}</option>)}</select> : <input id={'field-'+key} name={key} type={type} value={value} disabled={!sectionAccess.editable} {...(type==='number'?{step:'any'}:{})} {...bureauBounds} aria-invalid={Boolean(fieldErrors[key])} onChange={event=>changeValue(event.target.value)} />}{fieldErrors[key]&&<small className="field-error" role="alert">{fieldErrors[key]}</small>}</label>;
-              })}
-              {correctionControls(code,sectionAccess)}<div className="form-actions"><button type="submit" value="DRAFT" disabled={busy||!sectionAccess.editable}>Save draft</button><button className="accent" type="submit" value="COMPLETE" disabled={busy||!sectionAccess.editable}>Complete {detailTabSection}</button></div>
-            </form>{requestCorrection(code,sectionAccess)}
+                return <label className={type==='textarea'?(code==='borrower'?'customer-address-field':'field-wide'):''} key={key}>{label}{type==='textarea' ? <textarea id={'field-'+key} name={key} rows={code==='borrower'?2:undefined} value={value} disabled={!sectionAccess.editable} minLength={code==='bureau'&&key==='analyst_notes'?10:undefined} aria-invalid={Boolean(fieldErrors[key])} onChange={event=>changeValue(event.target.value)} /> : type==='select' ? <select id={'field-'+key} name={key} value={value} disabled={!sectionAccess.editable} aria-invalid={Boolean(fieldErrors[key])} onChange={event=>changeValue(event.target.value)}><option value="">Choose</option>{choices.map(choice=><option key={choice}>{choice}</option>)}</select> : <input id={'field-'+key} name={key} type={type} value={value} disabled={!sectionAccess.editable} {...(type==='number'?{step:'any'}:{})} {...bureauBounds} aria-invalid={Boolean(fieldErrors[key])} onChange={event=>changeValue(event.target.value)} />}{fieldErrors[key]&&<small className="field-error" role="alert">{fieldErrors[key]}</small>}</label>;
+          };
+          return <div className={showReadiness?'enterprise-reference-body':'enterprise-section-body'}><div className="enterprise-reference-main"><section className={"panel entry"+(code==='borrower'?' enterprise-customer-card':'')}>
+            <div className="section-title"><div><span className="eyebrow">APPLICATION DETAILS</span><h2>{code==='borrower'?<><UserRound size={19} aria-hidden="true"/> Customer Details</>:detailTabSection}</h2></div><div className="enterprise-customer-header-actions"><span className="status-pill">{sections[code]?.completion_status || 'Not entered'}</span>{code==='borrower'&&!sectionAccess.editable&&<><CaseInfoPopup label="Read-only customer details" icon={Eye} title="Customer details access"><p>{sectionAccess.reason}</p>{!detail.can_request_data_change&&<p>Only the assigned officer can request a correction.</p>}</CaseInfoPopup>{requestCorrection(code,sectionAccess)}</>}</div></div>
+            {(detailTab === 'Bureau' || detailTab === 'Bank summary') && <p className="integration-note">{detailTab === 'Bureau' ? 'CIBIL provider API is not connected yet. Values below are manual underwriting notes and are not a bureau response.' : 'Bank statement analysis API is not connected yet. Values below are manual underwriting notes and are not an automated account summary.'}</p>}
+            {!sectionAccess.editable && code!=='borrower' && <p className="integration-note" role="status">{sectionAccess.reason}</p>}
+            <form className={`form-grid section-fields ${detailTab==='PSR'?'psr-fields':''}`} noValidate={code==='bureau'} onSubmit={event=>sectionAccess.editable?saveSection(event,code):event.preventDefault()}>
+              {compactCustomer?primaryCustomerFields.map(renderField):fields.map(renderField)}
+              {compactCustomer&&<details className="customer-extra-details"><summary>Address &amp; identity details</summary><div className="form-grid section-fields">{fields.filter(field=>!primaryCustomerKeys.includes(field[0])).map(renderField)}</div></details>}
+              {correctionControls(code,sectionAccess)}{(code!=='borrower'||sectionAccess.editable)&&<div className="form-actions"><button type="submit" value="DRAFT" disabled={busy||!sectionAccess.editable}>Save draft</button><button className="accent" type="submit" value="COMPLETE" disabled={busy||!sectionAccess.editable}>Complete {detailTabSection}</button></div>}
+            </form>{code!=='borrower'&&requestCorrection(code,sectionAccess)}
           </section>{code==='borrower'&&<section className="panel enterprise-supporting-documents"><div className="section-title"><h2><FileText size={19} aria-hidden="true"/> Supporting Documents</h2><button type="button" className="secondary" onClick={()=>{setSectionDraft({});setFieldErrors({});setDetailTab('Documents');}}>View documents</button></div>
-            <div className="table-scroll"><table><thead><tr><th>Document</th><th>Status</th><th>Uploaded on</th></tr></thead><tbody>{documents.slice(0,4).map(file=><tr key={file.id}><td>{file.file_name}</td><td><span className={`enterprise-document-status ${file.review_status==='VERIFIED'?'complete':file.review_status==='REJECTED'?'rejected':'pending'}`}>{displayName(file.review_status||'Pending')}</span></td><td>{formatDate(file.uploaded_at)}</td></tr>)}{!documents.length&&<tr><td colSpan="3">No documents uploaded.</td></tr>}</tbody></table></div>
-          </section>}</div>{showReadiness&&<aside className="enterprise-reference-readiness"><ReadinessPanel result={readinessResult} error={readinessError} onNavigate={goToReadinessItem}/></aside>}</div>;
+            <div className="table-scroll" role="region" aria-label="Supporting document records" tabIndex={0}><table><thead><tr><th>Document</th><th>Status</th><th>Uploaded on</th><th>Action</th></tr></thead><tbody>{documents.map(file=><tr key={file.id}><td><span className="supporting-document-name"><FileText size={15} aria-hidden="true"/><span title={file.file_name}>{file.file_name}</span></span></td><td><span className={`enterprise-document-status ${file.review_status==='VERIFIED'?'complete':file.review_status==='REJECTED'?'rejected':'pending'}`}>{displayName(file.review_status||'Pending')}</span></td><td>{formatDateTime(file.uploaded_at)}</td><td><button type="button" className="secondary supporting-document-preview" aria-label={`View ${file.file_name}`} title="View document" onClick={()=>{setSectionDraft({});setFieldErrors({});setDocumentFilter('ALL');setDocumentPartyFilter('ALL');setSelectedDocumentId(file.id);setDetailTab('Documents');}}><Eye size={16} aria-hidden="true"/></button></td></tr>)}{!documents.length&&<tr><td colSpan="4">No documents uploaded.</td></tr>}</tbody></table></div>
+          </section>}</div>{showReadiness&&<aside className="enterprise-reference-readiness"><ReadinessPanel result={readinessResult} error={readinessError} context={effectiveCaseStage!=='Application'?'Application requirements · current saved data':undefined} onNavigate={effectiveCaseStage==='Application'?goToReadinessItem:undefined}/></aside>}</div>;
         })()}
         {detailTab === 'Custom' && selectedDetailMenu && activeCustomSubmenu && (()=>{
           const code=`custom_${selectedDetailMenu.code.slice(7)}_${activeCustomSubmenu.code}`;

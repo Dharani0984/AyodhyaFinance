@@ -506,3 +506,45 @@ body:has(.case-view-only-status) .feedback-stack{top:108px}
 .customer-edit-otp-form{display:grid;gap:10px}
 .customer-edit-otp-form label{display:grid;gap:4px}
 .customer-edit-otp-form .button-row{display:flex;justify-content:flex-end;gap:8px}
+
+/* Approved reference: compact customer canvas with live application readiness
+   and direct document actions, including when inspecting an earlier stage. */
+.app-shell .enterprise-customer-card .section-fields{gap:6px 12px;align-items:start}
+.app-shell .enterprise-customer-card .section-fields label{gap:2px;font-size:13px;line-height:1.35}
+.app-shell .enterprise-customer-card .section-fields :is(input,select,textarea){font-size:13px;line-height:1.35;border:1px solid var(--af-border);border-radius:5px;padding:5px 8px;min-height:32px;height:32px;box-sizing:border-box}
+.app-shell .enterprise-customer-card .section-fields textarea{height:auto;min-height:48px;resize:vertical}
+.app-shell .enterprise-customer-card .section-fields :is(input,select,textarea):disabled{opacity:1;background:var(--af-bg);color:var(--af-text);-webkit-text-fill-color:var(--af-text)}
+.app-shell .enterprise-customer-card .customer-address-field{grid-column:span 2}
+.enterprise-customer-header-actions{display:flex;align-items:center;justify-content:flex-end;gap:6px;flex-wrap:wrap;color:var(--af-muted);font-size:12px}
+.app-shell .enterprise-customer-header-actions .case-info-trigger{min-height:26px;padding:2px 7px}
+.app-shell .enterprise-customer-card .form-actions{margin:0;gap:8px;padding:3px 0 0}
+.app-shell .enterprise-customer-card .form-actions button{min-height:34px;padding:6px 13px}
+.app-shell .enterprise-customer-card .form-actions button.accent:not(:disabled){background:var(--af-orange);border-color:var(--af-orange);color:var(--af-navy);transition:transform 150ms ease}
+.app-shell .enterprise-customer-card .form-actions button.accent:not(:disabled):hover{background:var(--af-orange);border-color:var(--af-orange);color:var(--af-navy);transform:scale(1.025)}
+.app-shell .enterprise-supporting-documents .section-title>button{display:inline-flex;width:auto;min-height:28px;padding:4px 9px;color:#955000;border-color:var(--af-warning);font-size:12px}
+.app-shell .enterprise-supporting-documents .table-scroll{max-height:235px;overflow:auto;margin:0}
+.app-shell .enterprise-supporting-documents table{table-layout:fixed;min-width:0;width:100%;border-collapse:separate;border-spacing:0}
+.app-shell .enterprise-supporting-documents th{position:sticky;top:0;z-index:1;text-transform:none;font-size:13px;padding:5px 8px;white-space:normal}
+.app-shell .enterprise-supporting-documents td{font-size:13px;padding:4px 8px;white-space:normal;overflow-wrap:anywhere;vertical-align:middle}
+.enterprise-supporting-documents th:nth-child(1){width:43%}
+.enterprise-supporting-documents th:nth-child(2){width:20%}
+.enterprise-supporting-documents th:nth-child(3){width:25%}
+.enterprise-supporting-documents th:nth-child(4){width:12%}
+.supporting-document-name{display:flex;gap:6px;align-items:center;min-width:0}
+.supporting-document-name svg{flex:none}
+.app-shell .supporting-document-preview{display:inline-grid;place-items:center;width:28px;min-height:28px;padding:0;border:0;background:transparent;color:var(--af-text)}
+.app-shell .supporting-document-preview:hover{background:transparent;color:var(--af-action);transform:scale(1.08)}
+.app-shell .enterprise-reference-readiness .enterprise-readiness{padding:10px}
+.app-shell .enterprise-reference-readiness .enterprise-readiness h3{margin:-10px -10px 10px;padding:8px 10px}
+.app-shell .enterprise-reference-readiness .enterprise-readiness li{padding:6px 0}
+.app-shell .customer-correction-dialog{width:min(440px,calc(100vw - 28px))}
+.app-shell .customer-correction-dialog .case-correction-request{display:grid;margin:0;gap:8px}
+@media(max-width:740px){.app-shell .enterprise-customer-card .section-fields{grid-template-columns:repeat(2,minmax(0,1fr))}.app-shell .enterprise-customer-card .customer-address-field{grid-column:1/-1}.app-shell .enterprise-supporting-documents table{min-width:520px}}
+@media(max-width:450px){.app-shell .enterprise-customer-card .section-fields{grid-template-columns:minmax(0,1fr)}}
+@media(prefers-reduced-motion:reduce){.app-shell .enterprise-customer-card .form-actions button:hover,.app-shell .supporting-document-preview:hover{transform:none;transition:none}}
+.app-shell .enterprise-customer-card{gap:3px}
+.app-shell .enterprise-customer-card>.section-title{margin-bottom:2px}
+.app-shell .enterprise-customer-card .section-fields{margin-bottom:0}
+.customer-extra-details{grid-column:1/-1;min-width:0;border-top:1px solid var(--af-border);margin-top:3px}
+.customer-extra-details>summary{font-size:12px;font-weight:600;color:var(--af-text);padding:5px 0;cursor:pointer}
+.customer-extra-details>.section-fields{padding-top:5px}

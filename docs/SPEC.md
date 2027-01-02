@@ -1840,3 +1840,19 @@ save behavior remain unchanged. In mock mode, intake changes require an
 explicit save instead of background autosave; pending field drafts remain
 in memory while switching tabs. No SMS or genuine customer verification
 is implemented; a production OTP provider and policy are still required.
+
+#### Compact customer reference canvas (UI-21)
+
+The authorized customer view uses the approved light-theme customer card,
+supporting document table and right-hand readiness panel even when an earlier
+application-data stage is being inspected. The panel reports the existing
+application readiness API, not current-stage approval or a fabricated score;
+later-stage views are explicitly labeled as application requirements. It
+stacks below the main card on narrow screens. Read-only customer details show
+the primary customer fields with an expandable address/identity section;
+all fields remain available without enabling edits. Editable forms retain
+their complete existing field set, validation and OTP/assignment guards.
+The correction request opens a dialog only when the server permits it.
+Supporting Documents shows all returned evidence, actual review status,
+upload date/time in IST and a direct action to select the existing authorized
+document preview. No new upload, review or download permissions are granted.

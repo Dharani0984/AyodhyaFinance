@@ -25,3 +25,12 @@ export function displayName(value) {
   if (!/^[A-Z0-9_-]+$/.test(text)) return text;
   return text.replace(/[_-]+/g, ' ').toLowerCase().replace(/\b\w/g, letter => letter.toUpperCase());
 }
+
+// Server timestamps without an explicit offset are UTC, like case history.
+export function formatDateTime(value) {
+  if (!value) return '—';
+  const input = typeof value === 'string' && /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/.test(value) && !/(Z|[+-]\d{2}:?\d{2})$/i.test(value) ? value.replace(' ', 'T') + 'Z' : value;
+  const date = new Date(input);
+  if (Number.isNaN(date.getTime())) return '—';
+  return new Intl.DateTimeFormat('en-IN', {day:'2-digit',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit',hour12:true,timeZone:'Asia/Kolkata'}).format(date);
+}
