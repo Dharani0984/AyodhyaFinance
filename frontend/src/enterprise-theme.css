@@ -549,6 +549,182 @@ body:has(.case-view-only-status) .feedback-stack{top:108px}
 .customer-extra-details>summary{font-size:12px;font-weight:600;color:var(--af-text);padding:5px 0;cursor:pointer}
 .customer-extra-details>.section-fields{padding-top:5px}
 
+/* LOS operational stage design contract. One theme for Pre-Ops, CAM, Credit,
+   approval and all post-credit operations. Keep each domain's existing
+   structure, validation, semantic status and permission-controlled actions. */
+:root{
+  --af-control-height:32px;
+  --af-card-padding:12px;
+  --af-stage-gap:10px;
+  --af-body-size:14px;
+  --af-label-size:13px;
+  --af-small-size:12px;
+  --af-section-size:18px;
+  --af-success-soft:#EAF7ED;
+  --af-warning-soft:#FFF5E5;
+  --af-error-soft:#FEF2F2;
+}
+.app-shell .application-detail-content :is(.preops-workspace,.credit-workspace,.cam-workspace,.credit-approval-workspace,.post-sanction-workspace){
+  font-family:Inter,system-ui,sans-serif;font-size:var(--af-body-size);line-height:1.45;
+  color:var(--af-text);gap:var(--af-stage-gap);min-width:0;max-width:100%;align-content:start
+}
+.app-shell .application-detail-content :is(.preops-workspace,.credit-workspace,.cam-workspace,.credit-approval-workspace,.post-sanction-workspace) :is(.panel,.workflow-step-panel){
+  min-width:0;max-width:100%;box-sizing:border-box;background:var(--af-card);border:1px solid var(--af-border);border-radius:8px;box-shadow:var(--elevation);padding:var(--af-card-padding);margin-block:0
+}
+.app-shell .application-detail-content :is(.preops-workspace,.credit-workspace,.cam-workspace,.credit-approval-workspace,.post-sanction-workspace) :is(h2,h3){
+  color:var(--af-text);font-size:var(--af-section-size);font-weight:600;line-height:1.35;letter-spacing:-.01em;margin:0 0 6px
+}
+.app-shell .application-detail-content :is(.preops-workspace,.credit-workspace,.cam-workspace,.credit-approval-workspace,.post-sanction-workspace) h4{font-size:14px;font-weight:600;color:var(--af-text);margin:0 0 4px}
+.app-shell .application-detail-content :is(.preops-workspace,.credit-workspace,.cam-workspace,.credit-approval-workspace,.post-sanction-workspace) :is(p,li,dt,dd){overflow-wrap:anywhere}
+.app-shell .application-detail-content :is(.preops-workspace,.credit-workspace,.cam-workspace,.credit-approval-workspace,.post-sanction-workspace) p{margin-block:4px}
+.app-shell .application-detail-content :is(.preops-workspace,.credit-workspace,.cam-workspace,.credit-approval-workspace,.post-sanction-workspace) :is(.muted-copy,small,.workflow-reason,.form-disabled-reason){color:var(--af-muted);font-size:var(--af-small-size);line-height:1.4}
+.app-shell .application-detail-content :is(.preops-workspace,.credit-workspace,.cam-workspace,.credit-approval-workspace,.post-sanction-workspace) label{
+  font-family:inherit;font-size:var(--af-label-size);font-weight:500;line-height:1.35;min-width:0
+}
+.app-shell .application-detail-content :is(.preops-workspace,.credit-workspace,.cam-workspace,.credit-approval-workspace,.post-sanction-workspace) :is(input:not([type=checkbox]):not([type=radio]),select,textarea){
+  font-family:inherit;font-size:var(--af-label-size);line-height:1.35;min-height:var(--af-control-height);min-width:0;max-width:100%;padding:5px 8px;border:1px solid var(--af-border);border-radius:5px;box-sizing:border-box;background:var(--af-card);color:var(--af-text)
+}
+.app-shell .application-detail-content :is(.preops-workspace,.credit-workspace,.cam-workspace,.credit-approval-workspace,.post-sanction-workspace) :is(input,select,textarea):is(:disabled,[readonly]){background:var(--af-bg);color:var(--af-text);opacity:1}
+.app-shell .application-detail-content :is(.preops-workspace,.credit-workspace,.cam-workspace,.credit-approval-workspace,.post-sanction-workspace) textarea{resize:vertical;min-height:58px}
+.app-shell .application-detail-content :is(.preops-workspace,.credit-workspace,.cam-workspace,.credit-approval-workspace,.post-sanction-workspace) :is(input[type=checkbox],input[type=radio]){accent-color:var(--af-orange)}
+.app-shell .application-detail-content :is(.preops-workspace,.credit-workspace,.cam-workspace,.credit-approval-workspace,.post-sanction-workspace) :is(button,.button,.credit-memo-link):not(.floating-step-status):not(.case-info-close){
+  font-family:inherit;font-size:var(--af-body-size);font-weight:500;min-height:var(--af-control-height);line-height:1.25;max-width:100%;border-radius:5px;overflow-wrap:anywhere;box-sizing:border-box
+}
+.app-shell .application-detail-content :is(.preops-workspace,.credit-workspace,.cam-workspace,.credit-approval-workspace,.post-sanction-workspace) button.accent:not(:disabled){
+  background:var(--af-orange);border-color:var(--af-orange);color:var(--af-navy);box-shadow:none
+}
+.app-shell .application-detail-content :is(.preops-workspace,.credit-workspace,.cam-workspace,.credit-approval-workspace,.post-sanction-workspace) button.accent:not(:disabled):hover{background:var(--af-orange);border-color:var(--af-orange);color:var(--af-navy);transform:scale(1.025)}
+.app-shell .application-detail-content :is(.preops-workspace,.credit-workspace,.cam-workspace,.credit-approval-workspace,.post-sanction-workspace) :is(button,input,select,textarea,a,summary):focus-visible{outline:2px solid var(--af-action);outline-offset:2px}
+.app-shell .application-detail-content :is(.preops-workspace,.credit-workspace,.cam-workspace,.credit-approval-workspace,.post-sanction-workspace) :is(.field-error,[aria-invalid=true]){color:var(--af-error)!important}
+.app-shell .application-detail-content :is(.preops-workspace,.credit-workspace,.cam-workspace,.credit-approval-workspace,.post-sanction-workspace) [aria-invalid=true]{border-color:var(--af-error)}
+.app-shell .application-detail-content :is(.preops-workspace,.credit-workspace,.cam-workspace,.credit-approval-workspace,.post-sanction-workspace) :is(.form-grid,.verification-data-grid,.verification-consent-form,.credit-delegation-form){gap:8px 12px;margin-block:4px;min-width:0;max-width:100%}
+.app-shell .application-detail-content :is(.preops-workspace,.credit-workspace,.cam-workspace,.credit-approval-workspace,.post-sanction-workspace) :is(.form-grid,.verification-data-grid,.verification-consent-form,.credit-delegation-form)>label{gap:3px}
+
+/* Identical reference card headers; omit duplicate decorative eyebrows only. */
+.app-shell .application-detail-content :is(.preops-workspace,.credit-workspace,.cam-workspace,.credit-approval-workspace,.post-sanction-workspace) .panel>:is(.section-title,.verification-checklist-header,.preops-review-heading,.sanction-action-heading){
+  background:var(--af-section);border-bottom:1px solid var(--af-border);padding:8px var(--af-card-padding);margin:calc(-1 * var(--af-card-padding)) calc(-1 * var(--af-card-padding)) 8px;
+  border-radius:7px 7px 0 0;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px 10px;min-width:0
+}
+.app-shell .application-detail-content :is(.preops-workspace,.credit-workspace,.cam-workspace,.credit-approval-workspace,.post-sanction-workspace) .panel>:is(.section-title,.verification-checklist-header,.preops-review-heading,.sanction-action-heading) :is(h2,h3){margin:0}
+.app-shell .application-detail-content :is(.credit-workspace,.cam-workspace,.credit-approval-workspace,.post-sanction-workspace) .panel>:first-child:is(h2,h3){
+  padding:8px var(--af-card-padding);margin:calc(-1 * var(--af-card-padding)) calc(-1 * var(--af-card-padding)) 8px;background:var(--af-section);border-bottom:1px solid var(--af-border);border-radius:7px 7px 0 0
+}
+.app-shell .application-detail-content :is(.verification-checklist-header,.section-title) .eyebrow{display:none}
+.app-shell .application-detail-content :is(.cam-header,.credit-approval-title){background:var(--af-section)!important;flex-wrap:wrap;gap:8px}
+.app-shell .application-detail-content :is(.cam-header,.credit-approval-title) .eyebrow{display:none}
+.app-shell .application-detail-content :is(.credit-kpis>span,.cam-summary-grid>p,.credit-approval-terms>span,.preops-review-fields>div,.verification-provider-result,.credit-delegation-form,.cam-calculated,.credit-assigned-banner,.credit-owner-banner){
+  background:var(--af-bg);border:1px solid var(--af-border);border-radius:6px;padding:8px 10px;color:var(--af-text);min-width:0;overflow-wrap:anywhere
+}
+.app-shell .application-detail-content :is(.credit-kpis,.cam-summary-grid,.credit-approval-terms,.preops-review-fields){gap:8px;margin-block:8px}
+.app-shell .application-detail-content :is(.cam-summary-grid span,.preops-review-fields dt,.credit-approval-level small,.credit-queue-row small){color:var(--af-muted);font-size:var(--af-small-size)}
+.app-shell .application-detail-content .preops-review-fields dd{font-size:var(--af-body-size);color:var(--af-text)}
+.app-shell .application-detail-content :is(.credit-approval-level,.credit-deviation,.cam-deviation-item,.sanction-document-card,.sanction-execution,.verification-document-preview){
+  border:1px solid var(--af-border);border-radius:7px;background:var(--af-card);min-width:0;max-width:100%;box-sizing:border-box
+}
+.app-shell .application-detail-content :is(.credit-approval-level.pending .credit-approval-level-icon,.sanction-mode-badge){background:var(--af-warning-soft);color:var(--af-action)}
+.app-shell .application-detail-content :is(.credit-approval-level.approved .credit-approval-level-icon,.sanction-mode-badge.single,.status-pill.is-done,.checklist-status.completed){background:var(--af-success-soft);color:var(--af-success)}
+.app-shell .application-detail-content :is(.status-pill,.checklist-status){font-size:var(--af-small-size);border-radius:99px;padding:3px 8px;white-space:normal;max-width:100%;overflow-wrap:anywhere}
+.app-shell .application-detail-content :is(.checklist-status.in_progress,.verification-consent.is-missing,.sanction-status-line){background:var(--af-warning-soft);color:#925000}
+.app-shell .application-detail-content :is(.verification-consent.is-recorded,.success-banner){background:var(--af-success-soft);color:var(--af-success);border-color:var(--af-success)}
+.app-shell .application-detail-content :is(.error-banner,.verification-status-icon.status-rejected,.verification-status-icon.status-failed,.verification-status-icon.status-mismatch){background:var(--af-error-soft);color:var(--af-error);border-color:var(--af-error)}
+.app-shell .application-detail-content :is(.warning-banner){background:var(--af-warning-soft);color:#925000;border-color:var(--af-warning)}
+.app-shell .application-detail-content .sanction-action-card{border-color:var(--af-border)!important;border-top:1px solid var(--af-border)!important}
+
+/* Horizontal inner navigation: one row, visible scroll rail, no overlap or
+   truncated labels, with keyboard focus kept within the scroll container. */
+.app-shell .application-detail-content :is(.preops-review-tabs,.verification-tabs,.cam-tabs){
+  display:flex;flex-wrap:nowrap;align-items:stretch;gap:5px;max-width:100%;min-width:0;overflow-x:auto;overflow-y:hidden;
+  padding:2px 2px 5px;margin:4px 0 8px;border-bottom:1px solid var(--af-border);scrollbar-width:thin;scrollbar-color:var(--af-muted) var(--af-section);overscroll-behavior-x:contain
+}
+.app-shell .application-detail-content :is(.preops-review-tabs,.verification-tabs,.cam-tabs)>button{
+  flex:0 0 auto;max-width:100%;width:auto;min-width:0;white-space:nowrap;background:var(--af-card);color:var(--af-text);border:1px solid transparent;border-bottom:3px solid transparent;border-radius:5px 5px 0 0;padding:6px 9px
+}
+.app-shell .application-detail-content :is(.preops-review-tabs,.verification-tabs,.cam-tabs)>button:is([aria-selected=true],.current,.is-current){
+  background:var(--af-action-soft);color:var(--af-action);border-color:transparent;border-bottom-color:var(--af-orange);font-weight:600
+}
+.app-shell .application-detail-content .cam-tabs>button.done:not(.current){color:var(--af-success);border-color:transparent}
+.app-shell .application-detail-content :is(.preops-review-tabs,.verification-tabs,.cam-tabs)>button:focus-visible{outline-offset:-2px}
+.app-shell .application-detail-content .verification-choice button.is-selected{background:var(--af-orange);color:var(--af-navy);border-color:var(--af-orange)}
+.app-shell .application-detail-content .verification-choice>div,.app-shell .application-detail-content :is(.verification-actions,.verification-complete-row,.credit-approval-actions,.fixed-sanction-actions){display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.app-shell .application-detail-content .verification-checklist{gap:8px}
+.app-shell .application-detail-content :is(.verification-check-panel,.cam-tab-content,.verification-domain-content){min-width:0;max-width:100%;gap:8px}
+.app-shell .application-detail-content :is(.verification-document-row,.verification-document-preview>div:first-child){display:flex;flex-wrap:wrap;gap:6px;min-width:0}
+.app-shell .application-detail-content .verification-document-preview>div:first-child{background:var(--af-section);padding:7px 9px;border-bottom:1px solid var(--af-border)}
+.app-shell .application-detail-content .verification-preview-frame{background:var(--af-bg);overflow:auto;max-width:100%;scrollbar-width:thin;scrollbar-color:var(--af-muted) var(--af-section)}
+.app-shell .application-detail-content .sanction-pdf-preview{border-color:var(--af-border);background:var(--af-bg);max-width:100%}
+.app-shell .application-detail-content :is(.credit-queue-row,.credit-approval-inbox-list article){border-color:var(--af-border);font-size:var(--af-label-size)}
+.app-shell .application-detail-content :is(.preops-workspace,.credit-workspace,.cam-workspace,.credit-approval-workspace,.post-sanction-workspace) .table-scroll{
+  position:relative;overflow:auto;max-width:100%;max-height:min(48dvh,440px);min-width:0;scrollbar-width:thin;scrollbar-color:var(--af-muted) var(--af-section);overscroll-behavior:contain
+}
+.app-shell .application-detail-content :is(.preops-workspace,.credit-workspace,.cam-workspace,.credit-approval-workspace,.post-sanction-workspace) .table-scroll table{width:100%;min-width:0;border-collapse:separate;border-spacing:0}
+.app-shell .application-detail-content :is(.preops-workspace,.credit-workspace,.cam-workspace,.credit-approval-workspace,.post-sanction-workspace) table :is(th,td){font-family:inherit;font-size:var(--af-label-size);padding:6px 8px;border-color:var(--af-border);vertical-align:middle;overflow-wrap:anywhere}
+.app-shell .application-detail-content :is(.preops-workspace,.credit-workspace,.cam-workspace,.credit-approval-workspace,.post-sanction-workspace) table th{position:sticky;top:0;z-index:1;background:var(--af-section);color:var(--af-text);text-transform:none;font-weight:600}
+.app-shell .application-detail-content :is(.preops-workspace,.credit-workspace,.cam-workspace,.credit-approval-workspace,.post-sanction-workspace) .table-scroll:focus-visible{outline:2px solid var(--af-action);outline-offset:-2px}
+/* Status notices use the same light theme and semantic border, not solid blue. */
+.feedback-stack{font-family:Inter,system-ui,sans-serif;scrollbar-width:thin;scrollbar-color:var(--af-muted) var(--af-section)}
+.feedback-item{background:var(--af-card);color:var(--af-text);border:1px solid var(--af-border);border-inline-start:4px solid var(--af-navy);padding:10px 12px;box-shadow:0 3px 12px #071e3b18}
+.feedback-item.success{background:var(--af-card);color:var(--af-text);border-inline-start-color:var(--af-success)}
+.feedback-item.warning{background:var(--af-card);color:var(--af-text);border-inline-start-color:var(--af-warning)}
+.feedback-item.error{background:var(--af-card);color:var(--af-text);border-inline-start-color:var(--af-error)}
+.feedback-item button{color:var(--af-text);border-color:var(--af-border)}
+.feedback-item.success>strong{color:var(--af-success)}.feedback-item.warning>strong{color:#925000}.feedback-item.error>strong{color:var(--af-error)}
+.workflow-confirm{font-family:Inter,system-ui,sans-serif;color:var(--af-text);background:var(--af-card);border:1px solid var(--af-border);border-radius:8px;max-height:calc(100dvh - 28px);overflow:auto;scrollbar-width:thin;scrollbar-color:var(--af-muted) var(--af-section)}
+@media(max-width:680px){
+  .app-shell .application-detail-content :is(.preops-workspace,.credit-workspace,.cam-workspace,.credit-approval-workspace,.post-sanction-workspace) .table-scroll table{min-width:480px}
+  .app-shell .application-detail-content :is(.cam-header,.credit-approval-title,.verification-complete-row,.cam-done-line){flex-wrap:wrap}
+  .app-shell .application-detail-content :is(.preops-review-tabs,.verification-tabs,.cam-tabs)>button{font-size:13px}
+  .app-shell .application-detail-content :is(.credit-kpis,.cam-summary-grid,.credit-approval-terms,.verification-consent-form){grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:440px){
+  .app-shell .application-detail-content :is(.credit-kpis,.cam-summary-grid,.credit-approval-terms,.verification-consent-form){grid-template-columns:minmax(0,1fr)}
+}
+.app-shell .application-detail-content .credit-assigned-banner{background:var(--af-success-soft);color:var(--af-success);border-color:var(--af-border);padding:3px 8px;border-radius:99px;font-size:var(--af-small-size)}
+.app-shell .application-detail-content :is(.credit-kpis>span,.credit-template-option span){font-size:var(--af-label-size);color:var(--af-text)}
+.app-shell .application-detail-content .credit-deviation{padding:8px 10px;flex-wrap:wrap}
+.app-shell .application-detail-content .credit-condition-row{border-color:var(--af-border)}
+.app-shell .application-detail-content .credit-template-option{border-color:var(--af-border);background:var(--af-bg)}
+.app-shell .application-detail-content .preops-workspace .enterprise-readiness{padding:10px}
+.app-shell .application-detail-content .preops-workspace .enterprise-readiness h3{margin:-10px -10px 10px;padding:8px 10px;background:var(--af-section)}
+
+/* Customer-reference overlay and form system */
+.app-shell .case-info-dialog{overflow:auto;overscroll-behavior:contain}
+.app-shell .case-info-dialog-header{position:sticky;top:0;z-index:2}
+.app-shell .case-info-dialog.case-wide-dialog{width:min(1120px,calc(100vw - 28px))}
+.app-shell .case-info-dialog.case-details-drawer{position:fixed;inset:0 0 0 auto;margin:0;width:min(480px,100vw);max-width:100vw;height:100dvh;max-height:100dvh;border-radius:10px 0 0 10px}
+.app-shell .case-info-dialog.case-document-preview-dialog{width:min(1200px,calc(100vw - 28px));max-height:calc(100dvh - 28px)}
+.case-document-preview-frame{height:min(72dvh,760px);overflow:auto;background:var(--af-bg);display:grid;place-items:center}
+.case-document-preview-frame iframe{width:100%;height:100%;border:0}
+.case-document-preview-frame img{max-width:100%;max-height:100%;object-fit:contain}
+.app-shell .case-info-dialog .case-document-list{max-height:65dvh;overflow:auto}
+.case-document-list td small{display:block;color:var(--af-muted)}
+.app-shell .case-compact-actions{display:flex;justify-content:flex-end;align-items:center;gap:8px;margin:4px 0;flex-wrap:wrap}
+.app-shell .case-details-icon{border-radius:50%;width:34px;height:34px;padding:0;min-height:34px;justify-content:center;align-self:center}
+.case-identity-extra>span{display:grid;gap:4px;padding:8px;background:var(--af-section);border-radius:5px}
+.case-identity-extra .application-sourcing-change{grid-column:1/-1}
+.app-shell .record-list-form{display:flex;flex-direction:column;align-items:flex-start;gap:9px}
+.app-shell .account-party-fields{width:100%;min-width:0;border:1px solid var(--af-border);border-radius:6px;padding:10px}
+.app-shell .record-list-form>button{width:auto;min-height:34px}
+.app-shell .enterprise-section-body .enterprise-reference-main{display:grid;gap:10px}
+.app-shell .case-info-dialog .evidence-upload{grid-template-columns:repeat(3,minmax(0,1fr));align-items:end}
+.app-shell .case-info-dialog .evidence-upload>button{height:auto;min-height:34px}
+.app-shell .application-stage-page .application-stage-filters{grid-template-columns:repeat(4,minmax(0,1fr));gap:9px 12px;width:100%}
+.app-shell .application-stage-page .application-stage-filters :is(input,select){width:100%;min-height:36px}
+.app-shell .application-stage-page .application-stage-form .register-head{background:var(--af-section);border-bottom:1px solid var(--af-border);padding:8px 12px;margin:-12px -12px 10px;border-radius:8px 8px 0 0}
+.app-shell .application-stage-page .application-stage-form :is(input:not([type=checkbox]):not([type=radio]),select,textarea){font:inherit;font-size:13px;min-height:32px;padding:5px 8px;border-radius:5px}
+.app-shell .application-stage-page .application-stage-form :is(input,select,textarea):disabled{opacity:1;color:var(--af-text);background:var(--af-bg)}
+.app-shell .preops-review-action{display:flex;justify-content:flex-end}
+.app-shell .preops-review-action>button{border-radius:50%;width:34px;height:34px;padding:0}
+.app-shell .enterprise-case-layout .workflow-position,.app-shell .enterprise-intake-layout .workflow-position{width:fit-content;max-width:100%;margin-left:auto;border:0;background:transparent;padding:0;gap:6px}
+.app-shell .workflow-position-current,.app-shell .workflow-position-inspected{background:var(--af-section);padding:4px 8px;border-radius:5px}
+.app-shell .case-info-dialog .sanction-pdf-preview iframe{height:68dvh;width:100%}
+@media(max-width:850px){.app-shell .application-stage-page .application-stage-filters,.app-shell .case-info-dialog .evidence-upload{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:480px){.app-shell .application-stage-page .application-stage-filters,.app-shell .case-info-dialog .evidence-upload{grid-template-columns:minmax(0,1fr)}}
+.app-shell .enterprise-readiness .readiness-heading{display:flex;align-items:center;justify-content:space-between;gap:6px;background:var(--af-section);padding:6px 10px;border-radius:7px 7px 0 0}
+.app-shell .enterprise-readiness .readiness-heading h3{margin:0;padding:0;border:0;box-shadow:none}
+.app-shell .enterprise-readiness .readiness-action{flex:none}
+.app-shell .enterprise-customer-header-actions{flex-wrap:wrap;justify-content:flex-end}
+.app-shell .case-info-dialog .application-document-upload{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+@media(max-width:600px){.app-shell .case-info-dialog .application-document-upload{grid-template-columns:minmax(0,1fr)}}
 /* Keep the workflow position beside history/return, not in a second content row. */
 .app-shell .enterprise-horizontal.is-tracker .case-stage-current-position{grid-column:1;justify-self:end;min-width:0;max-width:100%}
 .app-shell .enterprise-horizontal.is-tracker .case-stage-current-position .workflow-position{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:4px 8px;margin:0;padding:2px 7px;min-height:24px;background:var(--af-section);border:0;border-inline-start:2px solid var(--af-orange);border-radius:4px;overflow-wrap:anywhere}

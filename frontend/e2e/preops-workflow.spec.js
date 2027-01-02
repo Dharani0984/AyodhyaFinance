@@ -2,7 +2,7 @@ import {test, expect} from '@playwright/test';
 import {checkCaseLayout,syntheticDocumentPng} from './case-layout-checks.js';
 
 test('submitted Personal/Employee case completes Pre-Ops through real screens and clears a query', async ({page}) => {
-  test.setTimeout(60000);
+  test.setTimeout(90000);
   const preopsSteps=['Document Scrutiny','KYC Verification','Screening (dedupe, bureau, CERSAI)','Query Clearance'];
   const stages=[
     {code:'Application',label:'Application',sort_order:1,entry_substage:'Lead Registration',menus:[
@@ -68,6 +68,7 @@ test('submitted Personal/Employee case completes Pre-Ops through real screens an
   const originalViewport=page.viewportSize();
   for(const [width,height] of [[390,844],[680,900]]){
     await page.setViewportSize({width,height});
+    await page.getByRole('button',{name:/^Preview /}).click();
     const preview=page.locator('.verification-document-preview');
     await expect(preview).toBeVisible();
     await expect.poll(()=>preview.locator('img').evaluate(img=>img.complete&&img.naturalWidth>0)).toBeTruthy();
@@ -89,13 +90,14 @@ test('submitted Personal/Employee case completes Pre-Ops through real screens an
     await preview.getByRole('button',{name:'Zoom out'}).click();
     // Restore rotation to keep the original fixture workflow unchanged.
     for(let index=0;index<3;index++)await preview.getByRole('button',{name:'Rotate'}).click();
+    await page.getByRole('button',{name:'Close details'}).click();
   }
   await page.setViewportSize(originalViewport);
 
   await page.getByRole('button',{name:'Show application details'}).click();
   await page.getByRole('tab',{name:'Co-applicants & guarantors'}).click();
   await expect(page.getByText('Test Co-borrower',{exact:true})).toBeVisible();
-  await page.getByRole('button',{name:'Hide application details'}).click();
+  await page.getByRole('button',{name:'Close details'}).click();
   await expect(page.getByRole('button',{name:'Save and go to next check'})).toBeDisabled();
   await page.getByRole('button',{name:'Accept',exact:true}).click();
   await page.getByRole('button',{name:'Save and go to next check'}).click();
@@ -103,6 +105,8 @@ test('submitted Personal/Employee case completes Pre-Ops through real screens an
   await expect(page.getByRole('button',{name:'Complete step'})).toBeEnabled();
   await page.getByRole('button',{name:'Complete step'}).click();
   await page.getByRole('navigation',{name:'Workflow step tabs'}).getByRole('button',{name:'KYC Verification',exact:true}).click();
+  await expect(page.getByRole('heading',{name:'KYC Verification',exact:true})).toBeVisible();
+  await checkCaseLayout(page,'Pre-Ops','KYC Verification',width=>test.info().outputPath('kyc-'+width+'.png'));
   await page.getByLabel('Customer consent captured').check();
   await page.getByRole('button',{name:'Record consent'}).click();
   await expect(page.getByText(/Consent taken on/)).toBeVisible();
@@ -116,12 +120,14 @@ test('submitted Personal/Employee case completes Pre-Ops through real screens an
   await expect(page.getByRole('button',{name:'Complete step'})).toBeEnabled();
   await page.getByRole('button',{name:'Complete step'}).click();
   await page.getByRole('navigation',{name:'Workflow step tabs'}).getByRole('button',{name:'Screening (dedupe, bureau, CERSAI)',exact:true}).click();
+  await expect(page.getByRole('heading',{name:'Screening',exact:true})).toBeVisible();
+  await checkCaseLayout(page,'Pre-Ops','Screening (dedupe, bureau, CERSAI)',width=>test.info().outputPath('screening-'+width+'.png'));
   await page.getByRole('button',{name:'Verified',exact:true}).click();
   await page.getByRole('button',{name:'Save and go to next check'}).click();
   await expect(page.getByRole('button',{name:'Complete step'})).toBeEnabled();
   await page.getByRole('button',{name:'Complete step'}).click();
   await page.getByRole('navigation',{name:'Workflow step tabs'}).getByRole('button',{name:'Query Clearance',exact:true}).click();
-  await page.getByRole('button',{name:'View details'}).click();
+  await checkCaseLayout(page,'Pre-Ops','Query Clearance',width=>test.info().outputPath('query-clearance-'+width+'.png'));
   await page.locator('.verification-domain-content').getByRole('button',{name:'Raise query',exact:true}).click();
   const queryDialog=page.getByRole('dialog',{name:'Raise query'});
   await expect(queryDialog).toBeVisible();

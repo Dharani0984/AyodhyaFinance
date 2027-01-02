@@ -15,7 +15,7 @@ export default function CaseInfoPopup({label,title=label,icon:Icon,children,trig
   },[open]);
   return <>
     <button ref={trigger} type="button" className={`secondary case-info-trigger ${triggerClassName}`} aria-label={triggerContent?label:undefined} aria-describedby={triggerDescription} aria-expanded={open} aria-haspopup="dialog" onClick={()=>setOpen(true)}>{triggerContent||<>{Icon&&<Icon size={15} aria-hidden="true"/>}{label}</>}</button>
-    {open&&<dialog ref={dialog} className={`workflow-confirm case-info-dialog ${dialogClassName}`} aria-labelledby={id} onCancel={event=>{event.preventDefault();setOpen(false);}}>
+    {open&&<dialog ref={dialog} className={`workflow-confirm case-info-dialog ${dialogClassName}`} aria-labelledby={id} onCancel={event=>{if(event.target!==event.currentTarget)return;event.preventDefault();event.stopPropagation();setOpen(false);}}>
       <header className="case-info-dialog-header"><h2 id={id}>{title}</h2><button type="button" className="secondary case-info-close" aria-label="Close details" onClick={()=>setOpen(false)}><X size={18} aria-hidden="true"/></button></header>
       <div className="case-info-dialog-body">{children}</div>
     </dialog>}

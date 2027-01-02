@@ -3,11 +3,11 @@ import {CheckCircle2, Clock3, ClipboardCheck} from 'lucide-react';
 import {applicationReadinessState} from './applicationReadiness';
 
 /** Read-only view of the existing server rule registry. No new eligibility rules. */
-export default function ReadinessPanel({result,error='',onNavigate,title='Case Readiness',context,pending=false}) {
+export default function ReadinessPanel({result,error='',onNavigate,title='Case Readiness',context,pending=false,action}) {
   const state=applicationReadinessState(result,error);
   const percent=state.required?Math.round(state.completed/state.required*100):null;
   return <section className="enterprise-readiness panel" aria-label="Application readiness">
-    <h3><ClipboardCheck size={20} aria-hidden="true"/> {title}</h3>
+    {action?<div className="readiness-heading"><h3><ClipboardCheck size={20} aria-hidden="true"/> {title}</h3><div className="readiness-action">{action}</div></div>:<h3><ClipboardCheck size={20} aria-hidden="true"/> {title}</h3>}
     {context&&<p className="enterprise-readiness-context">{context}</p>}
     {pending?<p role="status">Checking readiness…</p>:state.error?<p role="status">Readiness unavailable. {String(state.error)}</p>:<>
       <div className="enterprise-readiness-total"><span>Completion</span><strong>{percent}% <small>({state.completed} of {state.required})</small></strong></div>

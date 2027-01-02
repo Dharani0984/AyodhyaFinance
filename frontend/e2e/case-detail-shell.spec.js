@@ -183,7 +183,7 @@ test('mobile case stage tracker and detail remain inside the viewport',async({pa
     const more=summary.getByLabel('More application details');
     await more.click();
     await expect(summary.getByText('Sample BM · BM',{exact:true})).toBeVisible();
-    await more.click();
+    await page.getByRole('dialog',{name:'Application details'}).getByRole('button',{name:'Close details'}).click();
     await nodes.first().click();
     const stepTabs=page.getByRole('navigation',{name:'Workflow step tabs'});
     await expect(stepTabs.getByRole('button',{name:'Application Entry'})).toBeVisible();
@@ -215,46 +215,27 @@ test('document checklist and preview remain usable at narrow and desktop widths'
   const tracker=page.getByRole('navigation',{name:'Case workflow stages'});
   await tracker.getByRole('button',{name:/Application\. In progress/}).click();
   await page.getByRole('navigation',{name:'Workflow step tabs'}).getByRole('button',{name:/Documents Upload/}).click();
-  const workspace=page.locator('.document-workspace');
-  await expect(workspace).toBeVisible();
-  const imageButton=workspace.getByRole('button',{name:'Preview Synthetic-long-document-name-for-mobile-preview.png'});
-  await imageButton.click();
-  await expect(imageButton).toHaveAttribute('aria-pressed','true');
-  const preview=workspace.getByRole('region',{name:'Document preview'});
-  await expect(preview.getByRole('img')).toBeVisible();
-  await expect.poll(()=>preview.getByRole('img').evaluate(img=>img.complete&&img.naturalWidth>0)).toBeTruthy();
+  const documents=page.getByRole('region',{name:'Document records'});
+  await expect(documents).toBeVisible();
+  await expect(page.locator('.document-workspace')).toHaveCount(0);
   for(const [width,height] of [[390,844],[680,900],[1024,768],[1366,768],[1536,864],[1920,1080]]){
     await page.setViewportSize({width,height});
-    await workspace.scrollIntoViewIfNeeded();
-    const bounds=await workspace.evaluate(el=>{
-      const a=el.getBoundingClientRect(),l=el.querySelector('.document-checklist').getBoundingClientRect(),p=el.querySelector('.document-preview').getBoundingClientRect();
-      return {width:a.width,left:a.left,right:a.right,listWidth:l.width,listBottom:l.bottom,previewWidth:p.width,previewTop:p.top,previewHeight:p.height,viewport:document.documentElement.clientWidth};
-    });
-    await expect.poll(()=>preview.evaluate(el=>{
-      const p=el.getBoundingClientRect(),img=el.querySelector('img')?.getBoundingClientRect();
-      return !!img&&img.left>=p.left-1&&img.right<=p.right+1&&img.top>=p.top-1&&img.bottom<=p.bottom+1;
-    })).toBeTruthy();
-    if(width>=1366)await expect.poll(()=>page.locator('.application-detail-layout').evaluate(el=>{
-      const menu=el.querySelector(':scope > .application-detail-menu').getBoundingClientRect();
-      const content=el.querySelector('.application-detail-content').getBoundingClientRect();
-      return menu.right<=content.left+1||menu.bottom<=content.top+1;
-    })).toBeTruthy();
-    await preview.scrollIntoViewIfNeeded();
+    await documents.getByRole('button',{name:'Preview Synthetic-long-document-name-for-mobile-preview.png'}).click();
+    const preview=page.getByRole('dialog',{name:'Synthetic-long-document-name-for-mobile-preview.png'});
+    await expect(preview.getByRole('img')).toBeVisible();
+    await expect.poll(()=>preview.getByRole('img').evaluate(img=>img.complete&&img.naturalWidth>0)).toBeTruthy();
+    const bounds=await preview.boundingBox();
+    expect(bounds.x).toBeGreaterThanOrEqual(0);
+    expect(bounds.x+bounds.width).toBeLessThanOrEqual(width+1);
+    expect(bounds.y+bounds.height).toBeLessThanOrEqual(height+1);
     await page.screenshot({path:test.info().outputPath('documents-'+width+'.png')});
-    if(width<=680){
-      expect(bounds.previewTop).toBeGreaterThanOrEqual(bounds.listBottom-1);
-      expect(bounds.previewWidth).toBeGreaterThanOrEqual(bounds.width-4);
-    }
-    if(width<=1024)await expect(workspace.getByRole('button',{name:'Resize document checklist'})).toHaveCount(0);
-    else await expect(workspace.getByRole('button',{name:'Resize document checklist'})).toBeVisible();
-    expect(bounds.previewHeight).toBeGreaterThanOrEqual(240);
-    expect(bounds.right).toBeLessThanOrEqual(bounds.viewport+1);
-    await workspace.getByRole('button',{name:'Preview PAN.pdf'}).click({timeout:5000});
-    await expect(preview.locator('iframe[title="Preview PAN.pdf"]')).toBeVisible();
-    await workspace.getByRole('button',{name:'Preview Synthetic.txt'}).click({timeout:5000});
-    await expect(preview.getByText('Preview is unavailable for this file type.')).toBeVisible();
-    await expect(preview.getByRole('link',{name:'Open document'})).toBeVisible();
-    await imageButton.click({timeout:5000});
+    await preview.getByRole('button',{name:'Close details'}).click();
+    await documents.getByRole('button',{name:'Preview PAN.pdf'}).click();
+    await expect(page.getByRole('dialog',{name:'PAN.pdf'}).locator('iframe')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await documents.getByRole('button',{name:'Preview Synthetic.txt'}).click();
+    await expect(page.getByRole('dialog',{name:'Synthetic.txt'}).getByText('Preview unavailable for this file type.')).toBeVisible();
+    await page.keyboard.press('Escape');
   }
   expect(pageErrors).toEqual([]);
 });
@@ -521,9 +502,7 @@ test('Historical Pre-Ops customer view keeps real readiness, compact read-only f
   await page.getByRole('button',{name:'Read-only customer details'}).click();
   await expect(page.getByRole('dialog',{name:'Customer details access'})).toBeVisible();
   await page.keyboard.press('Escape');
-  const documents=page.getByRole('region',{name:'Supporting document records'});
-  await expect(documents.getByRole('row')).toHaveCount(4);
-  await expect(documents).toContainText('03:30');
+  await expect(page.getByRole('region',{name:'Supporting document records'})).toHaveCount(0);
   for (const [width,height] of [[1366,768],[1920,1080],[390,844]]) {
     await page.setViewportSize({width,height});
     const form=await page.locator('.enterprise-customer-card').boundingBox();
@@ -533,8 +512,15 @@ test('Historical Pre-Ops customer view keeps real readiness, compact read-only f
     expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
     await page.screenshot({path:test.info().outputPath('historical-customer-'+width+'.png'),fullPage:true});
   }
-  await documents.getByRole('button',{name:'View Synthetic-long-document-name-for-mobile-preview.png'}).click();
-  await expect(page.getByRole('region',{name:'Document preview'})).toBeVisible();
-  await expect(page.getByRole('button',{name:'Preview Synthetic-long-document-name-for-mobile-preview.png'})).toHaveAttribute('aria-pressed','true');
+  await page.getByRole('button',{name:'Supporting Documents',exact:true}).click();
+  const documents=page.getByRole('region',{name:'Supporting document records'});
+  await expect(documents.getByRole('row')).toHaveCount(4);
+  await expect(documents).toContainText('03:30');
+  await documents.getByRole('button',{name:'Preview Synthetic-long-document-name-for-mobile-preview.png'}).click();
+  await expect(page.getByRole('dialog',{name:'Synthetic-long-document-name-for-mobile-preview.png'})).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog',{name:'Supporting Documents'})).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('heading',{name:'Customer Details'})).toBeVisible();
   expect(pageErrors).toEqual([]);
 });

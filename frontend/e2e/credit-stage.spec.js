@@ -2,6 +2,7 @@ import {test,expect} from '@playwright/test';
 import {checkCaseLayout} from './case-layout-checks.js';
 
 for(const scenario of ['credit','presanction','analyst'])test(scenario==='credit'?'Credit application opens the configured allocation workspace':scenario==='analyst'?'Credit Analyst sees approval chain without requesting the restricted inbox':'Pre-Sanction conditions review fits three desktop widths',async({page})=>{
+  test.setTimeout(90000);
   const creditSteps=['Credit Allocation','CAM (Credit Appraisal Memo)','Deviations','Recommendation','Credit Approval'].map((label,index)=>({code:label.toLowerCase().replaceAll(' ','_'),label,sort_order:index+1,owner_role:'CREDIT'}));
   const preSteps=['Conditions Review'].map((label,index)=>({code:label.toLowerCase().replaceAll(' ','_'),label,sort_order:index+1,owner_role:'PRESANCTION'}));
   const stages=[{code:'Application',label:'Application',sort_order:1,steps:[{code:'sales_submission',label:'Sales Submission',sort_order:1}]},{code:'Pre-Ops',label:'Pre-Ops',sort_order:2,steps:[{code:'document_scrutiny',label:'Document Scrutiny',sort_order:1}]},{code:'Credit',label:'Credit',sort_order:3,steps:creditSteps},{code:'Pre-Sanction',label:'Pre-Sanction',sort_order:4,steps:preSteps},...['Sanction','Post-Ops','QC','Disbursal'].map((label,index)=>({code:label,label,sort_order:index+5,steps:[{code:label.toLowerCase(),label:`${label} step`,sort_order:1}]}))];
@@ -159,6 +160,7 @@ for(const scenario of ['credit','presanction','analyst'])test(scenario==='credit
       await expect(status).toHaveAccessibleDescription(new RegExp(heading));
     }else await expect(page.getByRole('heading',{name:heading,exact:true})).toBeVisible();
     if(step!=='Credit Allocation'){
+      await checkCaseLayout(page,'Credit',undefined,width=>test.info().outputPath('credit-'+step.replaceAll(/[^a-zA-Z]+/g,'-')+'-'+width+'.png'));
       await expect(page.getByLabel('CIBIL score')).toHaveCount(0);
       if(step==='Credit Approval'){
         await expect(page.getByRole('heading',{name:'Required approval levels'})).toBeVisible();
@@ -170,6 +172,18 @@ for(const scenario of ['credit','presanction','analyst'])test(scenario==='credit
         await page.getByLabel('Sanction validity (days)').fill('30');
         await expect(approve).toBeEnabled();
         await checkCaseLayout(page,'Credit',undefined,width=>test.info().outputPath('credit-approval-'+width+'.png'));
+      }
+      else if(step==='CAM (Credit Appraisal Memo)'){
+        const tabs=page.getByRole('navigation',{name:'CAM checklist'});
+        if(await tabs.count()){
+          for(const label of ['Applicant','Income and obligations','Bureau','Bank analysis','Eligibility','Proposed terms','Summary']){
+            const tab=tabs.getByRole('button',{name:new RegExp(label,'i')}).first();
+            if(await tab.count()&&await tab.isEnabled()){
+              await tab.click();
+              await checkCaseLayout(page,'Credit',undefined,width=>test.info().outputPath('cam-'+label.replaceAll(' ','-')+'-'+width+'.png'));
+            }
+          }
+        }
       }
       else if(step==='Deviations') await expect(page.getByText('No pending deviations. Review the results before continuing.')).toBeVisible();
       else if(step==='Recommendation') await expect(page.getByRole('heading',{name:'Recommendation',exact:true,level:3})).toBeVisible();

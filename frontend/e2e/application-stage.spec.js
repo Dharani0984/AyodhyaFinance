@@ -149,6 +149,7 @@ test('SM completes Personal Loan Application stage from lead to Sales Submission
   await page.locator('[name="communication_language"]').selectOption('English');
   await page.getByRole('button',{name:'Complete tab'}).click();
   await applicationsNav.getByRole('button',{name:/Documents/}).click();
+  await page.getByRole('button',{name:'Upload documents',exact:true}).click();
   const checklist=page.getByRole('region',{name:'Document checklist'});
   await expect(checklist.getByText('Missing: KYC ID')).toBeVisible();
   // Check the real checklist-to-upload interaction after scrolling and
@@ -169,6 +170,7 @@ test('SM completes Personal Loan Application stage from lead to Sales Submission
   await page.getByRole('button',{name:'Upload',exact:true}).click();
   await expect(checklist.getByText('1 of 1 mandatory documents uploaded')).toBeVisible();
   await expect(checklist.getByText('Pending Pre-Ops verification')).toBeVisible();
+  await page.getByRole('dialog',{name:'Upload documents'}).getByRole('button',{name:'Close details'}).click();
   await applicationsNav.getByRole('button',{name:/Fees/}).click();
   await expect(page.getByText('Fee breakup')).toBeVisible();
   await expect(page.getByText(/Net disbursal/)).toBeVisible();

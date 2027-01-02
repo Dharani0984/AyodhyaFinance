@@ -2714,3 +2714,26 @@ code-base blobs were verified against the development branch before publishing.
   Ruff 0.17.7 reports 619 existing findings. Windows/MySQL, final reviewed
   fixed-format release installation and live vendor signing/payout remain
   unverified. No UAT or production deployment.
+
+### 02 January 2027 — Customer-reference LOS screens and overlays
+
+- Updated shared case fields and operational stage presentation (Pre-Ops, Credit,
+  CAM, Pre-Sanction, Sanction, Post-Ops, QC and Disbursal) to use the Customer
+  reference font, palette, controls and bounded scrolling.
+- Case identity drawer retains actual returned identifiers; absent IDs are
+  shown as not recorded. Supporting documents and evidence use same-page
+  native dialogs; document upload and configuration/request controls remain
+  available in the upload overlay. The read-only workflow reason stays in the
+  existing floating step indicator.
+- Co-applicants/guarantors and bank-account records use compact repeated
+  forms; bank selection pairs both flags in the existing account JSON and
+  sorts the selected account first. This does not change actual payout routing
+  or introduce server-side bank-account policy enforcement.
+- Personal/Employee Loan shows Residential Data in the legacy PSR tab.
+  Business product PSR fields and existing workflow rules are preserved.
+- Leads listing, status information and loan details are compact overlays;
+  Pre-Ops completed verification panels are visible without an extra click.
+- Local production build and frontend unit tests passed. Browser regression
+  could not launch in this executor because the installed Chromium launcher
+  has no executable at /usr/lib/chromium/chromium. Visual acceptance on the
+  Windows/local MySQL installation remains pending.

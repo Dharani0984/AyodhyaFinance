@@ -1,3 +1,4 @@
+import {useActiveScrollRail} from './useActiveScrollRail.js';
 import {StepLayout, ReadinessLine, ExplainedAction, StatusChip} from './WorkflowUI.jsx';
 import React, {useEffect, useMemo, useState} from 'react';
 
@@ -7,7 +8,7 @@ const DONE = new Set(['VERIFIED', 'OVERRIDDEN', 'ACCEPTED', 'CLEARED', 'PASS']);
 export function TabChecklist({title, checks, renderContent, onSave, onComplete, anchorId,
   consent, readOnly = false, readOnlyReason = '', completionLabel = 'Complete step', completionReady = true,
   completionReason = '', onGoToPending, choices = ['Verified', 'Mismatch', 'Cannot verify'],
-  summaryLabel, readiness, getSaveDisabledReason}) {
+  summaryLabel, readiness, getSaveDisabledReason, showCompletedDetails=false, showReadinessInline=true}) {
   const [activeId, setActiveId] = useState('');
   const [choice, setChoice] = useState('');
   const [remarks, setRemarks] = useState('');
@@ -19,6 +20,7 @@ export function TabChecklist({title, checks, renderContent, onSave, onComplete, 
   const allDone = checksDone && readinessAllowsCompletion;
   const doneCount = normalized.filter(item => DONE.has(String(item.status || '').toUpperCase())).length;
   const current = normalized.find(item => item.id === activeId) || normalized.find(item => !DONE.has(String(item.status || '').toUpperCase())) || normalized[0];
+  const tabRail=useActiveScrollRail(current?.id);
   const saveDisabledReason = readOnly ? readOnlyReason || 'This verification is read-only.'
     : consent?.required && !consent?.recorded ? 'Record consent first.'
       : saving ? 'Saving this verification…'
@@ -72,9 +74,9 @@ export function TabChecklist({title, checks, renderContent, onSave, onComplete, 
       {consent.recorded ? <span>Consent taken on {consent.date || 'recorded date unavailable'}{consent.by ? ` by ${consent.by}` : ''}</span> : <><span>{consent.message || 'Customer consent is required before verification.'}</span>{consent.action}</>}
     </div>}
     {consent?.required && !consent.recorded && <p className="muted-copy">Record consent first. KYC verification fields and actions remain disabled until then.</p>}
-    <ReadinessLine readiness={readiness} onGoTo={goToItem}/>
-    {allDone && !expanded ? <div className="verification-done-line"><strong>{summary}</strong><button type="button" className="text-button" onClick={() => { setExpanded(true); setActiveId(normalized[0]?.id || ''); }}>View details</button></div> : <>
-      <div className="verification-tabs" role="tablist" aria-label={`${title} checks`}>
+    {showReadinessInline&&<ReadinessLine readiness={readiness} onGoTo={goToItem}/>}
+    {allDone && !expanded && !showCompletedDetails ? <div className="verification-done-line"><strong>{summary}</strong><button type="button" className="text-button" onClick={() => { setExpanded(true); setActiveId(normalized[0]?.id || ''); }}>View details</button></div> : <>
+      <div ref={tabRail} className="verification-tabs" role="tablist" aria-label={`${title} checks`}>
         {normalized.map(item => <button key={item.id} id={`${title.replaceAll(' ','-')}-${item.id}-tab`} type="button" role="tab" aria-selected={current?.id === item.id} aria-controls={item.field || `${title.replaceAll(' ','-')}-check-panel`} className={current?.id === item.id ? 'is-current' : ''} onClick={() => chooseTab(item.id)}>
           <span className={`verification-status-icon status-${String(item.status || 'pending').toLowerCase()}`} aria-hidden="true">{iconFor(item)}</span>{item.label}<small>{statusLabel(item)}</small>
         </button>)}
@@ -86,13 +88,13 @@ export function TabChecklist({title, checks, renderContent, onSave, onComplete, 
         </fieldset>
         <label className="verification-remarks">Remarks{['Mismatch','Cannot verify','Reject'].includes(choice) && <span> required</span>}<textarea value={remarks} maxLength={500} required={['Mismatch','Cannot verify','Reject'].includes(choice)} disabled={readOnly || Boolean(consent?.required && !consent?.recorded)} onChange={event => setRemarks(event.target.value)} placeholder="Add remarks" /></label>
         <div className="verification-actions"><ExplainedAction type="button" className={allDone?'secondary':'accent'} reason={saveDisabledReason} onClick={save}>Save and go to next check</ExplainedAction>
-          {allDone && <button type="button" className="text-button" onClick={() => setExpanded(false)}>Close details</button>}
+          {allDone && !showCompletedDetails && <button type="button" className="text-button" onClick={() => setExpanded(false)}>Close details</button>}
         </div>
       </div>}
     </>}
     {!readOnly && onComplete && <div className="verification-complete-row"><span>{completionReady ? 'All checks are complete.' : completionReason || `${normalized.length - doneCount} checks pending.`}</span><button type="button" className={allDone?'accent':'secondary'} disabled={saving} onClick={onComplete}>{completionReady ? completionLabel : 'Show missing requirements'}</button></div>}
     {!readOnly && !allDone && completionReason && <button type="button" className="verification-pending-link" onClick={() => { const pending = normalized.find(item => !DONE.has(String(item.status || '').toUpperCase())); if (pending) chooseTab(pending.id); onGoToPending?.(pending); }}>{completionReason}</button>}
-    {readOnly && allDone && !expanded && <p className="muted-copy" role="status">{readOnlyReason || 'This is a read-only verification history.'}</p>}
+    {readOnly && allDone && !expanded && !showCompletedDetails && <p className="muted-copy" role="status">{readOnlyReason || 'This is a read-only verification history.'}</p>}
   </StepLayout>;
 }
 

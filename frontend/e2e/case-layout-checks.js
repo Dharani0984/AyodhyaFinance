@@ -22,13 +22,18 @@ export async function checkCaseLayout(page, stage, step, capture) {
         }
         return b.left<r.left-1||b.right>r.right+1;
       }).map(el=>({label:(el.getAttribute('aria-label')||el.textContent||el.name||el.tagName).trim().slice(0,100),right:Math.round(el.getBoundingClientRect().right)}));
+      const stages=[...content.querySelectorAll('.preops-workspace,.credit-workspace,.cam-workspace,.credit-approval-workspace,.post-sanction-workspace')];
+      const theme=stages.every(el=>getComputedStyle(el).fontFamily.includes('Inter')&&getComputedStyle(el).fontSize==='14px');
+      const rails=[...content.querySelectorAll('.preops-review-tabs,.verification-tabs,.cam-tabs')].every(el=>getComputedStyle(el).overflowX==='auto'&&getComputedStyle(el).flexWrap==='nowrap');
+      const headers=[...content.querySelectorAll(':is(.preops-workspace,.credit-workspace,.cam-workspace,.credit-approval-workspace,.post-sanction-workspace) table th')].every(el=>getComputedStyle(el).backgroundColor==='rgb(237, 244, 250)');
       return {
+        theme,rails,headers,
         viewportFits:document.documentElement.scrollWidth<=document.documentElement.clientWidth+1,
         positionFits:position.left>=r.left-1&&position.right<=r.right+1,
         summaryFits:summary.bottom<=r.top+1,
         overflowingControls:window.innerWidth<=680?bad:[]
       };
-    })).toEqual({viewportFits:true,positionFits:true,summaryFits:true,overflowingControls:[]});
+    })).toEqual({theme:true,rails:true,headers:true,viewportFits:true,positionFits:true,summaryFits:true,overflowingControls:[]});
     if(capture)await page.screenshot({path:capture(width)});
   }
   if(original)await page.setViewportSize(original);

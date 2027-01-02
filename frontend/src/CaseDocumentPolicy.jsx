@@ -1,7 +1,7 @@
 import React,{useEffect,useState} from 'react';
 
 const stageCode=stage=>String(stage||'').toUpperCase().replaceAll('-','_').replaceAll(' ','_');
-export default function CaseDocumentPolicy({request,applicationId,stage,onQuery,onRequest,partyOptions}){
+export default function CaseDocumentPolicy({request,applicationId,stage,onQuery,onRequest,partyOptions,compact=false}){
   const [showRequest,setShowRequest]=useState(false),[requestBusy,setRequestBusy]=useState(false),[requestError,setRequestError]=useState(''),[notice,setNotice]=useState('');
   const [language,setLanguage]=useState('EN'),[policy,setPolicy]=useState(null),[error,setError]=useState('');
   useEffect(()=>{
@@ -12,7 +12,7 @@ export default function CaseDocumentPolicy({request,applicationId,stage,onQuery,
   },[applicationId,language]);
   const rules=(policy?.rules||[]).filter(r=>r.generation_stage===stageCode(stage)||r.verification_stage===stageCode(stage));
   return <section className="panel entry">
-    <div className="section-title"><h3>Documents configured for {stage}</h3><button type="button" onClick={()=>setShowRequest(v=>!v)}>Request or add document</button></div>
+    <div className="section-title"><h3>{compact?'Document requirements and requests':'Documents configured for '+stage}</h3><button type="button" onClick={()=>setShowRequest(v=>!v)}>Request or add document</button></div>
     {showRequest&&<form className="form-grid" onSubmit={async e=>{
       e.preventDefault();const form=e.currentTarget;const data=Object.fromEntries(new FormData(form));
       setRequestBusy(true);setRequestError('');setNotice('');
