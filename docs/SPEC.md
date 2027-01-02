@@ -1728,3 +1728,15 @@ available values; supplied sample input values, checked defaults, scripts,
 external images and links are not retained as active content. An unavailable
 logo is identified. No insurer approval or document-release authorization is
 inferred. The issue gate, signed evidence and product/stage workflow stay intact.
+
+#### Case Query as an overlay action (UI-16)
+Supersedes the UI-15 full-page query list placement. The independent Query
+action in the workflow tabs and existing case navigation opens a responsive
+modal on top of the current work screen, never a separate page or inline
+query-list panel. Counts, query list, empty state and query actions are
+inside the modal; no query block takes up the working canvas when closed.
+Keep the current sub-stage and entered draft in place, restore focus on
+close, and support Escape (closing only the topmost dialog). Preserve the
+existing intake read-only restrictions and backend permissions, request
+payloads and validation. Refresh Pre-Ops and Post-Ops readiness after
+successful query updates without navigating away.

@@ -4,7 +4,7 @@ import {formatDate} from './formatters';
 
 const queryRoles=['SM','BM','PREOPS','CREDIT','PRESANCTION','SANCTION','POSTOPS','QC','DISBURSEMENT'];
 
-export default function ApplicationCaseQueries({request,branch,number,documents=[],onChanged}) {
+export default function ApplicationCaseQueries({request,branch,number,documents=[],onChanged,embedded=false,readOnly=false}) {
   const path=branch&&number?`/branches/${branch}/cases/${encodeURIComponent(number)}/queries`:'';
   const [state,setState]=useState({path:'',items:null,error:''});
   const [pending,setPending]=useState(false);
@@ -37,8 +37,8 @@ export default function ApplicationCaseQueries({request,branch,number,documents=
   if(!path)return <section className="panel entry"><h2>Internal queries</h2><p>Convert this lead to an application before raising a case query.</p></section>;
   const visible=state.path===path?state.items:null;
   const error=state.path===path?state.error:'';
-  return <section className="panel entry application-stage-form">
-    <div className="section-title"><h2>Internal queries</h2><QueryFormDialog busy={pending} errorText={error} onSubmit={e=>{
+  return <section className={embedded?"internal-query-panel":"panel entry application-stage-form"}>
+    <div className="section-title">{embedded?<small>{visible?visible.filter(item=>item.status!=='CLEARED').length+' pending · '+visible.length+' total':'Loading queries…'}</small>:<h2>Internal queries</h2>}<QueryFormDialog busy={pending||readOnly} errorText={error} onSubmit={e=>{
       e.preventDefault();const form=e.currentTarget;const data=Object.fromEntries(new FormData(form));
       return update(path,{subject:data.subject,assigned_role:data.assigned_role,
         linked_document_id:data.linked_document_id?Number(data.linked_document_id):null,
@@ -52,7 +52,7 @@ export default function ApplicationCaseQueries({request,branch,number,documents=
       <label className="field-wide">Query<textarea name="query_text" required minLength="2" maxLength="2000"/></label>
     </QueryFormDialog></div>
     {error&&<p role="alert">{error}</p>}
-    {!visible&&<button type="button" onClick={()=>setRevision(value=>value+1)} disabled={pending}>{error?'Retry loading queries':'Refresh queries'}</button>}
+    {!visible&&<button type="button" onClick={()=>setRevision(value=>value+1)} disabled={pending||readOnly}>{error?'Retry loading queries':'Refresh queries'}</button>}
     {notice&&<p role="status">{notice}</p>}
     {visible?.length===0&&<p>No queries on this application.</p>}
     {visible?.map(item=><article className="panel entry" key={item.id}>
@@ -60,17 +60,17 @@ export default function ApplicationCaseQueries({request,branch,number,documents=
       <small>{item.assigned_role} · {item.status}{item.due_at?` · Due ${formatDate(item.due_at)}`:''}</small>
       {item.response_text&&<p><strong>Response:</strong> {item.response_text}</p>}
       <div className="button-row">
-        {item.permissions?.respond&&<button type="button" disabled={pending} onClick={()=>setReply(item.id)}>Respond</button>}
-        {item.permissions?.clear&&<button type="button" disabled={pending} onClick={()=>update(`${path}/${item.id}/clear`,{},'Query cleared.')}>Clear</button>}
-        {item.permissions?.reopen&&<button type="button" disabled={pending} onClick={()=>update(`${path}/${item.id}/reopen`,{},'Query reopened.')}>Reopen</button>}
+        {item.permissions?.respond&&<button type="button" disabled={pending||readOnly} onClick={()=>setReply(item.id)}>Respond</button>}
+        {item.permissions?.clear&&<button type="button" disabled={pending||readOnly} onClick={()=>update(`${path}/${item.id}/clear`,{},'Query cleared.')}>Clear</button>}
+        {item.permissions?.reopen&&<button type="button" disabled={pending||readOnly} onClick={()=>update(`${path}/${item.id}/reopen`,{},'Query reopened.')}>Reopen</button>}
       </div>
-      {reply===item.id&&item.permissions?.respond&&<form className="form-grid" onSubmit={e=>{
+      {reply===item.id&&!readOnly&&item.permissions?.respond&&<form className="form-grid" onSubmit={e=>{
         e.preventDefault();const response_text=new FormData(e.currentTarget).get('response_text');
         update(`${path}/${item.id}/respond`,{response_text},'Response saved.',()=>setReply(null));
       }}>
         <label className="field-wide">Response<textarea name="response_text" required minLength="2" maxLength="2000"/></label>
-        <button className="accent" type="submit" disabled={pending}>Save response</button>
-        <button type="button" disabled={pending} onClick={()=>setReply(null)}>Cancel</button>
+        <button className="accent" type="submit" disabled={pending||readOnly}>Save response</button>
+        <button type="button" disabled={pending||readOnly} onClick={()=>setReply(null)}>Cancel</button>
       </form>}
     </article>)}
   </section>;

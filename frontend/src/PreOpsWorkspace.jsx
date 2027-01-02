@@ -13,7 +13,7 @@ const KYC_CHECKS = [{id:'pan',label:'PAN',field:'preops-pan'},{id:'aadhaar',labe
 const SCREEN_CHECKS = [{id:'dedupe',label:'Dedupe'},{id:'bureau',label:'Bureau'},{id:'negative',label:'Negative list'}];
 const DONE = new Set(['VERIFIED','OVERRIDDEN','ACCEPTED','PASS','CLEARED']);
 
-export default function PreOpsWorkspace({ request, base, number, branch, detail, sections = {}, step, session, onUpdated }) {
+export default function PreOpsWorkspace({ request, base, number, branch, detail, sections = {}, step, session, onUpdated, queryRevision=0 }) {
   const applicationSections=useMemo(()=>Object.fromEntries(Object.entries(sections).map(([code,row])=>[code,row?.payload||{}])),[sections]);
   const sourceDetail=useMemo(()=>({...detail,sections:applicationSections}),[detail,applicationSections]);
   const [readiness,setReadiness]=useState(null); const [state,setState]=useState(null); const [documents,setDocuments]=useState([]); const [queries,setQueries]=useState([]);
@@ -32,7 +32,7 @@ export default function PreOpsWorkspace({ request, base, number, branch, detail,
       setReadiness(ready);setState(current);setDocuments(docs||[]);setQueries(qs||[]);setReasons(Array.isArray(rejectCodes)?rejectCodes:rejectCodes?.items||[]);setOverrideReasons(Array.isArray(kycCodes)?kycCodes:kycCodes?.items||[]);setDuplicateReasons(Array.isArray(dupCodes)?dupCodes:dupCodes?.items||[]);setError(ready?.error||'');
     } catch(failure){setReadiness({items:[],ready:false,error:failure.message});setError(failure.message);}
   },[request,endpoint,base,number,step]);
-  useEffect(()=>{refresh();},[refresh]);
+  useEffect(()=>{refresh();},[refresh,queryRevision]);
   useEffect(()=>{if(step==='Screening (dedupe, bureau, CERSAI)')request(`${endpoint}/screening/dedupe`).then(setScreeningDedupe).catch(failure=>setError(failure.message));},[request,endpoint,step]);
   const action=async(url,payload={},method='POST')=>{setBusy(true);setError('');setToast(null);try{const result=await request(url,payload,method);setToast({type:'success',text:'Saved successfully.'});await refresh();await onUpdated?.();return result;}catch(failure){setError(failure.message);setToast({type:'error',text:failure.message||'Could not save. Please try again.'});return null;}finally{setBusy(false);}};
   const missing=readiness?.items?.filter(item=>!item.done)||[];

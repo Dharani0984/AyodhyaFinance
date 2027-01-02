@@ -310,7 +310,7 @@ test('long case identifiers and return dialog remain reachable without clipping 
 });
 
 
-test('internal query list uses a compact responsive editor and preserves query requests',async({page})=>{
+test('Query opens an overlay without replacing the active case screen and preserves query requests',async({page})=>{
   await page.setViewportSize({width:1366,height:768});
   await openCaseFixture(page);
   const posted=[];
@@ -323,13 +323,25 @@ test('internal query list uses a compact responsive editor and preserves query r
     }
     return route.fulfill({contentType:'application/json',body:JSON.stringify(rows)});
   });
-  await page.getByRole('navigation',{name:'Workflow step tabs'}).getByRole('button',{name:'Query',exact:true}).click();
-  const panel=page.locator('.internal-query-panel');
+  const queryAction=page.getByRole('navigation',{name:'Workflow step tabs'}).getByRole('button',{name:'Query',exact:true});
+  const borrower=page.getByRole('navigation',{name:'Application data tabs'}).getByRole('button',{name:'Borrower',exact:true});
+  await expect(borrower).toHaveAttribute('aria-pressed','true');
+  await expect(page.locator('.internal-query-panel')).toHaveCount(0);
+  await queryAction.click();
+  const panel=page.getByRole('dialog',{name:'Internal queries'});
+  await expect(panel).toBeVisible();
+  await expect(borrower).toHaveAttribute('aria-pressed','true');
+  await expect(queryAction).toHaveAttribute('aria-expanded','true');
   const trigger=panel.getByRole('button',{name:'Raise query',exact:true});
   await expect(panel.getByText('No internal queries on this application.')).toBeVisible();
   await expect(panel.getByLabel('Subject')).toHaveCount(0);
   for(const [width,height] of [[1366,768],[1920,1080],[1015,760],[390,720]]){
     await page.setViewportSize({width,height});
+    const popupBounds=await panel.boundingBox();
+    expect(popupBounds.x).toBeGreaterThanOrEqual(0);
+    expect(popupBounds.y).toBeGreaterThanOrEqual(0);
+    expect(popupBounds.x+popupBounds.width).toBeLessThanOrEqual(width+1);
+    expect(popupBounds.y+popupBounds.height).toBeLessThanOrEqual(height+1);
     await trigger.click();
     const dialog=page.getByRole('dialog',{name:'Raise query'});
     await expect(dialog.getByLabel('Subject')).toBeFocused();
@@ -365,4 +377,15 @@ test('internal query list uses a compact responsive editor and preserves query r
   expect(posted[0]).toMatchObject({subject:'Confirm employer',assigned_role:'CREDIT',linked_field:'field-employer_name',linked_document_id:44,query_text:'Confirm updated evidence.'});
   expect(Number.isNaN(Date.parse(posted[0].due_at))).toBe(false);
   await page.screenshot({path:test.info().outputPath('query-list-1366.png')});
+  await panel.getByRole('button',{name:'Close internal queries'}).click();
+  await expect(panel).toHaveCount(0);
+  await expect(page.locator('.internal-query-panel')).toHaveCount(0);
+  await expect(borrower).toHaveAttribute('aria-pressed','true');
+  await expect(queryAction).toBeFocused();
+  await queryAction.click();
+  await expect(panel.getByText('Confirm employer')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(panel).toHaveCount(0);
+  await expect(queryAction).toHaveAttribute('aria-expanded','false');
+  await expect(queryAction).toBeFocused();
 });

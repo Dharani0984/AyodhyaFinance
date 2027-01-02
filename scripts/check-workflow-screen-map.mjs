@@ -22,7 +22,7 @@ else {
     if(!preops.includes(`step === '${step}'`) && !preops.includes(`step==='${step}'`)) errors.push(`Pre-Ops step ${step} has no dedicated screen.`);
   }
 }
-if(!main.includes("detailTab === 'Query'")) errors.push('Query case tab has no mounted query screen.');
+if(!main.includes("queryPopup && <CaseQueryPopup") || !main.includes("onQuery={openQueries}")) errors.push('Query action has no mounted query dialog.');
 if(main.includes('workflow-tab-placeholder')||main.includes('dedicated data screen will appear')) errors.push('A workflow tab still falls back to a placeholder.');
 if(main.includes("id:`query-${stageItem.code}`")) errors.push('Query is still injected as a workflow step instead of a case tab.');
 if(errors.length){console.error('Workflow screen mapping failed:\n- '+errors.join('\n- '));process.exit(1);}

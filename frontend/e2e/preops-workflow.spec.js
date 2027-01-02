@@ -131,13 +131,14 @@ test('submitted Personal/Employee case completes Pre-Ops through real screens an
   const applications=page.getByRole('navigation',{name:'Main navigation'}).getByRole('button',{name:'Applications',exact:true});
   await applications.click();
   await page.getByRole('navigation',{name:'Main navigation'}).getByRole('button',{name:/^Query(?: \(\d+\))?$/}).click();
-  await page.getByRole('button',{name:'Respond'}).click();
+  await page.getByRole('dialog',{name:'Internal queries'}).getByRole('button',{name:'Respond',exact:true}).click();
   const reply=page.getByRole('dialog',{name:'Respond to query'});
   await reply.getByLabel('Response').fill('Employer updated in Financial tab');
   await reply.getByRole('button',{name:'Save response'}).click();
   await expect(reply).toHaveCount(0);
-  await page.getByRole('button',{name:'Clear',exact:true}).click();
-  await expect(page.getByRole('cell',{name:'CLEARED',exact:true})).toBeVisible();
+  await page.getByRole('dialog',{name:'Internal queries'}).getByRole('button',{name:'Clear',exact:true}).click();
+  await expect(page.getByRole('dialog',{name:'Internal queries'}).getByRole('cell',{name:'CLEARED',exact:true})).toBeVisible();
+  await page.getByRole('button',{name:'Close internal queries'}).click();
   await page.getByRole('navigation',{name:'Workflow step tabs'}).getByRole('button',{name:'Query Clearance',exact:true}).click();
   await expect(page.getByRole('button',{name:'Complete step'})).toBeEnabled();
   await page.getByRole('button',{name:'Complete step'}).click();

@@ -2514,3 +2514,20 @@ Focused review and consolidated-document tests: 29 passed. Local mirror regressi
 Changed Python files pass Ruff. Browser execution was blocked by the missing
 Chromium binary; no browser success is claimed. No customer source files were
 included in the changes.
+
+### 2027-01-02 — Query overlay instead of a full-page query block (UI-16)
+
+- Main LOS and intake Query actions now open an accessible dialog with the
+  query list, count and permitted actions; no permanent query list replaces
+  the current step. Raise/Respond retain their compact forms. Close and
+  Escape preserve the selected screen and focus; nested Escape closes only
+  the topmost dialog. Existing intake read-only restrictions remain intact.
+- Pre-Ops and Post-Ops refresh server readiness after a query mutation
+  without requiring a stage change. No backend or schema changes.
+- Fixture browser verified overlay and create form at 1366, 1920, 1015
+  and 390px; checked desktop and mobile screenshots. Intake journey test
+  preserves entered address; Pre-Ops and Post-Ops query-clear regressions
+  passed. Production build and UI contracts passed (existing bundle size
+  warning); Vitest 335 passed / 53 files; Playwright 56 passed, 4 live
+  MySQL tests skipped. Actual Windows/live MySQL acceptance remains
+  pending. No production deployment.

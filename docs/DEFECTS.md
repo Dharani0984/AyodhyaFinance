@@ -855,3 +855,5 @@ source. Main-agreement clauses and dynamic schedule still need final blank
 content and field review; insurance policy data, missing mappings, logo asset
 and insurer format approval remain open. The review artifact is not issuable.
 Do not install the review files as approved sources or weaken acceptance checks.
+
+| UI-16 | Medium | Clicking the case Query action replaced the workflow screen with a separate query list and count, even when no queries existed. | Both LOS case and intake open the query list in a modal only. No inline block; focus, selected stage and draft retained when closing. Nested modal Escape isolated; query mutations refresh Pre-Ops/Post-Ops readiness and preserve intake read-only state. Fixture regression passed; actual Windows/live MySQL remains open. |

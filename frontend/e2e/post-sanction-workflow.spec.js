@@ -48,7 +48,9 @@ for (const scenario of ['decision','postops','acceptance','fixed','mandate','cle
     if(path==='/api/session') body=session;
     else if(path==='/api/workflow-master')body={configuration:{stages,products:{PERSONAL_EMPLOYEE:{...flow,tabs:['Summary','Borrower','Financial','Bureau','Bank Summary','Deviation','Query','Fees','TAT','Timeline']}}},menu_catalog:[],revision:3};
     else if(path==='/api/branches/1/cases/APP-DEMO-003')body=record;
-    else if(path==='/api/branches/1/cases/APP-DEMO-003/history'||path==='/api/branches/1/cases/APP-DEMO-003/sections'||path==='/api/branches/1/cases/APP-DEMO-003/documents'||path==='/api/branches/1/cases/APP-DEMO-003/queries')body=[];
+    else if(path==='/api/branches/1/cases/APP-DEMO-003/history'||path==='/api/branches/1/cases/APP-DEMO-003/sections'||path==='/api/branches/1/cases/APP-DEMO-003/documents')body=[];
+    else if(path==='/api/branches/1/cases/APP-DEMO-003/queries')body=scenario==='postops'?[{id:81,subject:'Synthetic outstanding verification',assigned_role:'POSTOPS',status:openQueries?'RESPONDED':'CLEARED',permissions:{clear:Boolean(openQueries)}}]:[];
+    else if(path.endsWith('/queries/81/clear')&&route.request().method()==='POST'){openQueries=0;body={status:'CLEARED'};}
     else if(fixed&&path.endsWith('/consolidated-readiness'))body={ready:false,execution_enabled:false,message:'Company-approved legal source is unavailable.'};
     else if(fixed&&path.endsWith('/consolidated-issue'))return route.fulfill({status:422,contentType:'application/json',body:JSON.stringify({detail:'Company-approved legal source is unavailable.'})});
     else if(path.endsWith('/consolidated-readiness'))body=packReady?{ready:true,execution_enabled:false,message:'Approved sections ready for review',execution_blockers:['Confirm insured co-applicant selection'],slots:[{name:'agreement',sections:[{template_id:1,name:'Loan Agreement'}],signers:[{key:'borrower',role:'Borrower',name:'Test Borrower'},{key:'guarantors:G1',role:'Guarantor',name:'Test Guarantor'}],stamp_rule:{state_code:'TS',required:true,amount:'50.00'}}]}:{ready:false,execution_enabled:false,message:'Approve reusable legal section content: ABFPL/PL/LD-14'};
@@ -230,8 +232,9 @@ for (const scenario of ['decision','postops','acceptance','fixed','mandate','cle
     await expect(page.getByRole('button',{name:'Generate agreement PDF'})).toBeDisabled();
     await page.getByRole('button',{name:'Open Query',exact:true}).click();
     await expect(page.getByRole('heading',{name:'Internal queries'})).toBeVisible();
-    openQueries=0;
-    await page.getByRole('button',{name:'Agreement Generation',exact:true}).click();
+    await page.getByRole('dialog',{name:'Internal queries'}).getByRole('button',{name:'Clear',exact:true}).click();
+    await expect(page.getByRole('dialog',{name:'Internal queries'}).getByText('CLEARED',{exact:true})).toBeVisible();
+    await page.getByRole('button',{name:'Close internal queries'}).click();
     await expect(page.getByText('1 outstanding query')).toHaveCount(0);
     await expect(page.getByText('Approve the Post-Ops document mapping first.')).toBeVisible();
     await expect(page.getByRole('button',{name:'Generate agreement PDF'})).toBeDisabled();

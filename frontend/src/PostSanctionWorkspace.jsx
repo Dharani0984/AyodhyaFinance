@@ -17,7 +17,7 @@ function compareMoney(left,right){
 }
 
 
-export default function PostSanctionWorkspace({request,applicationId,stage,step,session,onUpdated,onNavigateStep,onOpenQueries,canNavigateCurrent=true}) {
+export default function PostSanctionWorkspace({request,applicationId,stage,step,session,onUpdated,onNavigateStep,onOpenQueries,canNavigateCurrent=true,queryRevision=0}) {
   const [data,setData]=useState(null); const [agreementReadiness,setAgreementReadiness]=useState(null); const [readinessRevision,setReadinessRevision]=useState(0); const [options,setOptions]=useState({});
   const [busy,setBusy]=useState(false); const [error,setError]=useState(''); const [notice,setNotice]=useState('');
   const [packReadiness,setPackReadiness]=useState(null);
@@ -172,7 +172,7 @@ export default function PostSanctionWorkspace({request,applicationId,stage,step,
     try {const detail=await request(`${API}/cases/${applicationId}`);setData(detail);setOptions(await request(`${API}/cases/${applicationId}/options`));}
     catch(failure){setError(failure.message);}
   }
-  useEffect(()=>{if(applicationId)load();},[applicationId]);
+  useEffect(()=>{if(applicationId)load();},[applicationId,queryRevision]);
   function refreshAgreementReadiness(){
     setAgreementReadiness(null);
     setReadinessRevision(current=>current+1);
@@ -183,7 +183,7 @@ export default function PostSanctionWorkspace({request,applicationId,stage,step,
     let active=true;
     request(`${API}/cases/${applicationId}/agreement/readiness`).then(result=>{if(active)setAgreementReadiness(result);}).catch(failure=>{if(active)setAgreementReadiness({ready:false,message:failure.message});});
     return()=>{active=false;};
-  },[applicationId,stage,step,canAct,consolidated,readinessRevision]);
+  },[applicationId,stage,step,canAct,consolidated,readinessRevision,queryRevision]);
   const invitationDocket=liveExecution?.docket_id||(liveExecution?.signers?.length&&liveExecution.reference);
   useEffect(()=>{
     if(!invitationDocket||!canReview||step!=='Customer Acceptance')return;

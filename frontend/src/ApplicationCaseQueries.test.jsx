@@ -27,3 +27,10 @@ it('responds inline through the assigned role and refreshes after approval',asyn
   await waitFor(()=>expect(request).toHaveBeenCalledWith(base+'/8/clear',{},'POST'));
   expect(await screen.findByText(/SM · CLEARED/)).toBeTruthy();
 });
+
+it('keeps the existing locked intake query actions read-only inside the popup',async()=>{
+  const request=vi.fn().mockResolvedValue([{id:8,subject:'Check evidence',assigned_role:'SM',status:'RESPONDED',permissions:{respond:true,clear:true,reopen:true}}]);
+  render(<ApplicationCaseQueries embedded readOnly request={request} branch={1} number="CASE-LOCKED"/>);
+  expect((await screen.findByText('Check evidence'))).toBeTruthy();
+  for(const action of ['Raise query','Respond','Clear','Reopen'])expect(screen.getByRole('button',{name:action,exact:true}).disabled).toBe(true);
+});

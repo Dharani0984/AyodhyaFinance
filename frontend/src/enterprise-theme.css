@@ -448,3 +448,11 @@ body,.app-shell,.app-shell .workspace,.af-auth{background:var(--af-bg);color:var
 .query-status-cleared{background:#e8f5e9;color:#166534}
 .query-empty{text-align:center;color:var(--af-muted);padding:18px!important}
 @media(max-width:560px){.query-dialog-fields{grid-template-columns:minmax(0,1fr)}.query-dialog-form{padding:10px}.app-shell .internal-query-panel>.section-title{flex-wrap:wrap}}
+
+/* Case queries never displace the selected workflow screen. */
+.app-shell .case-query-popup{width:min(1050px,calc(100vw - 28px))}
+.app-shell .case-query-popup .internal-query-panel{padding:0;display:grid;gap:10px;min-width:0}
+.app-shell .case-query-popup .internal-query-panel .section-title{display:flex;justify-content:space-between;align-items:center}
+.app-shell .case-query-popup .internal-query-panel table{min-width:780px}
+.app-shell .case-query-popup .query-empty{padding:20px 10px;text-align:center;border:1px dashed var(--af-border);border-radius:6px}
+.app-shell .case-step-tabs .case-query-tab[aria-expanded=true]{color:var(--af-action);border-bottom-color:var(--af-orange)}

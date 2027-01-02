@@ -28,7 +28,7 @@ export default function QueryFormDialog({children,onSubmit,busy=false,label='Rai
   const Icon=reply?MessageSquareReply:MessageSquarePlus;
   return <>
     <button ref={trigger} type="button" className={reply?'secondary query-dialog-trigger':'accent query-dialog-trigger'} disabled={busy} aria-haspopup="dialog" onClick={()=>{setFailure('');setOpen(true);}}><Icon size={16} aria-hidden="true"/>{label}</button>
-    {open&&<dialog ref={dialog} className="workflow-confirm case-info-dialog query-form-dialog" aria-labelledby={id} onCancel={event=>{event.preventDefault();close();}}>
+    {open&&<dialog ref={dialog} className="workflow-confirm case-info-dialog query-form-dialog" aria-labelledby={id} onCancel={event=>{event.preventDefault();event.stopPropagation();close();}}>
       <header className="case-info-dialog-header"><h2 id={id}>{title}</h2><button type="button" className="secondary case-info-close" aria-label="Close query form" disabled={locked} onClick={close}><X size={18} aria-hidden="true"/></button></header>
       <form className="query-dialog-form" onSubmit={save}>
         {failure&&<p className="error-banner" role="alert">{errorText||failure}</p>}
