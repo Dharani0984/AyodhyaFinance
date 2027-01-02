@@ -2531,3 +2531,19 @@ included in the changes.
   warning); Vitest 335 passed / 53 files; Playwright 56 passed, 4 live
   MySQL tests skipped. Actual Windows/live MySQL acceptance remains
   pending. No production deployment.
+
+### Database-backed sanction prefill continuation (2027-01-02)
+
+Added borrower contact aliases, saved purpose and company legal identity, elected
+insurance plan identifiers, and a server-rendered repayment schedule table.
+The 14 supplied Word files and insurance HTML were exercised privately using
+synthetic values; no customer source or signing evidence was published. The
+repayment annexure generated successfully (one page for 24 instalments).
+Focused tests: 27 passed. Frontend regression: 333 passed in 52 files; build
+passed. Ruff F821/F401 on changed Python files passed; full Ruff reports 622
+findings. Focused Playwright attempt: 1 infrastructure failure (missing Chromium),
+1 interrupted, 13 not run; no viewport pass claimed. Real Windows/MySQL,
+final source approval and live signing remain unverified.
+Final backend regression after formatting: 546 passed, 8 subtests passed
+(28 warnings). Regression was run on the available local mirror; changed
+code-base blobs were verified against the development branch before publishing.

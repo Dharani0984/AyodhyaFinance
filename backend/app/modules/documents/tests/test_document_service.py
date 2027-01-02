@@ -1,7 +1,12 @@
 from io import BytesIO
+
 from reportlab.pdfgen import canvas
 
-from app.modules.documents.services.document_service import add_mock_signature_stamps, merge_html_templates, validate_document_pack
+from app.modules.documents.services.document_service import (
+    add_mock_signature_stamps,
+    merge_html_templates,
+    validate_document_pack,
+)
 
 
 def _context():
@@ -95,6 +100,7 @@ def _one_page_pdf():
 
 def test_windows_missing_native_dll_selects_chromium(monkeypatch):
     import builtins
+
     from app.modules.documents.services import document_service as svc
     original = builtins.__import__
     def without_native_pdf(name, *args, **kwargs):
@@ -109,7 +115,42 @@ def test_windows_missing_native_dll_selects_chromium(monkeypatch):
 
 def test_chromium_renderer_fails_cleanly_without_browser(monkeypatch):
     import pytest
+
     from app.modules.documents.services import document_service as svc
     monkeypatch.setattr(svc.shutil, "which", lambda _: None)
     with pytest.raises(svc.PDFRendererUnavailable, match="PDF renderer unavailable"):
         svc.chromium_pdf("<html>test</html>")
+
+
+def test_repayment_table_renders_calculated_rows_and_escapes_other_fields():
+    from app.modules.documents.services.document_service import missing_template_data
+    from app.modules.product_policy.services.policy_engine import calculate_emi_schedule
+    schedule = calculate_emi_schedule("200000", "20", 48)
+    schedule["tenure_months"] = 48
+    values = {"schedule": schedule, "schedule.repayment_table": "<script>bad</script>",
+              "borrower": {"full_name": "<img src=x>"}}
+    template = {"id": 1, "doc_code": "TEST", "title": "Test review",
+                "html_body": "<p>{{borrower.full_name}}</p>{{schedule.repayment_table}}"}
+    seen = []
+    assert missing_template_data(template, values) == []
+    merge_html_templates([template], values, pdf_renderer=lambda html: seen.append(html) or _one_page_pdf())
+    assert seen[0].count("<tr>") == 49
+    assert "Not fixed" in seen[0] and schedule["schedule"][-1]["payment"] in seen[0]
+    assert "&lt;img src=x&gt;" in seen[0] and "<script>" not in seen[0]
+    from pypdf import PdfReader
+    result = merge_html_templates([template], values)
+    reader = PdfReader(BytesIO(result["pdf"]))
+    assert len(reader.pages) >= 2
+    assert "Closing principal" in "\n".join(page.extract_text() for page in reader.pages)
+
+
+def test_repayment_table_rejects_invalid_or_incomplete_calculator_rows():
+    from app.modules.documents.services.document_service import repayment_schedule_table
+    row = {"period": 1, "principal": "100", "interest": "1", "payment": "101", "balance": "0"}
+    assert repayment_schedule_table({"schedule": {"schedule": [row], "tenure_months": 2}}) is None
+    assert repayment_schedule_table({"schedule": {"schedule": [row | {"principal": "NaN"}]}}) is None
+    assert repayment_schedule_table({"schedule": {"schedule": [row | {"period": 2}]}}) is None
+    assert repayment_schedule_table({"schedule": {"schedule": [row | {"due_date": "not-a-date"}]}}) is None
+    assert repayment_schedule_table({"schedule": {"schedule": [row | {"due_date": "2027-02-01"}, row | {"period": 2}]}}) is None
+    assert "2027-02-01" in repayment_schedule_table({"schedule": {"schedule": [row | {"due_date": "2027-02-01"}]}})
+    assert repayment_schedule_table({"schedule.repayment_table": "<table>untrusted</table>"}) is None

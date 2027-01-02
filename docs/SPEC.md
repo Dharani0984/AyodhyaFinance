@@ -1740,3 +1740,15 @@ close, and support Escape (closing only the topmost dialog). Preserve the
 existing intake read-only restrictions and backend permissions, request
 payloads and validation. Refresh Pre-Ops and Post-Ops readiness after
 successful query updates without navigating away.
+
+### Sanction document prefill — database sources
+
+The document context exposes the saved loan purpose, normalized borrower contact
+aliases, public company identity from the effective policy, and the exact
+approved insurance plan selected by the recorded opt-in election. It never
+selects a policy or plan option from the filled sample. The HTML renderer accepts
+the built-in `schedule.repayment_table` placeholder: calculator instalment rows
+are validated and rendered as a printable table, with no invented calendar
+dates. Ordinary values remain escaped. The private PL review maps additional
+purpose and insurance-policy fields. Approved fixed-format release content and
+all existing issue and signing gates remain required.

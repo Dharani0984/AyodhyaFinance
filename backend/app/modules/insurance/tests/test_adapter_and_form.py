@@ -1,5 +1,9 @@
-from app.modules.integration_adapter.public import create_pack_signing_session, request_estamp, submit_credit_life
 from app.modules.insurance.services.field_mapping import map_membership_fields
+from app.modules.integration_adapter.public import (
+    create_pack_signing_session,
+    request_estamp,
+    submit_credit_life,
+)
 from app.modules.los.public import downstream_nominee
 
 
@@ -37,3 +41,32 @@ def test_insurance_form_mapping_uses_current_application_nominee():
         "nominee_relationship": "insurance.nominee.relationship"})
     assert mapped == {"nominee_name": "Sita Devi", "dob": "02/03/1980",
         "nominee_relationship": "Parent"}
+
+
+def test_elected_plan_prefill_uses_exact_approved_plan(monkeypatch):
+    from sqlalchemy import Column, Integer, MetaData, String, Table, create_engine
+
+    from app.modules.insurance.public import elected_plan_document_fields
+    from app.shared import db
+    engine = create_engine("sqlite://")
+    meta = MetaData()
+    plans = Table("plans", meta, Column("id", Integer, primary_key=True),
+        *[Column(name, String) for name in ("product_code", "approval_status", "master_policy_number", "name", "code")])
+    meta.create_all(engine)
+    with engine.begin() as conn:
+        conn.execute(plans.insert(), [
+            {"id": 1, "product_code": "PERSONAL_EMPLOYEE", "approval_status": "APPROVED",
+             "master_policy_number": "TEST-1", "name": "Test plan", "code": "P1"},
+            {"id": 2, "product_code": "PERSONAL_EMPLOYEE", "approval_status": "DRAFT",
+             "master_policy_number": "TEST-2", "name": "Draft plan", "code": "P2"},
+            {"id": 3, "product_code": "LAP", "approval_status": "APPROVED",
+             "master_policy_number": "TEST-3", "name": "Other plan", "code": "P3"},
+            {"id": 4, "product_code": "*", "approval_status": "APPROVED",
+             "master_policy_number": "TEST-4", "name": "Shared plan", "code": "P4"}])
+    monkeypatch.setattr(db, "database", lambda _: engine)
+    monkeypatch.setattr(db, "table", lambda *_: plans)
+    def fields(plan_id, election="OPT_IN"):
+        return elected_plan_document_fields({"election": election, "plan_id": plan_id}, "PERSONAL_EMPLOYEE")
+    assert fields(1) == {"master_policy_number": "TEST-1", "plan_name": "Test plan", "plan_code": "P1"}
+    assert fields(2) == fields(3) == fields(99) == fields(1, "OPT_OUT") == {}
+    assert fields(4)["master_policy_number"] == "TEST-4"

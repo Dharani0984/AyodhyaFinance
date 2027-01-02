@@ -40,7 +40,9 @@ def test_insurance_uses_names_only_and_never_copies_sample_or_consent(tmp_path):
     rows = {r["field"]: r for r in insurance_review(form, {"borrower": {"full_name": "Case & Person"}})}
     assert rows["member_name"]["value"] == "Case & Person"
     assert rows["data_consent"]["status"] == "MANUAL_EVIDENCE"
-    assert rows["policy_number"]["status"] == "SOURCE_NOT_MAPPED"
+    assert rows["policy_number"]["status"] == "MISSING_CASE_VALUE"
+    elected = insurance_review(form, {"insurance": {"master_policy_number": "TEST-POLICY"}})
+    assert next(r for r in elected if r["field"] == "policy_number")["value"] == "TEST-POLICY"
     assert rows["member_email"]["status"] == "MISSING_CASE_VALUE"
     assert len(rows) == 5
     assert "SAMPLE" not in str(rows)

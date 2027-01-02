@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
-from .document_service import PLACEHOLDER, _path
+from .document_service import PLACEHOLDER, REPAYMENT_TABLE_KEY, template_value
 
 
 def _present(value):
@@ -13,6 +13,7 @@ def _present(value):
 _KNOWN_SOURCES = {
     "application.loan_account_number": ("los.loan_numbers", "application_id -> loan_number"),
     "application.application_number": ("los.application_details", "id -> application_number"),
+    "application.purpose": ("los.loan_requirement", "application_id -> purpose"),
     "borrower.full_name": ("los.application_sections", "application_id + section_code=borrower -> payload.full_name/name"),
     "borrower.pan": ("los.application_sections", "application_id + section_code=borrower -> payload.pan/pan_number"),
     "borrower.current_address": ("los.application_sections", "application_id + section_code=borrower -> payload.current_address/address"),
@@ -26,6 +27,8 @@ _KNOWN_SOURCES = {
     "credit.sanction_validity_days": ("los.post_sanction_workflow_state.sanction", "valid_until - approved_at (calendar days)"),
     "schedule.apr_pct": ("approved product-policy schedule", "calculate_schedule(...).apr_pct"),
     "schedule.total_repayment": ("approved product-policy schedule", "sum(schedule.schedule[].payment)"),
+    REPAYMENT_TABLE_KEY: ("approved product-policy schedule", "calculate_schedule(...).schedule"),
+    "insurance.master_policy_number": ("insurance.elections + insurance.plans", "elected plan_id -> approved master_policy_number"),
     "fee_breakup.total_fees": ("los.post_sanction_workflow_state.fee_breakup / los.loan_requirement.product_fields", "total_fees"),
     "locked_fee_breakup.total_fees": ("los.post_sanction_workflow_state.fee_breakup / los.loan_requirement.product_fields", "total_fees"),
     "locked_fee_breakup.net_disbursal": ("los.post_sanction_workflow_state.fee_breakup / los.loan_requirement.product_fields", "net_disbursal"),
@@ -44,6 +47,8 @@ def _source(path, context, has_custom_values=False, values=None):
         return {"table": table, "key": key}
     if path.startswith("schedule."):
         return {"table": "product_policy.calculate_schedule result", "key": path}
+    if path.startswith("company."):
+        return {"table": "effective approved company_profile policy", "key": path.removeprefix("company.")}
     if has_custom_values:
         return {"table": "documents.application_template_values", "key": f"application_id -> values_json.{path}"}
     if path.startswith("fee_breakup."):
@@ -124,7 +129,9 @@ def build_pack_diagnostics(application_id: int, context: dict, templates: list[d
     placeholders = []
     for template in templates:
         for path in sorted(set(PLACEHOLDER.findall(template.get("html_body") or ""))):
-            value = _path(values, path)
+            value = template_value(values, path)
+            if path == REPAYMENT_TABLE_KEY and value is not None:
+                value = f"{len(values['schedule']['schedule'])} repayment rows"
             placeholders.append({"template": template.get("doc_code"), **item(
                 path, value, _source(path, context, has_custom_values, values))})
 

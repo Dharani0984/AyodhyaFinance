@@ -45,3 +45,18 @@ def test_document_identity_does_not_mark_one_failed_kyc_check_as_verified():
     })
 
     assert identity == {"full_name": None, "pan": None, "current_address": "10 Example Road"}
+
+
+def test_document_borrower_contact_aliases_from_saved_data():
+    normalized, _ = _document_borrower_values({"mobile_number": "saved-phone", "email_address": "saved@example.invalid"}, {})
+    assert normalized["mobile"] == "saved-phone"
+    assert normalized["email"] == "saved@example.invalid"
+
+
+def test_document_company_uses_effective_policy_only():
+    from app.modules.los.public import _document_company_values
+    assert _document_company_values({}) == {}
+    assert _document_company_values({"policies": {"company_profile": {
+        "legal_name": " Test Company ", "registered_office": "Test address",
+        "cin": "", "unrelated": "not a document field"}}}) == {
+            "legal_name": "Test Company", "registered_office": "Test address"}

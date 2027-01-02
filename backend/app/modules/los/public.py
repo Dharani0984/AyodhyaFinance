@@ -1,16 +1,19 @@
 """Stable LOS interface for event consumers and other modules."""
 from app.modules.los.services.branch_reference_service import handle_branch_changed_v1
-
 from app.modules.los.services.nominee import downstream_nominee
 
 
 def create_application_stage_router(actor_dependency):
-    from app.modules.los.api.application_stage import create_application_stage_router as build
+    from app.modules.los.api.application_stage import (
+        create_application_stage_router as build,
+    )
     return build(actor_dependency)
 
 
 def create_credit_workflow_router(actor_dependency):
-    from app.modules.los.api.credit_workflow import create_credit_workflow_router as build
+    from app.modules.los.api.credit_workflow import (
+        create_credit_workflow_router as build,
+    )
     return build(actor_dependency)
 
 
@@ -20,19 +23,23 @@ def create_allocation_router(actor_dependency):
 
 
 def create_post_sanction_router(actor_dependency):
-    from app.modules.los.api.post_sanction_workflow import create_post_sanction_router as build
+    from app.modules.los.api.post_sanction_workflow import (
+        create_post_sanction_router as build,
+    )
     return build(actor_dependency)
 
 
 def subscribe_loan_number_consumer():
+    from app.modules.los.services.loan_number_service import handle_credit_approved_v1
     from app.shared.events.bus import event_bus
     from app.shared.events.contracts import CREDIT_APPROVED, CREDIT_APPROVED_VERSION
-    from app.modules.los.services.loan_number_service import handle_credit_approved_v1
     event_bus.subscribe(CREDIT_APPROVED, CREDIT_APPROVED_VERSION, handle_credit_approved_v1)
 
 
 def current_revision_time(application_id):
-    from app.modules.los.services.case_data_rework import current_revision_time as lookup
+    from app.modules.los.services.case_data_rework import (
+        current_revision_time as lookup,
+    )
     return lookup(application_id)
 
 
@@ -58,6 +65,12 @@ def _document_borrower_values(borrower, kyc_results):
     address = (current_borrower_address(borrower) or verified.get("current_address") or
                verified.get("address"))
     normalized = borrower | {"full_name": full_name, "pan": pan, "current_address": address}
+    # Older cases and KYC payloads use the longer names; keep the document
+    # keys consistent without replacing a saved nonempty value.
+    for short, long in (("mobile", "mobile_number"), ("email", "email_address")):
+        value = borrower.get(short) or borrower.get(long)
+        normalized[short] = borrower.get(short) or value
+        normalized[long] = borrower.get(long) or value
     results = kyc_results or {}
     kyc = {
         "full_name": full_name if (results.get("pan") or {}).get("status") == "VERIFIED" else None,
@@ -65,6 +78,17 @@ def _document_borrower_values(borrower, kyc_results):
         "current_address": address if (results.get("address") or {}).get("status") == "VERIFIED" else None,
     }
     return normalized, kyc
+
+
+def _document_company_values(product):
+    """Only public legal identity from the effective policy; no sample defaults."""
+    profile = (product.get("policies") or {}).get("company_profile") or {}
+    if not isinstance(profile, dict):
+        return {}
+    allowed = ("legal_name", "registered_office", "city", "state", "postal_code",
+               "cin", "gstin", "website", "customer_service_email", "customer_service_phone")
+    return {key: profile[key].strip() for key in allowed
+            if isinstance(profile.get(key), str) and profile[key].strip()}
 
 
 def _document_credit_terms(approved_amount, approved_tenure, approved_rate):
@@ -94,12 +118,20 @@ def _document_credit_terms(approved_amount, approved_tenure, approved_rate):
 def load_document_context(application_id, user_id):
     """Build document inputs from saved case, approved decision and locked sanction snapshot."""
     from decimal import Decimal
+
     from sqlalchemy import select
-    from app.shared.db import database, table
+
     from app.modules.identity_org.public import branch_access, role_codes
-    from app.modules.product_policy.public import calculate_schedule, get_application_product
-    from app.modules.insurance.public import get_application_election
+    from app.modules.insurance.public import (
+        elected_plan_document_fields,
+        get_application_election,
+    )
     from app.modules.los.services.post_sanction_rules import sanction_fee_is_locked
+    from app.modules.product_policy.public import (
+        calculate_schedule,
+        get_application_product,
+    )
+    from app.shared.db import database, table
 
     apps, reqs, summary, products = (table("los", name) for name in (
         "application_details", "loan_requirement", "los_summary", "product_versions"))
@@ -168,7 +200,10 @@ def load_document_context(application_id, user_id):
             borrower_age = today.year - born.year - ((today.month, today.day) < (born.month, born.day))
         except ValueError: borrower_age = None
     execution_state = kyc.get("state") or kyc.get("state_code") or borrower.get("execution_state")
-    from app.modules.los.services.nominee import application_nominee_payload, application_parties
+    from app.modules.los.services.nominee import (
+        application_nominee_payload,
+        application_parties,
+    )
     parties = application_parties(parties_payload)
     guarantors = [person for person in parties if person["party_type"] == "GUARANTOR"]
     co_applicants = [person for person in parties if person["party_type"] == "CO_APPLICANT"]
@@ -201,7 +236,8 @@ def load_document_context(application_id, user_id):
         "premium_total": str(election.get("premium_total")) if election and election.get("premium_total") is not None else None,
         "sum_assured": str(election.get("sum_assured")) if election and election.get("sum_assured") is not None else None,
         "cover_term_months": election.get("cover_term_months") if election else None,
-        "nominee": current_insurance_nominee}
+        "nominee": current_insurance_nominee,
+        **elected_plan_document_fields(election, record["product_code"])}
     validity_days = None
     if sanction.get("valid_until") and sanction.get("approved_at"):
         from datetime import date, datetime
@@ -211,7 +247,9 @@ def load_document_context(application_id, user_id):
         except (TypeError, ValueError):
             validity_days = None
     values = {"application": {"application_number": record.get("application_number"), "id": application_id,
-        "loan_account_number": loan_number, "customer_id": customer_number, "customer_number": customer_number, "execution_state": execution_state}, "insurance": insurance_values,
+        "loan_account_number": loan_number, "customer_id": customer_number, "customer_number": customer_number,
+        "execution_state": execution_state, "purpose": record.get("purpose")}, "insurance": insurance_values,
+        "company": _document_company_values(product),
         "nominee": application_nominee,
         "borrower": borrower, "credit": {"sanction_validity_days": validity_days},
         "co_borrower": dict(co_borrower) if co_borrower else None,
@@ -250,14 +288,26 @@ def load_document_context(application_id, user_id):
     return context
 
 
-__all__ = ["current_revision_time", "current_revision", "downstream_nominee", "create_application_stage_router", "create_credit_workflow_router", "create_allocation_router",
-           "create_post_sanction_router", "handle_branch_changed_v1", "load_document_context",
-           "get_loan_number", "subscribe_loan_number_consumer", "open_branch_employee_cases"]
+__all__ = [
+    "create_allocation_router",
+    "create_application_stage_router",
+    "create_credit_workflow_router",
+    "create_post_sanction_router",
+    "current_revision",
+    "current_revision_time",
+    "downstream_nominee",
+    "get_loan_number",
+    "handle_branch_changed_v1",
+    "load_document_context",
+    "open_branch_employee_cases",
+    "subscribe_loan_number_consumer",
+]
 
 
 def open_branch_employee_cases(employee_id: int, branch_id: int):
     """Read original-branch work that must be reassigned before removing sales access."""
     from sqlalchemy import or_, select
+
     from app.shared.db import database, table
     cases, summary, assignments, intake = (table("los", key) for key in
         ("application_details", "los_summary", "allocation_assignments", "application_stage_cases"))

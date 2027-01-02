@@ -48,11 +48,13 @@ LAP_ROWS = {
 # Future payout, date, consent, schedule and signature evidence remains unfilled.
 PL_ROWS = {code: dict(rows) for code, rows in ROW_CANDIDATES.items()}
 PL_ROWS["LD-01"].update({
-    "Application reference / date": APP, "Permitted purpose / tenor": (None, TENURE),
+    "Application reference / date": APP, "Permitted purpose / tenor": ("application.purpose", TENURE),
     "Borrower": {"[Name]": "borrower.full_name", "[Address]": "borrower.current_address",
                  "[●]": ("borrower.email", "borrower.mobile")},
     "EMI / number / due date": (EMI, TENURE, None, None),
 })
+PL_ROWS["LD-03"].update({"Sanctioned amount / purpose": (AMOUNT, None, "application.purpose"),
+                         "EMI / number / due date": (EMI, TENURE, None)})
 PL_ROWS["LD-06"].update({
     "Borrower / Co-Borrower; Loan Account No.": (None, None, LAN),
     "Interest rate; APR": (RATE, APR), "Tenor; EMI; number of EMIs": (TENURE, EMI, TENURE),
@@ -69,6 +71,7 @@ PL_ROWS["LD-12"] = {"Loan Account No.": LAN, "Interest / APR": (RATE, APR),
 # Only explicit saved case fields. Never select a policy, bank account, joint life
 # or consent based on a sample's checked boxes or hard-coded customer values.
 INSURANCE_KEYS = {
+    "policy_number": ("insurance.master_policy_number",),
     "sum_assured": ("insurance.sum_assured",),
     "premium": ("insurance.premium_total",),
     "cover_term": ("insurance.cover_term_months",),

@@ -857,3 +857,18 @@ and insurer format approval remain open. The review artifact is not issuable.
 Do not install the review files as approved sources or weaken acceptance checks.
 
 | UI-16 | Medium | Clicking the case Query action replaced the workflow screen with a separate query list and count, even when no queries existed. | Both LOS case and intake open the query list in a modal only. No inline block; focus, selected stage and draft retained when closing. Nested modal Escape isolated; query mutations refresh Pre-Ops/Post-Ops readiness and preserve intake read-only state. Fixture regression passed; actual Windows/live MySQL remains open. |
+
+### Sanction prefill progress and remaining release dependencies
+
+The calculator table and elected-plan data are now available to document
+rendering. A private synthetic-data review of the supplied 14 Word sources and
+insurance HTML is not an approved final Agreement. It found 58 available Word
+field occurrences, 11 mapped occurrences needing case values, and 701 anonymous
+markers or other occurrences requiring review (not necessarily missing database
+columns). Insurance has 19 available fields, 26 fields without a source mapping,
+and 16 manual-evidence fields. A selected plan option, joint-life choice, and
+authoritative bank choice must not be guessed. The main reusable legal wording,
+remaining marker review and final format approval are still required. Real
+Windows/MySQL case, live digital signing, and end-to-end disbursement remain
+unverified. No uploaded legal files, filled example data or signatures are
+published with this code update.

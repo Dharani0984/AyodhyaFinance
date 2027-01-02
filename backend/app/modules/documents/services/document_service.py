@@ -1,23 +1,25 @@
 """Pack validation, HTML rendering, PDF merging and immutable hashes."""
 from __future__ import annotations
 
-from datetime import datetime, timezone
+import base64
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation
 from hashlib import sha256
 from html import escape
 from io import BytesIO
-import json
-import os
+from itertools import pairwise
 from pathlib import Path
-import re
-import subprocess
-import shutil
-import sys
-import base64
 
 from app.modules.documents.services.pdf_form import is_pdf_form, render_form
 
 PLACEHOLDER = re.compile(r"{{\s*([a-zA-Z0-9_.-]+)\s*}}")
+REPAYMENT_TABLE_KEY = "schedule.repayment_table"
 
 
 def _decimal(value):
@@ -36,6 +38,53 @@ def _path(source, path):
             return None
         current = current[part]
     return current
+
+
+def repayment_schedule_table(values):
+    """Build a printable table from calculator rows, never from supplied HTML.
+
+    Sanction schedules normally have periods, not calendar due dates. Show
+    that explicitly instead of inventing a disbursal date or due date.
+    """
+    schedule = values.get("schedule") if isinstance(values, dict) else None
+    rows = schedule.get("schedule") if isinstance(schedule, dict) else None
+    if not isinstance(rows, list) or not 1 <= len(rows) <= 1200:
+        return None
+    tenure = schedule.get("tenure_months")
+    if tenure is not None and str(tenure) != str(len(rows)):
+        return None
+    dates = []
+    cells = []
+    for period, row in enumerate(rows, 1):
+        if not isinstance(row, dict) or str(row.get("period")) != str(period):
+            return None
+        amounts = []
+        for key in ("principal", "interest", "payment", "balance"):
+            amount = _decimal(row.get(key))
+            if amount is None or not amount.is_finite() or amount < 0 or amount >= Decimal("1e14"):
+                return None
+            amounts.append(f"{amount:.2f}")
+        due = row.get("due_date")
+        try:
+            due = date.fromisoformat(str(due)) if due else None
+        except ValueError:
+            return None
+        dates.append(due)
+        cells.append((str(period), due.isoformat() if due else "Not fixed", *amounts))
+    if any(dates) and (not all(dates) or any(a >= b for a, b in pairwise(dates))):
+        return None
+    headers = ("Instalment", "Due date", "Principal", "Interest", "Payment", "Closing principal")
+    head = "".join(f'<th style="border:1px solid #666;padding:4px">{label}</th>' for label in headers)
+    body = "".join("<tr>" + "".join(f'<td style="border:1px solid #666;padding:4px">{escape(value)}</td>' for value in row) + "</tr>" for row in cells)
+    note = "" if all(dates) else "<p>Indicative schedule: calendar due dates are fixed after disbursement.</p>"
+    return (note + '<table style="width:100%;border-collapse:collapse;font-size:9pt" border="1" cellpadding="4">'
+            f"<thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>")
+
+
+def template_value(values, key, *, pdf_form=False):
+    if key == REPAYMENT_TABLE_KEY and not pdf_form:
+        return repayment_schedule_table(values)
+    return _path(values, key)
 
 
 SOURCE_REVIEW_MESSAGE = "This Word source is review-only. Complete the field mapping and legal layout review before approving or issuing it."
@@ -57,8 +106,12 @@ def template_data_keys(template):
 
 
 def missing_template_data(template, values):
-    return [key for key in template_data_keys(template)
-            if _path(values, key) is None or isinstance(_path(values, key), str) and not _path(values, key).strip()]
+    missing = []
+    for key in template_data_keys(template):
+        value = template_value(values, key, pdf_form=is_pdf_form(template))
+        if value is None or isinstance(value, str) and not value.strip():
+            missing.append(key)
+    return missing
 
 
 def validate_document_pack(context: dict, templates: list[dict]) -> list[dict]:
@@ -82,14 +135,13 @@ def validate_document_pack(context: dict, templates: list[dict]) -> list[dict]:
             fail("TEMPLATE_NOT_APPROVED", f"Template {template.get('doc_code')} is not approved.", template.get("doc_code"))
         if is_source_review(template):
             fail("TEMPLATE_SOURCE_REVIEW", SOURCE_REVIEW_MESSAGE, template.get("doc_code"))
-        body = template.get("html_body") or ""
         values = context.get("template_values") or {}
         missing = missing_template_data(template, values)
         if missing:
             fail("PLACEHOLDER_UNRESOLVED", f"Template {template.get('doc_code')} contains unresolved fields: {', '.join(missing)}.", template.get("doc_code"))
         required_fields = template.get("required_fields") or []
         for key in required_fields:
-            value = _path(context.get("template_values") or {}, key)
+            value = template_value(context.get("template_values") or {}, key, pdf_form=is_pdf_form(template))
             if value is None or (isinstance(value, str) and not value.strip()):
                 fail("MANDATORY_FIELD_BLANK", f"Required field {key} is blank for {template.get('doc_code')}.", key)
         available_signers = {signer.get("role") for signer in context.get("signers", [])}
@@ -223,11 +275,14 @@ def merge_html_templates(templates: list[dict], template_values: dict, *, font_p
             rendered.append((template, render_form(template, values, _path)))
             continue
         body = template.get("html_body") or ""
-        def replace(match):
-            value = _path(values, match.group(1))
+        def replace(match, values=values):
+            key = match.group(1)
+            value = template_value(values, key)
             if value is None or (isinstance(value, str) and not value.strip()):
-                raise ValueError(f"Unresolved or blank template field: {match.group(1)}")
-            return escape(str(value))
+                raise ValueError(f"Unresolved or blank template field: {key}")
+            # Only the server-built schedule table is markup. Every ordinary
+            # field (including text supplied by a borrower) is escaped as before.
+            return value if key == REPAYMENT_TABLE_KEY else escape(str(value))
         html_body = PLACEHOLDER.sub(replace, body)
         rendered.append((template, pdf_renderer(f"<!doctype html><html><head><meta charset='utf-8'><style>{_font_css(font_path)}</style></head><body>{letterhead_html}{html_body}</body></html>")))
 
