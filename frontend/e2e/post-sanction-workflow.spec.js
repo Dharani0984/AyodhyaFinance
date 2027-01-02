@@ -282,8 +282,12 @@ for (const scenario of ['decision','postops','acceptance','fixed','mandate','cle
     await expect(page.getByRole('heading',{name:'Loan documents & signing'})).toBeVisible();
     for(const width of [390,680,1015,1366,1536,1920]){
       await page.setViewportSize({width,height:900});
-      await expect(page.getByText('Loan Agreement',{exact:true})).toBeVisible();
-      await expect(page.getByText('Insurance',{exact:true})).toBeVisible();
+      await expect(page.getByLabel('Document language',{exact:true})).toHaveCount(0);
+      await page.getByRole('button',{name:'Documents',exact:true}).click();
+      const documents=page.getByRole('dialog',{name:'Loan documents & signing · Documents'});
+      await expect(documents.getByText('Loan Agreement',{exact:true})).toBeVisible();
+      await expect(documents.getByText('Insurance',{exact:true})).toBeVisible();
+      await documents.getByRole('button',{name:'Close details'}).click();
       await expect(page.getByRole('button',{name:'Generate Sanction Order'})).toBeDisabled();
       await expect(page.getByRole('button',{name:'Generate Sanction Order'})).toHaveAccessibleDescription(/Company-approved legal source is unavailable/);
       const status=page.getByRole('button',{name:'Step details'});
@@ -318,11 +322,12 @@ for (const scenario of ['decision','postops','acceptance','fixed','mandate','cle
       await expect(popup).toHaveCount(0);
       await expect(status).toBeFocused();
       await page.mouse.move(1,1);
-      await page.getByRole('heading',{name:'Loan documents & signing'}).click();
+      await page.getByRole('button',{name:'Documents',exact:true}).click();
       const tableBox=await page.locator('.fixed-sanction-table').boundingBox();
       if(width>=1366)expect(tableBox.y).toBeLessThan(650);
       expect(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth)).toBe(true);
       await page.screenshot({path:test.info().outputPath('compact-sanction-'+width+'.png')});
+      await documents.getByRole('button',{name:'Close details'}).click();
     }
     await page.getByRole('button',{name:'Refresh readiness'}).click();
     await expect(page.getByRole('button',{name:'Generate Sanction Order'})).toBeDisabled();

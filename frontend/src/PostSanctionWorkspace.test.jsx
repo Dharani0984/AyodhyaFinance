@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from 'react';
 import {afterEach, describe, expect, it, vi} from 'vitest';
-import {cleanup, fireEvent, render, screen, waitFor} from '@testing-library/react';
+import {cleanup, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
 import PostSanctionWorkspace from './PostSanctionWorkspace';
 
 afterEach(cleanup);
@@ -720,8 +720,10 @@ it('shows two document slots and blocks generation until the reviewed release is
     return path.endsWith('/options')?{}:record;
   });
   render(<PostSanctionWorkspace request={request} applicationId={13} stage="Sanction" step="Sanction Order + KFS" session={{role_codes:['SANCTION']}}/>);
+  fireEvent.click(await screen.findByRole('button',{name:'Documents',exact:true}));
   expect(await screen.findByText('Loan Agreement')).toBeTruthy();
   expect(screen.getByText('Only when the customer opted for insurance')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button',{name:'Close details'}));
   expect(screen.queryByRole('button',{name:'Check consolidated pack'})).toBeNull();
   const generate=screen.getByRole('button',{name:'Generate Sanction Order'});
   await waitFor(()=>expect(description(generate)).toMatch(/final legal source is unavailable/));
@@ -1032,8 +1034,13 @@ it('uses the same simple signing screen in the actual Customer Acceptance step',
     state:{sanction:{document_language:'English',valid_until:'2099-01-01'}},sanction_access:{'los.sanction.acceptance':true}};
   const request=workspace(record,'Customer Acceptance');
   expect(await screen.findByText('Loan documents & signing')).toBeTruthy();
+  expect(screen.queryByLabelText('Document language')).toBeNull();
+  expect(screen.queryByText('Loan Agreement')).toBeNull();
+  fireEvent.click(screen.getByRole('button',{name:'Documents',exact:true}));
   expect(screen.getByText('Loan Agreement')).toBeTruthy();
   expect(screen.getByText('Insurance')).toBeTruthy();
+  expect(screen.getAllByText('Pending').some(node=>node.classList.contains('pending'))).toBe(true);
+  fireEvent.click(screen.getByRole('button',{name:'Close details'}));
   expect(screen.getByLabelText('Signing method').value).toBe('SIGNED_COPY');
   expect(screen.queryByText('Document verification pending')).toBeNull();
   expect(screen.queryByText('Record customer acceptance')).toBeNull();
@@ -1054,7 +1061,10 @@ it('reviews and uploads the consolidated original on the active step without leg
     return path.endsWith('/options')?{}:{...record};
   });
   render(<PostSanctionWorkspace request={request} applicationId={13} stage="Sanction" step="Customer Acceptance" session={{role_codes:['SANCTION']}}/>);
+  fireEvent.click(await screen.findByRole('button',{name:'Documents',exact:true}));
   expect(await screen.findByText('72 pages')).toBeTruthy();
+  expect(screen.getByRole('button',{name:'Preview Loan Agreement'})).toBeTruthy();
+  expect(screen.getByText('Awaiting review')).toBeTruthy();
   fireEvent.click(await screen.findByLabelText(/I reviewed every generated original PDF/));
   await waitFor(()=>expect(request).toHaveBeenCalledWith('/los/post-sanction/cases/13/sanction/documents/review',{documents:{'71':'original'},remarks:'Officer reviewed all issued originals and approved terms'},'POST'));
   const file=await screen.findByLabelText('Upload signed Loan Agreement PDF');
@@ -1111,4 +1121,34 @@ describe('Current workflow guidance',()=>{
     expect(screen.getByText('Clear outstanding queries before advancing.')).toBeTruthy();
     expect(screen.getByText('1 outstanding query')).toBeTruthy();
   });
+});
+
+
+it('lets Post-Ops read the accepted PDFs using one preview icon and recorded signer evidence only',async()=>{
+  const doc={id:71,slot:'agreement',title:'Loan Agreement',category:'SANCTION_TEMPLATE',file_name:'original.pdf',language:'Telugu',signer_roles:['borrower'],signers:[{key:'borrower',name:'Test Borrower',role:'Borrower'}]};
+  const signed={id:72,file_name:'signed.pdf',source_document_id:71,uploader_attestation:{actor_id:11,at:'2026-12-31T09:00:00Z',all_required_signatures_and_stamp_verified:true}};
+  const acceptance={document_language:'Telugu',mode:'SIGNED_COPY',accepted_at:'2026-12-31T10:00:00Z',verified_at:'2026-12-31T10:01:00Z',verified_by:11,verified_signers:['71:borrower'],signed_documents:[signed]};
+  const record={...base,product_code:'PERSONAL_EMPLOYEE',roles:['POSTOPS'],stage:'Post-Ops',sub_stage:'Agreement Verification',status:'In Progress',issued_sanction_documents:[doc],sanction_access:{'los.sanction.acceptance':false},
+    state:{sanction:{document_mode:'CONSOLIDATED_PACK',document_language:'Telugu',customer_acceptance:acceptance},step_state:{}},flow:{stages:[{label:'Post-Ops',steps:[{label:'Agreement Verification',owner_role:'POSTOPS'}]}]}};
+  const request=vi.fn(async(path)=>path.endsWith('/options')?{}:record);
+  render(<PostSanctionWorkspace request={request} applicationId={13} stage="Post-Ops" step="Agreement Verification" session={{role_codes:['POSTOPS']}}/>);
+  await screen.findByRole('heading',{name:'Loan documents & signing'});
+  expect(screen.queryByRole('button',{name:'Generate Sanction Order'})).toBeNull();
+  fireEvent.click(screen.getByRole('button',{name:'Documents',exact:true}));
+  const list=screen.getByRole('dialog',{name:'Loan documents & signing · Documents'});
+  expect(within(list).getByText('Completed').classList.contains('complete')).toBe(true);
+  expect(within(list).getAllByRole('button',{name:'Preview Loan Agreement'})).toHaveLength(1);
+  expect(within(list).queryByLabelText(/Upload signed/)).toBeNull();
+  fireEvent.click(within(list).getByRole('button',{name:'Preview Loan Agreement'}));
+  const preview=screen.getByRole('dialog',{name:'Loan Agreement'});
+  expect(within(preview).getByText('Not recorded')).toBeTruthy();
+  expect(within(preview).getByText('Test Borrower')).toBeTruthy();
+  expect(within(preview).getByText('Verified by officer')).toBeTruthy();
+  expect(within(preview).getByTitle('Original PDF – Loan Agreement').getAttribute('src')).toMatch(/documents\/71\/download$/);
+  fireEvent.click(within(preview).getByRole('button',{name:'Signed PDF'}));
+  expect(within(preview).getByTitle('Signed PDF – Loan Agreement').getAttribute('src')).toMatch(/documents\/72\/download$/);
+  fireEvent.click(within(preview).getByRole('button',{name:'Close details'}));
+  expect(screen.queryByRole('dialog',{name:'Loan Agreement'})).toBeNull();
+  expect(screen.getByRole('dialog',{name:'Loan documents & signing · Documents'})).toBeTruthy();
+  expect(request.mock.calls.every(([,payload,method])=>method!=='POST')).toBe(true);
 });

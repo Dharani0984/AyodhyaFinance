@@ -832,3 +832,20 @@ body:has(.case-view-only-status) .feedback-stack{top:108px}
 .app-shell .application-detail-content .credit-approval-popup-buttons>button{flex:none;white-space:nowrap;min-height:30px;font-size:12px;font-weight:600}
 @media(max-width:740px){.app-shell .application-detail-content .credit-recommendation-fields .recommendation-remarks-field{grid-column:span 1}}
 @media(max-width:450px){.app-shell .application-detail-content .credit-recommendation-fields .recommendation-remarks-field{grid-column:1/-1}}
+
+/* Signing documents use the same evidence list and modal pattern as Pre-Ops. */
+.app-shell .signing-header-actions,.app-shell .signing-documents-action,.app-shell .signing-preview-tools{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.app-shell .signing-documents-action{justify-content:flex-end}
+.app-shell .signing-status{display:inline-flex;align-items:center;white-space:nowrap;border-radius:99px;padding:3px 9px;font-size:12px;font-weight:600}
+.app-shell .signing-status.pending{background:#FDECEC;color:var(--af-error)}
+.app-shell .signing-status.progress{background:#FFF2E3;color:#9A4B00}
+.app-shell .signing-status.complete{background:#EAF7ED;color:var(--af-success)}
+.app-shell .signing-status.neutral{background:var(--af-section);color:var(--af-muted)}
+.app-shell .signing-documents-dialog .signing-document-list table{min-width:600px}
+.app-shell .signing-document-list .supporting-document-name{align-items:center}
+.app-shell .signing-document-list .fixed-sanction-table th:nth-child(4){width:9%}
+.app-shell .signing-preview-evidence{border:1px solid var(--af-border);border-radius:6px;padding:10px;margin:10px 0}
+.app-shell .signing-preview-evidence h3{margin:0 0 8px;font-size:var(--af-heading-size,18px)}
+.app-shell .signing-preview-evidence td small{display:block}
+.app-shell .signing-history-row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 0}
+.app-shell .signing-pdf-frame{height:min(60dvh,680px)}
