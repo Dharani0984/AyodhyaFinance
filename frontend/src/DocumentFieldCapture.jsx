@@ -1,8 +1,9 @@
 import React, {useEffect, useState} from 'react';
+import CaseInfoPopup from './CaseInfoPopup.jsx';
 
 const humanize = key => key.split('.').slice(1).join(' · ').replaceAll('_',' ').replace(/\b\w/g,letter=>letter.toUpperCase());
 
-export default function DocumentFieldCapture({request,applicationId,source,active=true}) {
+export default function DocumentFieldCapture({request,applicationId,source,active=true,popup=false}) {
   const [data,setData]=useState(null);const [values,setValues]=useState({});
   const [busy,setBusy]=useState(false);const [error,setError]=useState('');const [notice,setNotice]=useState('');
   useEffect(()=>{
@@ -25,7 +26,7 @@ export default function DocumentFieldCapture({request,applicationId,source,activ
     } catch(failure) {setError(failure.message||'Document fields could not be saved.');}
     finally {setBusy(false);}
   };
-  return <section className="panel document-capture-panel" aria-label={`${source} document fields`}>
+  const content=<section className="panel document-capture-panel" aria-label={`${source} document fields`}>
     <div className="section-title"><div><span className="eyebrow">CUSTOMER DOCUMENT VALUES</span><h3>Additional document details</h3></div>
       {data.version>0&&<small>Saved version {data.version}{data.updated_at?` · ${new Date(data.updated_at).toLocaleString()}`:''}</small>}</div>
     <p className="muted-copy">These values are collected for approved product documents and are stored with this application.</p>
@@ -37,4 +38,5 @@ export default function DocumentFieldCapture({request,applicationId,source,activ
         {!active&&<small>Document details can be changed only while the application is in this workflow stage.</small>}</div>
     </form>
   </section>;
+  return popup?<CaseInfoPopup label="Additional document details" dialogClassName="case-wide-dialog">{content}</CaseInfoPopup>:content;
 }

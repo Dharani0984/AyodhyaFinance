@@ -733,3 +733,33 @@ body:has(.case-view-only-status) .feedback-stack{top:108px}
 .floating-step-access{padding:8px;background:var(--af-section);border-radius:5px;overflow-wrap:anywhere}
 .floating-step-access p{margin:4px 0 0}
 @media(max-width:680px){.app-shell .enterprise-horizontal.is-tracker .case-stage-current-position{grid-column:1/-1;justify-self:stretch}.app-shell .enterprise-horizontal.is-tracker .case-stage-current-position .workflow-position{justify-content:flex-start}}
+
+/* Credit and sanction use the same labelled, compact controls as Customer. */
+.app-shell .enterprise-customer-card .nominee-address-field{grid-column:span 2}
+.app-shell .enterprise-customer-card .nominee-address-field textarea{min-height:var(--af-control-height);height:auto}
+@media(max-width:740px){.app-shell .enterprise-customer-card .nominee-address-field{grid-column:span 1}}
+@media(max-width:450px){.app-shell .enterprise-customer-card .nominee-address-field{grid-column:1/-1}}
+.app-shell .application-detail-content .cam-header-actions,.app-shell .application-detail-content .credit-approval-popup-buttons{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:8px}
+.app-shell .application-detail-content .credit-approval-popup-buttons{justify-content:flex-start}
+.app-shell .application-detail-content .cam-download{display:inline-flex;align-items:center;padding:5px 9px;text-decoration:none;background:var(--af-card);border:1px solid var(--af-border);color:var(--af-action)}
+.app-shell .application-detail-content :is(.cam-summary-grid,.credit-approval-terms){display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px 12px}
+.app-shell .application-detail-content :is(.cam-summary-grid>p,.credit-approval-terms>span){display:flex;flex-direction:column;gap:3px;background:none;border:0;padding:0;font-size:var(--af-label-size);margin:0}
+.app-shell .application-detail-content :is(.cam-summary-grid span,.credit-approval-terms>span){color:var(--af-text);font-size:var(--af-label-size)}
+.app-shell .application-detail-content :is(.cam-summary-grid strong,.credit-approval-terms b){display:flex;align-items:center;min-height:var(--af-control-height);padding:5px 8px;background:var(--af-bg);border:1px solid var(--af-border);border-radius:5px;box-sizing:border-box;font-size:var(--af-label-size);font-weight:400;color:var(--af-text);overflow-wrap:anywhere}
+.app-shell .application-detail-content :is(.cam-workspace,.credit-workspace,.sanction-reference-workspace) .form-grid{grid-template-columns:repeat(3,minmax(0,1fr));align-items:start}
+.app-shell .application-detail-content :is(.cam-workspace,.credit-workspace,.sanction-reference-workspace) .form-grid>.field-wide{grid-column:1/-1}
+.app-shell .application-detail-content .cam-tab-content>h3{background:var(--af-section);padding:8px 10px;border-radius:5px;margin:0 0 8px}
+.app-shell .application-detail-content .cam-tab-content table input{width:100%;min-height:var(--af-control-height)}
+.app-shell .application-detail-content .credit-blocker-row{display:grid;gap:4px;padding:8px 10px;border:1px solid var(--af-border);border-inline-start:3px solid var(--af-warning);border-radius:5px;background:var(--af-card);min-width:0}
+.app-shell .application-detail-content .credit-blocker-row p{margin:0;overflow-wrap:anywhere}
+.app-shell .application-detail-content .credit-blocker-row :is(a,button){justify-self:start;color:var(--af-action)}
+.app-shell .application-detail-content :is(.credit-blocker-guidance,.cam-readiness){display:grid;gap:8px}
+.app-shell .application-detail-content .credit-approval-workspace .case-info-dialog .panel{margin:0 0 8px}
+.app-shell .application-detail-content .credit-approval-workspace .case-info-dialog .credit-approval-summary>.eyebrow,
+.app-shell .application-detail-content .credit-approval-workspace .case-info-dialog .credit-approval-action>.eyebrow{display:none}
+.app-shell .application-detail-content .case-info-dialog .document-capture-panel{margin:0}
+.app-shell .application-detail-content :is(.pre-sanction-reference-workspace,.sanction-reference-workspace) .panel .button-row{justify-content:flex-start;flex-wrap:wrap;gap:8px}
+.app-shell .application-detail-content .sanction-reference-workspace :is(.sanction-action-card,.sanction-document-review) .section-title{background:var(--af-section)}
+.app-shell .application-detail-content .sanction-reference-workspace :is(.fixed-sanction-toolbar,.sanction-execution){gap:8px}
+@media(max-width:740px){.app-shell .application-detail-content :is(.cam-summary-grid,.credit-approval-terms),.app-shell .application-detail-content :is(.cam-workspace,.credit-workspace,.sanction-reference-workspace) .form-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:450px){.app-shell .application-detail-content :is(.cam-summary-grid,.credit-approval-terms),.app-shell .application-detail-content :is(.cam-workspace,.credit-workspace,.sanction-reference-workspace) .form-grid{grid-template-columns:minmax(0,1fr)}}

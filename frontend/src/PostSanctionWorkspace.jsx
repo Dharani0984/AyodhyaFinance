@@ -318,7 +318,7 @@ export default function PostSanctionWorkspace({request,applicationId,stage,step,
   const displayTat=state.tat_paused_by_query?'TAT paused: outstanding query':state.tat_configuration_required?'TAT unavailable: check branch working hours':state.tat_breached?'TAT breached':state.tat_due_at?`Due ${formatDate(state.tat_due_at)}`:'TAT tracked by policy';
   const readOnlyReason=!closed&&!canAct&&!((isOrder||fixedScreen)&&canReview)&&data ? (requiresOwner&&!ownerMatches?'This case belongs to the assigned workflow owner. Resolve assignment or branch access with your allocation manager.':!isCurrent?'Complete the current step: '+data.sub_stage+'. This step is available for review only.':isSanction&&access&&!currentSanctionAllowed?'Your role does not have permission for this Sanction step.':'This action requires the configured branch role.') : '';
   if(!data)return <section className="panel post-sanction-workspace"><h2>{step}</h2>{error?<><p role="alert">{error}</p><button onClick={()=>{setError('');load();}}>Retry</button></>:'Loading workflow…'}</section>;
-  return <div className="post-sanction-workspace">
+  return <div className={`post-sanction-workspace ${isSanction?'sanction-reference-workspace':''}`}>
     <FloatingStepStatus key={applicationId+'-'+stage+'-'+step} step={step} status={displayStepStatus} tat={displayTat} readOnlyReason={readOnlyReason}
       critical={Boolean(state.tat_breached||data.open_query_count>0)} attention={Boolean(state.tat_paused_by_query||state.tat_configuration_required)}>
       <dl className="case-info-details"><div><dt>Step status</dt><dd>{displayStepStatus}</dd></div><div><dt>TAT</dt><dd>{displayTat}</dd></div>

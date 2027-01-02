@@ -86,7 +86,7 @@ describe('CAM tab checklist',()=>{
     render(<CamWorkspace request={request} data={data} session={analyst} stage="Credit" step="Credit Appraisal" deviationOptions={[{code:'EXCEPTION',label:'Exception'}]}/>);
     fireEvent.click(screen.getByRole('button',{name:'Save and go to next tab'}));
     await waitFor(()=>expect(screen.getByRole('heading',{name:'Eligibility'})).toBeTruthy());
-    expect(await screen.findByText('Eligibility tab - Choose an approval type for FOIR')).toBeTruthy();
+    expect((await screen.findAllByText('Eligibility tab - Choose an approval type for FOIR')).length).toBeGreaterThan(0);
     fireEvent.change(document.getElementById('cam-deviation-FOIR-type'),{target:{value:'FOIR'}});
     fireEvent.change(document.getElementById('cam-deviation-FOIR-reason'),{target:{value:'EXCEPTION'}});
     fireEvent.change(document.getElementById('cam-deviation-FOIR-mitigant'),{target:{value:'Stable repayment record'}});
@@ -163,7 +163,7 @@ describe('CAM tab checklist',()=>{
     const request=vi.fn().mockResolvedValue({payload:{},completed_tabs:allTabs,draft_version:'v1',cam_version:1,
       updated_at:'2026-12-14T10:00:00',readiness:{items:readyItems,complete:7,required:7,ready:true}});
     render(<CamWorkspace request={request} data={{...baseData,appraisal_draft:{payload:{},completed_tabs:allTabs}}} session={analyst} stage="Credit" step="Credit Appraisal"/>);
-    fireEvent.click(screen.getByRole('button',{name:'View details'}));
+    expect(screen.queryByRole('button',{name:'View details'})).toBeNull();
     fireEvent.click(screen.getByRole('button',{name:/Risks and mitigants/}));
     await waitFor(()=>expect(screen.getByRole('heading',{name:'Risks and mitigants'})).toBeTruthy());
     fireEvent.change(screen.getByLabelText('Risks'),{target:{value:'Income variation is observed'}});
@@ -240,7 +240,7 @@ describe('CAM tab checklist',()=>{
     render(<CamWorkspace request={vi.fn()} data={{...baseData,cam_readiness:{items:readyItems,required:7,complete:7,ready:true},step:'Deviations',
       step_state:{'Credit Appraisal':'Completed'},appraisal_draft:{payload:{},completed_tabs:allTabs},
       appraisals:[{version:1,memo_pdf_sha256:'abc'}]}} session={analyst} stage="Credit" step="Credit Appraisal"/>);
-    fireEvent.click(screen.getByRole('button',{name:'View details'}));
+    expect(screen.queryByRole('button',{name:'View details'})).toBeNull();
     expect(screen.getByRole('navigation',{name:'CAM checklist'})).toBeTruthy();
     expect(screen.queryByRole('button',{name:'Save and go to next tab'})).toBeNull();
     expect(screen.getByRole('link',{name:/Download submitted CAM/})).toBeTruthy();

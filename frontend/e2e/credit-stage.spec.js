@@ -55,10 +55,12 @@ for(const scenario of ['credit','presanction','analyst'])test(scenario==='credit
     await page.getByRole('navigation',{name:'Case workflow stages'}).getByRole('button',{name:/^Credit\./}).click();
     await expect(tabs).toHaveCount(0);
     await page.getByRole('navigation',{name:'Workflow step tabs'}).getByRole('button',{name:'Credit Approval',exact:true}).click();
+    await page.locator('.credit-approval-popup-buttons').getByRole('button',{name:'Credit Approval',exact:true}).click();
     await expect(page.getByRole('heading',{name:'Required approval levels'})).toBeVisible();
     await expect(page.getByRole('heading',{name:'Waiting for my approval'})).toHaveCount(0);
     await expect(page.getByRole('button',{name:'Approve',exact:true})).toHaveCount(0);
     await expect(page.getByText(/waiting for Credit Manager/)).toBeVisible();
+    await page.getByRole('button',{name:'Close details'}).click();
     await checkCaseLayout(page,'Credit','Credit Approval',width=>test.info().outputPath('analyst-approval-'+width+'.png'));
     expect(inboxRequests).toBe(0);
     await expect(page.getByText('Credit Approval inbox access denied')).toHaveCount(0);
@@ -163,7 +165,8 @@ for(const scenario of ['credit','presanction','analyst'])test(scenario==='credit
       await checkCaseLayout(page,'Credit',undefined,width=>test.info().outputPath('credit-'+step.replaceAll(/[^a-zA-Z]+/g,'-')+'-'+width+'.png'));
       await expect(page.getByLabel('CIBIL score')).toHaveCount(0);
       if(step==='Credit Approval'){
-        await expect(page.getByRole('heading',{name:'Required approval levels'})).toBeVisible();
+        await page.locator('.credit-approval-popup-buttons').getByRole('button',{name:'Credit Approval',exact:true}).click();
+    await expect(page.getByRole('heading',{name:'Required approval levels'})).toBeVisible();
         const approve=page.getByRole('button',{name:'Approve',exact:true});
         await expect(approve).toHaveAccessibleDescription(/two characters/);
         await page.getByLabel('Approval remarks').fill('Synthetic approval review');
@@ -171,6 +174,7 @@ for(const scenario of ['credit','presanction','analyst'])test(scenario==='credit
         await expect(approve).toHaveAccessibleDescription(/1 to 3650 days/);
         await page.getByLabel('Sanction validity (days)').fill('30');
         await expect(approve).toBeEnabled();
+        await page.getByRole('button',{name:'Close details'}).click();
         await checkCaseLayout(page,'Credit',undefined,width=>test.info().outputPath('credit-approval-'+width+'.png'));
       }
       else if(step==='CAM (Credit Appraisal Memo)'){

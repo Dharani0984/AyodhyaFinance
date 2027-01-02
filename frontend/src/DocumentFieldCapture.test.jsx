@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
 import React from 'react';
-import {fireEvent,render,screen,waitFor} from '@testing-library/react';
-import {describe,expect,it,vi} from 'vitest';
+import {cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react';
+import {afterEach,describe,expect,it,vi} from 'vitest';
 import DocumentFieldCapture from './DocumentFieldCapture.jsx';
+
+afterEach(cleanup);
 
 describe('DocumentFieldCapture',()=>{
   it('loads server values and saves against the loaded version',async()=>{
@@ -30,4 +32,18 @@ describe('DocumentFieldCapture',()=>{
     expect((await screen.findByLabelText('Visit Date')).disabled).toBe(true);
     expect(screen.getByRole('button',{name:'Save document details'}).disabled).toBe(true);
   });
+});
+
+it('opens Credit fields in a closable dialog while retaining read-only permissions',async()=>{
+  const request=vi.fn().mockResolvedValue({version:1,values:{'credit.validity':'30'},fields:[{key:'credit.validity',label:'Sanction Validity Days',required:true}]});
+  render(<DocumentFieldCapture request={request} applicationId={7} source="credit" active={false} popup/>);
+  const trigger=await screen.findByRole('button',{name:'Additional document details'});
+  expect(screen.queryByLabelText('Sanction Validity Days')).toBeNull();
+  fireEvent.click(trigger);
+  expect(screen.getByRole('dialog',{name:'Additional document details'})).toBeTruthy();
+  expect(screen.getByLabelText('Sanction Validity Days').value).toBe('30');
+  expect(screen.getByRole('button',{name:'Save document details'}).disabled).toBe(true);
+  fireEvent.click(screen.getByRole('button',{name:'Close details'}));
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(request).toHaveBeenCalledTimes(1);
 });

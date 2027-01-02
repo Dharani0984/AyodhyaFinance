@@ -50,7 +50,7 @@ function initializedPayload(data){
   };
 }
 
-export default function CamWorkspace({request, data, session, stage, step, deviationOptions=[], onUpdated, onNavigateStep}) {
+export default function CamWorkspace({request, data, session, stage, step, deviationOptions=[], onUpdated, onNavigateStep, documentDetails}) {
   const [payload,setPayload]=useState(()=>initializedPayload(data));
   const persistedPayload=useRef(data.appraisal_draft?.payload||{});
   const [completed,setCompleted]=useState(data.appraisal_draft?.completed_tabs||[]);
@@ -59,7 +59,6 @@ export default function CamWorkspace({request, data, session, stage, step, devia
   const [savedAt,setSavedAt]=useState(data.appraisal_draft?.updated_at||'');
   const [readiness,setReadiness]=useState(data.cam_readiness||null);
   const [active,setActive]=useState((data.appraisal_draft?.completed_tabs||[]).length<TABS.length?TABS.find(tab=>!(data.appraisal_draft?.completed_tabs||[]).includes(tab.code))?.code:'applicant');
-  const [expanded,setExpanded]=useState((data.appraisal_draft?.completed_tabs||[]).length<TABS.length);
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState('');
   const [fieldErrors,setFieldErrors]=useState({});
@@ -131,7 +130,7 @@ export default function CamWorkspace({request, data, session, stage, step, devia
     const saved=data.appraisal_draft?.payload||{};
     const done=data.appraisal_draft?.completed_tabs||[];
     persistedPayload.current=saved;
-    setPayload(initializedPayload(data));setCompleted(done);setDraftVersion(data.appraisal_draft?.draft_version||'');setCamVersion(data.appraisal_draft?.cam_version||1);setSavedAt(data.appraisal_draft?.updated_at||'');setReadiness(data.cam_readiness||null);setExpanded(done.length<TABS.length);
+    setPayload(initializedPayload(data));setCompleted(done);setDraftVersion(data.appraisal_draft?.draft_version||'');setCamVersion(data.appraisal_draft?.cam_version||1);setSavedAt(data.appraisal_draft?.updated_at||'');setReadiness(data.cam_readiness||null);
     setActive(TABS.find(tab=>!done.includes(tab.code))?.code||'applicant');
     setError('');setTechnicalFailure(null);setNotice('');
   },[data.application_id,data.appraisal_draft?.updated_at]);
@@ -221,7 +220,7 @@ export default function CamWorkspace({request, data, session, stage, step, devia
       persistedPayload.current=result.payload||{};
       setPayload(result.payload||{});setCompleted(result.completed_tabs||[]);setDraftVersion(result.draft_version||'');setCamVersion(result.cam_version||1);setSavedAt(result.updated_at||'');setReadiness(result.readiness||null);
       const next=TABS.find(tab=>!(result.completed_tabs||[]).includes(tab.code));
-      if(next){setActive(next.code);setExpanded(true);}else{setExpanded(false);setNotice('CAM complete. Submit it to create the versioned memo PDF.');}
+      if(next){setActive(next.code);}else{setNotice('CAM complete. Submit it to create the versioned memo PDF.');}
     }catch(failure){
       setTechnicalFailure(failure);
       const issues=failure.validationErrors||[];
@@ -266,7 +265,7 @@ export default function CamWorkspace({request, data, session, stage, step, devia
           setPayload(initializedPayload({...data,appraisal_draft:latest}));
           setCompleted(latest.completed_tabs||[]);setDraftVersion(latest.draft_version||'');
           setCamVersion(latest.cam_version||1);setSavedAt(latest.updated_at||'');
-          setReadiness(latest.readiness||null);setExpanded(true);
+          setReadiness(latest.readiness||null);
           setActive(TABS.find(tab=>!(latest.completed_tabs||[]).includes(tab.code))?.code||'applicant');
           setError('The saved CAM changed. Latest saved values are loaded; review them before submitting again.');
           setTechnicalFailure(null);
@@ -282,7 +281,7 @@ export default function CamWorkspace({request, data, session, stage, step, devia
         applyValidationIssues(issues);
         setFieldErrors(Object.fromEntries(issues.map(issue=>[issue.field_id,issue.message])));
         setError(issues.map(issue=>issue.message).join(' · '));
-        setExpanded(true);setActive(issues[0].tab_code||'applicant');
+        setActive(issues[0].tab_code||'applicant');
         window.requestAnimationFrame(()=>document.getElementById(issues[0].field_id)?.focus());
       }else setError(failure.status>=500?'CAM could not be submitted right now. Please retry.':(failure.message||'CAM submission failed. Please retry.'));
       setRetryKind(failure.status>=500?'submit':'');
@@ -301,7 +300,7 @@ export default function CamWorkspace({request, data, session, stage, step, devia
     finally{setBusy(false);}
   }
 
-  function openPending(){if(latestFirstPending){setExpanded(true);setActive(latestFirstPending.code);}}
+  function openPending(){if(latestFirstPending){setActive(latestFirstPending.code);}}
   function renderTab(){
     if(active==='applicant')return <>
       <div className="cam-summary-grid"><p><span>Applicant</span><strong>{applicant.full_name||applicant.name||'—'}</strong></p><p><span>Age</span><strong>{ageOn(applicant.date_of_birth||applicant.dob)}{ageOn(applicant.date_of_birth||applicant.dob)!=='—'?' years':''}</strong></p><p><span>Employer</span><strong>{financial.employer_name||financial.employer||'—'}</strong></p><p><span>Employed since</span><strong>{financial.employment_since||financial.employed_since||'—'}</strong></p><p><span>Residence</span><strong>{applicant.residential_address||applicant.address||data.sections?.residence?.address||'—'}</strong></p><p><span>Product</span><strong>{data.product_name||'—'}</strong></p><p><span>Amount</span><strong>{money(data.requested_amount)}</strong></p><p><span>Tenure</span><strong>{data.tenure_months||'—'} months</strong></p></div>
@@ -349,19 +348,18 @@ export default function CamWorkspace({request, data, session, stage, step, devia
   if(!data.assigned_analyst_id&&!completedStep&&!data.appraisals?.length)return <div className="cam-workspace"><section className="panel"><h2>Credit Appraisal Memo</h2><p className="muted-copy">Assign an analyst first.</p><button type="button" className="secondary" onClick={()=>onNavigateStep?.('Credit Allocation')}>Open Credit Allocation</button></section></div>;
 
   return <div className="cam-workspace">
-    <section className="panel cam-header"><div><span className="eyebrow">CREDIT APPRAISAL</span><h2>Credit Appraisal Memo</h2><p>{data.application_number} · {data.product_name}</p><small className="muted-copy">CAM version {camVersion} · {data.appraisal_draft?.status==='SUBMITTED'?'Submitted history':'Draft'}{savedAt&&<> · Saved at {new Date(savedAt).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})}</>}</small>{readinessItems.length===TABS.length&&<small className="muted-copy">{allDone?'CAM checklist complete':`${readiness.complete} of ${TABS.length} tabs done`}</small>}</div><span className={`status-pill ${completedStep?'status-success':''}`}>{completedStep?'Done':currentStep?'Ready':'Not ready'}</span></section>
+    <section className="panel cam-header"><div><span className="eyebrow">CREDIT APPRAISAL</span><h2>Credit Appraisal Memo</h2><p>{data.application_number} · {data.product_name}</p><small className="muted-copy">CAM version {camVersion} · {data.appraisal_draft?.status==='SUBMITTED'?'Submitted history':'Draft'}{savedAt&&<> · Saved at {new Date(savedAt).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})}</>}</small>{readinessItems.length===TABS.length&&<small className="muted-copy">{allDone?'CAM checklist complete':`${readiness.complete} of ${TABS.length} tabs done`}</small>}</div><div className="cam-header-actions">{data.appraisals?.[0]?.memo_pdf_sha256&&<a className="secondary credit-memo-link cam-download" href={`/api/los/credit/cases/${data.application_id}/memo.pdf`} target="_blank" rel="noreferrer">Download submitted CAM · Version {data.appraisals[0].version}</a>}{documentDetails}{allDone&&<span className="checklist-status completed">All set · 7 of 7</span>}<span className={`status-pill ${completedStep?'status-success':''}`}>{completedStep?'Done':currentStep?'Ready':'Not ready'}</span></div></section>
     {!canEdit&&<p className="muted-copy">This CAM is read-only. Only the assigned Credit Analyst or Credit Manager can make changes.</p>}
     {completedStep&&<p className="muted-copy">This submitted CAM is read-only history.</p>}
     {completedStep&&(data.roles||[]).includes('CREDIT_MANAGER')&&<section className="panel cam-reopen"><label>Reason to reopen this CAM<input aria-label="Reason to reopen CAM" value={reopenReason} onChange={event=>setReopenReason(event.target.value)}/></label><GuardedAction type="button" className="secondary" disabled={busy||reopenReason.trim().length<3} reason={busy?'An action is in progress.':'Enter a reason of at least three characters to reopen CAM.'} onClick={reopenCam}>{busy?'Reopening…':'Reopen CAM'}</GuardedAction></section>}
-    {data.appraisals?.[0]?.memo_pdf_sha256&&<p><a href={`/api/los/credit/cases/${data.application_id}/memo.pdf`} target="_blank" rel="noreferrer">Download submitted CAM · Version {data.appraisals[0].version}</a></p>}
     {error&&<div className="error-banner" role="alert"><span>{error}</span>{retryKind&&<button type="button" className="secondary" disabled={busy} onClick={retryKind==='submit'?submitCam:retryKind==='reopen'?reopenCam:saveAndNext}>{busy?'Retrying…':'Retry'}</button>}<TechnicalErrorDetails failure={technicalFailure}/></div>}{notice&&<p className="success-banner" role="status">{notice}</p>}
-    <section className="panel cam-readiness" aria-label="CAM readiness"><strong>{readinessItems.length===TABS.length?(allDone?'All set':`${missingCount} items pending`):'Readiness unavailable'}</strong>{readinessItems.length===TABS.length&&!allDone&&(readiness?.missing_fields?.length?readiness.missing_fields:readinessItems.filter(item=>!item.done).map(item=>({tab_code:item.tab_code,tab:item.tab,field_id:item.field,label:item.label,message:`${item.tab} tab must be saved`}))).map((item,index)=><button type="button" className="secondary" key={`${item.field_id}-${index}`} onClick={()=>{setExpanded(true);setActive(item.tab_code);window.requestAnimationFrame(()=>document.getElementById(item.field_id)?.focus());}}>Missing: {item.field_label||item.label} - Go to</button>)}{readinessItems.length!==TABS.length&&<span>CAM checks could not be confirmed. Reload the case and retry.</span>}</section>
-    {allDone&&!expanded?<section className="panel cam-done-line"><strong>CAM complete (7 of 7)</strong><button type="button" className="secondary" onClick={()=>setExpanded(true)}>View details</button></section>:<section className="panel cam-checklist">
+    {!allDone&&<section className="panel cam-readiness" aria-label="CAM readiness"><h3>{readinessItems.length===TABS.length?`${missingCount} items pending`:'Readiness unavailable'}</h3>{readinessItems.length===TABS.length?(readiness?.missing_fields?.length?readiness.missing_fields:readinessItems.filter(item=>!item.done).map(item=>({tab_code:item.tab_code,tab:item.tab,field_id:item.field,label:item.label,message:item.error||`${item.tab} tab must be saved` }))).map((item,index)=><div className="credit-blocker-row" key={`${item.field_id}-${index}`}><strong>Missing: {item.field_label||item.label||item.tab}</strong><p>{item.message||item.error||'The readiness check is incomplete.'}</p><small>Next action: Review {item.tab||TABS.find(tab=>tab.code===item.tab_code)?.label||'the required field'} and save the CAM tab.</small><small>Owner: {data.assigned_analyst_name||'Assigned Credit Analyst or Credit Manager'}</small><button type="button" className="secondary" onClick={()=>{setActive(item.tab_code);window.requestAnimationFrame(()=>{const field=document.getElementById(item.field_id);if(field&&!field.disabled)field.focus();else document.querySelector('.cam-tab-content')?.scrollIntoView?.({block:'nearest'});});}}>Missing: {item.field_label||item.label||item.tab} - Go to</button></div>):<p>CAM checks could not be confirmed. Reload the case and retry.</p>}</section>}
+    <section className="panel cam-checklist">
       <nav ref={camRail} className="cam-tabs" aria-label="CAM checklist">{TABS.map((tab,index)=><button type="button" key={tab.code} className={`${active===tab.code?'current':''} ${completed.includes(tab.code)?'done':''}`} aria-current={active===tab.code?'step':undefined} disabled={busy} onClick={()=>selectTab(tab.code)}><span>{completed.includes(tab.code)?'✓':active===tab.code?'●':'○'}</span>{tab.label}</button>)}</nav>
       <article className="cam-tab-content"><h3>{activeTab.label}</h3>{renderTab()}</article>
       {canEdit&&<GuardedAction type="button" className="accent cam-next" disabled={busy||quoteLoading} reason={busy?'An action is in progress.':'Wait for the EMI and fee calculation.'} onClick={saveAndNext}>{busy?'Saving…':'Save and go to next tab'}</GuardedAction>}
-    </section>}
-    {allDone?canEdit&&<GuardedAction type="button" className="accent cam-submit" disabled={busy||!readiness?.ready} reason={busy?'An action is in progress.':'Complete all required CAM tabs and readiness checks.'} onClick={submitCam}>{busy?'Submitting…':'Submit CAM'}</GuardedAction>:<GuardedAction type="button" className="secondary cam-pending" disabled={!readinessItems.length} reason={'Readiness is unavailable. Reload the case before continuing.'} onClick={()=>{const first=readinessItems.find(item=>!item.done);if(first){setExpanded(true);setActive(first.tab_code);}}}>{readinessItems.length===TABS.length?`${missingCount} tab${missingCount===1?'':'s'} pending · Go to first pending`:'Readiness unavailable · Retry case load'}</GuardedAction>}
+    </section>
+    {allDone?canEdit&&<GuardedAction type="button" className="accent cam-submit" disabled={busy||!readiness?.ready} reason={busy?'An action is in progress.':'Complete all required CAM tabs and readiness checks.'} onClick={submitCam}>{busy?'Submitting…':'Submit CAM'}</GuardedAction>:<GuardedAction type="button" className="secondary cam-pending" disabled={!readinessItems.length} reason={'Readiness is unavailable. Reload the case before continuing.'} onClick={()=>{const first=readinessItems.find(item=>!item.done);if(first){setActive(first.tab_code);}}}>{readinessItems.length===TABS.length?`${missingCount} tab${missingCount===1?'':'s'} pending · Go to first pending`:'Readiness unavailable · Retry case load'}</GuardedAction>}
     {currentStep&&data.assigned_analyst_id&&<p className="muted-copy">Assigned analyst: {data.assigned_analyst_name||'Assigned analyst'}</p>}
   </div>;
 }

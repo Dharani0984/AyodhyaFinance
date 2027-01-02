@@ -119,7 +119,7 @@ describe('CreditWorkspace loading errors',()=>{
     render(<CreditWorkspace request={request} applicationId={1} stage="Credit" step="Deviations"
       session={{employee_id:7,role_codes:['CREDIT_MANAGER']}}/>);
     expect(await screen.findByRole('heading',{name:'Deviations'})).toBeTruthy();
-    expect(screen.getByText('FOIR')).toBeTruthy();
+    expect(screen.getAllByText('FOIR').length).toBeGreaterThan(0);
     expect(screen.queryByRole('heading',{name:'Deviation approvals'})).toBeNull();
   });
 
@@ -154,7 +154,7 @@ it('shows pending approval to the analyst without a bypass button',async()=>{
       actual_value:2,policy_value:6,can_decide:false,eligible_approvers:[{id:8,name:'Credit Manager Two'}]}]}:{});
   render(<CreditWorkspace request={request} applicationId={1} stage="Credit" step="Deviations" session={{employee_id:7,role_codes:['CREDIT_ANALYST']}}/>);
   expect(await screen.findByText('PENDING')).toBeTruthy();
-  expect(screen.getByText(/Credit Manager Two/)).toBeTruthy();
+  expect(screen.getAllByText(/Credit Manager Two/).length).toBeGreaterThan(0);
   expect(screen.queryByRole('button',{name:'Approve'})).toBeNull();
   expect(screen.queryByRole('button',{name:'Complete & Continue'})).toBeNull();
 });
