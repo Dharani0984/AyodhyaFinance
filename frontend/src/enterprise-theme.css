@@ -763,3 +763,72 @@ body:has(.case-view-only-status) .feedback-stack{top:108px}
 .app-shell .application-detail-content .sanction-reference-workspace :is(.fixed-sanction-toolbar,.sanction-execution){gap:8px}
 @media(max-width:740px){.app-shell .application-detail-content :is(.cam-summary-grid,.credit-approval-terms),.app-shell .application-detail-content :is(.cam-workspace,.credit-workspace,.sanction-reference-workspace) .form-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:450px){.app-shell .application-detail-content :is(.cam-summary-grid,.credit-approval-terms),.app-shell .application-detail-content :is(.cam-workspace,.credit-workspace,.sanction-reference-workspace) .form-grid{grid-template-columns:minmax(0,1fr)}}
+
+/* Compact case header: reserve a real vertical rail for access/details buttons,
+   instead of allowing fixed-position controls to cover the stage tracker. */
+.app-shell .case-summary-tools{display:flex;flex-direction:column;align-items:center;justify-content:flex-start;gap:5px;align-self:start;min-width:38px;grid-column:3;grid-row:1}
+.app-shell :is(.case-summary-tools,.case-restricted-access-row) .case-info-trigger.case-view-only-status{position:relative;inset:auto;z-index:auto;width:32px;height:32px;min-height:32px;padding:0;border-radius:50%;box-shadow:none;flex:none}
+.app-shell :is(.case-summary-tools,.case-restricted-access-row) .case-view-only-status:is(:hover,:focus-visible) .case-view-only-preview{position:absolute;width:1px;height:1px;overflow:hidden;visibility:hidden}
+.app-shell .case-summary-tools .case-details-icon{width:32px;height:32px;min-height:32px;flex:none}
+.app-shell .case-summary-tools>button:focus-visible{outline-offset:2px}
+.case-restricted-access-row{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.app-shell .case-stage-utilities-vertical{display:contents}
+.app-shell .enterprise-horizontal.is-tracker .case-stage-utilities{grid-column:1/-1;display:flex;align-items:center;justify-content:flex-end;gap:6px 10px;min-width:0;max-width:100%;padding:2px 0;flex-wrap:wrap}
+.app-shell .enterprise-horizontal.is-tracker .case-stage-utilities .case-stage-current-position{flex:1 1 auto;min-width:0;max-width:100%;display:flex;justify-content:flex-end}
+.app-shell .enterprise-horizontal.is-tracker .case-stage-utilities .workflow-position{max-width:100%;min-width:0;flex-wrap:nowrap;justify-content:flex-start;overflow-x:auto;scrollbar-width:thin;scrollbar-color:var(--af-muted) var(--af-section)}
+.app-shell .case-stage-utilities .workflow-position :is(.workflow-position-current,.workflow-position-inspected,.workflow-position-actions){flex:none;display:flex;flex-wrap:nowrap;white-space:nowrap;align-items:center}
+.app-shell .case-stage-utilities :is(.case-stage-history,.case-return-action,.case-query-actions){flex:none;align-self:center}
+.app-shell .case-stage-utilities .case-stage-history,.app-shell .case-stage-utilities .case-return-action>button{white-space:nowrap;min-height:30px}
+.app-shell .case-stage-utilities .case-query-actions{display:flex;align-items:center;gap:6px;max-width:100%;flex-wrap:wrap}
+.app-shell .case-stage-utilities .case-query-actions :is(button.query-dialog-trigger,button.case-query-tab){display:inline-flex;align-items:center;gap:5px;white-space:nowrap;width:auto;min-height:30px;padding:4px 8px;border-radius:6px;font-size:12px;font-weight:600;background:var(--af-card);color:var(--af-action);border:1px solid var(--af-border);transition:none}
+.app-shell .case-stage-utilities .case-query-actions button.query-dialog-trigger{border-color:var(--af-action)}
+.app-shell .case-stage-utilities .case-query-actions button.query-dialog-trigger:not(:disabled):hover{background:var(--af-card);color:var(--af-action);border-color:var(--af-action)}
+.app-shell .enterprise-case-layout .application-detail-content .case-step-tabs{margin-bottom:4px}
+@media(max-width:1199px){.app-shell .case-summary-tools{grid-column:2;grid-row:1;justify-self:end}.app-shell .enterprise-horizontal.is-tracker .case-stage-utilities .case-stage-current-position{flex:1 1 100%;justify-content:flex-start}.app-shell .enterprise-horizontal.is-tracker .case-stage-utilities{gap:4px 8px}}
+@media(max-width:680px){.app-shell .enterprise-horizontal.is-tracker .case-stage-utilities{justify-content:flex-start}.app-shell .case-stage-utilities .workflow-position{max-width:100%}}
+
+/* One-line summaries are deliberately horizontally scrollable. Long IDs,
+   owner names and narrow viewports never overlap buttons or hide data. */
+.app-shell .application-detail-content :is(.cam-header,.credit-approval-title).credit-compact-ribbon{display:block;padding:4px 10px;background:var(--af-section)!important;min-width:0}
+.app-shell .application-detail-content .credit-ribbon-scroll{display:flex;flex-wrap:nowrap;align-items:center;gap:8px;width:100%;min-width:0;max-width:100%;overflow-x:auto;overflow-y:hidden;scrollbar-width:thin;scrollbar-color:var(--af-muted) var(--af-section);padding:3px 1px;box-sizing:border-box;white-space:nowrap}
+.app-shell .application-detail-content .credit-ribbon-scroll>*{flex:none}
+.app-shell .application-detail-content .credit-ribbon-scroll :is(h2,h3){font-size:16px;font-weight:600;margin:0;padding:0;white-space:nowrap}
+.app-shell .application-detail-content .credit-ribbon-meta{font-size:12px;color:var(--af-muted);white-space:nowrap;border-inline-start:1px solid var(--af-border);padding-inline-start:8px}
+.app-shell .application-detail-content .credit-ribbon-scroll .cam-header-actions{display:flex;flex-wrap:nowrap;align-items:center;gap:6px;min-width:max-content;margin-inline-start:auto}
+.app-shell .application-detail-content .credit-ribbon-scroll :is(button.case-info-trigger,a.cam-download){font-size:12px;font-weight:600;min-height:28px;padding:3px 7px;white-space:nowrap;align-items:center;flex:none}
+.app-shell .application-detail-content .credit-ribbon-scroll :is(.status-pill,.checklist-status){white-space:nowrap;flex:none}
+.app-shell .application-detail-content .credit-ribbon-scroll .credit-owner-banner{font-size:12px;font-weight:600;margin:0 0 0 auto;padding:3px 7px;border-radius:5px;white-space:nowrap;min-height:26px;display:flex;align-items:center;box-sizing:border-box}
+.app-shell .application-detail-content :is(.credit-ribbon-scroll,.credit-approval-popup-buttons):focus-visible{outline:2px solid var(--af-action);outline-offset:-2px}
+.app-shell .application-detail-content .cam-workspace{gap:5px}
+.app-shell .application-detail-content .cam-checklist{display:grid;gap:5px;min-width:0}
+.app-shell .application-detail-content .cam-checklist .cam-tabs{margin:0;padding:0;gap:4px}
+.app-shell .application-detail-content .cam-checklist .cam-tabs>button{min-height:33px;padding:4px 7px;border-radius:0;background:transparent;font-size:13px;gap:5px}
+.app-shell .application-detail-content .cam-checklist .cam-tabs>button.current{background:transparent;color:var(--af-action);border-bottom-color:var(--af-orange)}
+.app-shell .application-detail-content .cam-tab-content.enterprise-customer-card{padding:12px;gap:3px}
+.app-shell .application-detail-content .cam-tab-content.enterprise-customer-card>.section-title{margin:-12px -12px 2px;padding:8px 12px;border-radius:7px 7px 0 0}
+.app-shell .application-detail-content .cam-tab-content .cam-tab-fields{display:grid;gap:6px;min-width:0}
+.app-shell .application-detail-content .cam-tab-content .cam-tab-fields .cam-summary-grid{margin:0;gap:6px 12px}
+.app-shell .application-detail-content .cam-tab-content .cam-tab-fields :is(.cam-summary-grid strong,input:not([type=checkbox]),select){min-height:32px;height:32px;padding:5px 8px}
+.app-shell .application-detail-content .cam-tab-content .cam-tab-fields textarea{min-height:48px;resize:vertical}
+.app-shell .application-detail-content .cam-tab-content :is(input,textarea,select):disabled{background:var(--af-bg);color:var(--af-text);-webkit-text-fill-color:var(--af-text)}
+.app-shell .application-detail-content .cam-checklist>.cam-next{justify-self:start}
+.app-shell .application-detail-content .credit-step-state.enterprise-customer-card{padding:12px;gap:3px}
+.app-shell .application-detail-content .credit-step-state.enterprise-customer-card>.section-title{margin:-12px -12px 5px;padding:8px 12px}
+.app-shell .application-detail-content .credit-step-state .checklist-status{display:inline-flex;align-items:center;gap:4px}
+.app-shell .application-detail-content .credit-step-state .credit-deviations-history{margin:0;border:1px solid var(--af-border);border-radius:5px}
+.app-shell .application-detail-content .credit-step-state .credit-deviations-history table{table-layout:fixed;min-width:740px}
+.app-shell .application-detail-content .credit-step-state .credit-deviations-history :is(th,td){padding:7px 8px;text-align:left;overflow-wrap:anywhere}
+.app-shell .application-detail-content .credit-deviations-history th:nth-child(1){width:20%}
+.app-shell .application-detail-content .credit-deviations-history th:nth-child(2),.app-shell .application-detail-content .credit-deviations-history th:nth-child(3){width:13%}
+.app-shell .application-detail-content .credit-deviations-history th:nth-child(4){width:19%}
+.app-shell .application-detail-content .credit-deviations-history th:nth-child(5){width:23%}
+.app-shell .application-detail-content .credit-deviations-history th:nth-child(6){width:12%}
+.app-shell .application-detail-content .credit-step-state .credit-deviations-history tr:nth-child(even){background:var(--af-bg)}
+.app-shell .application-detail-content .credit-recommendation-fields .recommendation-remarks-field{grid-column:span 2}
+.app-shell .application-detail-content .credit-recommendation-fields :is(input,textarea):disabled{background:var(--af-bg);color:var(--af-text);-webkit-text-fill-color:var(--af-text);opacity:1}
+.app-shell .application-detail-content .credit-recommendation-fields textarea{min-height:48px}
+.app-shell .application-detail-content .credit-approval-navigation{padding:4px 10px}
+.app-shell .application-detail-content .credit-approval-navigation .credit-approval-popup-buttons{flex-wrap:nowrap;justify-content:flex-start;overflow-x:auto;overflow-y:hidden;scrollbar-width:thin;scrollbar-color:var(--af-muted) var(--af-section);padding:3px 1px;gap:6px}
+.app-shell .application-detail-content .credit-approval-popup-buttons>button{flex:none;white-space:nowrap;min-height:30px;font-size:12px;font-weight:600}
+@media(max-width:740px){.app-shell .application-detail-content .credit-recommendation-fields .recommendation-remarks-field{grid-column:span 1}}
+@media(max-width:450px){.app-shell .application-detail-content .credit-recommendation-fields .recommendation-remarks-field{grid-column:1/-1}}

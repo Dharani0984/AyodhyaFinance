@@ -87,15 +87,16 @@ export default function CreditApprovalWorkspace({request,applicationId,data,sess
   const tatDue=data?.current_approval_banner?.tat_due_at||data?.tat_due_at;
   const tatLeft=tatDue?(()=>{const ms=new Date(tatDue).getTime()-Date.now();if(ms<=0)return 'TAT breached';const hours=Math.floor(ms/3600000);return `${hours}h ${Math.floor((ms%3600000)/60000)}m left`;})():'TAT not configured';
   return <div className="credit-approval-workspace">
-    <section className="panel credit-approval-title">
-        <div><span className="eyebrow">CREDIT APPROVAL</span><h3>Credit Approval</h3><p>{data.application_number} · {data.product_name} · {money(amount??data.requested_amount)}{data.loan_number?.loan_number?` · Loan ${data.loan_number.loan_number}${data.loan_number.status==='VOID'?' (VOID)':''}`:''}</p>
-        <div className="credit-owner-banner">{current?`With: ${ROLE_LABEL[current.role_code]||current.role_code}, ${current.approver_name} since ${dateTime(current.started_at)} · ${tatLeft}`:'No approval is waiting right now'}</div>
-      </div><span className={'checklist-status '+(readOnly?'completed':'in_progress')}>{readOnly?(data.decision_locked_at||data.final_approval?'Done':'Read-only'):current?'Ready':'Not ready'}</span>
+    <section className="panel credit-approval-title credit-compact-ribbon" aria-label="Credit approval summary">
+      <div className="credit-ribbon-scroll" tabIndex={0} aria-label="Credit approval summary and status">
+        <h3>Credit Approval</h3>
+        <span className="credit-ribbon-meta">{data.application_number} · {data.product_name} · {money(amount??data.requested_amount)}{data.loan_number?.loan_number?` · Loan ${data.loan_number.loan_number}${data.loan_number.status==='VOID'?' (VOID)':''}`:''}</span>
+        <span className="credit-owner-banner">{current?`With: ${ROLE_LABEL[current.role_code]||current.role_code}, ${current.approver_name} since ${dateTime(current.started_at)} · ${tatLeft}`:'No approval is waiting right now'}</span>
+        <span className={'checklist-status '+(readOnly?'completed':'in_progress')}>{readOnly?(data.decision_locked_at||data.final_approval?'Done':'Read-only'):current?'Ready':'Not ready'}</span>
+      </div>
     </section>
-
     <section className="panel credit-approval-navigation" aria-label="Credit approval information">
-      <div className="section-title"><h3>Approval details</h3></div>
-      <div className="credit-approval-popup-buttons">
+      <div className="credit-approval-popup-buttons" tabIndex={0} aria-label="Approval detail actions">
         <CaseInfoPopup label={appraisal?`CAM version ${appraisal.version}`:'CAM version'} dialogClassName="case-wide-dialog">{appraisal?<section className="panel credit-approval-summary"><div className="section-title"><div><span className="eyebrow">PROPOSED TERMS</span><h3>CAM version {appraisal.version}</h3></div><a className="secondary credit-memo-link" href={`/api/los/credit/cases/${applicationId}/memo.pdf`} target="_blank" rel="noreferrer" download>Download CAM PDF</a></div><div className="credit-approval-terms"><span>Amount <b>{money(amount)}</b></span><span>Tenure <b>{tenure||'—'} months</b></span><span>Rate <b>{rate==null?'—':`${rate}% p.a.`}</b></span></div><h4>Deviations</h4>{(data.deviations||[]).length?<ul className="credit-approval-deviations">{data.deviations.map(item=><li key={item.id}><strong>{item.rule_code}</strong><span>Actual {String(item.actual_value)} · policy {String(item.policy_value)}</span><small>{item.status} · authority {ROLE_LABEL[item.approver_role]||item.approver_role}</small>{item.mitigant&&<p>{item.mitigant}</p>}</li>)}</ul>:<p className="empty">No deviations recorded.</p>}</section>:<p className="empty">No CAM version has been submitted.</p>}</CaseInfoPopup>
         <CaseInfoPopup label="Approved decision" dialogClassName="case-wide-dialog">{data.final_approval?.payload?<section className="panel credit-approval-summary"><span className="eyebrow">FROZEN CREDIT DECISION</span><h3>Approved decision</h3><div className="credit-approval-terms"><span>Validity <b>{data.final_approval.payload.validity_days} days</b></span><span>CAM version <b>{data.final_approval.payload.cam_version}</b></span><span>Loan number <b>{data.loan_number?.loan_number?`${data.loan_number.loan_number}${data.loan_number.status==='VOID'?' · VOID':''}`:'Being issued'}</b></span></div><h4>Sanction conditions</h4>{data.final_approval.payload.conditions?.length?<ul>{data.final_approval.payload.conditions.map((row,index)=><li key={index}>{row.description} · {row.condition_type} · {row.owner_role} · {row.due_stage}</li>)}</ul>:<p className="empty">No sanction conditions were added.</p>}</section>:<p className="empty">No approved decision has been recorded.</p>}</CaseInfoPopup>
         <CaseInfoPopup label="Credit Approval" dialogClassName="case-wide-dialog">
@@ -118,6 +119,7 @@ export default function CreditApprovalWorkspace({request,applicationId,data,sess
       {!canAct&&<p className="muted-copy">This case is read-only for your role. It is waiting for {ROLE_LABEL[current.role_code]||current.role_code}.</p>}
       {canAct&&!makerBlocked&&<><GuardedAction type="button" className="secondary" disabled={!!delegationOpenBlocker} reason={delegationOpenBlocker} onClick={openDelegation}>{showDelegation?'Close delegation':'Set a dated delegation'}</GuardedAction>{showDelegation&&<form className="credit-delegation-form" onSubmit={saveDelegation}><label>Delegate<select id="credit-approval-delegate" required value={delegateId} onChange={e=>setDelegateId(e.target.value)}><option value="">Choose an active {ROLE_LABEL[current.role_code]||current.role_code}</option>{delegates.map(person=><option key={person.id} value={person.id}>{person.full_name} · {person.employee_code}</option>)}</select></label><label>From<input required type="date" value={delegateFrom} onChange={e=>setDelegateFrom(e.target.value)}/></label><label>Through<input required type="date" min={delegateFrom} value={delegateTo} onChange={e=>setDelegateTo(e.target.value)}/></label><label>Reason<input id="credit-approval-delegation-reason" required minLength={5} value={delegateReason} onChange={e=>setDelegateReason(e.target.value)}/></label><GuardedAction className="accent" disabled={!!delegationBlocker} reason={delegationBlocker}>Save delegation</GuardedAction></form>}</>}
     </section>}
+    {readOnly&&(data.decision_locked_at||data.final_approval?<p className="success-banner">Credit decision is frozen. Loan number: {data.loan_number?.loan_number||'being issued'}.</p>:<p className="muted-copy">Credit Approval is read-only because this is not the active approval step.</p>)}
         </CaseInfoPopup>
         {canViewInbox&&<CaseInfoPopup label="Waiting for my approval" dialogClassName="case-wide-dialog"><section className="panel credit-approval-inbox">
       <div className="section-title"><div><span className="eyebrow">MY WORK</span><h3>Waiting for my approval</h3></div><button className="secondary" type="button" disabled={inboxLoading} onClick={loadInbox}>{inboxLoading?'Loading…':'Refresh'}</button></div>
@@ -126,6 +128,6 @@ export default function CreditApprovalWorkspace({request,applicationId,data,sess
     </section></CaseInfoPopup>}
       </div>
     </section>
-    {readOnly&&(data.decision_locked_at||data.final_approval?<p className="success-banner">Credit decision is frozen. Loan number: {data.loan_number?.loan_number||'being issued'}.</p>:<p className="muted-copy">Credit Approval is read-only because this is not the active approval step.</p>)}
+
   </div>;
 }

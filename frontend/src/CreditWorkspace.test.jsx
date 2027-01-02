@@ -261,3 +261,26 @@ it('does not display or submit a previous case draft when switching applications
   expect(screen.getByLabelText('Remarks').value).toBe('');
   expect(screen.getByRole('button',{name:'Send to Credit Approval'}).disabled).toBe(true);
 });
+
+
+it('presents completed deviations in labelled columns and read-only access in a popup',async()=>{
+  const request=vi.fn(async path=>path==='/los/credit/cases/1'?{...caseDetails,step:'Credit Approval',step_state:{Deviations:'Completed'},appraisals:[{version:1}],deviations:[{id:1,rule_code:'FOIR_MAX',status:'APPROVED',actual_value:60.54,policy_value:50,approver_role:'CREDIT_MANAGER',mitigant:'Reviewed'}]}:{deviation_reasons:[],rejection_reasons:[]});
+  render(<CreditWorkspace request={request} applicationId={1} stage="Credit" step="Deviations" session={{role_codes:['CREDIT_MANAGER']}}/>);
+  expect(await screen.findByRole('columnheader',{name:'Actual value'})).toBeTruthy();
+  expect(screen.getByRole('cell',{name:'60.54'})).toBeTruthy();
+  expect(screen.getByRole('cell',{name:'CREDIT MANAGER'})).toBeTruthy();
+  fireEvent.click(screen.getByRole('button',{name:'Read-only details'}));
+  expect(screen.getByRole('dialog',{name:'Deviations access'}).textContent).toContain('This step is complete and read-only.');
+  expect(screen.queryByRole('button',{name:'Approve'})).toBeNull();
+});
+
+it('uses Customer-style locked fields for completed Recommendation',async()=>{
+  const request=vi.fn(async path=>path==='/los/credit/cases/1'?{...caseDetails,step:'Credit Approval',step_state:{Recommendation:'Completed'},appraisals:[{version:1}],recommendation:{decision:'APPROVE',payload:{remarks:'Reviewed'}}}:{deviation_reasons:[],rejection_reasons:[]});
+  render(<CreditWorkspace request={request} applicationId={1} stage="Credit" step="Recommendation" session={{role_codes:['CREDIT_MANAGER']}}/>);
+  const decision=await screen.findByLabelText('Decision'),remarks=screen.getByLabelText('Remarks');
+  expect(decision.disabled).toBe(true);
+  expect(remarks.disabled).toBe(true);
+  expect(remarks.value).toBe('Reviewed');
+  expect(decision.closest('.section-fields')).toBe(remarks.closest('.section-fields'));
+  expect(screen.queryByRole('button',{name:'Send to Credit Approval'})).toBeNull();
+});

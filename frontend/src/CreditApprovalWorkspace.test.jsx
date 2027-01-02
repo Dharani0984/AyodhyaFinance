@@ -67,7 +67,9 @@ describe('CreditApprovalWorkspace',()=>{
       final_approval:{payload:{validity_days:30,cam_version:1,conditions:[]}}};
     render(<CreditApprovalWorkspace request={vi.fn().mockResolvedValue({items:[]})} applicationId={1} data={completed}
       session={{role_codes:['CREDIT_MANAGER'],employee_id:7}}/>);
-  openApproval();
+    expect(screen.queryByText('Credit decision is frozen. Loan number: AF2600123.')).toBeNull();
+    expect(screen.getByText(/Loan AF2600123/).closest('.credit-ribbon-scroll')).toBeTruthy();
+    openApproval();
     expect(await screen.findByText('Credit decision is frozen. Loan number: AF2600123.')).toBeTruthy();
     expect(screen.queryByRole('button',{name:'Approve'})).toBeNull();
     closePopup();

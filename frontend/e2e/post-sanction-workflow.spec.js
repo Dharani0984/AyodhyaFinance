@@ -68,7 +68,7 @@ for (const scenario of ['decision','postops','acceptance','fixed','mandate','cle
   await expect(page.getByLabel('Page breadcrumb')).toContainText('APP-DEMO-003');
   const workflowTabs=page.getByRole('navigation',{name:'Workflow step tabs'});
   await expect(workflowTabs.getByRole('button',{name:record.sub_stage,exact:true})).toBeVisible();
-  await expect(workflowTabs.getByRole('button',{name:'Raise query',exact:true})).toBeVisible();
+  await expect(page.locator('.case-stage-utilities').getByRole('button',{name:'Raise query',exact:true})).toBeVisible();
   await expect(page.getByRole('navigation',{name:'Application data tabs'})).toHaveCount(0);
   await expect(page.locator('.case-stage-flyout')).toHaveCount(0);
   if(scenario==='decision'){

@@ -1,6 +1,6 @@
 import CreditBlockerGuidance from './CreditBlockerGuidance.jsx';
 import CaseInfoPopup from './CaseInfoPopup.jsx';
-import {Eye} from 'lucide-react';
+import {Eye,ShieldCheck,CheckCircle2} from 'lucide-react';
 import React, {useEffect, useMemo, useState} from 'react';
 import {formatDate, formatIndianAmount} from './formatters';
 import CamWorkspace from './CamWorkspace.jsx';
@@ -142,7 +142,25 @@ function CreditCaseWorkspace({request, applicationId, stage, step, session, onUp
   if(!data)return <section className="panel credit-workspace" aria-live="polite"><h2>{step||'Credit workspace'}</h2>{loadError?<><p className="error-banner" role="alert">{loadError}</p><TechnicalErrorDetails failure={loadFailure}/><button type="button" className="secondary" disabled={loading} onClick={load}>{loading?'Retrying…':'Retry'}</button></>:<p>{loading?'Loading Credit details…':'Credit details are not available.'}</p>}</section>;
   if(stage==='Credit'&&!['CAM','CAM (Credit Appraisal Memo)','Credit Appraisal','Credit Approval'].includes(step)&&stepState&&stepState.state!=='Ready'){
     const title=step==='Deviation Review'?'Deviations':step;
-    return <div className="credit-workspace"><CreditStepHeader data={data} stage={stage} step={title} status={stepState.state}/><section className="panel credit-step-state" aria-label={`${title} status`}><h3>{stepState.state==='Not ready'?'Complete the earlier step first':stepState.state==='Skipped'?'No deviation review is needed':'Step complete'}</h3>{!priorStepBlocker&&<p>{stepState.message}</p>}{stepState.state==='Done'&&title==='Recommendation'&&data.recommendation&&<div className="form-grid"><label>Decision<input readOnly value={data.recommendation.decision||''}/></label><label className="field-wide">Remarks<textarea readOnly value={data.recommendation.payload?.remarks||''}/></label></div>}{stepState.state==='Done'&&title==='Deviations'&&(data.deviations||[]).map(item=><article key={item.id} className="credit-deviation"><strong>{item.rule_code}</strong><span>{item.status} · Actual {String(item.actual_value)} · Policy {String(item.policy_value)}</span><small>{item.approver_role}</small><p>{item.mitigant}</p></article>)}{['Deviations','Deviation Review'].includes(step)&&data.step==='Recommendation'&&<button className="accent" onClick={()=>onNavigateStep?.('Recommendation')}>Open Recommendation</button>}</section>{priorStepBlocker&&<CreditBlockerGuidance items={step==='Recommendation'&&deviationBlockers.length?deviationBlockers:[priorStepBlocker]} onNavigateStep={onNavigateStep}/>}</div>;
+    return <div className="credit-workspace">
+      <CreditStepHeader data={data} stage={stage} step={title} status={stepState.state}/>
+      <section className="panel entry enterprise-customer-card credit-step-state" aria-label={`${title} status`}>
+        <div className="section-title"><h2>{title==='Deviations'?<ShieldCheck size={19}/>:null}{title}</h2>
+          <div className="enterprise-customer-header-actions">
+            <span className={`checklist-status ${stepState.state==='Done'?'completed':'in_progress'}`}>{stepState.state==='Done'?<><CheckCircle2 size={14}/> Step complete</>:stepState.state}</span>
+            {stepState.state!=='Not ready'&&<CaseInfoPopup label="Read-only details" icon={Eye} title={`${title} access`}><p>{stepState.message}</p></CaseInfoPopup>}
+          </div>
+        </div>
+        {stepState.state==='Not ready'&&!priorStepBlocker&&<p>{stepState.message}</p>}
+        {stepState.state==='Skipped'&&<p>{stepState.message}</p>}
+        {stepState.state==='Done'&&title==='Recommendation'&&data.recommendation&&<div className="form-grid section-fields credit-recommendation-fields"><label>Decision<input disabled value={data.recommendation.decision||''}/></label><label className="recommendation-remarks-field">Remarks<textarea disabled rows={2} value={data.recommendation.payload?.remarks||''}/></label></div>}
+        {stepState.state==='Done'&&title==='Deviations'&&((data.deviations||[]).length?<div className="table-scroll credit-deviations-history" tabIndex={0} aria-label="Completed deviation details"><table><thead><tr><th>Rule</th><th>Actual value</th><th>Policy value</th><th>Approval authority</th><th>Remarks / mitigant</th><th>Status</th></tr></thead><tbody>{data.deviations.map(item=><tr key={item.id}><td>{item.rule_code}</td><td>{String(item.actual_value??'—')}</td><td>{String(item.policy_value??'—')}</td><td>{item.approver_role?.replaceAll('_',' ')||'—'}</td><td>{item.mitigant||'—'}</td><td><span className={`checklist-status ${item.status==='APPROVED'?'completed':'in_progress'}`}>{item.status?.replaceAll('_',' ')}</span></td></tr>)}</tbody></table></div>:<p className="muted-copy">{stepState.message}</p>)}
+        {stepState.state==='Done'&&title==='Recommendation'&&!data.recommendation&&<p className="muted-copy">{stepState.message}</p>}
+        {stepState.state==='Done'&&!['Recommendation','Deviations'].includes(title)&&<p className="muted-copy">{stepState.message}</p>}
+        {['Deviations','Deviation Review'].includes(step)&&data.step==='Recommendation'&&<button className="accent" onClick={()=>onNavigateStep?.('Recommendation')}>Open Recommendation</button>}
+      </section>
+      {priorStepBlocker&&<CreditBlockerGuidance items={step==='Recommendation'&&deviationBlockers.length?deviationBlockers:[priorStepBlocker]} onNavigateStep={onNavigateStep}/>}
+    </div>;
   }
   const isCamStep=['CAM','Credit Appraisal','CAM (Credit Appraisal Memo)'].includes(step);
   if(stage==='Credit'&&step==='Credit Approval'&&stepState?.state==='Not ready')return <div className="credit-workspace"><CreditStepHeader data={data} stage={stage} step={step} status="Not ready"/><section className="panel credit-step-state"><h3>Complete the earlier step first</h3>{!priorStepBlocker&&<p>{stepState.message}</p>}</section><CreditBlockerGuidance items={priorStepBlocker?[priorStepBlocker]:[]} onNavigateStep={onNavigateStep}/></div>;

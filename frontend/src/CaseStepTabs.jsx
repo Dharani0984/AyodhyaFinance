@@ -7,9 +7,13 @@ export default function CaseStepTabs({steps=[], activeLabel, onQuery, queryActiv
       {step.locked?<LockKeyhole size={15} aria-hidden="true"/>:step.status==='Completed'?<Check size={15} className="step-done" aria-hidden="true"/>: ['Rework','Needs Redo','Query Raised'].includes(step.status)?<AlertCircle size={15} aria-hidden="true"/>:null}
       <span>{step.label}</span>
     </button>)}
-    {(onQuery||raiseQuery)&&<div className="case-query-actions">
+    <CaseQueryActions onQuery={onQuery} queryActive={queryActive} queryCount={queryCount} raiseQuery={raiseQuery}/>
+  </nav>;
+}
+
+export function CaseQueryActions({onQuery,queryActive=false,queryCount,raiseQuery}){
+  return ((onQuery||raiseQuery)&&<div className="case-query-actions">
       {onQuery&&<button type="button" className="secondary case-query-tab" aria-label="Query history" aria-haspopup="dialog" aria-expanded={queryActive} onClick={onQuery}><MessageSquare size={16} aria-hidden="true"/>Query history{queryCount>0&&<span className="case-query-count">{queryCount}</span>}</button>}
       {raiseQuery}
-    </div>}
-  </nav>;
+    </div>);
 }

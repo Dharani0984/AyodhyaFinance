@@ -328,7 +328,7 @@ test('Raise query opens the form directly and history is only available after a 
     }
     return route.fulfill({contentType:'application/json',body:JSON.stringify(rows)});
   });
-  const workflow=page.getByRole('navigation',{name:'Workflow step tabs'});
+  const workflow=page.locator('.case-stage-utilities');
   const trigger=workflow.getByRole('button',{name:'Raise query',exact:true});
   const queryAction=workflow.getByRole('button',{name:'Query history',exact:true});
   const borrower=page.getByRole('navigation',{name:'Application data tabs'}).getByRole('button',{name:'Borrower',exact:true});

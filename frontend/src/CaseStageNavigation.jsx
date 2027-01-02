@@ -26,7 +26,7 @@ function ReturnCaseDialog({children, onCancel, busy, triggerRef}) {
   </dialog>;
 }
 
-export default function CaseStageNavigation({items = [], activeId, permissions = [], employeeKey = 'guest', horizontal = false, position, canReturn = false, onReturn}) {
+export default function CaseStageNavigation({items = [], activeId, permissions = [], employeeKey = 'guest', horizontal = false, position, actions, canReturn = false, onReturn}) {
   const storageKey = `ayodhya-case-stage-panel:${employeeKey}`;
   const [collapsed, setCollapsed] = useState(() => safeRead(storageKey, horizontal || stageNavigationDefaultCollapsed()));
   const [narrowViewport, setNarrowViewport] = useState(() => typeof window !== 'undefined' && window.innerWidth <= 1024);
@@ -116,6 +116,7 @@ export default function CaseStageNavigation({items = [], activeId, permissions =
         </div>;
       })}
     </nav> : <AccordionSidebar items={items} ariaLabel="Case workflow stages" defaultOpenId={visible.find(item => item.status === 'current')?.id} activeId={activeId} permissions={permissions} className="case-workflow-accordion" onToggleCollapsed={modeToggle} collapsed={false}/>}
+    <div className={horizontal?"case-stage-utilities":"case-stage-utilities-vertical"}>
     {horizontal&&position&&<div className="case-stage-current-position">{position}</div>}
     {(narrowViewport||horizontal&&trackerMode)&&historyItem&&<button type="button" className="case-stage-history text-button" aria-current={!historyItem.dialog&&historyItem.active?'page':undefined} aria-haspopup={historyItem.dialog?'dialog':undefined} aria-expanded={historyItem.dialog?Boolean(historyItem.active):undefined} onClick={()=>{if(historyItem.onSelect?.()!==false)setFlyoutId(null);}}><History size={15} aria-hidden="true"/>{historyItem.label}</button>}
     {canReturn&&<><div className="case-return-action" ref={returnTriggerRef}>
@@ -136,6 +137,8 @@ export default function CaseStageNavigation({items = [], activeId, permissions =
         </form>
       </ReturnCaseDialog>}
     </>}
+    {horizontal&&actions}
+    </div>
     <div className="case-stage-compact-summary" aria-live="polite">{activeStage?.label}{activeStep ? ` · ${activeStep.label}` : ''}</div>
   </aside>;
 }

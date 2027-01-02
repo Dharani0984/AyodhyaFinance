@@ -101,3 +101,12 @@ describe('CaseStageNavigation',()=>{
     expect(activeLabelContrast()).toBeGreaterThanOrEqual(4.5);
   });
 });
+
+
+it('places case actions after history and return within the horizontal utility row',()=>{
+  render(<CaseStageNavigation horizontal items={[...items,{id:'application-history',label:'Application history',onSelect:vi.fn()}]} position={<span>Current workflow step</span>} canReturn onReturn={vi.fn()} actions={<button>Raise query</button>}/>);
+  const rail=document.querySelector('.case-stage-utilities');
+  expect(rail.contains(screen.getByRole('button',{name:'Application history'}))).toBe(true);
+  expect(rail.contains(screen.getByRole('button',{name:'Return to an earlier step'}))).toBe(true);
+  expect(rail.lastElementChild.textContent).toBe('Raise query');
+});

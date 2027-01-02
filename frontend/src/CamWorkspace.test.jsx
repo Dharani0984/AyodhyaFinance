@@ -243,7 +243,12 @@ describe('CAM tab checklist',()=>{
     expect(screen.queryByRole('button',{name:'View details'})).toBeNull();
     expect(screen.getByRole('navigation',{name:'CAM checklist'})).toBeTruthy();
     expect(screen.queryByRole('button',{name:'Save and go to next tab'})).toBeNull();
-    expect(screen.getByRole('link',{name:/Download submitted CAM/})).toBeTruthy();
+    expect(screen.getByRole('link',{name:/Download submitted CAM/}).closest('.credit-ribbon-scroll')).toBeTruthy();
+    expect(screen.queryByText('This submitted CAM is read-only history.')).toBeNull();
+    fireEvent.click(screen.getByRole('button',{name:'Read-only CAM'}));
+    expect(screen.getByRole('dialog',{name:'CAM access'}).textContent).toContain('This submitted CAM is read-only history.');
+    fireEvent.click(screen.getByRole('button',{name:'Close details'}));
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 
   it('fails closed when readiness is empty',()=>{
