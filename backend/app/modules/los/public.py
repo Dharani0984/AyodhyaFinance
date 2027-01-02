@@ -126,6 +126,7 @@ def load_document_context(application_id, user_id):
         elected_plan_document_fields,
         get_application_election,
     )
+    from app.modules.los.services.agreement_prefill import agreement_prefill
     from app.modules.los.services.post_sanction_rules import sanction_fee_is_locked
     from app.modules.product_policy.public import (
         calculate_schedule,
@@ -258,6 +259,12 @@ def load_document_context(application_id, user_id):
             "annual_interest_rate": approved_rate, "emi": schedule.get("emi")},
         "fee_breakup": fee, "schedule": schedule, "branch": {"name": record.get("branch_name")},
         "product": {"name": record.get("product_name")}}
+    fee_locked = sanction_fee_is_locked(fee, sanction, product_fields)
+    values["agreement"] = agreement_prefill(
+        borrower=borrower, parties_payload=parties_payload, co_borrower=co_borrower,
+        guarantor=guarantor, product_configuration=product_configuration, fee=fee,
+        fee_locked=fee_locked, insurance=insurance_values,
+    )
     source_hashes = {"case_data_revision": current_revision(application_id),"application": str(record.get("updated_at") or ""), "credit_decision": str(decision["id"] if decision else ""),
         "fee_snapshot": str(fee.get("total_fees", "")), "schedule_apr": str(schedule.get("apr_pct", ""))}
     context = {"case_stage": record.get("stage"), "case_sub_stage": record.get("sub_stage"),
@@ -265,7 +272,7 @@ def load_document_context(application_id, user_id):
         "approved_credit": {"amount": approved_amount, "tenure_months": approved_tenure,
             "annual_interest_rate": approved_rate, "emi": schedule.get("emi")},
         "locked_fee_breakup": fee, "approved_fee_breakup": product_fields.get("sanction_fee_breakup") or fee,
-        "fee_breakup_locked": sanction_fee_is_locked(fee, sanction, product_fields),
+        "fee_breakup_locked": fee_locked,
         "schedule": schedule, "kyc": kyc, "product": product, "product_code": record["product_code"],
         "sub_product_code": record.get("sub_product_code") or "STANDARD",
         "execution_state": execution_state, "borrower_age": borrower_age,

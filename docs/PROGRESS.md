@@ -2695,3 +2695,22 @@ code-base blobs were verified against the development branch before publishing.
 - Full regression: backend 561 passed (8 subtests); full Playwright 60 passed,
   4 skipped (live MySQL fixtures). Ruff full baseline reports 614 findings;
   undefined-name check passes. No new Python code in this UI-only change.
+
+### 02 January 2027 — LD-14 case-context prefill
+
+- Existing LD-14 draft references 38 fields: 13 already exposed, nine
+  additional mappings now supported (some conditional on valid saved data),
+  and 16 legal/operational mapping decisions still open. Added source
+  diagnostics and kept blank/unverified values blocked. No schema change,
+  approval bypass, case write, signed-document replacement or release asset.
+- Backend 586 passed, 8 subtests passed (28 warnings); focused case-context
+  and prefill tests 30 passed. Frontend 344 passed, build passed (existing
+  bundle-size warning). Playwright 60 passed, 4 live-MySQL tests skipped;
+  1366/1536/1920 and narrower viewport fixture checks included. First browser
+  attempt could not launch the installed system wrapper; successful rerun
+  used a working Chromium binary.
+- Ruff new modules pass; changed existing modules have only the same two
+  pre-existing findings, and full undefined-name check passes. Full repository
+  Ruff 0.17.7 reports 619 existing findings. Windows/MySQL, final reviewed
+  fixed-format release installation and live vendor signing/payout remain
+  unverified. No UAT or production deployment.

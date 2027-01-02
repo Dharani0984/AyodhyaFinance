@@ -924,3 +924,15 @@ specific reason without consuming a separate section. No authorization,
 workflow state, fee snapshot or signed-document data is changed. Browser
 regression exercises compact navigation, history and return controls at
 mobile and desktop viewport sizes.
+
+### LD-14 mapping follow-up (02 January 2027)
+
+- Fixed missing case-context mappings for nine agreement placeholders, including
+  explicit optional-party absence, recorded insurance choice and a validated
+  locked processing fee. Added source provenance and tests for missing fields.
+- The remaining legal/operational values and conditional clause wording still
+  require confirmed sources (see SPEC). Existing review-only source and the
+  final company-approved combined release are distinct; no customer-example
+  data or legal source file is included here. Missing-source issuance and
+  unresolved fields continue to block generation. Live Windows/MySQL and
+  provider signing/payout remain unverified.

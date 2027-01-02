@@ -11,6 +11,15 @@ def _present(value):
 
 
 _KNOWN_SOURCES = {
+    "agreement.borrower_and_co_borrower_names": ("los.application_sections", "borrower and saved co-applicants; explicit absence checked"),
+    "agreement.co_borrower_names": ("los.application_sections", "co_applicants_guarantors / legacy co_borrower"),
+    "agreement.guarantor_names": ("los.application_sections", "co_applicants_guarantors / legacy guarantor"),
+    "agreement.company_signatory_name": ("los.product_versions", "case product configuration.company_authorized_signatory.name"),
+    "agreement.company_signatory_designation": ("los.product_versions", "case product configuration.company_authorized_signatory.designation"),
+    "agreement.processing_fee_including_gst": ("locked sanction fee snapshot", "charges[PROCESSING_FEE].total; validated against base + GST"),
+    "agreement.credit_life_cover": ("insurance.elections", "explicit elected or declined choice"),
+    "agreement.insurance_premium_display": ("insurance.elections + insurance.plans", "elected approved plan premium or expressly declined"),
+    "agreement.insurance_payment_basis": ("insurance.elections", "not applicable only for expressly declined insurance"),
     "application.loan_account_number": ("los.loan_numbers", "application_id -> loan_number"),
     "application.application_number": ("los.application_details", "id -> application_number"),
     "application.purpose": ("los.loan_requirement", "application_id -> purpose"),

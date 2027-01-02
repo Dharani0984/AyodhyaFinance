@@ -1868,3 +1868,23 @@ Sanction/Post-Ops/QC/Disbursal step, retain the exact reason in the existing
 Step details indicator (hover, keyboard focus, or click/tap for a dialog),
 not a separate content panel. The case-level view-only eye, query blockers,
 terminal-case notice and all existing permissions remain unchanged.
+
+### LD-14 database field mapping (02 January 2027)
+
+The fixed Personal/Employee Loan release may reference `agreement.*` in
+addition to the existing case context. Borrower and explicitly saved party
+names, the configured company signatory name/designation, a single consistent
+locked processing-fee row (including GST), and the recorded insurance choice
+and approved-plan premium are read from the existing records. An explicit
+zero-premium opt-out permits a not-applicable payment basis. A pending signing
+election may be printed for customer review; this does not establish consent,
+coverage, or signature completion. Missing, conflicting or invalid values
+remain unresolved. No new master or editable case override is introduced.
+
+The remaining LD-14 legal/operational field mappings need reviewed sources:
+execution particulars, borrower/co-borrower legal clause variants, disbursement
+bank details, EMI due-date rule and repayment mode, fixed/floating interest
+basis, IRR and total repayable definitions, cooling-off and penal rates,
+grievance contact, jurisdiction, and opted-in insurance payment basis.
+These must not be inferred from a filled example. All release approval,
+readiness, snapshot, consent and signing checks are unchanged.
