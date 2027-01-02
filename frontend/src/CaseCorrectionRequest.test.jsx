@@ -50,3 +50,14 @@ it('preselects the section-specific correction including document evidence',()=>
   render(<CaseCorrectionRequest canRequest initialSection="customer_documents" onSubmit={vi.fn()} onSuccess={vi.fn()} onClose={vi.fn()}/>);
   expect(screen.getByLabelText('Application data section').value).toBe('customer_documents');
 });
+
+it('starts direct editing with the selected section and reason instead of submitting an immediate stage move',async()=>{
+  const draft=vi.fn().mockImplementation(payload=>Promise.resolve(payload));
+  const onSuccess=vi.fn();
+  render(<CaseCorrectionRequest direct canRequest initialSection="bank_accounts" onSubmit={draft} onSuccess={onSuccess} onClose={vi.fn()}/>);
+  fireEvent.change(screen.getByLabelText('Reason for requesting change'),{target:{value:'Add missing bank account'}});
+  fireEvent.change(screen.getByLabelText('Customer OTP'),{target:{value:'123456'}});
+  fireEvent.click(screen.getByRole('button',{name:'Verify OTP & continue'}));
+  await waitFor(()=>expect(onSuccess).toHaveBeenCalledWith({section_code:'bank_accounts',reason:'Add missing bank account',customer_otp:'123456'}));
+  expect(screen.getByText(/Nothing changes until you save/)).toBeTruthy();
+});

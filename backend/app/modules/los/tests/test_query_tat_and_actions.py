@@ -152,3 +152,63 @@ def test_document_correction_requests_reuse_kyc_and_credit_rework():
     assert {"kyc", "cam", "credit", "documents", "qc"} <= set(deps)
     for stage in ("Sanction", "Post-Ops", "QC", "Disbursal"):
         assert route_for("customer_documents", stage, deps, request_only=True) == ("Pre-Ops", "Document Scrutiny")
+
+
+def test_direct_corrections_are_assigned_stage_role_only():
+    from app.modules.los.services.case_data_rework import direct_correction_access, DIRECT_CORRECTION_ROLES
+    for stage, roles in DIRECT_CORRECTION_ROLES.items():
+        record = {"stage": stage, "status": "In Progress", "assignee_user_id": 7}
+        assert direct_correction_access("bank_accounts", record, roles, 7)[0]
+        assert direct_correction_access("customer_documents", record, roles, 7)[0]
+        assert not direct_correction_access("bank_accounts", record, roles, 8)[0]
+        assert not direct_correction_access("bank_accounts", record, {"SUPER_ADMIN"}, 7)[0]
+        assert not direct_correction_access("qc", record, roles, 7)[0]
+        assert not direct_correction_access("bank_accounts", {**record, "status": "Disbursed"}, roles, 7)[0]
+
+
+def test_direct_correction_api_denies_missing_otp_before_any_write(monkeypatch):
+    import pytest
+    from fastapi import HTTPException
+    api = isolated_case_api(monkeypatch)
+    monkeypatch.setenv("ENVIRONMENT", "development")
+    monkeypatch.setenv("CUSTOMER_EDIT_TEST_OTP", "123456")
+    record = {"id": 1, "stage": "Sanction", "sub_stage": "Customer Acceptance",
+        "status": "In Progress", "assignee_user_id": 7, "sections": {}, "credit_terms_locked": True}
+    monkeypatch.setattr(api, "case_detail", lambda *args: record)
+    monkeypatch.setattr(api, "role_codes", lambda *args: {"SANCTION"})
+    monkeypatch.setattr(api, "branch_access", lambda *args: {"code": "SANCTION"})
+    monkeypatch.setattr(api, "database", lambda *args: pytest.fail("Must not write before OTP validation"))
+    for otp in (None, "000000"):
+        data = api.ApplicationSectionInput(payload={"bank_accounts_json": "[{}]"}, change_reason="Add account",
+            correction_intent=True, customer_otp=otp)
+        with pytest.raises(HTTPException) as exc:
+            api.save_application_section(1, "CASE", "employment_income", data, 7)
+        assert exc.value.status_code == 422
+    data = api.ApplicationSectionInput(payload={"bank_accounts_json": "[{}]"}, change_reason="Add account",
+        correction_intent=True, customer_otp="123456")
+    with pytest.raises(HTTPException) as exc:
+        api.save_application_section(1, "CASE", "employment_income", data, 8)
+    assert exc.value.status_code == 403
+
+
+def test_direct_correction_verifies_before_edit_without_moving_case(monkeypatch):
+    import pytest
+    from fastapi import HTTPException
+    api = isolated_case_api(monkeypatch)
+    monkeypatch.setenv("ENVIRONMENT", "development")
+    monkeypatch.setenv("CUSTOMER_EDIT_TEST_OTP", "123456")
+    record = {"id": 1, "stage": "Sanction", "sub_stage": "Customer Acceptance",
+              "status": "In Progress", "assignee_user_id": 7}
+    monkeypatch.setattr(api, "case_detail", lambda *args: record)
+    monkeypatch.setattr(api, "role_codes", lambda *args: {"SANCTION"})
+    monkeypatch.setattr(api, "branch_access", lambda *args: {"code": "SANCTION"})
+    monkeypatch.setattr(api, "database", lambda *args: pytest.fail("Verification must never mutate the case"))
+    data = api.DirectChangeVerification(section_code="bank_accounts", reason="Add account", customer_otp="123456")
+    assert api.verify_case_data_change(1, "CASE", data, 7) == {"verified": True}
+    assert record["stage"] == "Sanction"
+    with pytest.raises(HTTPException) as exc:
+        api.verify_case_data_change(1, "CASE", data.model_copy(update={"customer_otp": "000000"}), 7)
+    assert exc.value.status_code == 422
+    with pytest.raises(HTTPException) as exc:
+        api.verify_case_data_change(1, "CASE", data, 8)
+    assert exc.value.status_code == 403

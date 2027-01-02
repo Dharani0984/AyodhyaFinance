@@ -22,6 +22,8 @@ REQUEST_SECTIONS = {**DATA_SECTIONS, "customer_documents": "Documents"}
 CREDIT_ROLES = {"CREDIT", "CREDIT_ANALYST", "CREDIT_MANAGER", "REGIONAL_CREDIT", "CHIEF_CREDIT_OFFICER"}
 STAGE_ROLES = {"Credit": CREDIT_ROLES, "Application": {"SM", "BM"}, "Pre-Ops": {"PREOPS", "OPS"},
                "Post-Ops": {"POSTOPS"}}
+DIRECT_CORRECTION_ROLES = {"Pre-Sanction": {"PRESANCTION"}, "Sanction": {"SANCTION"},
+                           "Post-Ops": {"POSTOPS"}, "QC": {"QC"}, "Disbursal": {"DISBURSEMENT"}}
 CLOSED = {"Completed", "Disbursed", "Paid", "Rejected", "Cancelled", "Declined", "Lapsed", "Expired"}
 ORDER = ("Application", "Pre-Ops", "Credit", "Pre-Sanction", "Sanction", "Post-Ops", "QC", "Disbursal")
 LABELS = {"kyc": "KYC and screening", "cam": "CAM and eligibility", "credit": "Credit approval",
@@ -64,6 +66,15 @@ def edit_access(code, record, roles, actor):
             return False, "The current assigned officer must edit this case."
     if code == "loan_details" and record.get("credit_terms_locked"):
         return False, "Loan terms are locked after Credit approval. Request a Credit reappraisal."
+    return True, ""
+
+
+def direct_correction_access(code, record, roles, actor):
+    if code not in REQUEST_SECTIONS or record.get("status") in CLOSED:
+        return False, "This section or case is read-only."
+    allowed = DIRECT_CORRECTION_ROLES.get(record.get("stage"), set())
+    if not allowed.intersection(roles) or record.get("assignee_user_id") != actor:
+        return False, "Only the current assigned stage officer can make an OTP-verified correction."
     return True, ""
 
 
@@ -262,7 +273,7 @@ def _return(connection, app_id, current, target, actor, reason, stamp):
     return {"stage": stage, "step": step, "from_stage": current["stage"], "entered_at": stamp}
 
 
-def record_change(connection, app_id, current, code, before, after, reason, actor, *, request_only=False):
+def record_change(connection, app_id, current, code, before, after, reason, actor, *, request_only=False, direct_correction=False):
     fields = ["loan_terms" if code == "loan_details" else code] if request_only else changed_fields(before, after)
     if not fields:
         return None
@@ -273,7 +284,7 @@ def record_change(connection, app_id, current, code, before, after, reason, acto
         raise HTTPException(422, {"message": "Enter the reason for changing case data.",
             "field_errors": [{"field": "change_reason", "message": "Enter 3 to 500 characters."}]})
     deps = dependencies(code, fields)
-    target = route_for(code, current["stage"], deps, request_only)
+    target = route_for(code, current["stage"], deps, request_only or direct_correction)
     if target and target[0] in {"Pre-Ops", "Credit"}:
         deps = [key for key in LABELS if key in set(deps) | CREDIT_DEPS]
     stamp = _stamp()

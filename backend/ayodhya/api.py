@@ -1329,6 +1329,7 @@ def deviation_decision(application_id):
 class ApplicationSectionInput(BaseModel):
     customer_otp: str | None = Field(default=None, max_length=6, repr=False)
     change_reason: str | None = None
+    correction_intent: bool = False
     payload: dict[str, object]
     completion_status: str = Field(default="DRAFT", pattern="^(DRAFT|COMPLETE)$")
 
@@ -1349,11 +1350,14 @@ def save_application_section(branch: int, number: str, section_code: str,
     record = case_detail(branch, number, user)
     custom_field = custom_application_field(record, section_code) if section_code.startswith("custom_") else None
     application_data = section_code in rework.DATA_SECTIONS
+    direct = data.correction_intent
+    if direct and not application_data:
+        raise HTTPException(422, "Only application data can be corrected using this action.")
     if application_data:
-        allowed, reason = rework.edit_access(section_code, record, role_codes(user, branch), user)
+        allowed, reason = (rework.direct_correction_access if direct else rework.edit_access)(section_code, record, role_codes(user, branch), user)
         if not allowed:
             raise HTTPException(403, reason)
-        assignment = branch_access(user, branch, rework.STAGE_ROLES[record["stage"]])
+        assignment = branch_access(user, branch, (rework.DIRECT_CORRECTION_ROLES if direct else rework.STAGE_ROLES)[record["stage"]])
     elif section_code.startswith("custom_"):
         if custom_field is None:
             raise HTTPException(404, "Custom workflow section is not assigned to this stage")
@@ -1375,10 +1379,20 @@ def save_application_section(branch: int, number: str, section_code: str,
         raise HTTPException(422, "OTP must not be included in application data.")
     previous_payload = record["sections"].get(section_code, {})
     payload = {**previous_payload, **data.payload} if application_data else dict(data.payload)
+    if application_data and not direct and record["stage"] in rework.DIRECT_CORRECTION_ROLES and rework.changed_fields(previous_payload, payload):
+        raise HTTPException(409, "Use Request change and verify customer OTP to correct application data.")
     if application_data:
         customer_edit_otp.require_correction_otp(record["stage"], section_code, previous_payload, payload, data.customer_otp,
-            required=bool(record.get("customer_edit_otp_required")))
-    if application_data and record["credit_terms_locked"] and set(rework.changed_fields(previous_payload, payload)).intersection(rework.TERM_FIELDS):
+            required=direct or bool(record.get("customer_edit_otp_required")))
+    if direct:
+        if not 3 <= len(str(data.change_reason or "").strip()) <= 500:
+            raise HTTPException(422, "Enter the reason for correcting case data.")
+        changed = set(rework.changed_fields(previous_payload, payload))
+        if not changed:
+            raise HTTPException(422, "Change at least one field before saving the correction.")
+        if changed.intersection(rework.TERM_FIELDS - {"requested_amount", "tenure_months", "repayment_frequency"}):
+            raise HTTPException(409, "Approved terms cannot be overwritten. Correct requested terms and obtain fresh Credit approval.")
+    if application_data and not direct and record["credit_terms_locked"] and set(rework.changed_fields(previous_payload, payload)).intersection(rework.TERM_FIELDS):
         raise HTTPException(409, "Loan terms are locked after Credit approval. Request a Credit reappraisal.")
     if data.completion_status == "COMPLETE":
         required_rule = ({"mandatory_fields": [field["key"] for field in custom_field[1].get("fields", []) if field.get("required")]}
@@ -1511,11 +1525,11 @@ def save_application_section(branch: int, number: str, section_code: str,
                 sections.c.section_code == section_code).with_for_update()).scalar_one_or_none() or {}
             if stored != previous_payload:
                 raise HTTPException(409, "This section changed. Refresh before saving.")
-            if rework.credit_terms_locked(connection, record["id"]) and (locked["stage"] == "Credit" or section_code == "loan_details" or set(rework.changed_fields(stored, payload)).intersection(rework.TERM_FIELDS)):
+            if not direct and rework.credit_terms_locked(connection, record["id"]) and (locked["stage"] == "Credit" or section_code == "loan_details" or set(rework.changed_fields(stored, payload)).intersection(rework.TERM_FIELDS)):
                 raise HTTPException(409, "Loan terms are locked after Credit approval. Request a Credit reappraisal.")
             customer_edit_otp.require_correction_otp(locked["stage"], section_code, stored, payload, data.customer_otp,
-                required=rework.credit_terms_locked(connection, record["id"]) or rework.has_correction_request(connection, record["id"]))
-            routed = rework.record_change(connection, record["id"], locked, section_code, stored, payload, data.change_reason, user)
+                required=direct or rework.credit_terms_locked(connection, record["id"]) or rework.has_correction_request(connection, record["id"]))
+            routed = rework.record_change(connection, record["id"], locked, section_code, stored, payload, data.change_reason, user, direct_correction=direct)
         if loan_update:
             requirement_table, values = loan_update
             connection.execute(requirement_table.update().where(
@@ -1527,6 +1541,9 @@ def save_application_section(branch: int, number: str, section_code: str,
                 requirements.c.application_id == record["id"]
             )).scalar_one() or {}
             field_updates = payload if section_code == "product_details" else product_field_values
+            if direct:
+                field_updates = {k: v for k, v in field_updates.items() if k not in
+                    rework.TERM_FIELDS - {"requested_amount", "tenure_months", "repayment_frequency"}}
             connection.execute(requirements.update().where(
                 requirements.c.application_id == record["id"]
             ).values(product_fields={**existing, **field_updates}))
@@ -1585,6 +1602,26 @@ class DataChangeRequest(BaseModel):
     reason: str = Field(min_length=3, max_length=500)
 
 
+class DirectChangeVerification(DataChangeRequest):
+    customer_otp: str | None = Field(default=None, max_length=6, repr=False)
+
+
+@app.post("/api/branches/{branch}/cases/{number}/data-change-verify")
+def verify_case_data_change(branch: int, number: str, data: DirectChangeVerification, user: Actor):
+    record = case_detail(branch, number, user)
+    allowed, reason = rework.direct_correction_access(data.section_code, record, role_codes(user, branch), user)
+    if not allowed:
+        raise HTTPException(403, reason)
+    branch_access(user, branch, rework.DIRECT_CORRECTION_ROLES[record["stage"]])
+    if not 3 <= len(str(data.reason or "").strip()) <= 500:
+        raise HTTPException(422, "Enter a reason for correcting application data.")
+    # Verify before revealing editable fields. Saves repeat server verification
+    # and authorization under the case lock; this endpoint does not mutate data.
+    customer_edit_otp.require_correction_otp(record["stage"], data.section_code,
+        {}, {"correction": True}, data.customer_otp, required=True)
+    return {"verified": True}
+
+
 @app.post("/api/branches/{branch}/cases/{number}/data-change-request")
 def request_case_data_change(branch: int, number: str, data: DataChangeRequest, user: Actor):
     record = case_detail(branch, number, user)
@@ -1594,6 +1631,8 @@ def request_case_data_change(branch: int, number: str, data: DataChangeRequest, 
         current = rework.lock_case(connection, record["id"], record["stage"])
         if current.get("assignee_user_id") != user:
             raise HTTPException(403, "Only the current assigned officer can request a correction.")
+        if current["stage"] in rework.DIRECT_CORRECTION_ROLES:
+            raise HTTPException(409, "Open Request change, edit the section and verify customer OTP before saving.")
         if current["stage"] == "Application":
             raise HTTPException(409, "Edit the application directly in this stage.")
         if current["stage"] not in rework.ORDER:
@@ -1629,7 +1668,8 @@ async def upload_application_document(branch: int, number: str, user: Actor,
                                       category: str = Form(...), stage: str = Form(...),
                                       sub_stage: str = Form(...),
                                       file: UploadFile = File(...), party_reference: str | None = Form(None),
-                                      change_reason: str | None = Form(None), customer_otp: str | None = Form(None)):
+                                      change_reason: str | None = Form(None), customer_otp: str | None = Form(None),
+                                      correction_intent: bool = Form(False)):
     record = case_detail(branch, number, user)
     payload = (record.get("sections") or {}).get("co_applicants_guarantors")
     reference = validate_document_party(party_reference, payload) if isinstance(party_reference, str) else None
@@ -1642,8 +1682,21 @@ async def upload_application_document(branch: int, number: str, user: Actor,
         raise HTTPException(422, "Sub-stage does not belong to the selected stage")
     if stage not in DOCUMENT_SUBSTAGES and sub_stage not in workflow_stage_config(stage)["sub_stages"]:
         raise HTTPException(422, "Sub-stage does not belong to the selected stage")
+    direct = correction_intent is True
     credit_evidence = record.get("stage") == "Credit"
-    if credit_evidence:
+    if not direct and record.get("stage") in rework.DIRECT_CORRECTION_ROLES and stage in {"Application", "Pre-Ops", "Credit", "PSR", "Guarantor"}:
+        raise HTTPException(409, "Use Request change and verify customer OTP to correct application evidence.")
+    if direct:
+        allowed, reason = rework.direct_correction_access("customer_documents", record, role_codes(user, branch), user)
+        if not allowed:
+            raise HTTPException(403, reason)
+        branch_access(user, branch, rework.DIRECT_CORRECTION_ROLES[record["stage"]])
+        if stage not in {"Application", "Pre-Ops", "Credit", "PSR", "Guarantor"}:
+            raise HTTPException(422, "Choose an original application evidence stage for correction.")
+        if not 3 <= len(str(change_reason or "").strip()) <= 500:
+            raise HTTPException(422, "Enter the reason for correcting evidence.")
+        customer_edit_otp.require_correction_otp(record["stage"], "customer_documents", {}, {"document_upload": True}, customer_otp, required=True)
+    elif credit_evidence:
         allowed, reason = rework.edit_access("borrower", record, role_codes(user, branch), user)
         if not allowed:
             raise HTTPException(403, reason)
@@ -1705,7 +1758,12 @@ async def upload_application_document(branch: int, number: str, user: Actor,
             if stage in {"Application", "Pre-Ops", "Credit", "PSR", "Guarantor"} and rework.has_correction_request(connection, record["id"], "customer_documents"):
                 rework.lock_case(connection, record["id"], record["stage"])
                 customer_edit_otp.require_correction_otp(record["stage"], "customer_documents", {}, {"document_upload": True}, customer_otp, required=True)
-            if credit_evidence:
+            if direct:
+                locked = rework.lock_case(connection, record["id"], record["stage"])
+                if locked.get("assignee_user_id") != user or locked["sub_stage"] != record["sub_stage"]:
+                    raise HTTPException(409, "Case assignment or workflow step changed. Refresh before uploading.")
+                customer_edit_otp.require_correction_otp(locked["stage"], "customer_documents", {}, {"document_upload": True}, customer_otp, required=True)
+            elif credit_evidence:
                 locked = rework.lock_case(connection, record["id"], "Credit")
                 if locked["sub_stage"] != record["sub_stage"] or rework.credit_terms_locked(connection, record["id"]):
                     raise HTTPException(409, "Credit workflow changed. Refresh before uploading evidence.")
@@ -1716,9 +1774,9 @@ async def upload_application_document(branch: int, number: str, user: Actor,
                 **({"party_reference": reference} if reference else {}),
             ))
             doc_id = inserted.inserted_primary_key[0]
-            if credit_evidence:
+            if credit_evidence or direct:
                 routed = rework.record_change(connection, record["id"], locked, "customer_documents",
-                    {}, {"document_id": doc_id}, change_reason, user)
+                    {}, {"document_id": doc_id}, change_reason, user, direct_correction=direct)
     except Exception:
         target.unlink(missing_ok=True)
         raise
