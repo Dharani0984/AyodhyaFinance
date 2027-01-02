@@ -2617,3 +2617,19 @@ code-base blobs were verified against the development branch before publishing.
   Playwright: 1 stopped at browser launch, 13 not run. Windows/MySQL, actual
   provider execution and real approved lending document generation remain
   unverified. No UAT/prod deployment.
+
+### 2027-01-02 — Application history popup (UI-19)
+
+- Tracker opens a read-only, searchable history dialog without replacing
+  the current workflow form or triggering a stage transition. Configured
+  intake Timeline and read-only configuration fallback use the same
+  overlay; existing server access controls are unchanged.
+- Movement timestamps display IST, including UTC timestamps returned
+  without offsets. Desktop tables wrap columns; narrower screens scroll
+  within the dialog. Compact empty state, keyboard dismissal, restored
+  focus and unchanged drafts verified.
+- Vitest: 337 passed / 54 files. Fixture Playwright: 57 passed, 4 live
+  MySQL skips; final focused case/intake regression: 9 passed, including
+  history at 390, 680, 1015, 1366 and 1920px. Production build passed
+  (existing bundle-size warning). Windows/live MySQL acceptance pending.
+  No production deployment.

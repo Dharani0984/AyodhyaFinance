@@ -1,7 +1,7 @@
 import {test, expect} from '@playwright/test';
 import {checkCaseLayout,syntheticDocumentPng,syntheticDocumentPdf} from './case-layout-checks.js';
 
-async function openCaseFixture(page,{extraDocuments=false,salesSubmission=false,referenceLayout=false,longCase=false}={}){
+async function openCaseFixture(page,{extraDocuments=false,salesSubmission=false,referenceLayout=false,longCase=false,historyRecords=[]}={}){
   const stages=[
     {code:'Application',label:'Application',sort_order:1,menus:[
       {code:'borrower',label:'Borrower details',screen_key:'Borrower',sort_order:1,active:true,submenus:[]},
@@ -39,7 +39,7 @@ async function openCaseFixture(page,{extraDocuments=false,salesSubmission=false,
     else if(path===`/api/branches/1/cases/${applicationNumber}`)body=record;
     else if(path===`/api/branches/1/cases/${applicationNumber}/readiness`&&salesSubmission)body={ready:false,items:[{rule_code:'TEST',tab:'Documents',label:'Synthetic required document',done:false}]};
     else if(path===`/api/branches/1/cases/${applicationNumber}/readiness`&&referenceLayout)body={ready:false,items:[{rule_code:'CUSTOMER',label:'Customer details',tab:'Borrower',done:true},{rule_code:'CONTACT',label:'Contact details',tab:'Borrower',done:true},{rule_code:'DOC',label:'Mandatory documents',tab:'Documents',done:false},{rule_code:'FIN',label:'Financial details',tab:'Financial',done:false}]};
-    else if(path===`/api/branches/1/cases/${applicationNumber}/history`)body=[];
+    else if(path===`/api/branches/1/cases/${applicationNumber}/history`)body=historyRecords;
     else if(path===`/api/branches/1/cases/${applicationNumber}/sections`||path===`/api/branches/1/cases/${applicationNumber}/queries`)body=[];
     else if(path===`/api/branches/1/cases/${applicationNumber}/documents`)body=[{...document,review_status:documentReview},...(extraDocuments?[{...document,id:45,file_name:'Synthetic-long-document-name-for-mobile-preview.png',mime_type:'image/png',category:'photograph',review_status:'VERIFIED'},{...document,id:46,file_name:'Synthetic.txt',mime_type:'text/plain',review_status:'VERIFIED'}]:[])];
     else if(path.endsWith('/documents/45/download'))return route.fulfill({contentType:'image/png',body:syntheticDocumentPng});
@@ -175,7 +175,13 @@ test('mobile case stage tracker and detail remain inside the viewport',async({pa
     await expect(page.getByRole('heading',{name:'Borrower',exact:true})).toBeVisible();
     if(width===390)await page.screenshot({path:test.info().outputPath('mobile-stage-390.png')});
     await page.getByRole('button',{name:'Application history',exact:true}).click();
-    await expect(page.getByRole('heading',{name:'Application history',exact:true})).toBeVisible();
+    const history=page.getByRole('dialog',{name:'Application history'});
+    await expect(history).toBeVisible();
+    await expect(history).toContainText('No stage movements recorded yet.');
+    await page.keyboard.press('Escape');
+    await expect(history).toHaveCount(0);
+    await expect(page.getByRole('button',{name:'Application history',exact:true})).toBeFocused();
+    await expect(page.getByRole('heading',{name:'Borrower',exact:true})).toBeVisible();
     expect(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth+1)).toBeTruthy();
   }
   await page.setViewportSize({width:1920,height:1080});
@@ -386,4 +392,42 @@ test('Raise query opens the form directly and history is only available after a 
   await expect(panel).toHaveCount(0);
   await expect(queryAction).toHaveAttribute('aria-expanded','false');
   await expect(queryAction).toBeFocused();
+});
+
+test('Application history opens a searchable overlay without changing the current screen',async({page})=>{
+  const {pageErrors}=await openCaseFixture(page,{historyRecords:[
+    {id:1,from_stage:'Application',from_sub_stage:'Lead Registration',to_stage:'Application',to_sub_stage:'Application Entry',from_status:'Lead',to_status:'Draft',remarks:'Synthetic customer registered',actor_id:7,elapsed_seconds:35,created_at:'2026-12-11T10:00:00Z'},
+    {id:2,from_stage:'Pre-Ops',to_stage:'Application',from_status:'Pending Review',to_status:'Draft',remarks:'Synthetic correction requested',actor_id:8,elapsed_seconds:123,created_at:'2026-12-11T11:00:00'}
+  ]});
+  const trigger=page.getByRole('button',{name:'Application history',exact:true});
+  const borrower=page.getByRole('heading',{name:'Borrower',exact:true});
+  await expect(borrower).toBeVisible();
+  for(const width of [390,680,1015,1366,1920]){
+    await page.setViewportSize({width,height:800});
+    await trigger.click();
+    const popup=page.getByRole('dialog',{name:'Application history'});
+    await expect(popup).toBeVisible();
+    await expect(popup.getByRole('row')).toHaveCount(3);
+    await expect(popup).toContainText('Synthetic correction requested');
+    await expect(popup).toContainText('123 s');
+    await expect(popup).toContainText(/04:30:00.*IST/i);
+    if(width>=1366)expect(await popup.getByRole('region',{name:'Application history records'}).evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBeTruthy();
+    const bounds=await popup.boundingBox();
+    expect(bounds.x).toBeGreaterThanOrEqual(0);
+    expect(bounds.x+bounds.width).toBeLessThanOrEqual(width+1);
+    expect(bounds.y+bounds.height).toBeLessThanOrEqual(801);
+    await popup.getByLabel('Search history').fill('correction');
+    await expect(popup.getByRole('status')).toHaveText('1 of 2 records');
+    await expect(popup.getByRole('row')).toHaveCount(2);
+    await popup.getByLabel('Search history').fill('unmatched');
+    await expect(popup.getByText('No matching history records.')).toBeVisible();
+    await popup.getByLabel('Search history').clear();
+    await page.screenshot({path:test.info().outputPath('history-popup-'+width+'.png')});
+    await popup.getByRole('button',{name:'Close application history'}).click();
+    await expect(popup).toHaveCount(0);
+    await expect(trigger).toBeFocused();
+    await expect(borrower).toBeVisible();
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth+1)).toBeTruthy();
+  }
+  expect(pageErrors).toEqual([]);
 });

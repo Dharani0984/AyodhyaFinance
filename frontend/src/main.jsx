@@ -1,4 +1,5 @@
 import CaseQueryPopup from './CaseQueryPopup.jsx';
+import CaseHistoryPopup from './CaseHistoryPopup.jsx';
 import QueryFormDialog from './QueryFormDialog.jsx';
 import CaseInfoPopup from './CaseInfoPopup.jsx';
 import {ReceiptText} from 'lucide-react';
@@ -580,6 +581,7 @@ function App() {
   const [testingToolsAvailable,setTestingToolsAvailable]=useState(false);
   const [requestedDetailTab, setDetailTab] = useState('');
   const [queryPopup,setQueryPopup]=useState(false);
+  const [historyPopup,setHistoryPopup]=useState(false);
   const [queryActionError,setQueryActionError]=useState('');
   const [queryRevision,setQueryRevision]=useState(0);
   async function refreshAfterQuery(){await load();setQueryRevision(value=>value+1);}
@@ -834,7 +836,7 @@ function App() {
       setChecklistItems(current=>current.map(row=>row.checklist_key===item.checklist_key?updated:row));
     } catch (failure) {setError(failure.message);} finally {setChecklistSaving('');}
   }
-  useEffect(() => {setQueryPopup(false);inspectStage('');setViewedSubstage('');setDetailTab('');setPsrSubTab('business');setCustomSubTab('');setSelectedCustomMenu('');}, [number,branch]);
+  useEffect(() => {setQueryPopup(false);setHistoryPopup(false);inspectStage('');setViewedSubstage('');setDetailTab('');setPsrSubTab('business');setCustomSubTab('');setSelectedCustomMenu('');}, [number,branch]);
 
   async function signIn(event) {
     event.preventDefault(); setAuthNotice(''); setError(''); setBusy(true);
@@ -1033,7 +1035,7 @@ function App() {
   }
   useEffect(()=>{
     if(!number||!detail||!viewedStageAccess.data)return;
-    if([...commonCaseTabs,'Evidence','History','Query','Stage'].includes(detailTab))return;
+    if([...commonCaseTabs,'Evidence','Query','Stage'].includes(detailTab))return;
     if(!detailTab && defaultCaseDetailScreen(viewedStage)==='Stage'){setDetailTab('Stage');return;}
     if(!visibleStageMenus.length){
       if(viewedStage!=='Application' && (!detailTab||detailTab==='Borrower'))setDetailTab('Stage');
@@ -1185,7 +1187,7 @@ function App() {
           onSelect:()=>{if(locked||!access.operations)return;setSectionDraft({});setFieldErrors({});setViewedSubstage(step.label);inspectStage(stageItem.code);setDetailTab(targetTab);setDocumentStage(stageItem.code);setDocumentSubstage(step.label);}};
       })};
   });
-  caseWorkflowItems.push({id:'application-history',label:'Application history',icon:'history',active:detailTab==='History',onSelect:()=>setDetailTab('History')});
+  caseWorkflowItems.push({id:'application-history',label:'Application history',icon:'history',dialog:true,active:historyPopup,onSelect:()=>setHistoryPopup(true)});
   const activeGlobalNavId=page==='organization'?'masters':page==='dashboard'?'dashboard':page==='application_stage'?(ribbonContext?.stageChip?'applications':'leads'):number&&detail?caseSectionActiveId:page==='register'?'register-register':page==='checklist'?'checklist-checklist':
     page==='allocation'?'allocation':['products','policies','organization','support_master','loan_number_master'].includes(page)?'masters':page==='audit'?'governance':
     page==='settings_hub'?'settings_hub-settings_hub':['settings','access','workflow','developer_tools'].includes(page)?'settings':null;
@@ -1407,9 +1409,8 @@ function App() {
         <p>Current stage: <strong>{detail.stage} · {detail.status}</strong></p>
         <div className="view-as-banner" role="alert"><strong>Product configuration required — read only</strong><p>{detail.product_configuration_message}</p></div>
         <button type="button" className="secondary" onClick={load}>Retry after configuration approval</button>
-        <h2>Application history</h2>
-        <div className="table-scroll"><table><thead><tr><th>From</th><th>To</th><th>Remarks</th><th>Moved at</th></tr></thead><tbody>{history.map(item=><tr key={item.id}><td>{item.from_stage} · {item.from_sub_stage}</td><td>{item.to_stage} · {item.to_sub_stage}</td><td>{item.remarks||'—'}</td><td>{formatDate(item.created_at)}</td></tr>)}</tbody></table></div>
-        {!history.length&&<p>No stage history recorded.</p>}
+        <button type="button" className="secondary" aria-haspopup="dialog" aria-expanded={historyPopup} onClick={()=>setHistoryPopup(true)}>Application history</button>
+        {historyPopup&&<CaseHistoryPopup key={number} history={history} onClose={()=>setHistoryPopup(false)}/>}
       </section> : number ? detail && <>
         <section className="case-summary-strip enterprise-reference-summary" aria-label="Application summary">
           <div className="enterprise-case-identity">
@@ -1442,7 +1443,7 @@ function App() {
         </section>
         <div className="application-detail-layout enterprise-case-layout">
           <aside className="application-detail-menu">
-            <CaseStageNavigation horizontal items={caseWorkflowItems} activeId={detailTab==='History'?'application-history':detailTab==='Evidence'?`query-${viewedStage}`:`step-${viewedStage}-${stepDefinitions.find(step=>step.label===activeSubstage)?.code||''}`} permissions={session?.permissions||[]} employeeKey={session?.employee_code||'guest'} canReturn={canReturnCase} onReturn={async (reason,target)=>{await request(`/los/allocation/return-to-previous/${detail.id}`,{reason,...target});await load();}}/>
+            <CaseStageNavigation horizontal items={caseWorkflowItems} activeId={detailTab==='Evidence'?`query-${viewedStage}`:`step-${viewedStage}-${stepDefinitions.find(step=>step.label===activeSubstage)?.code||''}`} permissions={session?.permissions||[]} employeeKey={session?.employee_code||'guest'} canReturn={canReturnCase} onReturn={async (reason,target)=>{await request(`/los/allocation/return-to-previous/${detail.id}`,{reason,...target});await load();}}/>
           </aside>
           <div className="application-detail-content">
           <div className="application-content">
@@ -1535,13 +1536,7 @@ function App() {
         </form>}
         {isCurrentSubstage && detail.stage === 'QC' && detail.status === 'Pending QC' && session?.stage_roles?.some(([id,role]) => id === branch && role === 'QC') && <div className="panel entry"><h2>Quality check</h2><div className="form-grid"><label>QC remarks<textarea id="qc-remarks" minLength="2" maxLength="500" defaultValue="" /></label><label>Failed Post-Ops step<select id="qc-failed-step" defaultValue={(productWorkflow.stages?.find(stage=>stage.code==='Post-Ops')?.steps||[])[0]?.label||''}>{(productWorkflow.stages?.find(stage=>stage.code==='Post-Ops')?.steps||[]).map(step=><option key={step.code} value={step.label}>{step.label}</option>)}</select></label></div><div className="button-row"><button className="accent" disabled={busy} onClick={()=>workflowAction('qc_complete',{remarks:document.getElementById('qc-remarks')?.value||''})}>Pass QC · Continue to Disbursal</button><button className="secondary" disabled={busy} onClick={()=>workflowAction('qc_rework',{remarks:document.getElementById('qc-remarks')?.value||'',failed_postops_step:document.getElementById('qc-failed-step')?.value||''})}>Return failed Post-Ops step for rework</button></div></div>}
         </>)}
-        {detailTab === 'History' && <section className="panel register">
-          <div className="register-head"><h2>Application history</h2></div>
-          {history.length ? <div className="table-scroll"><table>
-            <thead><tr><th>From stage / sub-stage</th><th>To stage / sub-stage</th><th>Status</th><th>Remarks</th><th>Employee ID</th><th>Time in stage</th></tr></thead>
-            <tbody>{history.map(item => <tr key={item.id}><td>{item.from_stage}{item.from_sub_stage?` · ${item.from_sub_stage}`:''}<small>{item.from_status||''}</small></td><td>{item.to_stage}{item.to_sub_stage?` · ${item.to_sub_stage}`:''}<small>{item.to_status||''}</small></td><td>{item.from_status||'—'} → {item.to_status||'—'}</td><td>{item.remarks || '—'}</td><td>{item.actor_id}</td><td>{item.elapsed_seconds} s</td></tr>)}</tbody>
-          </table></div> : <p className="empty">No stage movements recorded yet.</p>}
-        </section>}
+        {historyPopup&&<CaseHistoryPopup key={number} history={history} onClose={()=>setHistoryPopup(false)}/>}
         {['Co-applicants and guarantors','Bank accounts'].includes(detailTab)&&(()=>{
           const parties=detailTab==='Co-applicants and guarantors',code=parties?'co_applicants_guarantors':'employment_income',key=parties?'parties':'bank_accounts_json';
           const saved=sections[code]?.payload||{};let storedRows=saved[key]??(parties?normalizeApplicationParties(saved):[]);if(typeof storedRows==='string'){try{storedRows=JSON.parse(storedRows);}catch{storedRows=[];}}const rows=sectionDraft[key]??(Array.isArray(storedRows)?storedRows:[]);

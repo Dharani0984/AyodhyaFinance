@@ -1,4 +1,5 @@
 import CaseQueryPopup from './CaseQueryPopup.jsx';
+import CaseHistoryPopup from './CaseHistoryPopup.jsx';
 import {caseStageAccess,caseRolesForBranch} from './caseStageAccess.js';
 import CaseStepTabs from './CaseStepTabs.jsx';
 import {GuardedAction} from './WorkflowUI.jsx';
@@ -70,11 +71,13 @@ export default function ApplicationStage({request, branch, session, onBranchChan
   const [detail,setDetail]=useState(null);
   const [requestedTab,changeTab]=useState('Summary');
   const [queryPopup,setQueryPopup]=useState(false);
-  useEffect(()=>setQueryPopup(false),[activeCase]);
+  const [historyPopup,setHistoryPopup]=useState(false);
+  useEffect(()=>{setQueryPopup(false);setHistoryPopup(false);},[activeCase]);
   const intakeAccess=caseStageAccess(detail?.stage||'Application',caseRolesForBranch(session,detail?.branch_id??selectedBranch));
   const tab=detail&&!intakeAccess.data&&requestedTab!=='Query'?'Unavailable':requestedTab;
   function setTab(name){
     if(name==='Query'){setQueryPopup(true);return;}
+    if(name==='Timeline'){setHistoryPopup(true);return;}
     if(name!==tab){drafts.flush();setFieldErrors({});}
     changeTab(name);
   }
@@ -370,7 +373,7 @@ export default function ApplicationStage({request, branch, session, onBranchChan
   const blocked=detail?.application_readiness?.ready===false||!detail?.application_readiness?.items?.length||pendingQueries.length>0;
   const sectionItems=visibleTabs.flatMap((item,index)=>{
     const name=typeof item==='string'?item:item.label;
-    if(!name||(name==='Query'&&!detail?.queries?.length))return [];
+    if(!name||name==='Timeline'||(name==='Query'&&!detail?.queries?.length))return [];
     const code=(typeof item==='object'&&item.code)||name.toLowerCase().replaceAll(/[^a-z0-9]+/g,'_').replace(/^_|_$/g,'');
     const children=typeof item==='object'&&Array.isArray(item.submenus)?item.submenus.filter(child=>child.active!==false):[];
     const icon=(typeof item==='object'&&item.icon)||({Summary:'dashboard',Borrower:'employees',Financial:'fees',
@@ -404,6 +407,7 @@ export default function ApplicationStage({request, branch, session, onBranchChan
         return {id:`step-${stage.code||stage.label}-${step.code||stepIndex}`,label:step.label,status,meta,locked:unavailable,disabled:unavailable,active:selectedWorkflowStage===(stage.code||stage.label)&&selectedWorkflowStep===step.label,onSelect:()=>{if(unavailable)return;setSelectedWorkflowStage(stage.code||stage.label);setSelectedWorkflowStep(step.label);setTab(tabName);}};
       })};
   });
+  if(detail?.application_number&&intakeAccess.data&&visibleTabs.some(item=>(typeof item==='string'?item:item.label)==='Timeline'))stageMenuItems.push({id:'application-history',label:'Application history',icon:'history',dialog:true,active:historyPopup,onSelect:()=>setHistoryPopup(true)});
   useEffect(()=>{
     const id=detail?.application_number||detail?.lead_number;
     onRibbonContext?.(detail?{title:`${detail.application_number?'Applications':'Leads'}  ›  ${id||'Application' }  ›  ${detail.step||'Application details'}`,stageChip:`${detail.stage||'Application'} · ${detail.step||'Lead Registration'}`,sectionItems,activeSectionId:sectionItems.find(item=>item.active)?.id||null}:{title:directDetail?'Applications  ›  Loading application':'Leads',stageChip:null,sectionItems:[],activeSectionId:null});
@@ -483,6 +487,7 @@ export default function ApplicationStage({request, branch, session, onBranchChan
           parties={partyDraft} refresh={async()=>{await drafts.flush();await loadCase(activeCase,true);}}/>
         {pendingQueries.length>0&&<p>Resolve {pendingQueries.length} pending queries in Query inbox before submission.</p>}
         {Boolean(detail.sales_locked)&&<p>Sales Submission is complete. Application details are read-only.</p>}
+        {historyPopup&&<CaseHistoryPopup key={activeCase} timeline history={detail.timeline||[]} onClose={()=>setHistoryPopup(false)}/>}
         {queryPopup&&<CaseQueryPopup key={activeCase} onClose={()=>setQueryPopup(false)}><ApplicationCaseQueries embedded readOnly={detail.sales_locked||!intakeAccess.operations} request={request} branch={detail.branch_id} number={detail.application_number} documents={detail.documents||[]} onChanged={async()=>{await drafts.flush();await loadCase(activeCase,true,true);}}/></CaseQueryPopup>}
         <fieldset className="entry-fields" disabled={detail.sales_locked||!intakeAccess.operations}>
         {tab==='Unavailable'&&<section className="panel" role="status"><h2>Application details</h2><p>This workspace is not available to your role.</p></section>}
@@ -512,7 +517,7 @@ export default function ApplicationStage({request, branch, session, onBranchChan
         {tab==='PSR'&&<>{renderFields([['visit_date','Visit date','date'],['officer','Field officer','text'],['visit_notes','Field visit notes','text']],'psr','PSR Upload')}{(()=>{const rules=detail.product_configuration?.application_stage||{};const allowed=(rules.psr_photo_allowed_formats||[]).map(value=>String(value).replace(/^\./,'').toUpperCase());const maxMb=Number(rules.psr_photo_max_size_mb)||0;const minCount=Number(rules.psr_photo_min_count)||0;const maxCount=Number(rules.psr_photo_max_count)||0;const requiredTypes=rules.psr_photo_required_types||[];const configured=allowed.length>0&&maxMb>0&&minCount>0&&maxCount>=minCount&&requiredTypes.length>0;const geoRequired=Boolean(rules.psr_photo_geo_tag_required);const timeRequired=Boolean(rules.psr_photo_timestamp_required);return <section className="panel entry application-stage-form"><h2>Visit photos</h2>{configured?<p className="psr-photo-policy">{allowed.join(', ')}, up to {maxMb} MB each, minimum {minCount} and maximum {maxCount} photos. Required photo types: {requiredTypes.map(value=>value.replaceAll('_',' ')).join(', ')}. {geoRequired?'GPS location is required.':'GPS location is optional.'} {timeRequired?'Capture timestamp is required.':'Capture timestamp is optional.'}</p>:<p className="application-config-warning" role="status">PSR photo settings are not configured for this product. Ask the product administrator to set formats, size, count and required photo types.</p>}<form className="form-grid" onSubmit={uploadPsrPhotos}><label className="field-wide">Photos<small className="application-field-error">{fieldErrors.files}</small><input type="file" name="files" accept={allowed.map(value=>'.'+value.toLowerCase()).join(',')} multiple required disabled={!configured||busy} onChange={event=>{setPsrPhotoFiles(Array.from(event.target.files||[]));setPhotoErrors([]);}}/>{photoErrors.filter(item=>item.field!=='photo_type').map((item,index)=><small className="application-field-error" key={index}>Photo {item.index+1}: {item.message}</small>)}</label>{psrPhotoFiles.map((file,index)=><label key={`${file.name}-${index}`}>{file.name} · Photo type<select name="photo_types" required disabled={busy}><option value="">Choose type</option>{requiredTypes.map(type=><option key={type} value={type}>{String(type).replaceAll('_',' ')}</option>)}</select>{photoErrors.filter(item=>item.index===index&&item.field==='photo_type').map((item,errorIndex)=><small className="application-field-error" key={errorIndex}>{item.message}</small>)}</label>)}<label>Captured at<input type="datetime-local" name="captured_at" required={timeRequired} disabled={!configured||busy} value={psrLocation.captured_at} onChange={event=>setPsrLocation({...psrLocation,captured_at:event.target.value})}/>{fieldErrors.captured_at&&<small className="application-field-error">{fieldErrors.captured_at}</small>}</label>{geoRequired&&<><label>Latitude<input type="number" name="latitude" min="-90" max="90" step="0.000001" required disabled={!configured||busy} value={psrLocation.latitude} onChange={event=>setPsrLocation({...psrLocation,latitude:event.target.value})}/>{fieldErrors.latitude&&<small className="application-field-error">{fieldErrors.latitude}</small>}</label><label>Longitude<input type="number" name="longitude" min="-180" max="180" step="0.000001" required disabled={!configured||busy} value={psrLocation.longitude} onChange={event=>setPsrLocation({...psrLocation,longitude:event.target.value})}/></label><button type="button" disabled={!configured||busy} onClick={()=>navigator.geolocation?.getCurrentPosition(position=>setPsrLocation({...psrLocation,latitude:String(position.coords.latitude),longitude:String(position.coords.longitude)}),error=>setError(error.message))}>Use current location</button></>}<GuardedAction className="accent" disabled={busy||!configured||psrPhotoFiles.length===0} reason={busy?'An action is in progress.':!configured?'PSR is not configured for this product.':'Select at least one PSR photo to upload.'}>{busy?'Uploading photos…':'Upload photos'}</GuardedAction>{configured&&!psrPhotoFiles.length&&<small>Select visit photos to enable upload.</small>}</form>{busy&&<small role="status">Uploading photos and waiting for the server…</small>}<div className="application-psr-gallery">{(detail.psr_photos||[]).map(photo=><figure key={photo.id}><img src={'/api/los/application/cases/'+activeCase+'/psr/photos/'+photo.id} alt={photo.file_name}/><figcaption>{photo.photo_type?.replaceAll('_',' ')||'legacy photo'} · {photo.file_name}<br/>{photo.captured_at?formatDate(photo.captured_at):'No timestamp'} · {photo.latitude??'No GPS'}, {photo.longitude??'—'}</figcaption></figure>)}</div></section>})()}</>}
         {['Bureau','Bank Summary','Deviation'].includes(tab)&&<section className="panel entry"><h2>{tab}</h2><p>This case-detail tab is ready in the shared layout. Its data screen belongs to a later LOS stage.</p></section>}
         {tab==='TAT'&&<section className="panel entry"><h2>Turnaround time</h2><dl className="application-tat"><div><dt>Application submitted</dt><dd>{detail.submitted_at?formatDate(detail.submitted_at):'Not submitted'}</dd></div><div><dt>Pre-Ops due</dt><dd>{detail.pre_ops_due_at?formatDate(detail.pre_ops_due_at):'Set by approved step policy at Sales Submission'}</dd></div><div><dt>Policy key</dt><dd>{detail.pre_ops_tat_policy_key||'—'}</dd></div><div><dt>Configured hours</dt><dd>{detail.pre_ops_tat_hours??'—'}</dd></div></dl></section>}
-        {tab==='Timeline'&&<section className="panel entry"><h2>Timeline</h2><div className="table-scroll"><table><thead><tr><th>When</th><th>Action</th><th>Step</th><th>Status</th><th>Details</th><th>Actor</th></tr></thead><tbody>{(detail.timeline||[]).map(x=><tr key={x.id}><td>{formatDate(x.created_at)}</td><td>{x.action||'Workflow update'}</td><td>{x.from_sub_stage||x.from_step||'—'} → {x.to_sub_stage||x.to_step||'—'}</td><td>{x.from_status||'—'} → {x.to_status||'—'}</td><td>{x.remarks||'—'}</td><td>{x.actor_id||'System'}</td></tr>)}</tbody></table></div></section>}
+
         </fieldset>
       </>}</main>{intakeAccess.data&&detail.application_number&&<aside className="enterprise-intake-readiness"><ReadinessPanel result={detail.application_readiness}/></aside>}</div></>}
   </div>;

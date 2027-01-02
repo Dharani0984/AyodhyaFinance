@@ -1,6 +1,6 @@
 import {ExplainedAction, FieldError} from './WorkflowUI.jsx';
 import React, {useEffect, useId, useMemo, useRef, useState} from 'react';
-import {AlertCircle, Check, ChevronLeft, ChevronRight, Circle, LockKeyhole, RotateCcw} from 'lucide-react';
+import {AlertCircle, Check, ChevronLeft, ChevronRight, Circle, History, LockKeyhole, RotateCcw} from 'lucide-react';
 import AccordionSidebar from './AccordionSidebar.jsx';
 
 const statusLabel = item => item.status === 'completed' ? 'Completed' : item.status === 'locked' ? 'Locked' : item.status === 'query' ? 'Query raised' : item.status === 'rework' ? 'Needs verification' : 'In progress';
@@ -116,7 +116,7 @@ export default function CaseStageNavigation({items = [], activeId, permissions =
         </div>;
       })}
     </nav> : <AccordionSidebar items={items} ariaLabel="Case workflow stages" defaultOpenId={visible.find(item => item.status === 'current')?.id} activeId={activeId} permissions={permissions} className="case-workflow-accordion" onToggleCollapsed={modeToggle} collapsed={false}/>}
-    {(narrowViewport||horizontal&&trackerMode)&&historyItem&&<button type="button" className="case-stage-history text-button" aria-current={historyItem.active?'page':undefined} onClick={()=>{if(historyItem.onSelect?.()!==false)setFlyoutId(null);}}>{historyItem.label}</button>}
+    {(narrowViewport||horizontal&&trackerMode)&&historyItem&&<button type="button" className="case-stage-history text-button" aria-current={!historyItem.dialog&&historyItem.active?'page':undefined} aria-haspopup={historyItem.dialog?'dialog':undefined} aria-expanded={historyItem.dialog?Boolean(historyItem.active):undefined} onClick={()=>{if(historyItem.onSelect?.()!==false)setFlyoutId(null);}}><History size={15} aria-hidden="true"/>{historyItem.label}</button>}
     {canReturn&&<><div className="case-return-action" ref={returnTriggerRef}>
       <ExplainedAction type="button" className="text-button" reason={!returnTargets.length?'There is no earlier workflow step to return to.':undefined} aria-label="Return to an earlier step" aria-haspopup="dialog" title="Return to an earlier step" onClick={()=>{setReturnError('');setShowReturnForm(true);}}>{trackerMode?<><RotateCcw size={16}/>{horizontal&&<span>Return to earlier step</span>}</>:"Return to an earlier step"}</ExplainedAction>
     </div>

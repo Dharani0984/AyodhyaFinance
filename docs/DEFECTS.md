@@ -909,3 +909,5 @@ published with this code update.
   confirms no installed release; generation stays blocked rather than issuing
   a customer sample or draft. Consolidated vendor signing completion, live
   Easebuzz/payout and Windows/MySQL are not verified. No UAT/prod deployment.
+
+| UI-19 | Medium | Application history navigated away from the current step; intake Timeline also replaced the active form. | Read-only history dialog from the tracker action, searchable existing records, compact empty state and preserved form/step/focus; no API or access changes. Windows/live MySQL acceptance pending. |

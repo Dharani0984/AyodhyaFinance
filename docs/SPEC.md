@@ -1804,3 +1804,14 @@ checks the installed English release including both conditional documents.
 Omit conditional flags for loans where they are not applicable; use TE for
 Telugu. This is a source integrity and coverage check, not legal approval,
 case readiness or vendor verification. No format files are synthesized.
+
+#### Application history overlay (UI-19)
+The Application history action in the workflow tracker opens a read-only
+dialog rather than selecting a history screen. Use the server-returned
+movement records (including recorded timestamps, employee IDs, status
+changes, remarks and durations) or the authorized intake Timeline records.
+Keep the current step, tab and draft mounted. Provide local search over
+the existing record values and matching counts, a bounded table scroll
+area, a compact empty state, and Escape/close with focus restoration.
+The configured intake Timeline permission remains unchanged, and the
+product-configuration read-only fallback retains its history access.

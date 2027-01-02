@@ -37,6 +37,7 @@ test('SM completes Personal Loan Application stage from lead to Sales Submission
       {tab:'Documents',step:'Documents Upload',done:documents.length>0},
     ]},
     documents,
+    timeline:[{id:1,action:'Customer registered',from_step:'Lead Registration',to_step:'Application Entry',created_at:'2026-12-11T10:00:00Z',actor_id:7,remarks:'Synthetic registration'}],
     sections:Array.from(savedSections.entries()).map(([section_code,payload])=>({section_code,payload,completion_status:'COMPLETE'})),
     fee_breakup:{charges:[],total_fees:'0.00',total_charges:'0.00',gross_sanctioned_amount:'10000.00',net_disbursal:'10000.00',policy_versions:{}},
   });
@@ -117,6 +118,15 @@ test('SM completes Personal Loan Application stage from lead to Sales Submission
   await expect(queryPopup).toHaveCount(0);
   await expect(page.locator('[name="current_address"]')).toHaveValue('Current address');
   await expect(queryAction).toBeFocused();
+  const historyAction=page.getByRole('button',{name:'Application history',exact:true});
+  await historyAction.click();
+  const historyPopup=page.getByRole('dialog',{name:'Application history'});
+  await expect(historyPopup.getByText('Customer registered')).toBeVisible();
+  await expect(historyPopup.getByText('Synthetic registration')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(historyPopup).toHaveCount(0);
+  await expect(historyAction).toBeFocused();
+  await expect(page.locator('[name="current_address"]')).toHaveValue('Current address');
   await page.getByRole('button',{name:'Complete tab'}).click();
   await applicationsNav.getByRole('button',{name:/Financial/}).click();
   for(const [name,value] of Object.entries({employer_name:'Employer',employer_type:'PRIVATE',designation:'Staff',
