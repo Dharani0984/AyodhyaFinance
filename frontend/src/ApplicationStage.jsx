@@ -370,7 +370,7 @@ export default function ApplicationStage({request, branch, session, onBranchChan
   const blocked=detail?.application_readiness?.ready===false||!detail?.application_readiness?.items?.length||pendingQueries.length>0;
   const sectionItems=visibleTabs.flatMap((item,index)=>{
     const name=typeof item==='string'?item:item.label;
-    if(!name)return [];
+    if(!name||(name==='Query'&&!detail?.queries?.length))return [];
     const code=(typeof item==='object'&&item.code)||name.toLowerCase().replaceAll(/[^a-z0-9]+/g,'_').replace(/^_|_$/g,'');
     const children=typeof item==='object'&&Array.isArray(item.submenus)?item.submenus.filter(child=>child.active!==false):[];
     const icon=(typeof item==='object'&&item.icon)||({Summary:'dashboard',Borrower:'employees',Financial:'fees',
@@ -472,7 +472,7 @@ export default function ApplicationStage({request, branch, session, onBranchChan
       {intakeAccess.operations&&!detail.application_number&&!detail.legacy_application_id&&<CustomerOnboarding key={detail.id} detail={detail} request={request} onComplete={completeCustomer} onError={setError} onNotice={setNotice}/>}
       {detail.application_number&&<>
       {detail.customer_code&&<section className="panel customer-registered" role="status"><strong>Customer ID: {detail.customer_code}</strong><span>Registered · KYC verification remains a separate check.</span></section>}
-      <CaseStepTabs steps={intakeAccess.operations?(stageMenuItems[currentStageIndex]?.children||[]):[]} activeLabel={selectedWorkflowStep||detail?.step} onQuery={detail?.application_number?()=>setTab('Query'):undefined} queryActive={queryPopup}/>
+      <CaseStepTabs steps={intakeAccess.operations?(stageMenuItems[currentStageIndex]?.children||[]):[]} activeLabel={selectedWorkflowStep||detail?.step} onQuery={detail?.application_number&&detail?.queries?.length?()=>setTab('Query'):undefined} queryCount={detail?.queries?.length||0} queryActive={queryPopup} raiseQuery={detail?.application_number?<ApplicationCaseQueries key={activeCase} raiseOnly readOnly={detail.sales_locked||!intakeAccess.operations} request={request} branch={detail.branch_id} number={detail.application_number} documents={detail.documents||[]} onChanged={async()=>{await drafts.flush();await loadCase(activeCase,true,true);}}/>:null}/>
       {intakeAccess.data&&sectionItems.length>0&&<div className="application-stage-tabs application-section-strip" role="navigation" aria-label="Application sections">{sectionItems.filter(item=>item.label!=='Query').map(item=><button key={item.id} type="button" className={item.active?'selected':''} aria-current={item.active?'page':undefined} onClick={()=>{setSelectedWorkflowStage(currentStage?.code||currentStage?.label||'Application');setSelectedWorkflowStep(({Summary:'Sales Submission',Documents:'Documents Upload',PSR:'PSR Upload'})[item.label]||'Application Entry');item.onSelect();}}><span className={item.status==='Completed'?'tab-complete':item.status==='In Progress'?'tab-pending':''}>{item.status==='Completed'?'✓ ':item.status==='In Progress'?'○ ':''}{item.label}</span><small>{item.meta}</small></button>)}</div>}
         <div className="entry-clocks">
           <Clock label="Application" clock={detail.application_clocks?.stage}/>

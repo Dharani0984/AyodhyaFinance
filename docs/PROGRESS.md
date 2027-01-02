@@ -2547,3 +2547,15 @@ final source approval and live signing remain unverified.
 Final backend regression after formatting: 546 passed, 8 subtests passed
 (28 warnings). Regression was run on the available local mirror; changed
 code-base blobs were verified against the development branch before publishing.
+
+### 2027-01-02 — Direct query creation action (UI-17)
+
+- Replaced the two-click empty Query modal with a compact right-aligned
+  Raise query button opening the form directly. Query history appears only
+  when records exist; existing query actions and blocker-driven history
+  remain accessible. No workflow, API, authorization or database changes.
+- Verified one-click creation, history visibility, focus, payload and
+  responsive bounds at 1366, 1920, 1015 and 390px. Intake, Pre-Ops and
+  Post-Ops regressions passed. Vitest 336 passed / 53 files; fixture
+  Playwright 56 passed, 4 live MySQL tests skipped. Actual Windows/MySQL
+  acceptance remains pending. No production deployment.

@@ -4,7 +4,7 @@ import {formatDate} from './formatters';
 
 const queryRoles=['SM','BM','PREOPS','CREDIT','PRESANCTION','SANCTION','POSTOPS','QC','DISBURSEMENT'];
 
-export default function ApplicationCaseQueries({request,branch,number,documents=[],onChanged,embedded=false,readOnly=false}) {
+export default function ApplicationCaseQueries({request,branch,number,documents=[],onChanged,embedded=false,readOnly=false,raiseOnly=false}) {
   const path=branch&&number?`/branches/${branch}/cases/${encodeURIComponent(number)}/queries`:'';
   const [state,setState]=useState({path:'',items:null,error:''});
   const [pending,setPending]=useState(false);
@@ -12,14 +12,14 @@ export default function ApplicationCaseQueries({request,branch,number,documents=
   const [notice,setNotice]=useState('');
   const [revision,setRevision]=useState(0);
   useEffect(()=>{
-    if(!path)return;
+    if(!path||raiseOnly)return;
     let active=true;
     request(path).then(items=>{if(active)setState({path,items,error:''});})
       .catch(e=>{if(active)setState({path,items:null,error:e.message||'Could not load queries.'});});
     return()=>{active=false;};
-  },[request,path,revision]);
+  },[request,path,revision,raiseOnly]);
   async function update(url,payload,message,after) {
-    setPending(true);setNotice('');setState(current=>({...current,error:''}));
+    setPending(true);setNotice('');setState(current=>({...current,path,error:''}));
     try {
       await request(url,payload,'POST');
       after?.();
@@ -37,8 +37,7 @@ export default function ApplicationCaseQueries({request,branch,number,documents=
   if(!path)return <section className="panel entry"><h2>Internal queries</h2><p>Convert this lead to an application before raising a case query.</p></section>;
   const visible=state.path===path?state.items:null;
   const error=state.path===path?state.error:'';
-  return <section className={embedded?"internal-query-panel":"panel entry application-stage-form"}>
-    <div className="section-title">{embedded?<small>{visible?visible.filter(item=>item.status!=='CLEARED').length+' pending · '+visible.length+' total':'Loading queries…'}</small>:<h2>Internal queries</h2>}<QueryFormDialog busy={pending||readOnly} errorText={error} onSubmit={e=>{
+  const raiseForm=<QueryFormDialog busy={pending||readOnly} errorText={error} onSubmit={e=>{
       e.preventDefault();const form=e.currentTarget;const data=Object.fromEntries(new FormData(form));
       return update(path,{subject:data.subject,assigned_role:data.assigned_role,
         linked_document_id:data.linked_document_id?Number(data.linked_document_id):null,
@@ -50,7 +49,10 @@ export default function ApplicationCaseQueries({request,branch,number,documents=
       <label>Linked document<select name="linked_document_id"><option value="">None</option>{documents.filter(doc=>doc.canonical_id).map(doc=><option key={doc.canonical_id} value={doc.canonical_id}>{doc.file_name}</option>)}</select></label>
       <label>Due date<input name="due_at" type="datetime-local" required/></label>
       <label className="field-wide">Query<textarea name="query_text" required minLength="2" maxLength="2000"/></label>
-    </QueryFormDialog></div>
+    </QueryFormDialog>;
+  if(raiseOnly)return raiseForm;
+  return <section className={embedded?"internal-query-panel":"panel entry application-stage-form"}>
+    <div className="section-title">{embedded?<small>{visible?visible.filter(item=>item.status!=='CLEARED').length+' pending · '+visible.length+' total':'Loading queries…'}</small>:<h2>Internal queries</h2>}{!embedded&&raiseForm}</div>
     {error&&<p role="alert">{error}</p>}
     {!visible&&<button type="button" onClick={()=>setRevision(value=>value+1)} disabled={pending||readOnly}>{error?'Retry loading queries':'Refresh queries'}</button>}
     {notice&&<p role="status">{notice}</p>}

@@ -32,5 +32,24 @@ it('keeps the existing locked intake query actions read-only inside the popup',a
   const request=vi.fn().mockResolvedValue([{id:8,subject:'Check evidence',assigned_role:'SM',status:'RESPONDED',permissions:{respond:true,clear:true,reopen:true}}]);
   render(<ApplicationCaseQueries embedded readOnly request={request} branch={1} number="CASE-LOCKED"/>);
   expect((await screen.findByText('Check evidence'))).toBeTruthy();
-  for(const action of ['Raise query','Respond','Clear','Reopen'])expect(screen.getByRole('button',{name:action,exact:true}).disabled).toBe(true);
+  expect(screen.queryByRole('button',{name:'Raise query'})).toBeNull();
+  for(const action of ['Respond','Clear','Reopen'])expect(screen.getByRole('button',{name:action,exact:true}).disabled).toBe(true);
+});
+
+it('opens the direct intake raise form with no list fetch, keeping read-only access intact',async()=>{
+  const request=vi.fn().mockResolvedValue({id:4});
+  const onChanged=vi.fn();
+  const {rerender}=render(<ApplicationCaseQueries raiseOnly readOnly request={request} branch={1} number="CASE-9" onChanged={onChanged}/>);
+  expect(screen.getByRole('button',{name:'Raise query'}).disabled).toBe(true);
+  rerender(<ApplicationCaseQueries raiseOnly request={request} branch={1} number="CASE-9" onChanged={onChanged}/>);
+  fireEvent.click(screen.getByRole('button',{name:'Raise query'}));
+  expect(screen.queryByRole('heading',{name:'Internal queries'})).toBeNull();
+  fireEvent.change(screen.getByLabelText('Subject'),{target:{value:'Confirm address'}});
+  fireEvent.change(screen.getByLabelText('Query'),{target:{value:'Please verify the address'}});
+  fireEvent.change(screen.getByLabelText('Due date'),{target:{value:'2030-01-02T10:30'}});
+  fireEvent.submit(screen.getByLabelText('Subject').form);
+  await waitFor(()=>expect(screen.queryByRole('dialog')).toBeNull());
+  expect(request).toHaveBeenCalledTimes(1);
+  expect(request).toHaveBeenCalledWith('/branches/1/cases/CASE-9/queries',expect.objectContaining({subject:'Confirm address',assigned_role:'SM',query_text:'Please verify the address',linked_document_id:null}),'POST');
+  expect(onChanged).toHaveBeenCalledTimes(1);
 });

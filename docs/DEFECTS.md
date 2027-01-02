@@ -872,3 +872,5 @@ remaining marker review and final format approval are still required. Real
 Windows/MySQL case, live digital signing, and end-to-end disbursement remain
 unverified. No uploaded legal files, filled example data or signatures are
 published with this code update.
+
+| UI-17 | Medium | Empty query history modal required an unnecessary second click to raise a query. | Direct right-aligned Raise query toolbar action opens the form in one click; separate history appears only for existing queries. Intake and LOS fixture tests passed; Windows/live MySQL acceptance pending. |

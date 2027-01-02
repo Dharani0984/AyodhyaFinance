@@ -106,16 +106,14 @@ test('SM completes Personal Loan Application stage from lead to Sales Submission
   for(const [name,value] of Object.entries({current_address:'Current address',current_pincode:'500001',
     permanent_address:'Permanent address',permanent_pincode:'500001',residence_type:'OWNED',years_at_residence:'5',
     marital_status:'MARRIED',dependants:'1'}))await page.locator('[name="'+name+'"]').fill(value);
-  const queryAction=page.getByRole('navigation',{name:'Workflow step tabs'}).getByRole('button',{name:'Query',exact:true});
+  const queryAction=page.getByRole('navigation',{name:'Workflow step tabs'}).getByRole('button',{name:'Raise query',exact:true});
   await expect(page.getByRole('heading',{name:'Internal queries'})).toHaveCount(0);
   await queryAction.click();
   const queryPopup=page.getByRole('dialog',{name:'Internal queries'});
-  await expect(queryPopup.getByText('No queries on this application.')).toBeVisible();
-  await queryPopup.getByRole('button',{name:'Raise query'}).click();
+  await expect(queryPopup).toHaveCount(0);
   const raise=page.getByRole('dialog',{name:'Raise query'});
   await expect(raise.getByLabel('Subject')).toBeFocused();
   await raise.getByRole('button',{name:'Cancel'}).click();
-  await queryPopup.getByRole('button',{name:'Close internal queries'}).click();
   await expect(queryPopup).toHaveCount(0);
   await expect(page.locator('[name="current_address"]')).toHaveValue('Current address');
   await expect(queryAction).toBeFocused();

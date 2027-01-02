@@ -32,7 +32,7 @@ it('renders inline steps and an independent Query action',()=>{
   expect(within(nav).getByRole('button',{name:'Sanction Decision'}).getAttribute('aria-pressed')).toBe('true');
   fireEvent.click(within(nav).getByRole('button',{name:'Sanction Decision'}));
   fireEvent.click(within(nav).getByRole('button',{name:'Customer Acceptance'}));
-  fireEvent.click(within(nav).getByRole('button',{name:'Query'}));
+  fireEvent.click(within(nav).getByRole('button',{name:'Query history'}));
   expect(select).toHaveBeenCalledTimes(1);
   expect(locked).not.toHaveBeenCalled();
   expect(query).toHaveBeenCalledTimes(1);

@@ -310,7 +310,7 @@ test('long case identifiers and return dialog remain reachable without clipping 
 });
 
 
-test('Query opens an overlay without replacing the active case screen and preserves query requests',async({page})=>{
+test('Raise query opens the form directly and history is only available after a query exists',async({page})=>{
   await page.setViewportSize({width:1366,height:768});
   await openCaseFixture(page);
   const posted=[];
@@ -323,28 +323,22 @@ test('Query opens an overlay without replacing the active case screen and preser
     }
     return route.fulfill({contentType:'application/json',body:JSON.stringify(rows)});
   });
-  const queryAction=page.getByRole('navigation',{name:'Workflow step tabs'}).getByRole('button',{name:'Query',exact:true});
+  const workflow=page.getByRole('navigation',{name:'Workflow step tabs'});
+  const trigger=workflow.getByRole('button',{name:'Raise query',exact:true});
+  const queryAction=workflow.getByRole('button',{name:'Query history',exact:true});
   const borrower=page.getByRole('navigation',{name:'Application data tabs'}).getByRole('button',{name:'Borrower',exact:true});
+  const panel=page.getByRole('dialog',{name:'Internal queries'});
   await expect(borrower).toHaveAttribute('aria-pressed','true');
   await expect(page.locator('.internal-query-panel')).toHaveCount(0);
-  await queryAction.click();
-  const panel=page.getByRole('dialog',{name:'Internal queries'});
-  await expect(panel).toBeVisible();
-  await expect(borrower).toHaveAttribute('aria-pressed','true');
-  await expect(queryAction).toHaveAttribute('aria-expanded','true');
-  const trigger=panel.getByRole('button',{name:'Raise query',exact:true});
-  await expect(panel.getByText('No internal queries on this application.')).toBeVisible();
-  await expect(panel.getByLabel('Subject')).toHaveCount(0);
+  await expect(queryAction).toHaveCount(0);
   for(const [width,height] of [[1366,768],[1920,1080],[1015,760],[390,720]]){
     await page.setViewportSize({width,height});
-    const popupBounds=await panel.boundingBox();
-    expect(popupBounds.x).toBeGreaterThanOrEqual(0);
-    expect(popupBounds.y).toBeGreaterThanOrEqual(0);
-    expect(popupBounds.x+popupBounds.width).toBeLessThanOrEqual(width+1);
-    expect(popupBounds.y+popupBounds.height).toBeLessThanOrEqual(height+1);
     await trigger.click();
     const dialog=page.getByRole('dialog',{name:'Raise query'});
     await expect(dialog.getByLabel('Subject')).toBeFocused();
+    await expect(panel).toHaveCount(0);
+    await expect(page.getByRole('dialog')).toHaveCount(1);
+    await expect(borrower).toHaveAttribute('aria-pressed','true');
     await dialog.getByLabel('Subject').fill('Temporary query');
     const bounds=await dialog.boundingBox();
     expect(bounds.x).toBeGreaterThanOrEqual(0);
@@ -369,9 +363,13 @@ test('Query opens an overlay without replacing the active case screen and preser
   await dialog.getByLabel('Query',{exact:true}).fill('Confirm updated evidence.');
   await dialog.getByRole('button',{name:'Raise query',exact:true}).click();
   await expect(dialog).toHaveCount(0);
+  await expect(panel).toHaveCount(0);
+  await expect(trigger).toBeFocused();
+  await queryAction.click();
   await expect(panel.getByText('Confirm employer')).toBeVisible();
   await expect(panel.getByText('Confirm updated evidence.')).toBeVisible();
   await expect(panel.getByText('1 pending · 1 total')).toBeVisible();
+  await expect(panel.getByRole('button',{name:'Raise query',exact:true})).toHaveCount(0);
   await expect(panel.getByRole('button',{name:'Clear',exact:true})).toHaveCount(0);
   expect(posted).toHaveLength(1);
   expect(posted[0]).toMatchObject({subject:'Confirm employer',assigned_role:'CREDIT',linked_field:'field-employer_name',linked_document_id:44,query_text:'Confirm updated evidence.'});

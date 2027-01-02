@@ -1752,3 +1752,13 @@ are validated and rendered as a printable table, with no invented calendar
 dates. Ordinary values remain escaped. The private PL review maps additional
 purpose and insurance-policy fields. Approved fixed-format release content and
 all existing issue and signing gates remain required.
+
+#### Direct Raise query toolbar action (UI-17)
+Supersedes the UI-16 two-click creation flow. Place the compact orange
+Raise query button directly on the right of the workflow sub-stage tabs.
+One click opens the existing query creation form, without opening the
+query-list modal first. Show Query history with a count only when records
+exist; preserve response, clear, reopen and blocker-driven history access.
+Keep the selected work screen, drafts, role restrictions, validation,
+request mappings and server readiness refresh unchanged. Both the intake
+and main LOS workspace use this pattern.

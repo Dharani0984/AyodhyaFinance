@@ -456,3 +456,8 @@ body,.app-shell,.app-shell .workspace,.af-auth{background:var(--af-bg);color:var
 .app-shell .case-query-popup .internal-query-panel table{min-width:780px}
 .app-shell .case-query-popup .query-empty{padding:20px 10px;text-align:center;border:1px dashed var(--af-border);border-radius:6px}
 .app-shell .case-step-tabs .case-query-tab[aria-expanded=true]{color:var(--af-action);border-bottom-color:var(--af-orange)}
+
+/* Raise query is a direct toolbar action; history is only shown for existing queries. */
+.app-shell .case-step-tabs .case-query-actions{display:flex;align-items:center;justify-content:flex-end;gap:6px;margin-inline-start:auto;max-width:100%;flex-wrap:wrap;padding:3px 0}
+.app-shell .case-query-actions .case-query-tab{display:inline-flex;align-items:center;gap:5px;margin:0;min-height:32px;padding:5px 9px;font-size:12px;font-weight:600;width:auto;white-space:nowrap}
+.case-query-count{border-radius:10px;background:var(--af-section);padding:1px 6px;font-variant-numeric:tabular-nums}

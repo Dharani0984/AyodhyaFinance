@@ -122,7 +122,7 @@ test('submitted Personal/Employee case completes Pre-Ops through real screens an
   await page.getByRole('button',{name:'Complete step'}).click();
   await page.getByRole('navigation',{name:'Workflow step tabs'}).getByRole('button',{name:'Query Clearance',exact:true}).click();
   await page.getByRole('button',{name:'View details'}).click();
-  await page.getByRole('button',{name:'Raise query',exact:true}).click();
+  await page.locator('.verification-domain-content').getByRole('button',{name:'Raise query',exact:true}).click();
   const queryDialog=page.getByRole('dialog',{name:'Raise query'});
   await expect(queryDialog).toBeVisible();
   await queryDialog.getByLabel('Subject').fill('Update employer name'); await page.getByLabel('Assigned role').selectOption('SM');
