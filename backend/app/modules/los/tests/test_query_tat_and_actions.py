@@ -142,3 +142,13 @@ def test_query_api_routes_to_branch_role_and_records_each_pause_after_0049(monke
             assert persisted["tat_pause_seconds"] >= 3600
     finally:
         api.app.dependency_overrides.pop(api.actor, None)
+
+
+def test_document_correction_requests_reuse_kyc_and_credit_rework():
+    from app.modules.los.services.case_data_rework import DATA_SECTIONS, REQUEST_SECTIONS
+    assert "customer_documents" in REQUEST_SECTIONS
+    assert "customer_documents" not in DATA_SECTIONS
+    deps = dependencies("customer_documents", ["customer_documents"])
+    assert {"kyc", "cam", "credit", "documents", "qc"} <= set(deps)
+    for stage in ("Sanction", "Post-Ops", "QC", "Disbursal"):
+        assert route_for("customer_documents", stage, deps, request_only=True) == ("Pre-Ops", "Document Scrutiny")

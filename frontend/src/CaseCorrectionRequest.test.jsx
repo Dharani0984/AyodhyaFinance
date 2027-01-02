@@ -45,3 +45,8 @@ it('renders the direct correction trigger independently of workflow tabs',()=>{
   render(<CaseQueryActions requestChange={<button>Request change</button>}/>);
   expect(screen.getByRole('button',{name:'Request change'})).toBeTruthy();
 });
+
+it('preselects the section-specific correction including document evidence',()=>{
+  render(<CaseCorrectionRequest canRequest initialSection="customer_documents" onSubmit={vi.fn()} onSuccess={vi.fn()} onClose={vi.fn()}/>);
+  expect(screen.getByLabelText('Application data section').value).toBe('customer_documents');
+});

@@ -18,6 +18,7 @@ DATA_SECTIONS = {
     "psr": "Field visit", "psr_business": "Business visit", "psr_residence": "Residence visit",
     "psr_address": "Address visit",
 }
+REQUEST_SECTIONS = {**DATA_SECTIONS, "customer_documents": "Documents"}
 CREDIT_ROLES = {"CREDIT", "CREDIT_ANALYST", "CREDIT_MANAGER", "REGIONAL_CREDIT", "CHIEF_CREDIT_OFFICER"}
 STAGE_ROLES = {"Credit": CREDIT_ROLES, "Application": {"SM", "BM"}, "Pre-Ops": {"PREOPS", "OPS"},
                "Post-Ops": {"POSTOPS"}}
@@ -321,6 +322,17 @@ def change_rows(app_id, engine=None):
             .order_by(changes.c.id.desc())).mappings()]
 
 
+def has_correction_request(connection, app_id, section_code=None):
+    if not inspect(connection).has_table("case_data_changes"):
+        return False
+    changes = table("los", "case_data_changes")
+    query = select(changes.c.id).where(changes.c.application_id == app_id,
+        changes.c.action == "REQUEST_CHANGE")
+    if section_code:
+        query = query.where(changes.c.section_code == section_code)
+    return connection.execute(query.limit(1)).first() is not None
+
+
 def current_revision_time(app_id, dependency="documents"):
     return next((row["created_at"] for row in change_rows(app_id) if dependency in row["dependencies"]), None)
 
@@ -332,7 +344,7 @@ def current_revision(app_id, dependency="documents"):
 def rework_summary(app_id, engine=None):
     rows = change_rows(app_id, engine)
     if not rows:
-        return {"revision": 0, "changes": [], "outdated": []}
+        return {"revision": 0, "changes": [], "outdated": [], "correction_requested": False, "document_correction_requested": False}
     last = rows[0]
     latest = {}
     for row in rows:
@@ -353,4 +365,6 @@ def rework_summary(app_id, engine=None):
             "mandate": bool((post.get("enach") or {}).get("status") in {"ACTIVE", "SUCCESS", "APPROVED"} or (post.get("fallback_payment") or {}).get("status") == "APPROVED"),
             "qc": bool((post.get("qc") or {}).get("status") == "PASSED"),
         }
-    return {"revision": last["id"], "changes": rows[:20], "outdated": [LABELS[key] for key in latest if not checks.get(key)]}
+    return {"revision": last["id"], "changes": rows[:20],
+            "correction_requested": any(row["action"] == "REQUEST_CHANGE" for row in rows),
+            "document_correction_requested": any(row["action"] == "REQUEST_CHANGE" and row["section_code"] == "customer_documents" for row in rows), "outdated": [LABELS[key] for key in latest if not checks.get(key)]}

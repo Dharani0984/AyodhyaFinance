@@ -35,3 +35,12 @@ describe('stage-specific case navigation',()=>{
     expect(caseStageAccess('Credit',caseRolesForBranch(session,2)).operations).toBe(true);
   });
 });
+
+it('allows every downstream role to inspect all Pre-Sanction data without approval authority',()=>{
+  for(const role of ['SANCTION','POSTOPS','POST_OPS','QC','DISBURSEMENT']){
+    const access=caseStageAccess('Pre-Sanction',[role]);
+    expect(access).toEqual({data:true,operations:false,navigate:true});
+    for(const tab of ['Borrower','Co-applicants and guarantors','Financial','Product details','Documents','Bureau','Bank summary','Bank accounts','Nominee and communication','PSR'])
+      expect(resolveStageTab(tab,access)).toBe(tab);
+  }
+});

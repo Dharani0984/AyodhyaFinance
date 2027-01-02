@@ -3,6 +3,7 @@
 const admin = ['ADMIN','SUPER_ADMIN'];
 const credit = ['CREDIT','CREDIT_ANALYST','CREDIT_MANAGER','REGIONAL_CREDIT','CHIEF_CREDIT_OFFICER'];
 const dataRoles = ['SM','BM','PREOPS','OPS',...credit,'PRESANCTION','POSTOPS','POST_OPS',...admin];
+const downstream = ['SANCTION','POSTOPS','POST_OPS','QC','DISBURSEMENT'];
 const dataStages = new Set(['Application','Pre-Ops','Pre-Sanction']);
 const operationRoles = {
   Application:['SM','BM'],
@@ -17,7 +18,7 @@ const operationRoles = {
 export const commonCaseTabs = ['Borrower','Co-applicants and guarantors','Financial','Product details','Documents','Bureau','Bank summary','Bank accounts','Nominee and communication','PSR'];
 export function caseStageAccess(stage, roles = []) {
   const has = allowed => allowed.some(role => roles.includes(role));
-  const data = dataStages.has(stage) && (has(dataRoles) || (stage==='Application' && has(['SANCTION'])));
+  const data = dataStages.has(stage) && (has(dataRoles) || (stage==='Application' && has(['SANCTION'])) || (stage==='Pre-Sanction' && has(downstream)));
   const operations = has([...admin,...(operationRoles[stage]||[])]);
   return {data,operations,navigate:data||operations};
 }

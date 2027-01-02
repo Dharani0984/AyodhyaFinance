@@ -35,3 +35,17 @@ def test_unconfigured_mode_preserves_existing_api(monkeypatch):
     require_correction_otp("Pre-Ops", "borrower", {"name": "old"}, {"name": "new"}, None)
     with pytest.raises(HTTPException):
         require_correction_otp("Pre-Ops", "borrower", {"name": "old"}, {"name": "new"}, "123456")
+
+
+@pytest.mark.parametrize("stage", ["Pre-Ops", "Credit", "Post-Ops"])
+@pytest.mark.parametrize("section", ["employment_income", "customer_documents", "psr_residence"])
+def test_requested_correction_requires_otp_even_when_section_was_empty(monkeypatch, stage, section):
+    monkeypatch.setenv("ENVIRONMENT", "development")
+    monkeypatch.setenv("CUSTOMER_EDIT_TEST_OTP", "123456")
+    with pytest.raises(HTTPException, match="422"):
+        require_correction_otp(stage, section, {}, {"new": "data"}, None, required=True)
+    require_correction_otp(stage, section, {}, {"new": "data"}, "123456", required=True)
+    monkeypatch.delenv("CUSTOMER_EDIT_TEST_OTP")
+    with pytest.raises(HTTPException, match="503"):
+        require_correction_otp(stage, section, {}, {"new": "data"}, None, required=True)
+    require_correction_otp(stage, section, {"existing": "data"}, {"existing": "data"}, None, required=True)

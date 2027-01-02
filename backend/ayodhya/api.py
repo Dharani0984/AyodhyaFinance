@@ -1006,6 +1006,8 @@ def case_detail(branch: int, number: str, user: Actor, *, allow_unavailable=Fals
     except (HTTPException, KeyError, ValueError):
         product_record = {}
     record["data_rework"] = rework.rework_summary(record["id"], database("los"))
+    record["customer_edit_otp_required"] = bool(record["credit_terms_locked"] or record["data_rework"]["correction_requested"])
+    record["document_correction_otp_required"] = record["data_rework"]["document_correction_requested"]
     from app.modules.los.services.post_sanction_rules import sanction_documents_reviewed
     post_state = dict(post_sanction_steps or {})
     post_sanction_steps = dict(post_state.get("step_state") or {})
@@ -1374,7 +1376,8 @@ def save_application_section(branch: int, number: str, section_code: str,
     previous_payload = record["sections"].get(section_code, {})
     payload = {**previous_payload, **data.payload} if application_data else dict(data.payload)
     if application_data:
-        customer_edit_otp.require_correction_otp(record["stage"], section_code, previous_payload, payload, data.customer_otp)
+        customer_edit_otp.require_correction_otp(record["stage"], section_code, previous_payload, payload, data.customer_otp,
+            required=bool(record.get("customer_edit_otp_required")))
     if application_data and record["credit_terms_locked"] and set(rework.changed_fields(previous_payload, payload)).intersection(rework.TERM_FIELDS):
         raise HTTPException(409, "Loan terms are locked after Credit approval. Request a Credit reappraisal.")
     if data.completion_status == "COMPLETE":
@@ -1510,6 +1513,8 @@ def save_application_section(branch: int, number: str, section_code: str,
                 raise HTTPException(409, "This section changed. Refresh before saving.")
             if rework.credit_terms_locked(connection, record["id"]) and (locked["stage"] == "Credit" or section_code == "loan_details" or set(rework.changed_fields(stored, payload)).intersection(rework.TERM_FIELDS)):
                 raise HTTPException(409, "Loan terms are locked after Credit approval. Request a Credit reappraisal.")
+            customer_edit_otp.require_correction_otp(locked["stage"], section_code, stored, payload, data.customer_otp,
+                required=rework.credit_terms_locked(connection, record["id"]) or rework.has_correction_request(connection, record["id"]))
             routed = rework.record_change(connection, record["id"], locked, section_code, stored, payload, data.change_reason, user)
         if loan_update:
             requirement_table, values = loan_update
@@ -1583,7 +1588,7 @@ class DataChangeRequest(BaseModel):
 @app.post("/api/branches/{branch}/cases/{number}/data-change-request")
 def request_case_data_change(branch: int, number: str, data: DataChangeRequest, user: Actor):
     record = case_detail(branch, number, user)
-    if data.section_code not in rework.DATA_SECTIONS:
+    if data.section_code not in rework.REQUEST_SECTIONS:
         raise HTTPException(422, "Choose an application data section.")
     with database("los").begin() as connection:
         current = rework.lock_case(connection, record["id"], record["stage"])
@@ -1624,7 +1629,7 @@ async def upload_application_document(branch: int, number: str, user: Actor,
                                       category: str = Form(...), stage: str = Form(...),
                                       sub_stage: str = Form(...),
                                       file: UploadFile = File(...), party_reference: str | None = Form(None),
-                                      change_reason: str | None = Form(None)):
+                                      change_reason: str | None = Form(None), customer_otp: str | None = Form(None)):
     record = case_detail(branch, number, user)
     payload = (record.get("sections") or {}).get("co_applicants_guarantors")
     reference = validate_document_party(party_reference, payload) if isinstance(party_reference, str) else None
@@ -1697,6 +1702,9 @@ async def upload_application_document(branch: int, number: str, user: Actor,
             raise HTTPException(415, "File content does not match the selected document type")
         now = datetime.now(timezone.utc).replace(tzinfo=None)
         with database("los").begin() as connection:
+            if stage in {"Application", "Pre-Ops", "Credit", "PSR", "Guarantor"} and rework.has_correction_request(connection, record["id"], "customer_documents"):
+                rework.lock_case(connection, record["id"], record["stage"])
+                customer_edit_otp.require_correction_otp(record["stage"], "customer_documents", {}, {"document_upload": True}, customer_otp, required=True)
             if credit_evidence:
                 locked = rework.lock_case(connection, record["id"], "Credit")
                 if locked["sub_stage"] != record["sub_stage"] or rework.credit_terms_locked(connection, record["id"]):

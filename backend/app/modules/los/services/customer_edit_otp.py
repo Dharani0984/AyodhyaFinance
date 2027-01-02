@@ -25,13 +25,18 @@ def mode():
     return "TEST"
 
 
-def require_correction_otp(stage, section_code, previous, payload, otp):
+def require_correction_otp(stage, section_code, previous, payload, otp, *, required=False):
     """Must run after the existing role/assignment check, before mutation."""
-    if stage not in EDIT_STAGES or section_code not in DATA_SECTIONS or not previous:
+    if required:
+        if section_code not in DATA_SECTIONS and section_code != "customer_documents":
+            return
+    elif stage not in EDIT_STAGES or section_code not in DATA_SECTIONS or not previous:
         return
     if not changed_fields(previous, payload) and not (set(previous) - set(payload)):
         return
     current_mode = mode()
+    if required and current_mode != "TEST":
+        raise HTTPException(503, "Customer OTP verification is not configured. Correction cannot be saved.")
     if current_mode == "OFF":
         if otp is not None:
             raise HTTPException(422, "Customer edit test OTP is disabled.")

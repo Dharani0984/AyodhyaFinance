@@ -4,7 +4,9 @@ import CaseOverlayDialog from './CaseOverlayDialog.jsx';
 const stages=new Set(['Application','Pre-Ops','Post-Ops']);
 const sections=new Set(['borrower','co_applicants_guarantors','guarantor','co_borrower','employment_income','financial','loan_details','product_details','bank_accounts','bank_details','bank_summary','bureau','communication','references','psr','psr_business','psr_residence','psr_address']);
 export function requiresCustomerEditOtp(detail,code,previous,payload){
-  if(!detail?.customer_edit_otp_mode||detail.customer_edit_otp_mode==='OFF'||!stages.has(detail.stage||'Application')||!sections.has(code)||!Object.keys(previous||{}).length)return false;
+  const required=code==='customer_documents'?detail?.document_correction_otp_required:detail?.customer_edit_otp_required;
+  if(!sections.has(code)&&code!=='customer_documents')return false;
+  if(!required&&(!detail?.customer_edit_otp_mode||detail.customer_edit_otp_mode==='OFF'||!stages.has(detail.stage||'Application')||!sections.has(code)||!Object.keys(previous||{}).length))return false;
   const normalize=value=>value==null||value===''?null:typeof value==='number'?String(value):value;
   return Object.keys(payload||{}).some(key=>JSON.stringify(normalize(previous[key]))!==JSON.stringify(normalize(payload[key])));
 }

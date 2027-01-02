@@ -8,15 +8,21 @@ export const correctionSections=[
   ['employment_income','Employment and income'],
   ['loan_details','Loan details'],
   ['product_details','Product details'],
+  ['customer_documents','Documents'],
   ['bank_accounts','Bank accounts'],
   ['bank_summary','Bank summary'],
   ['bureau','Bureau'],
   ['communication','Nominee and communication'],
   ['psr','PSR / field visit'],
+  ['psr_business','PSR business'],
+  ['psr_residence','Residential data'],
+  ['psr_address','PSR address'],
+  ['guarantor','Guarantor'],
+  ['references','References'],
 ];
 
-export default function CaseCorrectionRequest({canRequest,assignee,assigneeId,onSubmit,onSuccess,onClose}){
-  const [section,setSection]=useState(''),[reason,setReason]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState('');
+export default function CaseCorrectionRequest({canRequest,assignee,assigneeId,onSubmit,onSuccess,onClose,initialSection=''}){
+  const [section,setSection]=useState(correctionSections.some(([code])=>code===initialSection)?initialSection:''),[reason,setReason]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState('');
   const inFlight=useRef(false);
   async function submit(event){
     event.preventDefault();
@@ -36,7 +42,7 @@ export default function CaseCorrectionRequest({canRequest,assignee,assigneeId,on
     </div>:<form className="case-correction-request" onSubmit={submit}>
       <label>Application data section<select required value={section} disabled={busy} onChange={e=>{setSection(e.target.value);setError('');}}><option value="">Choose section</option>{correctionSections.map(([code,label])=><option key={code} value={code}>{label}</option>)}</select></label>
       <label>Reason for requesting change<textarea required minLength={3} maxLength={500} disabled={busy} value={reason} onChange={e=>setReason(e.target.value)}/></label>
-      <p className="muted-copy">The case will return to the appropriate correction stage. Affected approvals and signed documents will be retired and require fresh review. Existing history is retained.</p>
+      <p className="muted-copy">The case will return to the appropriate correction stage. Affected approvals and signed documents will be retired and require fresh review. Existing history is retained. The authorized officer must verify the customer OTP before saving corrected data.</p>
       {error&&<p role="alert" className="error-banner">{error}</p>}
       <div className="button-row"><button type="button" className="secondary" disabled={busy} onClick={onClose}>Cancel</button><button type="submit" className="accent" disabled={busy||!section||reason.trim().length<3}>{busy?'Submitting…':'Submit correction request'}</button></div>
     </form>}
