@@ -58,13 +58,15 @@ def edit_access(code, record, roles, actor):
         return False, "Application data is read-only at this stage. Request a change."
     if not set(roles).intersection(STAGE_ROLES[stage]):
         return False, "Only the authorized officer for the current stage may edit application data."
-    if stage == "Credit" and record.get("credit_terms_locked"):
+    if stage == "Credit" and record.get("credit_terms_locked") and not record.get("stage_move_open"):
         return False, "Application data is locked after Credit approval. Request a change."
-    if stage != "Credit" and record.get("assignee_user_id") and int(record["assignee_user_id"]) != int(actor):
+    if record.get("stage_move_open") and record.get("assignee_user_id") != actor:
+        return False, "The current assigned officer must edit this case."
+    if (stage != "Credit" or record.get("stage_move_open")) and record.get("assignee_user_id") and int(record["assignee_user_id"]) != int(actor):
         # Branch Managers may edit their sourcing officer's Application draft, as before.
         if stage != "Application" or "BM" not in roles:
             return False, "The current assigned officer must edit this case."
-    if code == "loan_details" and record.get("credit_terms_locked"):
+    if code == "loan_details" and record.get("credit_terms_locked") and not record.get("stage_move_open"):
         return False, "Loan terms are locked after Credit approval. Request a Credit reappraisal."
     return True, ""
 
@@ -283,6 +285,17 @@ def record_change(connection, app_id, current, code, before, after, reason, acto
     if len(reason) < 3 or len(reason) > 500:
         raise HTTPException(422, {"message": "Enter the reason for changing case data.",
             "field_errors": [{"field": "change_reason", "message": "Enter 3 to 500 characters."}]})
+    from app.modules.los.services.stage_move import open_move
+    if open_move(connection, app_id):
+        # During an open move, record edits without rerouting or invalidating on
+        # every save. The atomic reply compares the original and final values.
+        changes = table("los", "case_data_changes")
+        connection.execute(changes.insert().values(application_id=app_id, section_code=code,
+            action="STAGE_MOVE_EDIT", reason=reason, actor_id=actor, changed_fields=fields,
+            old_values=_json({key: before.get(key) for key in fields}),
+            new_values=_json({key: after.get(key) for key in fields}),
+            dependencies=[], superseded_snapshot={}, created_at=_stamp()))
+        return None
     deps = dependencies(code, fields)
     target = route_for(code, current["stage"], deps, request_only or direct_correction)
     if target and target[0] in {"Pre-Ops", "Credit"}:

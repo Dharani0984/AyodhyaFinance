@@ -43,7 +43,7 @@ export default function PreOpsWorkspace({ request, base, number, branch, detail,
   const stepNeedsRedo=['Needs Redo','Needs redo'].includes(explicitStepState);
   const stepCompleted=!stepNeedsRedo&&(explicitStepState==='Completed'||(state?.completed_steps?.includes(step)&&explicitStepState!=='In Progress'));
   const readOnlyReason=stepCompleted?'Pre-Ops is already completed for this case. Ask a team manager or Super Admin to return it to this step if it needs changes.':!isCurrent&&detail?.stage==='Pre-Ops'?`This case is currently at Pre-Ops · ${detail?.sub_stage||'another step'}. Complete that step first; ${step} will become editable next.`:!isCurrent?`This is read-only because the case is currently at ${detail?.stage||'another workflow stage'}${detail?.sub_stage?` · ${detail.sub_stage}`:''}. Ask a team manager or Super Admin to return it to this step.`:!ops?`Only the Pre-Ops team can make changes. This case is assigned to ${detail?.assignee_name||'the assigned Pre-Ops user'}.`:stepNeedsRedo?'This step needs to be redone. Complete its required checks before moving forward.':'';
-  const canEditStep=isCurrent&&!stepCompleted&&ops;
+  const canEditStep=isCurrent&&!stepCompleted&&ops&&!detail?.stage_move_open;
   const goTo=item=>{const target=document.getElementById(item?.field||'');target?.focus();target?.scrollIntoView({behavior:'smooth',block:'center'});};
   const slug=step==='Document Scrutiny'?'document-scrutiny':step==='KYC Verification'?'kyc-verification':step==='Query Clearance'?'query-clearance':'screening-dedupe-bureau-cersai';
   const complete=()=>{

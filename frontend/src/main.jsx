@@ -1,3 +1,4 @@
+import StageMovePanel from './StageMovePanel.jsx';
 import CaseQueryPopup from './CaseQueryPopup.jsx';
 import {queryRoles,queryRoleLabel} from './queryRoles.js';
 import CaseHistoryPopup from './CaseHistoryPopup.jsx';
@@ -546,6 +547,8 @@ function App() {
     try { localStorage.setItem(`ayodhya-sidebar:${session?.employee_code||'guest'}:${isCaseDetailPage?'case':'workspace'}`,String(next)); } catch { /* storage can be disabled */ }
     return next;
   });
+  const [globalBranchFilter,setGlobalBranchFilter]=useState("");
+  const [moveNotices,setMoveNotices]=useState([]);
   const [branch, setBranch] = useState(() => workspaceBranch(session,new URLSearchParams(location.search).get('branch')));
   const [cases, setCases] = useState([]);
   const [applicationLeads,setApplicationLeads]=useState([]);
@@ -594,7 +597,7 @@ function App() {
   const [queryActionError,setQueryActionError]=useState('');
   const [queryRevision,setQueryRevision]=useState(0);
   async function refreshAfterQuery(){await load();setQueryRevision(value=>value+1);}
-  function openQueries(){setQueryActionError('');setQueryPopup(true);}
+  function openQueries(){if(!queries.some(item=>item.status!=='CLEARED')){document.getElementById('stage-move-panel')?.scrollIntoView({behavior:'smooth'});return;}setQueryActionError('');setQueryPopup(true);}
   const [documentFilter, setDocumentFilter] = useState('ALL');
   const [documentPartyFilter,setDocumentPartyFilter]=useState('ALL');
   const [psrSubTab, setPsrSubTab] = useState('business');
@@ -616,11 +619,17 @@ function App() {
   const customerEditOtp=useCustomerEditOtp(number);
   const base = '/branches/' + branch;
   const canManageSourcing=Boolean(session?.access_admin||(session?.role_codes||[]).some(role=>['BM','ADMIN','SUPER_ADMIN'].includes(role)));
+  useEffect(()=>{
+    if(!session)return;
+    let live=true;
+    const read=()=>request('/los/stage-move/notifications').then(result=>{if(live)setMoveNotices(result.items||[]);}).catch(()=>{});
+    read();const timer=setInterval(read,30000);return ()=>{live=false;clearInterval(timer);};
+  },[session?.employee_id]);
   const creditAnalystOnly=isCreditAnalystOnly(session);
   async function load() {
     setLoadError(false);
     const listRequest=++listRequestRef.current;
-    const isCanonicalList=!number&&!creditAnalystOnly;
+    const isCanonicalList=!number;
     if (!session || !branch) return;
     if(isCanonicalList)setListState({branch,status:"loading"});
     try {
@@ -685,20 +694,14 @@ function App() {
         setQueries(rowsOf(openQueries));
       }
       else {
-        if(creditAnalystOnly){
-          setCases([]);setApplicationLeads([]);
-          if(page==='register'){
-            try{const result=await request(`/los/credit/queue?branch_id=${branch}`);setCases((result.items||[]).filter(item=>item.assigned_to_me));}
-            catch{setCases([]);setError('Your assigned Credit cases could not be loaded. Return to Dashboard and retry.');}
-          }
-          return;
-        }
-        const canonicalCases=await request(base + '/cases');
+        const canonicalCases=session.global_los_visibility
+          ? (await Promise.all(session.branches.map(id=>request('/branches/'+id+'/cases')))).flatMap(rowsOf)
+          : await request(base + '/cases');
         const leads=[];
         if(canReadApplicationLeadQueue(session)){
           let currentPage=1,total=0;
           do {
-            const result=await request(`/los/application/leads?branch_id=${branch}&page=${currentPage}&page_size=100`);
+            const result=await request(`/los/application/leads?${session.global_los_visibility?'':'branch_id='+branch+'&'}page=${currentPage}&page_size=100`);
             leads.push(...(result.items||[]));total=result.total||0;currentPage+=1;
           } while(leads.length<total);
         }
@@ -948,7 +951,7 @@ function App() {
     setSectionDraft({});setFieldErrors({});
     const entry=stageName===effectiveCaseStage?currentCaseSubstage:stageSubstages[stageName]?.[0];
     const preferred=stageName==='Application'?({'Application Entry':'Borrower','Documents Upload':'Documents','PSR Upload':'PSR'})[entry]||'Stage':'Stage';
-    setDetailTab(resolveStageTab(preferred,caseStageAccess(stageName,caseRolesForBranch(session,detail?.branch_id??branch))));
+    setDetailTab(resolveStageTab(preferred,caseStageAccess(stageName,caseRolesForBranch(session,detail?.branch_id??branch),Boolean(detail?.stage_move_open&&stageName===detail?.stage))));
   };
   const review = {
     Credit: ['CREDIT', 'credit-recommendation', 'Recommend for Pre-Sanction'],
@@ -986,7 +989,7 @@ function App() {
   const inspectedIndex=caseWorkflowStages.findIndex(item=>item.code===inspectedStage);
   const viewedStage = inspectedIndex>=0 && inspectedIndex<=caseWorkflowStages.findIndex(item=>item.code===effectiveCaseStage) ? inspectedStage : effectiveCaseStage;
   const caseNavigationRoles=caseRolesForBranch(session,detail?.branch_id??branch);
-  const viewedStageAccess=caseStageAccess(viewedStage,caseNavigationRoles);
+  const viewedStageAccess=caseStageAccess(viewedStage,caseNavigationRoles,Boolean(detail?.stage_move_open&&viewedStage===detail?.stage));
   const detailTab=resolveStageTab(requestedDetailTab|| (viewedStage==='Application'?'Borrower':'Stage'),viewedStageAccess);
   const stageHistory=history.filter(item=>item.from_stage===viewedStage||item.to_stage===viewedStage);
   const currentStageConfig=(productWorkflow.stages||[]).find(item=>item.code===viewedStage)
@@ -1081,6 +1084,7 @@ function App() {
     setDocumentStage(viewedStage);setDocumentSubstage(step.label);
   };
   const notificationItems=[
+    ...moveNotices.map(item=>({key:"move-"+item.id,title:"Stage Move",detail:item.message,time:item.created_at,moveNotice:item})),
     ...queries.filter(item=>item.status==='OPEN').map(item=>({key:'query-'+item.id,title:'Open query · '+item.subject,detail:'Assigned to '+item.assigned_role,time:item.created_at})),
     ...documents.filter(item=>item.review_status==='REJECTED').map(item=>({key:'document-'+item.id,title:'Document rejected · '+item.file_name,detail:item.review_remarks||item.stage+' / '+item.sub_stage,time:item.reviewed_at||item.uploaded_at})),
   ].sort((a,b)=>String(b.time||'').localeCompare(String(a.time||'')));
@@ -1105,7 +1109,7 @@ function App() {
   const summaryAmount=detail?.requested_amount??detail?.amount??detail?.product_fields?.requested_amount;
   const summaryTenure=detail?.tenure_months??detail?.product_fields?.tenure_months;
   const allDashboardRows=mergeDashboardRows(cases,applicationLeads);
-  const dashboardMatchingCases=allDashboardRows.filter(row=>(!productFilter||row.product_code===productFilter)&&(!subProductFilter||row.sub_product_code===subProductFilter));
+  const dashboardMatchingCases=allDashboardRows.filter(row=>(!session?.global_los_visibility||!globalBranchFilter||Number(row.branch_id)===Number(globalBranchFilter))).filter(row=>(!productFilter||row.product_code===productFilter)&&(!subProductFilter||row.sub_product_code===subProductFilter));
   const visible=dashboardMatchingCases.filter(row=>inPeriod(row,period)).filter(row=>(!stage||row.stage===stage)&&
     matchesDashboardMetric(row,registerMetric)&&(!subStageFilter||row.sub_stage===subStageFilter)&&
     [row.application_number,row.id,row.loan_number,row.customer_code,row.customer_name,row.product_code,row.stage,row.sub_stage].some(value=>String(value||'').toLowerCase().includes(search.trim().toLowerCase())));
@@ -1114,8 +1118,8 @@ function App() {
     setPeriod(choice);setStage(target);setSubStageFilter('');setRegisterMetric(label);setSearch('');setPage('register');
   };
   const lastUpdated = row => formatDate(row.created_at);
-  const caseLink = row => '?branch=' + branch + '&case=' + encodeURIComponent(row.application_number);
-  const leadCaseLink = row => '?branch=' + branch + '&application_lead=' + encodeURIComponent(row.id);
+  const caseLink = row => '?branch=' + (row.branch_id||branch) + '&case=' + encodeURIComponent(row.application_number);
+  const leadCaseLink = row => '?branch=' + (row.branch_id||branch) + '&application_lead=' + encodeURIComponent(row.id);
   const permissionSet=new Set(session?.permissions||[]);
   const allowed=(permission,fallback=false)=>permissionSet.has('*')||permissionSet.has(permission)||Boolean(fallback);
   const adminNavGroups=[
@@ -1174,7 +1178,7 @@ function App() {
   const caseWorkflowItems=caseWorkflowStages.map((stageItem,index)=>{
     const current=index===caseStageIndex;
     const locked=index>caseStageIndex;
-    const access=caseStageAccess(stageItem.code,caseNavigationRoles);
+    const access=caseStageAccess(stageItem.code,caseNavigationRoles,Boolean(detail?.stage_move_open&&stageItem.code===detail?.stage));
     const stepRows=(stageItem.steps||[]).filter(step=>!Array.isArray(step.applicable_products)||step.applicable_products.includes(detail?.product_code)).slice().sort((a,b)=>a.sort_order-b.sort_order);
     const stepStatus=(step)=>stageItem.code==='Pre-Ops'
       ? detail?.preops_step_state?.[step.label]
@@ -1251,7 +1255,7 @@ function App() {
   }
   function requestCorrection(code) {
     if(!correctionAvailable || ['agreement','disbursement','qc','deviation'].includes(code)) return null;
-    return <button type="button" className="secondary" aria-haspopup="dialog" onClick={()=>openCorrectionRequest(code)}>Request change</button>;
+    return <button type="button" className="secondary" aria-haspopup="dialog" onClick={()=>openCorrectionRequest(code)}>Edit with customer OTP</button>;
   }
   async function correctionOtp(code,payload){
     if(directFor(code)&&correctionProof.current)return {customer_otp:correctionProof.current};
@@ -1404,11 +1408,9 @@ function App() {
   const visibleEvidence=detailTab==='Documents'?evidenceRows.filter(file=>evidenceForParty(file,documentPartyFilter)):evidenceRows;
 
   const caseAccessControl = isCaseDetailPage&&number&&detail&&caseViewOnly(detail,caseNavigationRoles,session?.employee_id)&&<CaseInfoPopup key={number} label="View-only access" title="View-only access" triggerClassName="case-view-only-status" dialogClassName="case-view-only-dialog" triggerContent={<><Eye size={17} aria-hidden="true"/><span className="case-view-only-preview">View-only access</span></>}><p>You can view this case. Decisions are made by the assigned authority role.</p></CaseInfoPopup>;
-  const correctionAvailable=Boolean(number&&detail&&['Pre-Ops','Credit','Pre-Sanction','Sanction','Post-Ops','QC','Disbursal'].includes(detail.stage)&&!['Completed','Disbursed','Paid','Rejected','Cancelled','Declined','Lapsed','Expired'].includes(detail.status));
+  const correctionAvailable=Boolean(number&&detail&&detail.stage_move_open&&directCorrectionStage&&['Pre-Ops','Credit','Pre-Sanction','Sanction','Post-Ops','QC','Disbursal'].includes(detail.stage)&&!['Completed','Disbursed','Paid','Rejected','Cancelled','Declined','Lapsed','Expired'].includes(detail.status));
   const openCorrectionRequest=(section='')=>{setCorrectionCase({number,section});};
-  const caseQueryControls = <CaseQueryActions requestChange={correctionAvailable?<button type="button" className="secondary case-query-tab" aria-haspopup="dialog" onClick={()=>openCorrectionRequest()}>Request change</button>:null} onQuery={queries.length?openQueries:undefined} queryCount={queries.length} queryActive={queryPopup} raiseQuery={<QueryFormDialog key={number} busy={busy} onSubmit={async event=>{const raw=Object.fromEntries(new FormData(event.currentTarget));const payload={...raw,linked_document_id:raw.linked_document_id?Number(raw.linked_document_id):null,due_at:raw.due_at?new Date(raw.due_at).toISOString():null,linked_field:raw.linked_field||null};setBusy(true);setError('');try{await request(base+'/cases/'+encodeURIComponent(number)+'/queries',payload);await refreshAfterQuery();return true;}finally{setBusy(false);}}}>
-            <label>Subject<input name="subject" minLength="2" maxLength="160" required /></label><label>Assign to role<select name="assigned_role">{queryRoles.map(role=><option key={role} value={role}>{queryRoleLabel(role)}</option>)}</select></label><label>Linked field<input name="linked_field" placeholder="field-employer_name" /></label><label>Linked document<select name="linked_document_id"><option value="">None</option>{documents.map(file=><option key={file.id} value={file.id}>{file.category} · {file.file_name}</option>)}</select></label><label>Due date<input name="due_at" type="datetime-local" required /></label><label className="field-wide">Query<textarea name="query_text" minLength="2" maxLength="2000" required /></label>
-          </QueryFormDialog>}/>;
+  const caseQueryControls = <div className="button-row"><button type="button" className="secondary" onClick={()=>document.getElementById('stage-move-panel')?.scrollIntoView({behavior:'smooth'})}>Stage Move</button>{queries.length>0&&<button type="button" className="secondary" onClick={()=>{setQueryActionError('');setQueryPopup(true);}}>Legacy queries ({queries.length})</button>}</div>;
 
   if (!session) return <LoginScreen restoringSession={restoringSession} busy={busy} notice={authNotice} onSignIn={signIn}/>;
 
@@ -1421,8 +1423,8 @@ function App() {
         <button ref={mobileToolsTrigger} className="ribbon-tools-trigger" type="button" aria-label="Open workspace tools" aria-haspopup="dialog" aria-expanded={mobileToolsVisible} onClick={()=>setMobileToolsOpen(true)}><SidebarIcon name="search" size={18}/></button>
         <form className="ribbon-search" role="search" onSubmit={goGlobalSearch}><SidebarIcon name="search" size={16}/><input ref={desktopSearch} aria-label="Search workspace" placeholder="Search applications" value={globalSearch} onChange={event=>setGlobalSearch(event.target.value)}/></form>
         {(page==='dashboard'||page==='register')&&(session?.entry_branches?.includes(branch)??true)&&<button className="ribbon-create-button" type="button" onClick={openEntry}>+ New</button>}
-        {!number && branch && <label className="branch-switch">Branch<select aria-label="Branch" value={branch} onChange={event=>switchWorkspaceBranch(event.target.value)}>{branchChoices()}</select></label>}
-        <details className="ribbon-notifications"><summary aria-label="Notifications" title="Notifications"><SidebarIcon name="notifications" size={18}/>{notificationItems.length>0&&<small>{notificationItems.length}</small>}</summary><div className="ribbon-notification-list">{notificationItems.length?notificationItems.slice(0,5).map(item=><div key={item.key}><strong>{item.title}</strong><span>{item.detail}</span></div>):<span>No new notifications</span>}</div></details>
+        {!number && branch && <label className="branch-switch">Branch<select aria-label="Branch" value={session.global_los_visibility?globalBranchFilter:branch} onChange={event=>session.global_los_visibility?setGlobalBranchFilter(event.target.value):switchWorkspaceBranch(event.target.value)}>{session.global_los_visibility&&<option value="">All branches</option>}{branchChoices()}</select></label>}
+        <details className="ribbon-notifications"><summary aria-label="Notifications" title="Notifications"><SidebarIcon name="notifications" size={18}/>{notificationItems.length>0&&<small>{notificationItems.length}</small>}</summary><div className="ribbon-notification-list">{notificationItems.length?notificationItems.slice(0,5).map(item=><div key={item.key}><strong>{item.title}</strong><span>{item.detail}</span>{item.moveNotice&&<a href={caseLink(item.moveNotice)} onClick={()=>request("/los/stage-move/notifications/"+item.moveNotice.id+"/read",{}).catch(()=>{})}>Open case</a>}</div>):<span>No new notifications</span>}</div></details>
         <details className="profile-menu"><summary aria-label={`Employee profile: ${session?.full_name||session?.employee_code||"Profile"}`}><span className="avatar" aria-hidden="true">{session?.employee_code?.slice(0, 2)||'AF'}</span><span className="profile-label">{session?.full_name||'Profile'}</span></summary>
           <div className="profile-popover"><strong>{session?.full_name||session?.employee_code}</strong><small>{(session?.role_codes||[]).join(', ')||'Employee'}</small><small>Branch · {branch||session?.branches?.[0]||'—'}</small><button onClick={signOut}>Sign out</button></div>
         </details>
@@ -1435,7 +1437,7 @@ function App() {
           <label>Search workspace<input data-modal-initial-focus aria-label="Search workspace" placeholder="Search applications" value={globalSearch} onChange={event=>setGlobalSearch(event.target.value)}/></label>
           <button type="submit" className="accent" disabled={!globalSearch.trim()}>Search</button>
         </form>
-        {!number&&branch&&<label>Branch<select aria-label="Branch" value={branch} onChange={event=>{if(switchWorkspaceBranch(event.target.value))closeMobileTools();}}>{branchChoices()}</select></label>}
+        {!number&&branch&&<label>Branch<select aria-label="Branch" value={session.global_los_visibility?globalBranchFilter:branch} onChange={event=>{if(session.global_los_visibility){setGlobalBranchFilter(event.target.value);closeMobileTools();}else if(switchWorkspaceBranch(event.target.value))closeMobileTools();}}>{session.global_los_visibility&&<option value="">All branches</option>}{branchChoices()}</select></label>}
       </section>
     </div>}
     <div className={`branch-layout app-shell${sidebarCollapsed&&!mobileViewport?' admin-sidebar-collapsed':''}`}>
@@ -1490,10 +1492,11 @@ function App() {
           <div className="case-info-metrics"><div><small>Gross amount</small><strong>{formatIndianAmount(detail.fee_breakup.gross_sanctioned_amount||detail.requested_amount)}</strong></div><div><small>Net disbursal</small><strong>{formatIndianAmount(detail.fee_breakup.net_disbursal)}</strong></div></div>
           <div className="table-scroll"><table><thead><tr><th>Charge</th><th>Base</th><th>GST</th><th>Total</th></tr></thead><tbody>{(detail.fee_breakup.charges||[]).map((fee,index)=><tr key={`${fee.charge_code}-${index}`}><td>{displayName(fee.name||fee.charge_code)}</td><td>{formatIndianAmount(fee.base)}</td><td>{formatIndianAmount(fee.gst)}</td><td>{formatIndianAmount(fee.total)}</td></tr>)}</tbody><tfoot><tr><th>Total fees</th><td></td><td>{formatIndianAmount((detail.fee_breakup.charges||[]).reduce((sum,item)=>sum+Number(item.gst||0),0))}</td><th>{formatIndianAmount(detail.fee_breakup.total_fees||detail.fee_breakup.total_charges)}</th></tr></tfoot></table></div>
           <p className="muted-copy">EMI and interest are calculated on the sanctioned amount. APR on net disbursal: {detail.fee_breakup.apr_pct==null?'—':`${detail.fee_breakup.apr_pct}%`}</p>
-        </CaseInfoPopup>:null}/>} activeId={detailTab==='Evidence'?`query-${viewedStage}`:`step-${viewedStage}-${stepDefinitions.find(step=>step.label===activeSubstage)?.code||''}`} permissions={session?.permissions||[]} employeeKey={session?.employee_code||'guest'} canReturn={canReturnCase} canRequestCorrection={Boolean(detail.can_request_data_change)} onOpenCorrection={correctionAvailable?openCorrectionRequest:undefined} onReturn={async (reason,target)=>{await request(`/los/allocation/return-to-previous/${detail.id}`,{reason,...target});await load();}}/>
+        </CaseInfoPopup>:null}/>} activeId={detailTab==='Evidence'?`query-${viewedStage}`:`step-${viewedStage}-${stepDefinitions.find(step=>step.label===activeSubstage)?.code||''}`} permissions={session?.permissions||[]} employeeKey={session?.employee_code||'guest'} canReturn={false} canRequestCorrection={false} onOpenCorrection={correctionAvailable?openCorrectionRequest:undefined} onReturn={async (reason,target)=>{await request(`/los/allocation/return-to-previous/${detail.id}`,{reason,...target});await load();}}/>
           </aside>
           <div className="application-detail-content">
           <div className="application-content">
+        <StageMovePanel key={detail.id} request={request} path={base+'/cases/'+encodeURIComponent(number)} record={detail} onUpdated={load} onNavigate={item=>{if(item.step){inspectStage(effectiveCaseStage);setViewedSubstage(item.step);setDetailTab('Stage');}else goToReadinessItem(item);}}/>
         <CaseStepTabs steps={viewedStageAccess.operations?(caseWorkflowItems.find(item=>item.id===`stage-${viewedStage}`)?.children||[]):[]} activeLabel={detailTab==='Stage'?activeSubstage:detailTab==='Borrower'&&viewedStage==='Application'?'Application Entry':detailTab==='Documents'&&viewedStage==='Application'?'Documents Upload':detailTab==='PSR'&&viewedStage==='Application'?'PSR Upload':undefined}/>
         {viewedStageAccess.data&&<nav className="case-data-tabs case-common-data-tabs" aria-label="Application data tabs">{commonCaseTabs.map(tab=><button key={tab} type="button" aria-pressed={detailTab===tab} aria-label={tab} title={tab} className={detailTab===tab?'accent':'secondary'} onClick={()=>{setSectionDraft({});setFieldErrors({});setDetailTab(tab);}}>{(()=>{const Icon=({Borrower:UserRound,'Co-applicants and guarantors':Users,Financial:Wallet,'Product details':Tag,Documents:FileText,Bureau:ShieldCheck,'Bank summary':Landmark,'Bank accounts':Landmark,'Nominee and communication':Users,PSR:ScrollText})[tab];return <><Icon size={16} aria-hidden="true"/><span>{({Borrower:'Customer','Co-applicants and guarantors':'Co-applicants','Product details':'Product','Nominee and communication':'Nominee'})[tab]||tab}</span></>;})()}</button>)}</nav>}
         {editingCurrent&&<section className="panel case-return-banner" role="status"><strong>Editing correction · {correctionSections.find(([code])=>code===directEdit.code)?.[1]}</strong><span>Reason: {directEdit.reason}. The case stays in its current stage until OTP-verified save succeeds. {directEdit.code==='loan_details'?'Open Loan details to edit requested terms.':''}</span><button type="button" className="secondary" onClick={()=>{correctionProof.current=null;setDirectEdit(null);setSectionDraft({});setFieldErrors({});}}>Cancel correction</button></section>}
@@ -1674,7 +1677,6 @@ function App() {
           {queries.length===0?<p className="query-empty">No internal queries on this application.</p>:<div className="table-scroll"><table><thead><tr><th>Subject</th><th>Linked item</th><th>Assigned role</th><th>Due</th><th>Status</th><th>Response</th><th>Action</th></tr></thead><tbody>{queries.map(item=><tr key={item.id}><td><strong>{item.subject}</strong>{item.query_text&&<small className="query-question">{item.query_text}</small>}</td><td>{item.linked_field?.startsWith('document-party-ref:')?evidencePartyLabel(item.linked_field.slice('document-party-ref:'.length),evidenceParties):item.linked_field||item.linked_document_id||'—'}</td><td>{item.assigned_role}</td><td>{formatDate(item.due_at)}</td><td><span className={`query-status query-status-${String(item.status||'').toLowerCase()}`}>{item.status}</span></td><td>{item.response_text||'—'}</td><td>{(item.permissions?.respond??(['OPEN','REOPENED'].includes(item.status)&&session?.entry_branches?.includes(branch)))&&<QueryFormDialog reply label="Respond" title="Respond to query" submitLabel="Save response" busy={busy} onSubmit={async event=>{const response_text=new FormData(event.currentTarget).get('response_text');setBusy(true);try{await request(base+'/cases/'+encodeURIComponent(number)+'/queries/'+item.id+'/respond',{response_text});await refreshAfterQuery();return true;}finally{setBusy(false);}}}><p className="field-wide query-context">{item.subject}{item.query_text&&<small>{item.query_text}</small>}</p><label className="field-wide">Response<textarea name="response_text" required rows={4}/></label></QueryFormDialog>}{(item.permissions?.clear??(item.status==='RESPONDED'&&session?.preops_branches?.includes(branch)))&&<button type="button" disabled={busy} onClick={async()=>{setBusy(true);setQueryActionError('');try{await request(base+'/cases/'+encodeURIComponent(number)+'/queries/'+item.id+'/clear',{});await refreshAfterQuery();}catch(failure){setQueryActionError(failure.message);}finally{setBusy(false);}}}>Clear</button>}{(item.permissions?.reopen??(['RESPONDED','CLEARED'].includes(item.status)&&session?.preops_branches?.includes(branch)))&&<button type="button" disabled={busy} onClick={async()=>{setBusy(true);setQueryActionError('');try{await request(base+'/cases/'+encodeURIComponent(number)+'/queries/'+item.id+'/reopen',{});await refreshAfterQuery();}catch(failure){setQueryActionError(failure.message);}finally{setBusy(false);}}}>Reopen</button>}</td></tr>)}</tbody></table></div>}
         </section></CaseQueryPopup>}
         {detailTab === 'Rejected Docs' && <section className="panel register"><div className="section-title"><div><span className="eyebrow">DOCUMENT REVIEW</span><h2>Rejected documents</h2></div></div><div className="table-scroll"><table><thead><tr><th>File</th><th>Stage / sub-stage</th><th>Category</th><th>Reviewer note</th><th>Updated</th></tr></thead><tbody>{documents.filter(file=>file.review_status==='REJECTED').map(file=><tr key={file.id}><td>{file.file_name}</td><td>{file.stage} / {file.sub_stage}</td><td>{file.category}</td><td>{file.review_remarks||'Please upload a replacement.'}</td><td>{formatDate(file.reviewed_at)}</td></tr>)}</tbody></table></div>{!documents.some(file=>file.review_status==='REJECTED')&&<p className="empty">No rejected documents for this application.</p>}</section>}
-        {detailTab === 'TAT' && <section className="panel register"><div className="section-title"><div><span className="eyebrow">TURNAROUND TIME</span><h2>Stage movement and TAT</h2></div></div><div className="table-scroll"><table><thead><tr><th>From stage</th><th>To stage</th><th>Elapsed</th><th>Actor ID</th><th>Remarks</th><th>Moved at</th></tr></thead><tbody>{history.map(item=><tr key={item.id}><td>{item.from_stage}</td><td>{item.to_stage}</td><td>{Math.floor(item.elapsed_seconds/86400)}d {Math.floor(item.elapsed_seconds%86400/3600)}h {Math.floor(item.elapsed_seconds%3600/60)}m</td><td>{item.actor_id}</td><td>{item.remarks||'—'}</td><td>{formatDate(item.created_at)}</td></tr>)}</tbody></table></div>{!history.length&&<p className="empty">TAT starts when the application moves from its current draft.</p>}</section>}
         {detailTab === 'PSR' && !personalPsr && psrSubTab === 'log' && <section className="panel register"><div className="section-title"><div><span className="eyebrow">PSR VISIT HISTORY</span><h2>PSR log</h2></div>{requestCorrection(personalPsr?'psr_residence':'psr_business')}</div><div className="table-scroll"><table><thead><tr><th>Sub-stage</th><th>File</th><th>Category</th><th>Uploaded at</th><th>Review status</th><th>Remarks</th></tr></thead><tbody>{documents.filter(file=>file.stage==='PSR').map(file=><tr key={file.id}><td>{file.sub_stage}</td><td>{file.file_name}</td><td>{file.category}</td><td>{formatDate(file.uploaded_at)}</td><td>{file.review_status}</td><td>{file.review_remarks||'—'}</td></tr>)}</tbody></table></div>{!documents.some(file=>file.stage==='PSR')&&<p className="empty">No PSR photos or documents have been logged yet.</p>}</section>}
         {(detailTab === 'Evidence' || detailTab === 'Documents' || detailTab === 'PSR' && !personalPsr && psrSubTab === 'images') && <section className="panel register evidence-panel"><div className="section-title"><div><span className="eyebrow">{detailTab==='Evidence'?'QUERY':'DOCUMENTS & PHOTOS'}</span><h2>{detailTab==='Evidence'?'Query · Application evidence':detailTab==='PSR'?'PSR images':detailTab==='Documents'?viewedStage+' · Documents':'Application evidence'}</h2></div><div className="button-row"><span className="status-pill">{visibleEvidence.length} files</span>{['Documents','PSR'].includes(detailTab)&&requestCorrection('customer_documents')}{detailTab==='Documents'&&<label className="document-filter">Document filter<select value={documentFilter} onChange={event=>setDocumentFilter(event.target.value)}><option value="ALL">All documents</option><option value="REJECTED">Rejected Docs</option></select></label>}{detailTab==='Documents'&&<DocumentPartyFilter options={evidenceParties} value={documentPartyFilter} onChange={setDocumentPartyFilter}/>}</div></div>
           <div className="case-compact-actions"><CaseInfoPopup label="Upload evidence" icon={FileText} dialogClassName="case-wide-dialog">
@@ -1693,7 +1695,7 @@ function App() {
             <label>Choose image or PDF<input type="file" name="file" accept="application/pdf,image/jpeg,image/png,image/webp" required /></label>{creditEvidence&&<label>Reason for change<input name="change_reason" minLength={3} maxLength={500} required/>{fieldErrors.change_reason&&<small className="field-error" role="alert">{fieldErrors.change_reason}</small>}</label>}<button className="accent" disabled={busy} title={busy?'Upload in progress':undefined}>Upload evidence</button>
           </form>}
           {detailTab==='Documents'&&<details className="panel"><summary>Document requirements from Documents master</summary><ul>{[...(detail?.document_checklist||[]),...(!["Application","Pre-Ops","Credit","Pre-Sanction"].includes(viewedStage)?(detail?.post_sanction_documents||[]):[])].map(item=><li key={item.document_code||item.code}>{item.name} · {item.mandatory?'Mandatory':'Optional'} · {(item.master_config?.applies_to||item.applies_to||[item.applicant_type]).filter(Boolean).map(x=>({BORROWER:'Applicant',CO_BORROWER:'Co-applicant',GUARANTOR:'Guarantor'}[x]||x)).join(', ')}</li>)}</ul></details>}
-          {detailTab==='Documents'&&<CaseDocumentPolicy compact request={request} applicationId={detail.id} stage={viewedStage} partyOptions={evidenceParties} onQuery={openQueries} onRequest={async payload=>{await request(base+'/cases/'+encodeURIComponent(number)+'/queries',payload);await load();}}/>}
+          {detailTab==='Documents'&&<CaseDocumentPolicy compact request={request} applicationId={detail.id} stage={viewedStage} partyOptions={evidenceParties} onQuery={openQueries} onRequest={async ()=>{document.getElementById('stage-move-panel')?.scrollIntoView({behavior:'smooth'});throw new Error('Use Stage Move to raise a new query.');}}/>}
           </CaseInfoPopup></div>
           <CaseDocumentList full files={visibleEvidence} urlFor={file=>'/api'+base+'/cases/'+encodeURIComponent(number)+'/documents/'+file.id+'/download'} partyLabel={file=>evidencePartyLabel(file.party_reference,evidenceParties)} onReview={!creditEvidence?reviewEvidence:undefined} busy={busy}/>
         </section>}
@@ -1701,16 +1703,16 @@ function App() {
         </div>
         </div>
       </> : <>
-        <div className="page-heading"><div><span className="eyebrow">BRANCH {branch} · LOS WORKSPACE</span><h1>{creditAnalystOnly&&page==='dashboard'?'My Credit cases':page === 'register' ? 'Application register' : 'Loan origination'}</h1></div>{!creditAnalystOnly&&(session?.entry_branches?.includes(branch) ?? true) && <button className="accent" onClick={openEntry}><span aria-hidden="true">＋</span> Create application</button>}</div>
+        <div className="page-heading"><div><span className="eyebrow">{session.global_los_visibility?(globalBranchFilter?'BRANCH '+globalBranchFilter:'ALL BRANCHES'):'BRANCH '+branch} · LOS WORKSPACE</span><h1>{creditAnalystOnly&&page==='dashboard'?'My Credit cases':page === 'register' ? 'Application register' : 'Loan origination'}</h1></div>{!creditAnalystOnly&&(session?.entry_branches?.includes(branch) ?? true) && <button className="accent" onClick={openEntry}><span aria-hidden="true">＋</span> Create application</button>}</div>
         {page === 'dashboard' && (creditAnalystOnly
-          ? <div className="reference-dashboard"><CreditMyCases request={request} branch={branch} /></div>
+          ? <div className="reference-dashboard"><CreditMyCases request={request} branch={branch} branches={session.global_los_visibility?(globalBranchFilter?[Number(globalBranchFilter)]:session.branches):undefined} /></div>
           : <DashboardWorkspace key={branch} scopeRows={dashboardMatchingCases} period={period} inPeriod={inPeriod} stages={stages}
-              branchName={session?.branch_options?.find(item=>item.id===branch)?.name||`Branch ${branch}`} onOpen={openDashboardMetric}
+              branchName={session.global_los_visibility&&!globalBranchFilter?"All branches":session?.branch_options?.find(item=>Number(item.id)===Number(globalBranchFilter||branch))?.name||`Branch ${branch}`} onOpen={openDashboardMetric}
               linkFor={row=>row.is_application_stage_lead?leadCaseLink(row):caseLink(row)}
               loading={listState.branch!==branch||listState.status==='loading'} error={listState.status==='error'} onRefresh={load}>
             <div className="dashboard-filters">
               <label>Date period<select aria-label="Date period" value={period==='Select Period'?'All dates':period} onChange={event=>{setPeriod(event.target.value);setStage('');}}>{['All dates',...periods.filter(value=>value!=='Select Period')].map(value=><option key={value}>{value}</option>)}</select></label>
-              <label>Branch<select aria-label="Branch" value={branch} onChange={event=>{const next=Number(event.target.value);if(next===Number(branch)||!canLeaveDraft())return;replaceBranchRoute(next);setBranch(next);setRibbonContext(null);setProductFilter('');setSubProductFilter('');}}>{session?.branches.map(id=><option key={id} value={id}>{session?.branch_options?.find(item=>item.id===id)?.name||`Branch ${id}`}</option>)}</select></label>
+              <label>Branch<select aria-label="Branch" value={session.global_los_visibility?globalBranchFilter:branch} onChange={event=>{if(session.global_los_visibility){setGlobalBranchFilter(event.target.value);return;}const next=Number(event.target.value);if(next===Number(branch)||!canLeaveDraft())return;replaceBranchRoute(next);setBranch(next);setRibbonContext(null);setProductFilter('');setSubProductFilter('');}}>{session.global_los_visibility&&<option value=''>All branches</option>}{session?.branches.map(id=><option key={id} value={id}>{session?.branch_options?.find(item=>item.id===id)?.name||`Branch ${id}`}</option>)}</select></label>
               <label>Product<select aria-label="Product" value={productFilter} onChange={event=>{setProductFilter(event.target.value);setSubProductFilter('');setStage('');}}><option value="">All products</option>{[...new Set(allDashboardRows.map(row=>row.product_code).filter(Boolean))].sort().map(value=><option key={value}>{value}</option>)}</select></label>
               <label>Sub product<select aria-label="Sub product" value={subProductFilter} onChange={event=>{setSubProductFilter(event.target.value);setStage('');}}><option value="">All sub products</option>{[...new Set(allDashboardRows.filter(row=>!productFilter||row.product_code===productFilter).map(row=>row.sub_product_code).filter(Boolean))].sort().map(value=><option key={value}>{value}</option>)}</select></label>
               <button className="secondary" type="button" onClick={()=>{setPeriod('All dates');setProductFilter('');setSubProductFilter('');setStage('');setSearch('');}}>Reset filters</button>

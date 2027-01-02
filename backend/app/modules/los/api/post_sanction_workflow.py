@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.exc import NoSuchTableError, OperationalError, ProgrammingError
 
-from app.modules.identity_org.public import (branch_access, branch_employees_by_roles,
+from app.modules.identity_org.public import (branch_access, los_branch_access, los_role_codes, branch_employees_by_roles,
     branch_snapshot, employee_snapshot, role_codes, sanction_permissions,
     allocation_stage_team, allocation_member_available)
 from app.modules.integration_adapter.public import (
@@ -33,6 +33,7 @@ from app.modules.product_policy.public import (
     calculate_fee_breakup, calculate_schedule, fee_breakups_match, get_application_product, ProductUnavailable,
 )
 from app.shared.db import database, table
+from app.modules.los.services import stage_move
 from app.shared.events.bus import event_bus
 from app.shared.events.contracts import (
     ACCOUNTS_DISBURSEMENT_POSTED, ACCOUNTS_DISBURSEMENT_POSTED_VERSION,
@@ -151,7 +152,7 @@ def create_post_sanction_router(actor_dependency):
         return datetime.now(timezone.utc).replace(tzinfo=None)
 
     def role_set(user_id, branch_id):
-        return role_codes(user_id, branch_id) | role_codes(user_id)
+        return los_role_codes(user_id, branch_id)
 
     def case_record(application_id, user_id):
         applications, requirements, summary, products = (table("los", name) for name in
@@ -176,8 +177,11 @@ def create_post_sanction_router(actor_dependency):
         record["customer_details"] = dict(borrower)
         roles = role_set(user_id, record["branch_id"])
         if not roles.intersection({"ADMIN", "SUPER_ADMIN"}):
-            branch_access(user_id, record["branch_id"])
+            los_branch_access(user_id, record["branch_id"])
         record["roles"] = roles
+        with database("los").connect() as connection:
+            stage_move.require_case_visibility(user_id, record, connection, roles=roles)
+            record["stage_move_open"] = bool(stage_move.open_move(connection, record["id"]))
         try:
             record["product"] = get_application_product(record["product_code"], record["sub_product_code"] or "STANDARD")
         except LookupError as exc:
@@ -218,6 +222,9 @@ def create_post_sanction_router(actor_dependency):
         return None, None
 
     def guard(record, user_id, step_label, writable=True):
+        if writable:
+            with database("los").connect() as connection:
+                stage_move.require_no_open_move(connection, record["id"])
         if record["status"] in {"Completed", "Rejected", "Cancelled", "Declined", "Lapsed", "Expired"}:
             raise HTTPException(423, "This case is closed and read-only")
         stage, step = step_by_label(record, step_label)
@@ -233,7 +240,7 @@ def create_post_sanction_router(actor_dependency):
         if not roles.intersection(owners | {"ADMIN", "SUPER_ADMIN"}):
             raise HTTPException(403, f"Only {', '.join(sorted(owners))} or Admin may act on {step_label}")
         if writable and not roles.intersection({"ADMIN", "SUPER_ADMIN"}):
-            branch_access(user_id, record["branch_id"], owners)
+            los_branch_access(user_id, record["branch_id"], owners)
         if writable and step_label not in {"Sanction Decision", "Disbursement Approval", "QC Approval", "QC Checklist", "eNACH Mandate"} and record["stage"] in {"Sanction", "Post-Ops", "Disbursal"}:
             workflow_owner = ((read_state(record["id"]) or {}).get("sanction") or {}).get("workflow_owner_id")
             if not workflow_owner and record["stage"] == "Sanction":
@@ -325,6 +332,7 @@ def create_post_sanction_router(actor_dependency):
         current = lock_query_case(connection, table("los", "los_summary"), application_id)
         if any(current[key] != record[key] for key in ("stage", "sub_stage", "status", "stage_entered_at", "assignee_user_id")):
             raise HTTPException(409, "Application workflow state changed; refresh and retry")
+        stage_move.require_no_open_move(connection, application_id)
         require_no_blocking_queries(connection, table("los", "application_queries"), application_id)
 
     def transition(connection, record, user_id, to_stage, to_step, status, remarks):
@@ -377,6 +385,7 @@ def create_post_sanction_router(actor_dependency):
         due_at = add_working_hours(timestamp, float(tat_hours), record["branch_id"]) if tat_hours is not None else None
         connection.execute(state_table().update().where(state_table().c.application_id == record["id"]).values(
             step_state=steps, tat_due_at=due_at, tat_breached=False, updated_by=user_id, updated_at=timestamp))
+        stage_move.finish_reapproval(connection, record, user_id, to_stage, to_step, status)
         return state | {"step_state": steps}
 
     def fee_input(record, amount, tenure, rate):
@@ -482,7 +491,7 @@ def create_post_sanction_router(actor_dependency):
             "product_code": record["product_code"], "product_name": record["product_name"],
             "approved_credit_terms": credit_terms, "approved_credit_error": credit_terms_error,
             "sanction_access": sanction_access(record, user, "Customer Acceptance" if record["sub_stage"] == "Customer Acceptance" else "Sanction Decision"),
-            "stage": record["stage"], "sub_stage": record["sub_stage"], "status": record["status"],
+            "stage": record["stage"], "sub_stage": record["sub_stage"], "status": record["status"], "stage_move_open": record.get("stage_move_open", False),
             "loan_number": get_loan_number(application_id),
             "flow": record["flow"], "settings": record["settings"],
             "agreement_verification_checks": agreement_verification_requirements(record["settings"], state.get("agreement") or {}), "roles": sorted(record["roles"]), "assignee_user_id": record.get("assignee_user_id"),
@@ -504,7 +513,7 @@ def create_post_sanction_router(actor_dependency):
 
     @router.get("/tasks")
     def my_tasks(branch_id: int, user: int = Depends(actor_dependency)):
-        branch_access(user, branch_id)
+        los_branch_access(user, branch_id)
         roles = role_set(user, branch_id)
         applications, requirements, summary, state = (table("los", name) for name in
             ("application_details", "loan_requirement", "los_summary", "post_sanction_workflow_state"))
@@ -528,9 +537,7 @@ def create_post_sanction_router(actor_dependency):
             owner = step.get("owner_role") if step else None
             owners = {str(owner).upper()} if isinstance(owner, str) else {str(item).upper() for item in (owner or [])}
             pinned = (row.get("sanction") or {}).get("workflow_owner_id")
-            if pinned and row["stage"] in {"Sanction","Post-Ops","Disbursal"} and row["sub_stage"] not in {"Sanction Decision","Disbursement Approval","eNACH Mandate"} and int(user) != int(pinned) and not roles.intersection({"ADMIN","SUPER_ADMIN"}):
-                continue
-            if roles.intersection(owners | {"ADMIN", "SUPER_ADMIN"}):
+            if roles.intersection(stage_move.stage_roles(row["stage"]) | {"ADMIN", "SUPER_ADMIN"}):
                 item = dict(row)
                 item.pop("sanction", None)
                 items.append(item | {"tat_age_hours": round((timestamp-row["stage_entered_at"]).total_seconds()/3600, 1)}
@@ -2288,7 +2295,7 @@ def create_post_sanction_router(actor_dependency):
         owners = {owner.upper()} if isinstance(owner, str) else {str(role).upper() for role in (owner or [])}
         if not enach_mock_enabled() or not record["roles"].intersection(owners) or record["roles"].intersection({"SUPER_ADMIN"}):
             raise HTTPException(403, "Only an independent authorized officer can decide a test fallback.")
-        branch_access(user, record["branch_id"], owners)
+        los_branch_access(user, record["branch_id"], owners)
         with database("los").begin() as connection:
             state = ensure_state(connection, record, user)
             fallback = state.get("fallback_payment") or {}
@@ -2730,7 +2737,7 @@ def create_post_sanction_router(actor_dependency):
             authority=authority_for_amount(policy_setting(record,"disbursement_approval_policy_key"),proposal["amount"])
             if not authority or authority["role"] not in record["roles"] or authority["role"] != proposal.get("authority_role"):
                 raise HTTPException(403,"Disbursement approval is routed to another authority")
-            branch_access(user, record["branch_id"], {authority["role"]})
+            los_branch_access(user, record["branch_id"], {authority["role"]})
             checker_team = allocation_stage_team("Disbursal", branch_id=record["branch_id"])
             if not checker_team:
                 raise HTTPException(409, "Configure the approved Disbursal team before checker review.")
@@ -2777,7 +2784,7 @@ def create_post_sanction_router(actor_dependency):
         roles = {role.upper()} if isinstance(role, str) else {str(item).upper() for item in (role or [])}
         if not roles.intersection(record["roles"]) or "SUPER_ADMIN" in record["roles"]:
             raise HTTPException(403, "Only an authorized payout officer may access payout execution.")
-        branch_access(user, record["branch_id"], roles)
+        los_branch_access(user, record["branch_id"], roles)
         require_pinned_owner(record, user)
 
     def build_payout_events(record, user, state, proposal, result, schedule, context):

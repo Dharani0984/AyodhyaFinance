@@ -32,7 +32,7 @@ export default function PostSanctionWorkspace({request,applicationId,stage,step,
   const [checks,setChecks]=useState({}); const [remarks,setRemarks]=useState('');
   const [form,setForm]=useState({});
   const roleCodes=data?.roles||session?.role_codes||[];
-  const isCurrent=stage===data?.stage&&step===data?.sub_stage;
+  const isCurrent=!data?.stage_move_open&&stage===data?.stage&&step===data?.sub_stage;
   const isAdmin=roleCodes.some(role=>['ADMIN','SUPER_ADMIN'].includes(role));
   const stepConfig=useMemo(()=>data?.flow?.stages?.find(row=>row.label===stage)?.steps?.find(row=>row.label===step),[data,stage,step]);
   const stepRoles=Array.isArray(stepConfig?.owner_role)?stepConfig.owner_role:[stepConfig?.owner_role].filter(Boolean);
@@ -255,8 +255,8 @@ export default function PostSanctionWorkspace({request,applicationId,stage,step,
   const checkerReason=busyReason||(actorId==null?'An authenticated checker is required.':roleCodes.includes('SUPER_ADMIN')?'Super Admin cannot approve or reject disbursement.':isMaker(pendingDisbursement)?'The maker cannot decide their own request.':!roleCodes.includes(pendingDisbursement?.proposed?.authority_role)?'A different officer with the approved authority is required.':payoutQueryReason||payoutTermsReason(pendingDisbursement?.proposed)||(!validRemarks?'Enter approval comment (at least two characters).':''));
   const rejectReason=checkerReason||(!(options.disbursement_reasons||[]).some(item=>item.code===form.reason_code)?'Choose a rejection reason.':'');
   const executeReason=busyReason||(payout.status==='SUCCESS'?'Payout is already recorded. Do not pay again.':['PENDING','TIMEOUT'].includes(payout.status)?'Payout is uncertain; reconcile the existing attempt before retrying.':!ownerRole||roleCodes.includes('SUPER_ADMIN')?'Only an authorized payout officer may execute.':payoutConfigReason||payoutQueryReason||(payoutApproval.status!=='APPROVED'?'Approved disbursement request is required.':!state.payout_idempotency_key||payoutProposal.idempotency_key!==state.payout_idempotency_key||!payoutApproval.proposal_hash?'Request independent re-approval: payout binding is missing or changed.':payoutTermsReason(payoutProposal)||(!validRemarks?'Enter payout remarks (at least two characters).':'')));
-  const canSubmitSanction=access?Boolean(access['los.sanction.submit']):canAct;
-  const canApproveSanction=access?Boolean(access['los.sanction.approve']):canAct;
+  const canSubmitSanction=!data?.stage_move_open&&(access?Boolean(access['los.sanction.submit']):canAct);
+  const canApproveSanction=!data?.stage_move_open&&(access?Boolean(access['los.sanction.approve']):canAct);
   const singleApproval=Boolean(access?.['los.sanction.single_approval']&&canSubmitSanction&&canApproveSanction);
   const canAcceptSanction=access?Boolean(access['los.sanction.acceptance']):canAct;
   async function uploadSignedFile(doc,event){

@@ -121,7 +121,7 @@ def load_document_context(application_id, user_id):
 
     from sqlalchemy import select
 
-    from app.modules.identity_org.public import branch_access, role_codes
+    from app.modules.identity_org.public import los_branch_access, los_role_codes
     from app.modules.insurance.public import (
         elected_plan_document_fields,
         get_application_election,
@@ -150,8 +150,11 @@ def load_document_context(application_id, user_id):
     if not row: raise LookupError("Application not found")
     record = dict(row)
     if user_id is not None:
-        role_set = role_codes(user_id, record["branch_id"]) | role_codes(user_id)
-        if not role_set.intersection({"ADMIN", "SUPER_ADMIN"}): branch_access(user_id, record["branch_id"])
+        role_set = los_role_codes(user_id, record["branch_id"])
+        if not role_set.intersection({"ADMIN", "SUPER_ADMIN"}): los_branch_access(user_id, record["branch_id"])
+        from app.modules.los.services.stage_move import require_case_visibility
+        with database("los").connect() as conn:
+            require_case_visibility(user_id, record, conn, roles=role_set)
     sections = table("los", "application_sections")
     decisions = table("los", "credit_decisions")
     state_table = table("los", "post_sanction_workflow_state")

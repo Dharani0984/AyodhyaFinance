@@ -1,4 +1,4 @@
-const APPLICATION_LEAD_ROLES = new Set(['SM', 'BM', 'ADMIN', 'SUPER_ADMIN']);
+const APPLICATION_LEAD_ROLES = new Set(['SM', 'BM', 'ADMIN', 'SUPER_ADMIN','PREOPS','OPS','PREOPS_OFFER','PRE_OPS','PREOPS_OFFICER','PRE_OPS_OFFICER']);
 const CREDIT_WIDE_ROLES = new Set(['CREDIT', 'CREDIT_MANAGER', 'ADMIN', 'SUPER_ADMIN']);
 
 export function isCreditAnalystOnly(session) {

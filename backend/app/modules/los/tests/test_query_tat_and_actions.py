@@ -114,6 +114,7 @@ def test_query_api_routes_to_branch_role_and_records_each_pause_after_0049(monke
     monkeypatch.setattr(api, "audit_case_action", lambda *args, **kwargs: None)
     branch_roles = {5: {"POSTOPS"}, 6: {"CREDIT_MANAGER"}, 7: {"SM"}, 8: {"PREOPS"}}
     monkeypatch.setattr(api, "role_codes", lambda user, branch=None: branch_roles.get(int(user), set()) if branch == 1 else set())
+    monkeypatch.setattr(api, "los_role_codes", lambda user, branch=None: branch_roles.get(int(user), set()) if branch == 1 else set())
     api.app.dependency_overrides[api.actor] = lambda: 7
     try:
         client = TestClient(api.app)
@@ -176,7 +177,9 @@ def test_direct_correction_api_denies_missing_otp_before_any_write(monkeypatch):
         "status": "In Progress", "assignee_user_id": 7, "sections": {}, "credit_terms_locked": True}
     monkeypatch.setattr(api, "case_detail", lambda *args: record)
     monkeypatch.setattr(api, "role_codes", lambda *args: {"SANCTION"})
+    monkeypatch.setattr(api, "los_role_codes", lambda *args: {"SANCTION"})
     monkeypatch.setattr(api, "branch_access", lambda *args: {"code": "SANCTION"})
+    monkeypatch.setattr(api, "los_branch_access", lambda *args: {"code": "SANCTION"})
     monkeypatch.setattr(api, "database", lambda *args: pytest.fail("Must not write before OTP validation"))
     for otp in (None, "000000"):
         data = api.ApplicationSectionInput(payload={"bank_accounts_json": "[{}]"}, change_reason="Add account",
@@ -201,7 +204,9 @@ def test_direct_correction_verifies_before_edit_without_moving_case(monkeypatch)
               "status": "In Progress", "assignee_user_id": 7}
     monkeypatch.setattr(api, "case_detail", lambda *args: record)
     monkeypatch.setattr(api, "role_codes", lambda *args: {"SANCTION"})
+    monkeypatch.setattr(api, "los_role_codes", lambda *args: {"SANCTION"})
     monkeypatch.setattr(api, "branch_access", lambda *args: {"code": "SANCTION"})
+    monkeypatch.setattr(api, "los_branch_access", lambda *args: {"code": "SANCTION"})
     monkeypatch.setattr(api, "database", lambda *args: pytest.fail("Verification must never mutate the case"))
     data = api.DirectChangeVerification(section_code="bank_accounts", reason="Add account", customer_otp="123456")
     assert api.verify_case_data_change(1, "CASE", data, 7) == {"verified": True}

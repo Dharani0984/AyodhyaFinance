@@ -33,6 +33,7 @@ def test_missing_product_blocks_conversion_without_hiding_lead(monkeypatch):
     monkeypatch.setattr(api, "table", lambda module, name: metadata.tables[name])
     monkeypatch.setattr(api, "database", lambda module: engine)
     monkeypatch.setattr(api, "identify", lambda user, branch: [{"code": "BM"}])
+    monkeypatch.setattr(api, "los_role_codes", lambda *_: {"BM"})
     monkeypatch.setattr(api, "has_role", lambda *args: False)
     monkeypatch.setattr(api, "branch_snapshot", lambda user, branch: {"name": "Hyderabad"})
     monkeypatch.setattr(api, "get_application_product", unavailable)

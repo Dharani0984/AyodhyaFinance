@@ -77,6 +77,8 @@ def test_legacy_case_read_only_when_product_unavailable(monkeypatch):
     monkeypatch.setattr(api, "database", lambda service: engine)
     monkeypatch.setattr(api, "case_query", lambda: (select(cases), cases))
     monkeypatch.setattr(api, "branch_access", access)
+    monkeypatch.setattr(api, "los_branch_access", access)
+    monkeypatch.setattr(api.stage_move, "require_case_visibility", lambda *args: None)
     monkeypatch.setattr(api, "branch_snapshot", lambda *args: {"name": "Branch 2"})
     monkeypatch.setattr(api, "include_customer_names", lambda rows: [dict(row) for row in rows])
     monkeypatch.setattr(api, "get_application_product", unavailable)

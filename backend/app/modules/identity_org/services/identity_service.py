@@ -51,8 +51,11 @@ def sanction_permissions(user_id: int, branch_id: int, owner_roles: set[str]) ->
     from app.modules.identity_org.services.sanction_permissions import (
         SANCTION_PERMISSIONS, combine_sanction_permissions, effective_sanction_permissions,
     )
-    assignments = [row for row in identify(user_id, branch_id)
-                   if row["code"] in owner_roles | {"ADMIN"} and row["code"] != "SUPER_ADMIN"]
+    from app.modules.identity_org.services.los_access import GLOBAL_LOS_ROLES, normalized_roles
+    local_assignments = [row for row in identify(user_id, branch_id)
+                         if normalized_roles({row["code"]}) & (owner_roles | {"ADMIN"}) and row["code"] != "SUPER_ADMIN"]
+    assignments = local_assignments or [row for row in identify(user_id, None)
+                   if normalized_roles({row["code"]}) & owner_roles and row["code"] in GLOBAL_LOS_ROLES]
     if not assignments:
         return combine_sanction_permissions([])
     branches, matrix = table("identity", "branches"), table("identity", "role_permission")

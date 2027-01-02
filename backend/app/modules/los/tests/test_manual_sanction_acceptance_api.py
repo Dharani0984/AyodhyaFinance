@@ -78,7 +78,9 @@ def test_manual_signed_copies_and_stage_transition(monkeypatch, tmp_path, agreem
     monkeypatch.setattr(api, "database", lambda _: engine)
     monkeypatch.setattr(api, "table", lambda _, name: meta.tables[name])
     monkeypatch.setattr(api, "role_codes", lambda user, *args: {"POSTOPS"} if user in (8, 9) else {"SANCTION"} if user != 6 else {"OPS"})
+    monkeypatch.setattr(api, "los_role_codes", lambda user, *args: {"POSTOPS"} if user in (8, 9) else {"SANCTION"} if user != 6 else {"OPS"})
     monkeypatch.setattr(api, "branch_access", lambda *args: None)
+    monkeypatch.setattr(api, "los_branch_access", lambda *args: None)
     monkeypatch.setattr(api, "sanction_permissions", lambda user, *args: {"los.sanction.acceptance": user == 5})
     monkeypatch.setattr(api, "get_application_product", lambda *args: {})
     monkeypatch.setattr(api, "void_expired_sanction_number", lambda *args: None)
@@ -142,6 +144,7 @@ def test_manual_signed_copies_and_stage_transition(monkeypatch, tmp_path, agreem
     def complete_qc_and_payout(los_public):
         headers={"X-User":"5"}
         monkeypatch.setattr(api, "role_codes", lambda user,*args: {"SANCTION","POSTOPS","DISBURSEMENT"} if user==5 else {"QC"} if user in (10,11) else {"DISBURSEMENT","SUPER_ADMIN"} if user==13 else {"DISBURSEMENT"} if user in (12,14) else {"POSTOPS"})
+        monkeypatch.setattr(api, "los_role_codes", lambda user,*args: {"SANCTION","POSTOPS","DISBURSEMENT"} if user==5 else {"QC"} if user in (10,11) else {"DISBURSEMENT","SUPER_ADMIN"} if user==13 else {"DISBURSEMENT"} if user in (12,14) else {"POSTOPS"})
         # Independent QC, rework and same-owner return; isolated allocation result is simulated.
         monkeypatch.setattr(api,"list_workflow_templates",lambda kind,*args:[{"code":"TERMS","title":"Terms match"}] if kind=="QC_CHECKLIST" else [])
         monkeypatch.setattr(api,"get_reason_code",lambda *args:{"code":"REWORK"})
@@ -605,6 +608,7 @@ def test_manual_signed_copies_and_stage_transition(monkeypatch, tmp_path, agreem
             assert len(c.execute(select(docs)).all()) == 2+2*len(generated)+additional_rows
         # Simulate the separately tested allocation outbox restoring the same owner.
         monkeypatch.setattr(api, "role_codes", lambda user, *args: {"SANCTION", "POSTOPS"} if user == 5 else {"POSTOPS"})
+        monkeypatch.setattr(api, "los_role_codes", lambda user, *args: {"SANCTION", "POSTOPS"} if user == 5 else {"POSTOPS"})
         with engine.begin() as c:
             c.execute(summary.update().values(assignee_user_id=5))
         assert client.post(base+"/agreement/generate").status_code == 409
@@ -935,6 +939,7 @@ def test_manual_signed_copies_and_stage_transition(monkeypatch, tmp_path, agreem
                                           (10,"TEST-DEED","Deed of Guarantee",["guarantor"])]])
     # Simulate the approved allocation outbox result; allocation selection is tested separately.
     monkeypatch.setattr(api, "role_codes", lambda user,*args: {"SANCTION","POSTOPS","DISBURSEMENT"} if user==5 else {"QC"} if user in (10,11) else {"DISBURSEMENT","SUPER_ADMIN"} if user==13 else {"DISBURSEMENT"} if user in (12,14) else {"POSTOPS"})
+    monkeypatch.setattr(api, "los_role_codes", lambda user,*args: {"SANCTION","POSTOPS","DISBURSEMENT"} if user==5 else {"QC"} if user in (10,11) else {"DISBURSEMENT","SUPER_ADMIN"} if user==13 else {"DISBURSEMENT"} if user in (12,14) else {"POSTOPS"})
     with engine.begin() as c:
         c.execute(summary.update().values(assignee_user_id=5))
     assert client.post(base+"/agreement/generate",headers={"X-User":"8"}).status_code == 403

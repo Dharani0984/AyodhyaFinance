@@ -140,6 +140,7 @@ def test_correction_endpoints_enforce_reason_assignment_and_terms(scenario, monk
 
     connection, tables = scenario
     api = isolated_case_api(monkeypatch)
+    monkeypatch.setattr(api.stage_move, "installed", lambda _: False)
     # Execute the real HTTP handlers in the same isolated migration-backed transaction.
     class FixtureDatabase:
         def begin(self):
@@ -150,7 +151,9 @@ def test_correction_endpoints_enforce_reason_assignment_and_terms(scenario, monk
     monkeypatch.setattr(api, "table", lambda _, name: tables[name])
     monkeypatch.setattr(api, "database", lambda _: FixtureDatabase())
     monkeypatch.setattr(api, "role_codes", lambda *_: {"POSTOPS"})
+    monkeypatch.setattr(api, "los_role_codes", lambda *_: {"POSTOPS"})
     monkeypatch.setattr(api, "branch_access", lambda *_: {"code": "POSTOPS"})
+    monkeypatch.setattr(api, "los_branch_access", lambda *_: {"code": "POSTOPS"})
     monkeypatch.setattr(service, "allocate_return", lambda *_: None)
 
     def detail(*_):
@@ -180,6 +183,7 @@ def test_request_change_endpoint_sends_locked_terms_to_credit(scenario, monkeypa
 
     connection, tables = scenario
     api = isolated_case_api(monkeypatch)
+    monkeypatch.setattr(api.stage_move, "installed", lambda _: False)
 
     class FixtureDatabase:
         def begin(self):
@@ -252,7 +256,9 @@ def test_credit_edit_and_upload_http(scenario, monkeypatch, tmp_path):
     monkeypatch.setattr(api, "table", lambda _, name: tables[name])
     monkeypatch.setattr(api, "database", lambda _: FixtureDatabase())
     monkeypatch.setattr(api, "role_codes", lambda *_: roles[0])
+    monkeypatch.setattr(api, "los_role_codes", lambda *_: roles[0])
     monkeypatch.setattr(api, "branch_access", lambda *_: {"code": "CREDIT_MANAGER"})
+    monkeypatch.setattr(api, "los_branch_access", lambda *_: {"code": "CREDIT_MANAGER"})
     monkeypatch.setattr(service, "allocate_return", lambda *_: None)
     monkeypatch.setattr(api, "document_storage_root", lambda: tmp_path)
     monkeypatch.setattr(api, "workflow_stage_config", lambda _: {"sub_stages":["Credit Approval", "CAM (Credit Appraisal Memo)"]})

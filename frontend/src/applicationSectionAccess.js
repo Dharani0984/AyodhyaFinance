@@ -22,11 +22,11 @@ export function applicationSectionEditAccess(sectionCode, caseData, roleCodes = 
     const stage=caseData?.stage, roles=stageRoles[stage];
     const configured=(caseData?.configuration || caseData?.product_configuration)?.application_data_edit_stages ?? Object.keys(stageRoles);
     if (['Completed','Disbursed','Paid','Rejected','Cancelled','Declined','Lapsed','Expired'].includes(caseData?.status)) return {editable:false,reason:'This case is closed and read-only.'};
-    if (stage==='Credit' && caseData?.credit_terms_locked) return {editable:false,reason:'Application data is locked after Credit approval. Request a change.'};
-    if (sectionCode==='loan_details' && caseData?.credit_terms_locked) return {editable:false,reason:'Loan terms are locked after Credit approval. Request a Credit reappraisal.'};
+    if (stage==='Credit' && caseData?.credit_terms_locked && !caseData?.stage_move_open) return {editable:false,reason:'Application data is locked after Credit approval. Request a change.'};
+    if (sectionCode==='loan_details' && caseData?.credit_terms_locked && !caseData?.stage_move_open) return {editable:false,reason:'Loan terms are locked after Credit approval. Request a Credit reappraisal.'};
     if (!roles || !Array.isArray(configured) || !configured.includes(stage)) return {editable:false,reason:'Application data is read-only at this stage. Request a change.'};
     if (!roles.some(role=>roleCodes.includes(role))) return {editable:false,reason:'Only '+roles.join(' or ')+' users can edit application data here.'};
-    if (stage!=='Credit' && employeeId && caseData.assignee_user_id && Number(employeeId)!==Number(caseData.assignee_user_id) && !(stage==='Application' && roleCodes.includes('BM'))) return {editable:false,reason:'Only the assigned officer may edit this case.'};
+    if ((stage!=='Credit'||caseData?.stage_move_open) && employeeId && caseData.assignee_user_id && Number(employeeId)!==Number(caseData.assignee_user_id) && !(stage==='Application' && roleCodes.includes('BM'))) return {editable:false,reason:'Only the assigned officer may edit this case.'};
     return {editable:true,reason:''};
   }
   const rule = SECTION_EDIT_RULES[sectionCode];

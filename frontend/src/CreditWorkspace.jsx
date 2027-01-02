@@ -114,7 +114,7 @@ function CreditCaseWorkspace({request, applicationId, stage, step, session, onUp
   }
   const assignedToMe=[session?.employee_id,session?.user_id,session?.id]
     .some(id=>id!=null&&Number(data?.assigned_analyst_id)===Number(id));
-  const isCurrent=stage===data?.stage&&(step===data?.step||(['Deviations','Deviation Review'].includes(step)&&isDeviationStep));
+  const isCurrent=!data?.stage_move_open&&stage===data?.stage&&(step===data?.step||(['Deviations','Deviation Review'].includes(step)&&isDeviationStep));
   const currentAppraisal=data?.appraisals?.[0];
   const stepState=stage==='Credit'?creditStepState(step,data):null;
   const remarksReason=remarks.trim().length<2?'Enter at least two characters of remarks.':remarks.trim().length>1000?'Remarks must not exceed 1000 characters.':'';

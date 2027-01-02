@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import or_, select
 
 from app.modules.identity_org.public import (
-    accessible_branches, branch_snapshot, branch_sourcing_employees,
+    accessible_branches, branch_snapshot, branch_sourcing_employees, los_role_codes,
     employee_snapshot, employee_brief, has_role, identify,
 )
 from app.modules.product_policy.public import (
@@ -122,7 +122,7 @@ def create_application_stage_router(actor_dependency):
         return None
 
     def actor_role(user_id, branch_id):
-        roles = {row["code"] for row in identify(user_id, branch_id)}
+        roles = los_role_codes(user_id, branch_id)
         if has_role(user_id, {"SUPER_ADMIN"}):
             roles.add("SUPER_ADMIN")
         return roles
@@ -132,6 +132,8 @@ def create_application_stage_router(actor_dependency):
         if not branch:
             raise HTTPException(404, "Branch is unavailable")
         roles = actor_role(user_id, branch_id)
+        if not roles.intersection({"SM", "BM", "ADMIN", "SUPER_ADMIN", "PREOPS", "OPS"}):
+            raise HTTPException(403, "Application-stage role is required")
         if write and not roles.intersection({"SM", "BM", "ADMIN", "SUPER_ADMIN"}):
             raise HTTPException(403, "Only SM, BM or Admin can edit the Application stage")
         return branch
@@ -150,7 +152,7 @@ def create_application_stage_router(actor_dependency):
         scopes = []
         for branch_id in branches_to_check:
             roles = actor_role(user_id, branch_id)
-            if roles.intersection({"ADMIN", "SUPER_ADMIN", "BM"}):
+            if roles.intersection({"ADMIN", "SUPER_ADMIN", "BM", "PREOPS", "OPS"}):
                 scopes.append(stages.c.branch_id == branch_id)
             elif "SM" in roles:
                 scopes.append(stages.c.branch_id == branch_id if branch_wide_sm else

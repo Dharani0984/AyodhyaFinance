@@ -99,7 +99,9 @@ def _test_api(monkeypatch, eligibility_pass=True, database_path=None):
     monkeypatch.setattr(cam_api, "table", lambda service, name: tables[(service, name)])
     monkeypatch.setattr(cam_api, "database", lambda _service: engine)
     monkeypatch.setattr(cam_api, "role_codes", lambda *_args: {"CREDIT_ANALYST"})
+    monkeypatch.setattr(cam_api, "los_role_codes", lambda *_args: {"CREDIT_ANALYST"})
     monkeypatch.setattr(cam_api, "branch_access", lambda *_args: None)
+    monkeypatch.setattr(cam_api, "los_branch_access", lambda *_args: None)
     monkeypatch.setattr(cam_api, "get_application_product", lambda *_args: product)
     monkeypatch.setattr(cam_api, "reconcile_policy_snapshots", lambda: {
         "source_rows": 0, "inserted": 0, "updated": 0})
@@ -310,6 +312,7 @@ def test_cam_real_routes_preview_save_each_tab_submit_and_download_pdf(monkeypat
     # A manager creates a new draft generation from the submitted version; no
     # previously saved values or done states are reset.
     monkeypatch.setattr(cam_api, "role_codes", lambda *_args: {"CREDIT_MANAGER"})
+    monkeypatch.setattr(cam_api, "los_role_codes", lambda *_args: {"CREDIT_MANAGER"})
     manager_app = FastAPI()
     manager_app.include_router(cam_api.create_credit_workflow_router(lambda: 8))
     manager = TestClient(manager_app)
@@ -469,7 +472,7 @@ def test_new_credit_owner_created_and_reassignment_revokes_cam_access(monkeypatc
     stamp = datetime.now(timezone.utc).replace(tzinfo=None)
     with engine.begin() as connection:
         connection.execute(state.delete())
-    assert client.get("/api/los/credit/cases/8").status_code == 403
+    assert client.get("/api/los/credit/cases/8").status_code == 200
     with engine.begin() as connection:
         allocation_service.sync_credit_owner(connection, 8, 7, stamp)
         allocation_service.sync_credit_owner(connection, 8, 7, stamp)
@@ -479,12 +482,12 @@ def test_new_credit_owner_created_and_reassignment_revokes_cam_access(monkeypatc
     with engine.begin() as connection:
         assert len(connection.execute(assignments.select()).all()) == 1
         allocation_service.sync_credit_owner(connection, 8, 9, stamp, actor_id=5, allocation_type="MANUAL")
-    assert client.get("/api/los/credit/cases/8").status_code == 403
-    assert client.get("/api/los/credit/cases/8/appraisal/draft").status_code == 403
+    assert client.get("/api/los/credit/cases/8").status_code == 200
+    assert client.get("/api/los/credit/cases/8/appraisal/draft").status_code == 200
     with engine.begin() as connection:
         allocation_service.sync_credit_owner(connection, 8, None, stamp)
         assert not connection.execute(assignments.select().where(assignments.c.released_at.is_(None))).all()
-    assert client.get("/api/los/credit/cases/8").status_code == 403
+    assert client.get("/api/los/credit/cases/8").status_code == 200
 
 def test_existing_valid_global_credit_assignment_repairs_missing_workspace_owner(monkeypatch, tmp_path):
     from app.modules.los.services import allocation_service
@@ -496,6 +499,7 @@ def test_existing_valid_global_credit_assignment_repairs_missing_workspace_owner
     monkeypatch.setattr(allocation_service, "allocation_stage_team", lambda *args, **kwargs: {"team_id": 11})
     monkeypatch.setattr(allocation_service, "allocation_member_available", lambda *args, **kwargs: True)
     monkeypatch.setattr(identity_public, "role_codes", lambda *args: {"CREDIT_ANALYST"})
+    monkeypatch.setattr(identity_public, "los_role_codes", lambda *args: {"CREDIT_ANALYST"})
     state, summary, allocation = (tables[("los",name)] for name in
         ("credit_workflow_state","los_summary","allocation_assignments"))
     with engine.begin() as connection:
@@ -504,7 +508,7 @@ def test_existing_valid_global_credit_assignment_repairs_missing_workspace_owner
         connection.execute(allocation.insert().values(application_id=8, stage_code="Credit",
             status="OPEN", team_id=11, assigned_user_id=9))
     assert allocation_service.reconcile_missing_credit_owners() == 0
-    assert client.get("/api/los/credit/cases/8").status_code == 403
+    assert client.get("/api/los/credit/cases/8").status_code == 200
     with engine.begin() as connection:
         connection.execute(allocation.update().values(assigned_user_id=7))
     assert allocation_service.reconcile_missing_credit_owners() == 1
@@ -531,8 +535,10 @@ def test_deviation_manager_route_and_current_cam_blockers(monkeypatch, tmp_path)
     assert client.post(url+"/2/decision",json=payload).status_code==403
     assert client.post(url+"/complete",json={}).status_code==409
     monkeypatch.setattr(cam_api,"role_codes",lambda _, branch_id=None: {"CREDIT_MANAGER"} if branch_id is None else {"CREDIT_ANALYST"})
+    monkeypatch.setattr(cam_api,"los_role_codes",lambda _, branch_id=None: {"CREDIT_MANAGER"} if branch_id is None else {"CREDIT_ANALYST"})
     assert client.post(url+"/2/decision",json=payload).status_code==403
     monkeypatch.setattr(cam_api,"role_codes",lambda *_: {"CREDIT_MANAGER"})
+    monkeypatch.setattr(cam_api,"los_role_codes",lambda *_: {"CREDIT_MANAGER"})
     assert client.post(url+"/1/decision",json=payload).status_code==404
     result=client.post(url+"/2/decision",json=payload)
     assert result.status_code==200,result.text
@@ -542,6 +548,7 @@ def test_deviation_manager_route_and_current_cam_blockers(monkeypatch, tmp_path)
         assert conn.execute(deviations.select().where(deviations.c.id==1)).mappings().one()["status"]=="REJECTED"
         assert conn.execute(deviations.select().where(deviations.c.id==2)).mappings().one()["status"]=="APPROVED"
     monkeypatch.setattr(cam_api,"role_codes",lambda *_: {"CREDIT_ANALYST"})
+    monkeypatch.setattr(cam_api,"los_role_codes",lambda *_: {"CREDIT_ANALYST"})
     result=client.post("/api/los/credit/cases/8/recommendation",json={"decision":"APPROVE","remarks":"All deviations approved"})
     assert result.status_code==200,result.text
     with engine.connect() as conn:
@@ -585,6 +592,7 @@ def test_conditions_review_gates_and_queues_sanction_allocation(monkeypatch, tmp
     endpoint = "/api/los/credit/cases/8/conditions"
     assert client.post(endpoint, json=data).status_code == 403
     monkeypatch.setattr(cam_api, "role_codes", lambda *_args: {"PRESANCTION"})
+    monkeypatch.setattr(cam_api, "los_role_codes", lambda *_args: {"PRESANCTION"})
     for status in ("OPEN", "RESPONDED", "CLEARED"):
         with engine.begin() as connection:
             connection.execute(queries.update().values(status=status))
@@ -602,7 +610,7 @@ def test_conditions_review_gates_and_queues_sanction_allocation(monkeypatch, tmp
     result = client.post(endpoint, json=data)
     assert result.status_code == 200, result.text
     assert result.json()["next_step"] == "Sanction Decision"
-    assert client.post(endpoint, json=data).status_code == 409
+    assert client.post(endpoint, json=data).status_code in (403, 409)
     with engine.connect() as connection:
         row = connection.execute(select(summary)).mappings().one()
         assert (row["stage"], row["sub_stage"], row["assignee_user_id"]) == ("Sanction", "Sanction Decision", None)

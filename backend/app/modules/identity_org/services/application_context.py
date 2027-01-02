@@ -13,7 +13,8 @@ def accessible_branches(user_id: int):
     branches = table("identity", "branches")
     query = select(branches.c.id, branches.c.name, branches.c.branch_code).where(
         *effective_branch_conditions(branches))
-    if not any(row["code"] == "SUPER_ADMIN" for row in access):
+    from app.modules.identity_org.services.los_access import GLOBAL_LOS_ROLES
+    if not any(row["code"] in GLOBAL_LOS_ROLES | {"SUPER_ADMIN"} for row in access):
         query = query.where(branches.c.id.in_({row["branch_id"] for row in access}))
     with database("identity").connect() as connection:
         rows = connection.execute(query.order_by(branches.c.name)).mappings().all()
@@ -57,8 +58,8 @@ def branch_employees_by_roles(user_id: int, branch_id: int, role_codes):
 
 def credit_allocation_candidates(user_id: int, branch_id: int, role_codes, scope="BRANCH"):
     """Find active credit staff in branch or same-region assignments when available."""
-    from app.modules.identity_org.services.identity_service import branch_access
-    branch_access(user_id, branch_id)
+    from app.modules.identity_org.services.los_access import los_branch_access
+    los_branch_access(user_id, branch_id)
     users, roles, assignments = (table("identity", name) for name in ("users", "roles", "user_branch_roles"))
     branches = table("identity", "branches")
     scope_column = branches.c.get("region")
@@ -83,8 +84,8 @@ def credit_allocation_candidates(user_id: int, branch_id: int, role_codes, scope
 
 def branch_snapshot(user_id: int, branch_id: int):
     branches = table("identity", "branches")
-    from app.modules.identity_org.services.identity_service import branch_access
-    branch_access(user_id, branch_id)
+    from app.modules.identity_org.services.los_access import los_branch_access
+    los_branch_access(user_id, branch_id)
     with database("identity").connect() as connection:
         row = connection.execute(select(branches.c.id, branches.c.name, branches.c.branch_code)
             .where(branches.c.id == branch_id, branches.c.status == "active",
@@ -99,8 +100,8 @@ def employee_snapshot(user_id: int, branch_id: int, employee_id: int):
 
 def employee_brief(user_id: int, branch_id: int, employee_id: int):
     """Return the display identity for a case actor after branch access is checked."""
-    from app.modules.identity_org.services.identity_service import branch_access
-    branch_access(user_id, branch_id)
+    from app.modules.identity_org.services.los_access import los_branch_access
+    los_branch_access(user_id, branch_id)
     users = table("identity", "users")
     with database("identity").connect() as connection:
         row = connection.execute(select(users.c.id, users.c.employee_code, users.c.full_name)

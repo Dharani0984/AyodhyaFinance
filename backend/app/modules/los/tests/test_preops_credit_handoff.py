@@ -39,7 +39,7 @@ def test_query_clearance_resolves_credit_route_before_recording_completion(
         Column("completed_steps", JSON), Column("step_state", JSON), Column("updated_by", Integer),
         Column("updated_at", DateTime))
     workflow = Table("workflow_master", meta, Column("id", Integer, primary_key=True), Column("configuration", JSON))
-    Table("application_documents", meta, Column("id", Integer, primary_key=True), Column("application_id", Integer),
+    documents = Table("application_documents", meta, Column("id", Integer, primary_key=True), Column("application_id", Integer),
         Column("category", String), Column("review_status", String))
     Table("application_queries", meta, Column("id", Integer, primary_key=True), Column("application_id", Integer),
         Column("status", String))
@@ -47,20 +47,21 @@ def test_query_clearance_resolves_credit_route_before_recording_completion(
         Column("stage", String), Column("sub_stage", String), Column("status", String),
         Column("assignee_user_id", Integer), Column("stage_entered_at", DateTime))
     meta.create_all(engine)
-    screening = {"bureau": {"policy_decision": decision}}
+    screening = {"bureau": {"policy_decision": decision}, "dedupe_checked": True, "negative_list_checked": True}
     prior = ["Document Scrutiny", "KYC Verification", "Screening (dedupe, bureau, CERSAI)"]
     stages = [{"label": "Pre-Ops", "steps": [{"label": label} for label in prior + ["Query Clearance"]]},
         {"label": "Credit", "steps": [{"label": label} for label in credit_steps]}]
     with engine.begin() as conn:
-        conn.execute(states.insert().values(application_id=1, screening=screening, kyc_consent={},
-            kyc_results={}, completed_steps=prior, step_state={"Query Clearance": "In Progress"}))
+        conn.execute(documents.insert().values(application_id=1, category="PAN", review_status="VERIFIED"))
+        conn.execute(states.insert().values(application_id=1, screening=screening, kyc_consent={"consented_at":"test"},
+            kyc_results={key:{"status":"VERIFIED"} for key in ("pan","aadhaar","address","bank_account")}, completed_steps=prior, step_state={"Query Clearance": "In Progress"}))
         conn.execute(summary.insert().values(application_id=1, stage="Pre-Ops", sub_stage="Query Clearance",
             status="Submitted", stage_entered_at=datetime.now(), assignee_user_id=5))
         conn.execute(workflow.insert().values(id=1, configuration={"stages": stages}))
     monkeypatch.setattr(preops, "database", lambda _: engine)
     monkeypatch.setattr(preops, "table", lambda _, name: meta.tables[name])
     record = {"id": 1, "branch_id": 1, "stage": "Pre-Ops", "status": "Submitted",
-        "sub_stage": "Query Clearance", "product_code": "PERSONAL_EMPLOYEE", "stage_entered_at": datetime.now()}
+        "sub_stage": "Query Clearance", "assignee_user_id": 5, "product_code": "PERSONAL_EMPLOYEE", "configuration":{"required_documents":["PAN"]}, "stage_entered_at": datetime.now()}
     transitions = []
     def move(*args, write_extra):
         with engine.begin() as conn:

@@ -7,7 +7,7 @@ const downstream = ['SANCTION','POSTOPS','POST_OPS','QC','DISBURSEMENT'];
 const dataStages = new Set(['Application','Pre-Ops','Pre-Sanction']);
 const operationRoles = {
   Application:['SM','BM'],
-  'Pre-Ops':['PREOPS','OPS'],
+  'Pre-Ops':['PREOPS','OPS','PREOPS_OFFER','PRE_OPS','PREOPS_OFFICER','PRE_OPS_OFFICER'],
   Credit:credit,
   'Pre-Sanction':['PRESANCTION'],
   Sanction:['SANCTION'],
@@ -16,9 +16,9 @@ const operationRoles = {
   Disbursal:['DISBURSEMENT'],
 };
 export const commonCaseTabs = ['Borrower','Co-applicants and guarantors','Financial','Product details','Documents','Bureau','Bank summary','Bank accounts','Nominee and communication','PSR'];
-export function caseStageAccess(stage, roles = []) {
+export function caseStageAccess(stage, roles = [], inStageMove=false) {
   const has = allowed => allowed.some(role => roles.includes(role));
-  const data = dataStages.has(stage) && (has(dataRoles) || (stage==='Application' && has(['SANCTION'])) || (stage==='Pre-Sanction' && has(downstream)));
+  const data = (inStageMove && has([...(operationRoles[stage]||[]),...admin])) || dataStages.has(stage) && (has(dataRoles) || (stage==='Application' && has(['SANCTION'])) || (stage==='Pre-Sanction' && has(downstream)));
   const operations = has([...admin,...(operationRoles[stage]||[])]);
   return {data,operations,navigate:data||operations};
 }

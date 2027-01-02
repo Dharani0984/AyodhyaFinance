@@ -31,6 +31,8 @@ def lock_query_case(connection, summary, application_id):
 
 
 def require_no_blocking_queries(connection, queries, application_id):
+    from app.modules.los.services.stage_move import require_no_open_move
+    require_no_open_move(connection, application_id)
     # Call with the parent case locked. A MySQL locking read sees current rows
     # even after a consistent read in this REPEATABLE READ transaction.
     query = select(queries.c.id).where(

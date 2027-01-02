@@ -32,7 +32,12 @@ def session_payload(user_id):
             (teams.c.effective_to.is_(None)|(teams.c.effective_to>=today))).limit(1)) or connection.scalar(select(members.c.id).where(
                 members.c.user_id == user_id, members.c.level.in_(("MANAGER", "TEAM_MANAGER")), members.c.status == "ACTIVE",
                 members.c.effective_from<=today,(members.c.effective_to.is_(None)|(members.c.effective_to>=today))).limit(1)))
+    from app.modules.identity_org.services.los_access import GLOBAL_LOS_ROLES, normalized_roles
+    operational = {row["code"] for row in access} & GLOBAL_LOS_ROLES
+    global_stage_roles = {(branch, role) for branch in branch_ids for role in normalized_roles(operational)}
+    stage_assignments = global_stage_roles | {(row["branch_id"], row["code"]) for row in branch_access_rows}
     return {
+        "global_los_visibility": bool(operational),
         "employee_id": user["id"], "employee_code": user["employee_code"],
         "full_name": user.get("full_name") or user.get("employee_code") or f"Employee {user['id']}",
         "role_codes": sorted({row["code"] for row in access}), "permissions": permission_codes(user_id),
@@ -40,11 +45,11 @@ def session_payload(user_id):
         "can_check_approvals": any(row["code"] in {"SUPER_ADMIN", "ADMIN", "POLICY_APPROVER", "CREDIT", "QC", "ACCOUNTS"} for row in access),
         "can_edit_policy": any(row["code"] in {"SUPER_ADMIN", "ADMIN", "POLICY_MAKER"} for row in access),
         "can_approve_policy": any(row["code"] in {"SUPER_ADMIN", "ADMIN", "POLICY_APPROVER"} for row in access),
-        "stage_roles": [[row["branch_id"], row["code"]] for row in branch_access_rows],
-        "review_roles": [[row["branch_id"], row["code"]] for row in branch_access_rows if row["code"] in {"CREDIT", "PRESANCTION", "SANCTION"}],
+        "stage_roles": [list(item) for item in sorted(stage_assignments)],
+        "review_roles": [list(item) for item in sorted(stage_assignments) if item[1] in {"CREDIT", "PRESANCTION", "SANCTION"}],
         "branches": branch_ids, "branch_options": branch_options, "access_admin": any(row["code"] in {"SUPER_ADMIN", "ADMIN"} for row in access),
         "entry_branches": sorted({row["branch_id"] for row in branch_access_rows if row["code"] in {"SM", "BM"}}),
-        "preops_branches": sorted({row["branch_id"] for row in branch_access_rows if row["code"] == "PREOPS"}),
+        "preops_branches": sorted({branch for branch, role in stage_assignments if role == "PREOPS"}),
         "allocation_manager": is_allocation_manager,
     }
 

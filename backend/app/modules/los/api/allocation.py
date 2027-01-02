@@ -495,7 +495,9 @@ def create_allocation_router(actor_dependency):
             with database("los").begin() as connection:
                 current=connection.execute(return_case_query(summary,cases,application_id)).mappings().one_or_none()
                 if not current: raise HTTPException(404,"Application not found")
-                from app.modules.los.services import case_data_rework as rework
+                from app.modules.los.services import case_data_rework as rework, stage_move
+                if stage_move.installed(connection):
+                    raise HTTPException(409, "Use Stage Move instead of Return to Earlier Step.")
                 if current["status"] in rework.CLOSED:
                     raise HTTPException(409, "This case is closed and cannot be returned.")
                 if not is_super_admin:

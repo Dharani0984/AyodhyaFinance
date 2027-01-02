@@ -23,7 +23,8 @@ from app.modules.los.services.rule_registry import (evaluate_application_rules,
     missing_required_fields, section_validation_rule)
 from app.modules.los.services.application_section_access import can_resume_application_entry
 from app.modules.los.services import case_data_rework as rework
-from app.modules.los.services import customer_edit_otp
+from app.modules.los.services import customer_edit_otp, stage_move
+from app.modules.los.api.stage_move import create_stage_move_router
 from app.modules.los.services.document_parties import validate_document_party, case_checklist_evidence, validate_master_party, borrower_requirement, append_master_party_readiness, master_party_requirements, is_case_checklist_evidence
 from app.modules.los.services.application_queries import (
     count_blocking_queries, lock_query_case, query_permissions, query_target_roles,
@@ -35,7 +36,7 @@ from app.shared.events.contracts import (
     ACCOUNTS_DISBURSEMENT_POSTED, ACCOUNTS_DISBURSEMENT_POSTED_VERSION, AccountsDisbursementPostedV1,
 )
 from app.modules.identity_org.public import (
-    Actor, branch_access, branch_snapshot, branch_employees_by_roles, create_router as create_identity_router, current_actor as actor, identify,
+    Actor, branch_access, los_branch_access, los_role_codes, branch_snapshot, branch_employees_by_roles, create_router as create_identity_router, current_actor as actor, identify,
     employee_brief, register_approval_handlers, require_master_role, require_super_admin, role_codes,
 )
 from app.shared.rule_registry import evaluate_preops_readiness, preops_step_completion_state
@@ -863,13 +864,15 @@ def include_customer_names(rows):
 
 @app.get("/api/branches/{branch}/cases")
 def list_cases(branch: int, user: Actor):
-    branch_access(user, branch)
+    los_branch_access(user, branch)
     query, cases = case_query()
     loan_numbers = table("los", "loan_numbers")
     with database("los").connect() as connection:
         rows = connection.execute(query.where(cases.c.branch_id == branch).order_by(cases.c.id.desc())).mappings().all()
         numbers = connection.execute(select(loan_numbers.c.application_id, loan_numbers.c.loan_number,
             loan_numbers.c.status).where(loan_numbers.c.branch_id == branch)).mappings().all()
+    with database("los").connect() as connection:
+        rows = [row for row in rows if stage_move.case_visible(user, row, connection)]
     by_application = {row["application_id"]: row for row in numbers}
     return [dict(row) | {"loan_number": by_application.get(row["id"], {}).get("loan_number"),
         "loan_number_status": by_application.get(row["id"], {}).get("status")}
@@ -878,7 +881,7 @@ def list_cases(branch: int, user: Actor):
 
 @app.get("/api/branches/{branch}/cases/{number}/eligibility")
 def case_eligibility(branch: int, number: str, user: Actor):
-    branch_access(user, branch)
+    los_branch_access(user, branch)
     query, cases = case_query()
     with database("los").connect() as connection:
         row = connection.execute(query.where(
@@ -887,6 +890,7 @@ def case_eligibility(branch: int, number: str, user: Actor):
     if row is None:
         raise HTTPException(404, "Application not found")
     record = include_customer_names([row])[0]
+    stage_move.require_case_visibility(user, record)
     branch_record = branch_snapshot(user, branch)
     try:
         product_record = get_application_product(record["product_code"], record["sub_product_code"])
@@ -924,7 +928,7 @@ def read_case_detail(branch: int, number: str, user: Actor):
 
 
 def case_detail(branch: int, number: str, user: Actor, *, allow_unavailable=False):
-    branch_access(user, branch)
+    los_branch_access(user, branch)
     query, cases = case_query()
     credit_state = table("los", "credit_workflow_state")
     loan_numbers = table("los", "loan_numbers")
@@ -970,6 +974,10 @@ def case_detail(branch: int, number: str, user: Actor, *, allow_unavailable=Fals
             loan_number_row = connection.execute(select(loan_numbers.c.loan_number, loan_numbers.c.status).where(
                 loan_numbers.c.application_id == row["id"])).mappings().one_or_none()
     record = include_customer_names([row])[0]
+    with database("los").connect() as connection:
+        stage_move.require_case_visibility(user, record, connection)
+        active_stage_move = stage_move.active_move(connection, record["id"])
+    record["stage_move_open"] = bool(active_stage_move and active_stage_move["status"] == "OPEN")
     record["sections"] = {item["section_code"]: dict(item["payload"] or {}) for item in section_rows}
     borrower = record["sections"].get("borrower", {})
     for source, destination in (("full_name", "customer_name"), ("mobile", "customer_mobile"), ("email", "customer_email")):
@@ -1307,7 +1315,7 @@ def require_section_role(user, branch, section_code):
     allowed = SECTION_ROLES.get(section_code)
     if allowed is None:
         raise HTTPException(404, "Unknown application section")
-    return branch_access(user, branch, allowed | {"SUPER_ADMIN"})
+    return los_branch_access(user, branch, allowed | {"SUPER_ADMIN"})
 
 
 def deviation_decision(application_id):
@@ -1354,17 +1362,17 @@ def save_application_section(branch: int, number: str, section_code: str,
     if direct and not application_data:
         raise HTTPException(422, "Only application data can be corrected using this action.")
     if application_data:
-        allowed, reason = (rework.direct_correction_access if direct else rework.edit_access)(section_code, record, role_codes(user, branch), user)
+        allowed, reason = (rework.direct_correction_access if direct else rework.edit_access)(section_code, record, los_role_codes(user, branch), user)
         if not allowed:
             raise HTTPException(403, reason)
-        assignment = branch_access(user, branch, (rework.DIRECT_CORRECTION_ROLES if direct else rework.STAGE_ROLES)[record["stage"]])
+        assignment = los_branch_access(user, branch, (rework.DIRECT_CORRECTION_ROLES if direct else rework.STAGE_ROLES)[record["stage"]])
     elif section_code.startswith("custom_"):
         if custom_field is None:
             raise HTTPException(404, "Custom workflow section is not assigned to this stage")
         custom_roles = {"Application": {"SM", "BM"}, "Pre-Ops": {"PREOPS"}, "Credit": {"CREDIT"},
                         "Pre-Sanction": {"PRESANCTION"}, "Sanction": {"SANCTION"},
                         "Post-Ops": {"POSTOPS"}, "Disbursal": {"DISBURSEMENT"}, "QC": {"QC"}}
-        assignment = branch_access(user, branch, custom_roles[record["stage"]] | {"SUPER_ADMIN"})
+        assignment = los_branch_access(user, branch, custom_roles[record["stage"]] | {"SUPER_ADMIN"})
         if record["status"] in {"Completed", "Declined"}:
             raise HTTPException(409, "Completed or declined applications are read-only")
         if not re.fullmatch(r"custom_[a-z0-9_]{1,41}", section_code):
@@ -1392,7 +1400,9 @@ def save_application_section(branch: int, number: str, section_code: str,
             raise HTTPException(422, "Change at least one field before saving the correction.")
         if changed.intersection(rework.TERM_FIELDS - {"requested_amount", "tenure_months", "repayment_frequency"}):
             raise HTTPException(409, "Approved terms cannot be overwritten. Correct requested terms and obtain fresh Credit approval.")
-    if application_data and not direct and record["credit_terms_locked"] and set(rework.changed_fields(previous_payload, payload)).intersection(rework.TERM_FIELDS):
+    if application_data and record.get("stage_move_open") and set(rework.changed_fields(previous_payload, payload)).intersection(rework.TERM_FIELDS - {"requested_amount", "tenure_months", "repayment_frequency"}):
+        raise HTTPException(409, "Approved terms cannot be overwritten. Correct requested terms and obtain fresh Credit approval.")
+    if application_data and not direct and record["credit_terms_locked"] and not record.get("stage_move_open") and set(rework.changed_fields(previous_payload, payload)).intersection(rework.TERM_FIELDS):
         raise HTTPException(409, "Loan terms are locked after Credit approval. Request a Credit reappraisal.")
     if data.completion_status == "COMPLETE":
         required_rule = ({"mandatory_fields": [field["key"] for field in custom_field[1].get("fields", []) if field.get("required")]}
@@ -1519,13 +1529,13 @@ def save_application_section(branch: int, number: str, section_code: str,
     with database("los").begin() as connection:
         if application_data:
             locked = rework.lock_case(connection, record["id"], record["stage"])
-            if locked.get("assignee_user_id") != record.get("assignee_user_id") or locked.get("sub_stage") != record.get("sub_stage"):
+            if locked.get("assignee_user_id") != record.get("assignee_user_id") or locked.get("sub_stage") != record.get("sub_stage") or ("stage_entered_at" in record and locked.get("stage_entered_at") != record.get("stage_entered_at")):
                 raise HTTPException(409, "Case assignment or workflow step changed. Refresh before saving.")
             stored = connection.execute(select(sections.c.payload).where(sections.c.application_id == record["id"],
                 sections.c.section_code == section_code).with_for_update()).scalar_one_or_none() or {}
             if stored != previous_payload:
                 raise HTTPException(409, "This section changed. Refresh before saving.")
-            if not direct and rework.credit_terms_locked(connection, record["id"]) and (locked["stage"] == "Credit" or section_code == "loan_details" or set(rework.changed_fields(stored, payload)).intersection(rework.TERM_FIELDS)):
+            if not direct and not stage_move.open_move(connection, record["id"]) and rework.credit_terms_locked(connection, record["id"]) and (locked["stage"] == "Credit" or section_code == "loan_details" or set(rework.changed_fields(stored, payload)).intersection(rework.TERM_FIELDS)):
                 raise HTTPException(409, "Loan terms are locked after Credit approval. Request a Credit reappraisal.")
             customer_edit_otp.require_correction_otp(locked["stage"], section_code, stored, payload, data.customer_otp,
                 required=direct or rework.credit_terms_locked(connection, record["id"]) or rework.has_correction_request(connection, record["id"]))
@@ -1609,10 +1619,10 @@ class DirectChangeVerification(DataChangeRequest):
 @app.post("/api/branches/{branch}/cases/{number}/data-change-verify")
 def verify_case_data_change(branch: int, number: str, data: DirectChangeVerification, user: Actor):
     record = case_detail(branch, number, user)
-    allowed, reason = rework.direct_correction_access(data.section_code, record, role_codes(user, branch), user)
+    allowed, reason = rework.direct_correction_access(data.section_code, record, los_role_codes(user, branch), user)
     if not allowed:
         raise HTTPException(403, reason)
-    branch_access(user, branch, rework.DIRECT_CORRECTION_ROLES[record["stage"]])
+    los_branch_access(user, branch, rework.DIRECT_CORRECTION_ROLES[record["stage"]])
     if not 3 <= len(str(data.reason or "").strip()) <= 500:
         raise HTTPException(422, "Enter a reason for correcting application data.")
     # Verify before revealing editable fields. Saves repeat server verification
@@ -1629,6 +1639,8 @@ def request_case_data_change(branch: int, number: str, data: DataChangeRequest, 
         raise HTTPException(422, "Choose an application data section.")
     with database("los").begin() as connection:
         current = rework.lock_case(connection, record["id"], record["stage"])
+        if stage_move.installed(connection):
+            raise HTTPException(409, "Use Stage Move to raise a new query or request a correction.")
         if current.get("assignee_user_id") != user:
             raise HTTPException(403, "Only the current assigned officer can request a correction.")
         if current["stage"] in rework.DIRECT_CORRECTION_ROLES:
@@ -1687,20 +1699,20 @@ async def upload_application_document(branch: int, number: str, user: Actor,
     if not direct and record.get("stage") in rework.DIRECT_CORRECTION_ROLES and stage in {"Application", "Pre-Ops", "Credit", "PSR", "Guarantor"}:
         raise HTTPException(409, "Use Request change and verify customer OTP to correct application evidence.")
     if direct:
-        allowed, reason = rework.direct_correction_access("customer_documents", record, role_codes(user, branch), user)
+        allowed, reason = rework.direct_correction_access("customer_documents", record, los_role_codes(user, branch), user)
         if not allowed:
             raise HTTPException(403, reason)
-        branch_access(user, branch, rework.DIRECT_CORRECTION_ROLES[record["stage"]])
+        los_branch_access(user, branch, rework.DIRECT_CORRECTION_ROLES[record["stage"]])
         if stage not in {"Application", "Pre-Ops", "Credit", "PSR", "Guarantor"}:
             raise HTTPException(422, "Choose an original application evidence stage for correction.")
         if not 3 <= len(str(change_reason or "").strip()) <= 500:
             raise HTTPException(422, "Enter the reason for correcting evidence.")
         customer_edit_otp.require_correction_otp(record["stage"], "customer_documents", {}, {"document_upload": True}, customer_otp, required=True)
     elif credit_evidence:
-        allowed, reason = rework.edit_access("borrower", record, role_codes(user, branch), user)
+        allowed, reason = rework.edit_access("borrower", record, los_role_codes(user, branch), user)
         if not allowed:
             raise HTTPException(403, reason)
-        branch_access(user, branch, rework.CREDIT_ROLES)
+        los_branch_access(user, branch, rework.CREDIT_ROLES)
         if stage not in {"Credit", "PSR", "Guarantor"}:
             raise HTTPException(422, "Choose Credit, PSR or Guarantor for new Credit evidence.")
         if not 3 <= len(str(change_reason or "").strip()) <= 500:
@@ -1827,7 +1839,7 @@ def review_application_document(branch: int, number: str, document_id: int,
     if record["stage"] == "Credit":
         raise HTTPException(409, "Document review belongs to Pre-Ops. Add corrected evidence to return for review.")
     if record["stage"] == "Pre-Ops":
-        branch_access(user, branch, {"PREOPS", "ADMIN", "SUPER_ADMIN"})
+        los_branch_access(user, branch, {"PREOPS", "ADMIN", "SUPER_ADMIN"})
     documents = table("los", "application_documents")
     with database("los").begin() as connection:
         lock_query_case(connection, table("los", "los_summary"), record["id"])
@@ -1877,7 +1889,7 @@ class ApplicationQueryInput(BaseModel):
 
 
 def application_query_roles(user, branch):
-    return role_codes(user, branch) | (role_codes(user) & {"SUPER_ADMIN"})
+    return los_role_codes(user, branch) | (role_codes(user) & {"SUPER_ADMIN"})
 
 
 def require_query_action(query, user, roles, case, action, status_options):
@@ -1904,6 +1916,9 @@ def list_application_queries(branch: int, number: str, user: Actor):
 @app.post("/api/branches/{branch}/cases/{number}/queries", status_code=201)
 def raise_application_query(branch: int, number: str, data: ApplicationQueryInput, user: Actor):
     record = case_detail(branch, number, user)
+    with database("los").connect() as conn:
+        if stage_move.installed(conn):
+            raise HTTPException(409, "Use Stage Move to raise a new query or request a correction.")
     branch_access(user, branch)
     if len(data.subject.strip()) < 2 or len(data.query_text.strip()) < 2:
         raise HTTPException(422, "Enter a meaningful query subject and reason.")
@@ -2051,6 +2066,9 @@ def move_case(record, user, from_stage, from_status, to_stage, sub_stage, status
             paused_seconds = connection.scalar(select(func.coalesce(func.sum(queries.c.tat_pause_seconds), 0)).where(
                 queries.c.application_id == record["id"])) or 0
     with database("los").begin() as connection:
+        stage_move._case_lock(connection, record["id"])
+        from app.modules.los.services.application_queries import require_no_blocking_queries
+        require_no_blocking_queries(connection, table("los", "application_queries"), record["id"])
         config_row = connection.execute(select(workflow_master.c.configuration).where(workflow_master.c.id == 1)).one_or_none()
         configured_edges = (config_row[0] or {}).get("allowed_stage_transitions", []) if config_row else []
         allowed_edges = {(edge.get("from"), edge.get("to")) for edge in configured_edges if isinstance(edge, dict)}
@@ -2072,6 +2090,7 @@ def move_case(record, user, from_stage, from_status, to_stage, sub_stage, status
             remarks=remarks, elapsed_seconds=max(0, int((now - entered).total_seconds()) - int(paused_seconds)),
             created_at=now,
         ))
+        stage_move.finish_reapproval(connection, record, user, to_stage, sub_stage, status)
     from app.modules.audit.public import make_event, publish_event
     roles = ",".join(sorted(item["code"] for item in identify(user, record["branch_id"]))) or "UNKNOWN"
     publish_event(make_event(event_id=str(uuid.uuid4()), actor_id=user, actor_name=f"Employee {user}",
@@ -2102,7 +2121,7 @@ def complete_preops(branch: int, number: str, data: ReviewInput, user: Actor):
 
 @app.get("/api/branches/{branch}/cases/{number}/history")
 def case_history(branch: int, number: str, user: Actor):
-    branch_access(user, branch)
+    case_detail(branch, number, user, allow_unavailable=True)
     cases = table("los", "application_details")
     history = table("los", "stage_history")
     with database("los").connect() as connection:
@@ -2126,7 +2145,7 @@ def record_review(branch: int, number: str, step: str, data: ReviewInput, user: 
     if transition is None:
         raise HTTPException(404, "Unknown review")
     role, stage, status, destination, next_status = transition
-    branch_access(user, branch, {role})
+    los_branch_access(user, branch, {role})
     remarks = data.remarks.strip()
     if not remarks:
         raise HTTPException(422, "Enter review remarks")
@@ -2169,7 +2188,7 @@ class WorkflowActionInput(BaseModel):
 
 @app.post("/api/branches/{branch}/cases/{number}/sanction-decision")
 def sanction_decision(branch: int, number: str, data: SanctionInput, user: Actor):
-    branch_access(user, branch, {"SANCTION"})
+    los_branch_access(user, branch, {"SANCTION"})
     record = case_detail(branch, number, user)
     _require_legacy_post_sanction(record)
     require_approved_product_policy(record)
@@ -2229,7 +2248,7 @@ def sanction_decision(branch: int, number: str, data: SanctionInput, user: Actor
 
 @app.post("/api/branches/{branch}/cases/{number}/sanction-fee-breakup-change")
 def request_sanction_fee_breakup_change(branch: int, number: str, data: SanctionFeeBreakupChangeInput, user: Actor):
-    branch_access(user, branch, {"SANCTION"})
+    los_branch_access(user, branch, {"SANCTION"})
     record = case_detail(branch, number, user)
     if record["stage"] not in {"Post-Ops", "QC", "Disbursal"}:
         raise HTTPException(409, "A fee-breakup change can be requested only after sanction acceptance")
@@ -2267,7 +2286,7 @@ def application_workflow_action(branch: int, number: str, data: WorkflowActionIn
     role = roles.get(action)
     if role is None:
         raise HTTPException(422, "Unknown workflow action")
-    branch_access(user, branch, {role})
+    los_branch_access(user, branch, {role})
     remarks = data.remarks.strip()
     if len(remarks) < 2:
         raise HTTPException(422, "Enter action remarks")
@@ -2478,5 +2497,7 @@ app.include_router(create_allocation_router(actor))
 app.include_router(create_post_sanction_router(actor))
 app.include_router(create_documents_router(actor, identify, load_document_context))
 app.include_router(create_insurance_router(actor, identify, load_document_context))
-app.include_router(create_preops_router(actor, identify, branch_access, case_detail, move_case, workflow_substage))
+app.include_router(create_preops_router(actor, identify, los_branch_access, case_detail, move_case, workflow_substage))
 app.include_router(create_integration_adapter_router(actor, identify))
+
+app.include_router(create_stage_move_router(actor, case_detail, evaluate_case_readiness))

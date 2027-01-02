@@ -16,7 +16,7 @@ from sqlalchemy import func, or_, select
 
 from app.modules.audit.public import make_event, publish_event
 from app.modules.identity_org.public import (
-    branch_access, branch_employees_by_roles, credit_allocation_candidates, employee_brief, role_codes,
+    branch_access, los_branch_access, los_role_codes, branch_employees_by_roles, credit_allocation_candidates, employee_brief, role_codes,
 )
 from app.modules.integration_adapter.public import analyze_bank_statement, analyze_bureau
 from app.modules.masters.public import (
@@ -27,6 +27,7 @@ from app.modules.product_policy.public import (
     reconcile_policy_snapshots,
 )
 from app.shared.db import database, table
+from app.modules.los.services import stage_move
 
 logger = logging.getLogger("ayodhya.credit")
 from app.shared.events.bus import event_bus
@@ -89,7 +90,7 @@ def create_credit_workflow_router(actor_dependency):
         return datetime.now(timezone.utc).replace(tzinfo=None)
 
     def roles_for(user_id, branch_id):
-        return role_codes(user_id, branch_id) | (role_codes(user_id) & {"ADMIN", "SUPER_ADMIN"})
+        return los_role_codes(user_id, branch_id) | (role_codes(user_id) & {"ADMIN", "SUPER_ADMIN"})
 
     def authorize(user_id, branch_id, allowed=None, write=False):
         roles = roles_for(user_id, branch_id)
@@ -102,7 +103,7 @@ def create_credit_workflow_router(actor_dependency):
         if allowed and not roles.intersection(allowed):
             raise HTTPException(403, "Only configured Credit roles may act on this stage")
         try:
-            branch_access(user_id, branch_id, allowed if write else None)
+            los_branch_access(user_id, branch_id, allowed if write else None)
         except HTTPException:
             raise
         return roles
@@ -122,6 +123,13 @@ def create_credit_workflow_router(actor_dependency):
         record = dict(row)
         roles = authorize(user_id, record["branch_id"], action_roles, write)
         record["roles"] = roles
+        with database("los").connect() as connection:
+            stage_move.require_case_visibility(user_id, record, connection, roles=roles)
+            record["stage_move_open"] = bool(stage_move.open_move(connection, record["id"]))
+        if write:
+            with database("los").connect() as connection:
+                # CAM and existing approvals resume only after the Stage Move reply.
+                stage_move.require_no_open_move(connection, record["id"])
         try:
             record["product"] = get_application_product(record["product_code"], record["sub_product_code"] or "STANDARD")
         except LookupError as exc:
@@ -130,6 +138,8 @@ def create_credit_workflow_router(actor_dependency):
 
     def ensure_routed_case_access(user_id, record):
         roles = record["roles"]
+        if roles & stage_move.stage_roles("Credit"):
+            return
         if roles.intersection({"ADMIN", "SUPER_ADMIN", "CREDIT", "CREDIT_MANAGER", "PRESANCTION"}):
             return
         if "CREDIT_ANALYST" in roles:
@@ -295,6 +305,14 @@ def create_credit_workflow_router(actor_dependency):
 
     def history_row(connection, user_id, record, action, to_stage=None, to_step=None,
                     status=None, remarks=None, details=None):
+        current = lock_query_case(connection, summary, record["id"])
+        if (current["stage"], current["sub_stage"], current["status"], current["stage_entered_at"]) != (record["stage"], record["sub_stage"], record["status"], record["stage_entered_at"]):
+            raise HTTPException(409, "Case workflow changed; refresh and retry.")
+        stage_move.require_no_open_move(connection, record["id"])
+        if action in {"CREDIT_ALLOCATED", "CREDIT_APPRAISAL_SAVED", "CREDIT_RECOMMENDATION_APPROVED",
+                      "CONDITIONS_REVIEWED", "CREDIT_APPROVAL_FORWARDED", "CREDIT_APPROVAL_ESCALATED", "CREDIT_APPROVED",
+                      "CREDIT_DEVIATION_REVIEW_COMPLETED"}:
+            require_no_blocking_queries(connection, table("los", "application_queries"), record["id"])
         stamp = now()
         old_stage, old_step, old_status = record["stage"], record["sub_stage"], record["status"]
         elapsed = max(0, int((stamp - record["stage_entered_at"]).total_seconds())) if record.get("stage_entered_at") else 0
@@ -310,6 +328,7 @@ def create_credit_workflow_router(actor_dependency):
         connection.execute(summary.update().where(summary.c.application_id == record["id"]).values(
             stage=to_stage or old_stage, sub_stage=to_step or old_step, status=status or old_status,
             stage_entered_at=stamp if to_stage and to_stage != old_stage else record["stage_entered_at"]))
+        stage_move.finish_reapproval(connection, record, user_id, to_stage or old_stage, to_step or old_step, status or old_status)
         return stamp
 
     def read_sections(application_id):
@@ -654,10 +673,8 @@ def create_credit_workflow_router(actor_dependency):
                 except HTTPException as exc:
                     if exc.status_code not in {404, 409}:
                         raise
-        # Analysts see only their assigned cases; managers and approvers see
-        # the branch queue. The API remains the source of access control.
+        # All Credit roles may see the relevant queue, without gaining write authority.
         if roles.intersection(analyst_roles) and not roles.intersection(manager_roles):
-            result = [row for row in result if row["assigned_to_me"]]
             person = employee_brief(user, branch_id, user)
             for row in result:
                 row["assigned_analyst_name"] = (person or {}).get("full_name") or "Credit Analyst"
@@ -799,7 +816,7 @@ def create_credit_workflow_router(actor_dependency):
 
         return {"application_id": application_id, "application_number": record["application_number"],
             "branch_id": record["branch_id"], "stage": record["stage"], "step": record["sub_stage"],
-            "status": record["status"], "stage_entered_at": record["stage_entered_at"],
+            "status": record["status"], "stage_move_open": record.get("stage_move_open", False), "stage_entered_at": record["stage_entered_at"],
             "requested_amount": str(record["requested_amount"]), "tenure_months": record["tenure_months"],
             "product_code": record["product_code"], "sub_product_code": record["sub_product_code"],
             "product_limits": {key: product.get(key) for key in ("amount_min", "amount_max", "tenure_min", "tenure_max", "rate_min_pa", "rate_max_pa")},
@@ -1508,8 +1525,6 @@ def create_credit_workflow_router(actor_dependency):
             connection.execute(state.update().where(state.c.application_id == application_id).values(
                 step_state=step_state, updated_at=timestamp))
             next_step = "Deviations" if pending_deviations else "Recommendation"
-            connection.execute(summary.update().where(summary.c.application_id == application_id).values(
-                sub_stage=next_step, status="Pending Review"))
             history_row(connection, user, record, "CREDIT_APPRAISAL_SAVED", to_step=next_step,
                 status="Pending Review", remarks="Credit appraisal submitted",
                 details={"appraisal_id": appraisal_id, "version": version,
@@ -1582,8 +1597,6 @@ def create_credit_workflow_router(actor_dependency):
             step_state["Recommendation"] = "Pending"
             connection.execute(state.update().where(state.c.application_id == application_id).values(
                 step_state=step_state, updated_at=now()))
-            connection.execute(summary.update().where(summary.c.application_id == application_id).values(
-                sub_stage=cam_step, status="Assigned"))
             history_row(connection, user, record, "CREDIT_APPRAISAL_REOPENED", to_step=cam_step,
                 status="In Progress", remarks=data.reason.strip(), details={"prior_version": latest["version"]})
         audit(user, record, "CREDIT_APPRAISAL_REOPENED", new_value={"prior_version": latest["version"]},
@@ -1608,7 +1621,7 @@ def create_credit_workflow_router(actor_dependency):
                 raise HTTPException(403, "Deviation maker and checker must be different employees")
             if deviation["approver_role"] not in record["roles"] or deviation["approver_role"] in {"ADMIN", "SUPER_ADMIN"}:
                 raise HTTPException(403, f"This deviation requires {deviation['approver_role']} approval for this branch")
-            branch_access(user, record["branch_id"], {deviation["approver_role"]})
+            los_branch_access(user, record["branch_id"], {deviation["approver_role"]})
             if deviation["status"] != "PENDING":
                 raise HTTPException(409, "Deviation has already been decided")
             reason = get_reason_code(data.reason_code, "DEVIATION", "Credit") if data.decision == "REJECT" else None
@@ -1678,6 +1691,9 @@ def create_credit_workflow_router(actor_dependency):
             if not reason:
                 raise HTTPException(422, "Select an active Credit rejection reason")
         if data.decision in {"SEND_BACK", "MORE_INFORMATION"}:
+            with database("los").connect() as connection:
+                if stage_move.installed(connection):
+                    raise HTTPException(409, "Use Stage Move to request more information.")
             config = credit_config(record)
             roles_allowed = config.get("query_target_roles") or []
             if not data.assigned_role or data.assigned_role not in roles_allowed:
@@ -1999,6 +2015,8 @@ def create_credit_workflow_router(actor_dependency):
                 delegation = active_delegation(connection, record, current["role_code"], user, stamp)
             if delegation:
                 actor_role = current["role_code"]
+        if current.get("assigned_to") not in (None, user) and not (delegation and delegation.get("approver_id") == current["assigned_to"]):
+            raise HTTPException(403, "This approval is assigned to another officer.")
         if not actor_role and not record["roles"].intersection({"ADMIN", "SUPER_ADMIN"}):
             raise HTTPException(403, "This approval is waiting for " + current["role_code"].replace("_", " "))
         if record["roles"].intersection({"ADMIN", "SUPER_ADMIN"}) and not actor_role:
@@ -2209,7 +2227,7 @@ def create_credit_workflow_router(actor_dependency):
                 if row["role_code"] in roles_for(user, row["branch_id"]) or active_delegation(connection, {"branch_id": row["branch_id"],
                     "product_code": row["product_code"]}, row["role_code"], user, now()):
                     try:
-                        branch_access(user, row["branch_id"])
+                        los_branch_access(user, row["branch_id"])
                     except HTTPException:
                         continue
                     item = dict(row)
@@ -2282,7 +2300,7 @@ def create_credit_workflow_router(actor_dependency):
         row = dict(value) if value else None
         if not row:
             raise HTTPException(404, "Loan number not found for this application")
-        branch_access(user, row["branch_id"])
+        los_branch_access(user, row["branch_id"])
         return row
 
     @router.get("/loan-numbers/search")
@@ -2302,7 +2320,7 @@ def create_credit_workflow_router(actor_dependency):
         visible = []
         for row in rows:
             try:
-                branch_access(user, row["branch_id"])
+                los_branch_access(user, row["branch_id"])
             except HTTPException:
                 continue
             visible.append(dict(row))
@@ -2315,7 +2333,7 @@ def create_credit_workflow_router(actor_dependency):
                 loan_numbers.c.loan_number == loan_number)).mappings().one_or_none()
         if not row:
             raise HTTPException(404, "Loan number not found")
-        branch_access(user, row["branch_id"])
+        los_branch_access(user, row["branch_id"])
         return dict(row)
 
     @router.post("/loan-numbers/{loan_number}/void")

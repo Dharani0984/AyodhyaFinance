@@ -1,5 +1,6 @@
 """Pre-Ops workspaces and readiness endpoints for the LOS case page."""
 from datetime import datetime, timezone
+from contextlib import nullcontext
 from decimal import Decimal
 import hashlib
 import json
@@ -21,6 +22,8 @@ from app.modules.integration_adapter.public import (
 from app.modules.masters.public import get_reason_code, list_reason_codes
 from app.modules.product_policy.public import get_application_product
 from app.shared.db import database, table
+from app.modules.los.services import stage_move
+from app.modules.identity_org.public import los_role_codes
 from app.shared.rule_registry import evaluate_preops_readiness
 from app.modules.los.services.borrower_identity import current_borrower_address, normalize_birth_date
 
@@ -76,11 +79,11 @@ def create_preops_router(actor_dependency, identify, branch_access, case_loader,
         return branch_access(user, branch)
 
     def roles(user, branch):
-        return {item["code"] for item in identify(user, branch)}
+        return los_role_codes(user, branch)
 
-    def get_state(application_id):
+    def get_state(application_id, connection=None):
         states = table("los", "preops_case_state")
-        with database("los").connect() as connection:
+        with (nullcontext(connection) if connection is not None else database("los").connect()) as connection:
             row = connection.execute(select(states).where(states.c.application_id == application_id)).mappings().one_or_none()
         return dict(row) if row else {"application_id": application_id, "kyc_consent": {}, "kyc_results": {},
                                       "screening": {}, "completed_steps": [], "step_state": {}}
@@ -125,10 +128,10 @@ def create_preops_router(actor_dependency, identify, branch_access, case_loader,
             raise HTTPException(422, f"KYC Verification · Unsupported provider setting for {check}")
         return provider
 
-    def load_context(record, state):
+    def load_context(record, state, connection=None):
         docs = table("los", "application_documents")
         queries = table("los", "application_queries")
-        with database("los").connect() as connection:
+        with (nullcontext(connection) if connection is not None else database("los").connect()) as connection:
             all_document_rows = connection.execute(select(docs).where(docs.c.application_id == record["id"])).mappings().all()
             document_rows = [row for row in all_document_rows if row.get("party_reference") in (None, "BORROWER")]
             open_queries = connection.scalar(select(func.count()).select_from(queries).where(
@@ -149,9 +152,9 @@ def create_preops_router(actor_dependency, identify, branch_access, case_loader,
                 "kyc_results": state.get("kyc_results") or {}, "screening": screening,
                 "open_query_count": open_queries}
 
-    def readiness_for(record, step):
-        state = get_state(record["id"])
-        return evaluate_preops_readiness(step, load_context(record, state))
+    def readiness_for(record, step, connection=None):
+        state = get_state(record["id"], connection)
+        return evaluate_preops_readiness(step, load_context(record, state, connection))
 
     def audit(user, record, action, old_value=None, new_value=None, reason=None):
         role = ",".join(sorted(roles(user, record["branch_id"]))) or "UNKNOWN"
@@ -166,6 +169,8 @@ def create_preops_router(actor_dependency, identify, branch_access, case_loader,
             raise HTTPException(409, "KYC Verification tab · Capture customer consent before provider calls")
 
     def require_current_preops_step(record, expected):
+        if record.get("stage_move_open"):
+            raise HTTPException(409, "Complete Stage Move before normal verification steps.")
         if record.get("stage") != "Pre-Ops" or record.get("sub_stage") != expected:
             raise HTTPException(409, f"{expected} is read-only because the case is currently at {record.get('stage')} · {record.get('sub_stage')}")
         state = get_state(record["id"])
@@ -496,9 +501,55 @@ def create_preops_router(actor_dependency, identify, branch_access, case_loader,
             raise HTTPException(503, "Encrypted bureau storage is not configured. Set INTEGRATION_ADAPTER_ENCRYPTION_KEY in backend/.env and restart the API.")
         return json.loads(Fernet(key.encode()).decrypt(encrypted.encode()))
 
+    @router.post("/recheck")
+    def recheck_pending_step(branch: int, number: str, step: str, user: int = Depends(actor_dependency)):
+        """Reopen only a genuinely incomplete earlier mandatory step; not a stage move."""
+        ops_user(user, branch)
+        record = case_loader(branch, number, user)
+        if record["stage"] != "Pre-Ops" or record.get("assignee_user_id") != user:
+            raise HTTPException(403, "Only the current assigned Pre-Ops officer can recheck evidence.")
+        master = table("los", "workflow_master")
+        with database("los").begin() as connection:
+            summary = table("los", "los_summary")
+            current = lock_query_case(connection, summary, record["id"])
+            stage_move.require_no_open_move(connection, record["id"])
+            if current["stage"] != record["stage"] or current["sub_stage"] != record["sub_stage"] or current["assignee_user_id"] != user:
+                raise HTTPException(409, "Case changed; refresh and retry.")
+            configuration = connection.scalar(select(master.c.configuration).where(master.c.id == 1)) or {}
+            flow = (configuration.get("products") or {}).get(record["product_code"]) or configuration
+            stage = next((item for item in flow.get("stages", []) if item.get("label") == "Pre-Ops"), {})
+            steps = [item["label"] for item in stage.get("steps", []) if item.get("label") and item.get("enabled", True)]
+            if step not in steps or current["sub_stage"] not in steps or steps.index(step) >= steps.index(current["sub_stage"]):
+                raise HTTPException(409, "Only an earlier step in this stage can be reopened.")
+            check = readiness_for(record, step, connection)
+            states = table("los", "preops_case_state")
+            state = connection.execute(select(states).where(states.c.application_id == record["id"]).with_for_update()).mappings().one_or_none()
+            if state is None:
+                raise HTTPException(409, "No persisted evidence is available to recheck.")
+            if check.get("ready") and step in (state.get("completed_steps") or []):
+                raise HTTPException(409, "This mandatory item is already complete.")
+            redo = set(steps[steps.index(step):])
+            state_steps = dict(state.get("step_state") or {})
+            state_steps.update({label: "Needs Redo" for label in redo})
+            state_steps[step] = "In Progress"
+            stamp = now()
+            connection.execute(states.update().where(states.c.application_id == record["id"]).values(
+                completed_steps=[label for label in state.get("completed_steps") or [] if label not in redo],
+                step_state=state_steps, updated_by=user, updated_at=stamp))
+            connection.execute(summary.update().where(summary.c.application_id == record["id"]).values(
+                sub_stage=step, stage_entered_at=stamp))
+            history = table("los", "stage_history")
+            connection.execute(history.insert().values(application_id=record["id"], actor_id=user,
+                from_stage="Pre-Ops", to_stage="Pre-Ops", from_sub_stage=current["sub_stage"], to_sub_stage=step,
+                from_status=current["status"], to_status=current["status"], remarks="Recheck incomplete mandatory evidence",
+                elapsed_seconds=max(0, int((stamp-current["stage_entered_at"]).total_seconds())), created_at=stamp))
+        return {"stage": "Pre-Ops", "step": step}
+
     @router.post("/{step}/complete")
     def complete_step(branch: int, number: str, step: str, data: CompleteInput, user: int = Depends(actor_dependency)):
         ops_user(user, branch); record = case_loader(branch, number, user)
+        if record.get("assignee_user_id") != user:
+            raise HTTPException(403, "Only the assigned Pre-Ops officer can complete the step.")
         expected = {"document-scrutiny": "Document Scrutiny", "kyc-verification": "KYC Verification",
                     "screening-dedupe-bureau-cersai": "Screening (dedupe, bureau, CERSAI)", "query-clearance": "Query Clearance"}.get(step)
         if not expected or record["stage"] != "Pre-Ops" or record["sub_stage"] != expected:
@@ -520,11 +571,41 @@ def create_preops_router(actor_dependency, identify, branch_access, case_loader,
         if not steps:
             raise HTTPException(503, "Workflow master has no configured Pre-Ops steps")
         index = steps.index(expected)
+        if index == len(steps) - 1:
+            pending = []
+            for configured_step in (stage or {}).get("steps", []):
+                label = configured_step.get("label")
+                if not label or not configured_step.get("enabled", True) or (configured_step.get("mandatory") is False or configured_step.get("required") is False):
+                    continue
+                current_check = readiness_for(record, label)
+                pending.extend({**item, "step": label, "eligible_role": "PREOPS"}
+                    for item in current_check.get("items", []) if not item.get("done"))
+                if current_check.get("error") or label not in done:
+                    pending.append({"label": current_check.get("error") or f"Complete {label}", "step": label, "eligible_role": "PREOPS"})
+            if pending:
+                raise HTTPException(409, {"message": "Mandatory Pre-Ops completion checks are pending", "pending_items": pending})
         if index + 1 < len(steps):
             summary = table("los", "los_summary"); histories = table("los", "stage_history")
             queries = table("los", "application_queries")
             stamp = now()
             with database("los").begin() as connection:
+                locked = lock_query_case(connection, summary, record["id"])
+                if locked["assignee_user_id"] != user or locked["sub_stage"] != expected or locked["stage"] != "Pre-Ops":
+                    raise HTTPException(409, "Case assignment or step changed; refresh and retry.")
+                stage_move.require_no_open_move(connection, record["id"])
+                require_no_blocking_queries(connection, queries, record["id"])
+                check_locked = readiness_for(record, expected, connection)
+                if not check_locked.get("ready") or check_locked.get("error"):
+                    raise HTTPException(409, {"message": f"{expected} is incomplete", "readiness": check_locked})
+                states = table("los", "preops_case_state")
+                actual_state = get_state(record["id"], connection)
+                if (actual_state.get("completed_steps") or []) != (state_value.get("completed_steps") or []):
+                    raise HTTPException(409, "Pre-Ops completion changed. Refresh before submitting.")
+                values = dict(completed_steps=done, step_state=preops_steps, updated_by=user, updated_at=stamp)
+                if connection.scalar(select(states.c.application_id).where(states.c.application_id == record["id"])):
+                    connection.execute(states.update().where(states.c.application_id == record["id"]).values(**values))
+                else:
+                    connection.execute(states.insert().values(application_id=record["id"], **values))
                 paused_seconds = connection.scalar(select(func.coalesce(func.sum(queries.c.tat_pause_seconds), 0)).where(
                     queries.c.application_id == record["id"], queries.c.created_at >= record["stage_entered_at"])) or 0
                 elapsed_seconds = max(0, int((stamp - record["stage_entered_at"]).total_seconds()) - int(paused_seconds))
@@ -536,7 +617,6 @@ def create_preops_router(actor_dependency, identify, branch_access, case_loader,
                 connection.execute(histories.insert().values(application_id=record["id"], actor_id=user,
                     from_stage="Pre-Ops", to_stage="Pre-Ops", from_sub_stage=expected, to_sub_stage=steps[index + 1],
                     from_status=record["status"], to_status="Submitted", remarks=data.remarks.strip(), elapsed_seconds=elapsed_seconds, created_at=stamp))
-            save_state(record, user, completed=done, step_state=preops_steps)
             audit(user, record, "PREOPS_STEP_COMPLETED", old_value={"step": expected}, new_value={"step": steps[index + 1]})
             return {"stage": "Pre-Ops", "step": steps[index + 1], "status": "Submitted"}
         # Resolve the actual configured Credit path before completion. A modern
@@ -569,7 +649,7 @@ def create_preops_router(actor_dependency, identify, branch_access, case_loader,
             # The same transaction moves the stage and records the referral,
             # so a rejected transition never leaves a completed clearance.
             current_case = lock_query_case(connection, table("los", "los_summary"), record["id"])
-            if current_case["stage"] != "Pre-Ops" or current_case["sub_stage"] != expected:
+            if current_case["stage"] != "Pre-Ops" or current_case["sub_stage"] != expected or current_case["assignee_user_id"] != user:
                 raise HTTPException(409, "Case step changed; refresh before completing Query Clearance.")
             require_no_blocking_queries(connection, table("los", "application_queries"), record["id"])
             states = table("los", "preops_case_state")
@@ -578,6 +658,13 @@ def create_preops_router(actor_dependency, identify, branch_access, case_loader,
             if not current or (current.get("screening") or {}) != (state_value.get("screening") or {}) or (
                 current.get("completed_steps") or []) != (state_value.get("completed_steps") or []):
                 raise HTTPException(409, "Pre-Ops evidence changed; refresh the case before completing Query Clearance.")
+            for configured_step in (stage or {}).get("steps", []):
+                label = configured_step.get("label")
+                if not label or not configured_step.get("enabled", True) or configured_step.get("mandatory") is False or configured_step.get("required") is False:
+                    continue
+                live_check = readiness_for(record, label, connection)
+                if not live_check.get("ready") or live_check.get("error") or label not in done:
+                    raise HTTPException(409, {"message": f"{label} is incomplete", "readiness": live_check})
             connection.execute(states.update().where(states.c.application_id == record["id"]).values(
                 completed_steps=done, step_state=preops_steps, screening=screening, updated_by=user, updated_at=now()))
 
